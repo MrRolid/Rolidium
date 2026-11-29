@@ -21,6 +21,7 @@ for t in "${TESTS[@]}"; do
   POINTS=$(sed -n 's/^# POINTS: *//p' "$py" | head -1)
   SCALE=$(sed -n 's/^# SCALE: *//p' "$py" | head -1)        # the scale of the interface (pixels per point), WINIT_X11_SCALE_FACTOR
   SCREEN=$(sed -n 's/^# SCREEN: *//p' "$py" | head -1)      # the size of the virtual screen, default 1280x800
+  SETTINGS=$(sed -n 's/^# SETTINGS: *//p' "$py" | head -1)  # more lines of settings.conf, name=value separated by spaces
   EXTRA=$(sed -n 's/^# ENV: *//p' "$py" | head -1)          # more environment variables for the program, NAME=value separated by spaces
   MODEL="$W/model.rolidium"
   if [ -n "${GUI_MODELFILE:-}" ]; then
@@ -33,6 +34,7 @@ for t in "${TESTS[@]}"; do
   fi
   echo "== $t"
   mkdir -p "$W/rolidium"; printf 'check_updates=no\nsound=false\nlanguage=en\n' > "$W/rolidium/settings.conf"
+  for kv in $SETTINGS; do echo "$kv" >> "$W/rolidium/settings.conf"; done
   # the HOME is empty: no settings, no autosave from other runs
   xvfb-run -a -s "-screen 0 ${SCREEN:-1280x800}x24" bash -c "
     export HOME='$W' XDG_CONFIG_HOME='$W' XDG_STATE_HOME='$W/state' XDG_DATA_HOME='$W/data'

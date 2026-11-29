@@ -29,6 +29,7 @@ fn id_buffer_identifies_faces() {
             mesh: &mesh,
             color: [0.7, 0.7, 0.7],
             stamp: 0,
+            face_colors: &[],
         }],
     );
 
@@ -47,6 +48,7 @@ fn id_buffer_identifies_faces() {
         grid_levels: None,
         scene_radius: 0.0,
         xray: false,
+        xray_bodies: Vec::new(),
         clip: None,
     };
     let ids = r.read_ids(&device, &queue, &frame).unwrap();
@@ -77,6 +79,7 @@ fn id_buffer_identifies_faces() {
         grid_levels: None,
         scene_radius: 0.0,
         xray: false,
+        xray_bodies: Vec::new(),
         clip: None,
     };
     let ids = r.read_ids(&device, &queue, &frame).unwrap();
@@ -109,6 +112,7 @@ fn offscreen_render_is_not_blank_and_highlights() {
             mesh: &mesh,
             color: [0.7, 0.7, 0.7],
             stamp: 0,
+            face_colors: &[],
         }],
     );
     let mut cam = Camera::default();
@@ -125,6 +129,7 @@ fn offscreen_render_is_not_blank_and_highlights() {
         grid_levels: None,
         scene_radius: 0.0,
         xray: false,
+        xray_bodies: Vec::new(),
         clip: None,
     };
     let plain = r.render_to_rgba(&device, &queue, &frame).unwrap();
@@ -168,6 +173,7 @@ fn grid_is_visible_far_away_at_a_low_viewing_angle() {
             mesh: &mesh,
             color: [0.7, 0.7, 0.75],
             stamp: 0,
+            face_colors: &[],
         }],
     );
     let mut cam = Camera::default();
@@ -189,6 +195,7 @@ fn grid_is_visible_far_away_at_a_low_viewing_angle() {
         grid_levels: None,
         scene_radius: 190.0,
         xray: false,
+        xray_bodies: Vec::new(),
         clip: None,
     };
     let rgba = r.render_to_rgba(&device, &queue, &frame).unwrap();
@@ -239,6 +246,7 @@ fn a_section_cuts_the_picture_and_fills_the_cut_and_x_ray_shows_through() {
             mesh: &mesh,
             color: [0.7, 0.7, 0.75],
             stamp: 0,
+            face_colors: &[],
         }],
     );
     let mut cam = Camera::default();
@@ -255,6 +263,7 @@ fn a_section_cuts_the_picture_and_fills_the_cut_and_x_ray_shows_through() {
         grid_levels: None,
         scene_radius: 0.0,
         xray: false,
+        xray_bodies: Vec::new(),
         clip: None,
     };
     let plain = r.render_to_rgba(&device, &queue, &frame).unwrap();

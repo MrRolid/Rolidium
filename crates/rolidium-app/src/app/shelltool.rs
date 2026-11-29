@@ -38,6 +38,8 @@ pub struct ShellUi {
     pub inner_radius: f64,
     pub round_outer: bool,
     pub outer_radius: f64,
+    /// Where a radius does not fit the largest one that does is used.
+    pub round_fit: bool,
     job: Option<ShellJob>,
     key: String,
     /// The reason the preview could not be made, and the remarks of the calculation.
@@ -69,6 +71,7 @@ impl App {
             thickness: 2.0,
             inner_radius: 1.0,
             outer_radius: 1.0,
+            round_fit: true,
             ..ShellUi::default()
         };
         self.clear_selection();
@@ -136,6 +139,7 @@ impl App {
             round_inner: p.inner_round > 0.0,
             inner_radius: if p.inner_round > 0.0 { p.inner_round } else { 1.0 },
             round_outer: p.outer_round > 0.0,
+            round_fit: p.round_fit,
             outer_radius: if p.outer_round > 0.0 { p.outer_round } else { 1.0 },
             ..ShellUi::default()
         };
@@ -152,7 +156,11 @@ impl App {
         Some(ShellParams {
             target: b,
             // a closed hollow body has no opening (the walls that were clicked are kept in the list for when the person goes back)
-            open: if self.shell.closed { Vec::new() } else { self.shell.open.clone() },
+            open: if self.shell.closed {
+                Vec::new()
+            } else {
+                self.shell.open.clone()
+            },
             thickness: self.shell.thickness,
             side: self.shell.side,
             round_corners: self.shell.round,
@@ -167,6 +175,7 @@ impl App {
             } else {
                 0.0
             },
+            round_fit: self.shell.round_fit,
         })
     }
 
@@ -289,6 +298,20 @@ impl App {
             return;
         };
         let Some(p) = self.shell_params() else { return };
+        // The thickness of the walls is seen only through a cut. An open hollow body is seen into through its opening; a closed one gets a section through the middle, parallel to
+        // the wall that was clicked first; while the walls are being thickened a section is there as well, so that the inner walls can be clicked.
+        let want_section = self.shell.preview_on && (self.shell.closed || self.shell.thicken);
+        if want_section && self.tool_view_saved.is_none() {
+            let c = self
+                .doc
+                .body(body)
+                .and_then(|b| b.solid.bounding_box().ok())
+                .map(|(lo, hi)| (lo + hi) * 0.5);
+            let n = self.shell.first_normal;
+            self.section_for_tool(true, c, n);
+        } else if !want_section && self.tool_view_saved.is_some() {
+            self.section_for_tool(false, None, None);
+        }
         // no opening and no wish for a closed hollow body: nothing to show yet
         if p.open.is_empty() && !self.shell.closed {
             if self.shell.preview_on || self.shell.error.is_some() {
@@ -311,19 +334,6 @@ impl App {
                                 self.shell.error = None;
                                 self.shell.notes = notes;
                                 self.shell.preview_on = true;
-                                // the thickness of the walls is seen only through a cut: of a closed hollow body (an open one is seen into through the opening) a section through
-                                // the middle, parallel to the wall that was clicked first
-                                if self.shell.closed {
-                                    let c = self
-                                        .doc
-                                        .body(body)
-                                        .and_then(|b| b.solid.bounding_box().ok())
-                                        .map(|(lo, hi)| (lo + hi) * 0.5);
-                                    let n = self.shell.first_normal;
-                                    self.section_for_tool(true, c, n);
-                                } else {
-                                    self.section_for_tool(false, None, None);
-                                }
                                 self.set_preview(Some(meshops::PreviewMesh {
                                     mesh,
                                     hides: Some(body),
@@ -455,6 +465,21 @@ impl App {
                 ui.colored_label(crate::theme::rgb(242, 89, 242), tr("Body"));
                 ui.label(&name);
             });
+            if !ui_state.thicken {
+            // open or closed, said first: the first click on a wall takes it away
+            ui.horizontal(|ui| {
+                let r = ui.selectable_label(!ui_state.closed, tr("Open (without the wall I clicked)"));
+                probe_w.borrow_mut().push(("shell_open_mode", r.rect));
+                if r.clicked() {
+                    ui_state.closed = false;
+                }
+                let r = ui.selectable_label(ui_state.closed, tr("Closed hollow"));
+                probe_w.borrow_mut().push(("shell_closed", r.rect));
+                if r.clicked() {
+                    ui_state.closed = true;
+                }
+            });
+            }
             ui.horizontal(|ui| {
                 ui.label(tr("Wall thickness"));
                 let r = ui.add(
@@ -492,21 +517,13 @@ impl App {
                     ui.add(egui::DragValue::new(&mut ui_state.outer_radius).speed(0.1).range(0.1..=200.0).suffix(" mm"));
                 }
             });
+            if ui_state.round_inner || ui_state.round_outer {
+                let r = ui.checkbox(&mut ui_state.round_fit, tr("The largest that fits"));
+                probe_w.borrow_mut().push(("shell_round_fit", r.rect));
+                r.on_hover_text(tr("Every edge gets the radius you ask for, or the largest one that goes through without running into the round of its neighbour"));
+            }
             ui.separator();
             if !ui_state.thicken {
-                // open or closed, said first: the first click on a wall takes it away
-                ui.horizontal(|ui| {
-                    let r = ui.selectable_label(!ui_state.closed, tr("Open (without the wall I clicked)"));
-                    probe_w.borrow_mut().push(("shell_open_mode", r.rect));
-                    if r.clicked() {
-                        ui_state.closed = false;
-                    }
-                    let r = ui.selectable_label(ui_state.closed, tr("Closed hollow"));
-                    probe_w.borrow_mut().push(("shell_closed", r.rect));
-                    if r.clicked() {
-                        ui_state.closed = true;
-                    }
-                });
                 ui.colored_label(
                     crate::theme::rgb(255, 200, 100),
                     if ui_state.closed {

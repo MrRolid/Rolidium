@@ -659,7 +659,8 @@ impl App {
         };
         let painter = ui.painter().with_clip_rect(rect);
         painter.circle_stroke(sp, 6.0, egui::Stroke::new(2.0, crate::theme::rgb(120, 255, 160)));
-        crate::viewlabel::text(&painter, 
+        crate::viewlabel::text(
+            &painter,
             sp + Vec2::new(10.0, 8.0),
             egui::Align2::LEFT_TOP,
             tr(label),
@@ -669,7 +670,8 @@ impl App {
         if let (Some(a), Some(l)) = (self.line3.lock, self.line3.pts.last()) {
             let name = ["X", "Y", "Z"][a];
             if let Some(lp) = self.project(l.as_vec3(), rect) {
-                crate::viewlabel::text(&painter, 
+                crate::viewlabel::text(
+                    &painter,
                     lp + Vec2::new(8.0, -16.0),
                     egui::Align2::LEFT_BOTTOM,
                     name,

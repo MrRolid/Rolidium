@@ -35,6 +35,8 @@ pub struct MeshEntry {
     pub mesh: std::sync::Arc<Mesh>,
     pub faces: std::sync::Arc<Vec<FaceMeta>>,
     pub color: [f32; 3],
+    /// The faces that have a colour of their own (by the number of the face), put in by the program from the document.
+    pub face_colors: Vec<(u32, [f32; 3])>,
     /// Identifies this mesh: a new number whenever the mesh is made, so that the graphics card keeps the buffers of
     /// a mesh that did not change.
     pub stamp: u64,
@@ -131,6 +133,7 @@ pub fn entry_of(b: &BodyInput, mesh: Mesh) -> Result<MeshEntry, String> {
         mesh: std::sync::Arc::new(mesh),
         faces: std::sync::Arc::new(faces),
         color: *color,
+        face_colors: Vec::new(),
         stamp: next_stamp(),
     })
 }
@@ -282,6 +285,7 @@ fn mesh_body_entry_with(i: &MeshInput) -> (MeshEntry, Vec<u32>) {
             mesh: std::sync::Arc::new(mesh),
             faces: std::sync::Arc::new(faces),
             color: i.color,
+            face_colors: Vec::new(),
             stamp: next_stamp(),
         },
         dups,
@@ -363,6 +367,7 @@ fn patched_entry(old: &CachedMesh, i: &MeshInput, hint: &EditHint) -> Option<(Me
             mesh: std::sync::Arc::new(mesh),
             faces: std::sync::Arc::new(faces),
             color: i.color,
+            face_colors: Vec::new(),
             stamp: next_stamp(),
         },
         (*old.dups).clone(),

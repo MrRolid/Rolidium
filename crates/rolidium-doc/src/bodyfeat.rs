@@ -107,6 +107,87 @@ pub struct ShellParams {
     /// The inner edges of the hollow (the cavity) and the outer edges are rounded with these radii (0: not rounded).
     pub inner_round: f64,
     pub outer_round: f64,
+    /// Where a radius does not fit, the largest one that does is used (else the edges stay sharp and the largest radius is told).
+    pub round_fit: bool,
+}
+
+/// Rounds `es` of `cur` with `radius`. When that does not go through the largest radius that does is looked for: with `fit` it is used (and said), else it is told and the edges
+/// stay sharp.
+fn round_group(
+    cur: &mut Solid,
+    es: &[rolidium_kernel::EdgeId],
+    radius: f64,
+    fit: bool,
+    which: &str,
+    notes: &mut Vec<String>,
+) {
+    let inner = which == "inner";
+    match cur.fillet(es, radius) {
+        Ok(r) => *cur = r.solid,
+        Err(e) => {
+            let largest = rolidium_kernel::largest_working_size(radius, |v| cur.fillet(es, v).is_ok());
+            let floor2 = |m: f64| (m * 100.0).floor() / 100.0;
+            match (largest, fit) {
+                (Some(m), true) => match cur.fillet(es, m) {
+                    Ok(r) => {
+                        *cur = r.solid;
+                        notes.push(if inner {
+                            format!("The inner edges were rounded with {} mm instead of {radius} mm (the most that fits)", floor2(m))
+                        } else {
+                            format!("The outer edges were rounded with {} mm instead of {radius} mm (the most that fits)", floor2(m))
+                        });
+                    }
+                    Err(e) => notes.push(if inner {
+                        format!("The inner edges could not be rounded: {e}")
+                    } else {
+                        format!("The outer edges could not be rounded: {e}")
+                    }),
+                },
+                (Some(m), false) => notes.push(if inner {
+                    format!("The inner edges could not be rounded with {radius} mm: the largest radius that works is about {} mm", floor2(m))
+                } else {
+                    format!("The outer edges could not be rounded with {radius} mm: the largest radius that works is about {} mm", floor2(m))
+                }),
+                (None, _) => {
+                    // no radius goes through on all the edges together: the edges that can be rounded one by one are looked for
+                    // (one after another: an edge is taken in when the ones taken in before and it go through together)
+                    let mut good: Vec<rolidium_kernel::EdgeId> = Vec::new();
+                    for x in es.iter().take(40) {
+                        let mut t = good.clone();
+                        t.push(*x);
+                        if cur.fillet(&t, radius).is_ok() {
+                            good = t;
+                        }
+                    }
+                    let done = if good.is_empty() || good.len() == es.len() {
+                        None
+                    } else {
+                        cur.fillet(&good, radius).ok()
+                    };
+                    match done {
+                        Some(r) if fit => {
+                            *cur = r.solid;
+                            notes.push(if inner {
+                                format!("Only {} of the {} inner edges could be rounded with {radius} mm, the others stay sharp", good.len(), es.len())
+                            } else {
+                                format!("Only {} of the {} outer edges could be rounded with {radius} mm, the others stay sharp", good.len(), es.len())
+                            });
+                        }
+                        Some(_) => notes.push(if inner {
+                            format!("The inner edges could not be rounded with {radius} mm on {} of {} edges: a smaller radius or the option the most that fits makes the rest work", es.len() - good.len(), es.len())
+                        } else {
+                            format!("The outer edges could not be rounded with {radius} mm on {} of {} edges: a smaller radius or the option the most that fits makes the rest work", es.len() - good.len(), es.len())
+                        }),
+                        None => notes.push(if inner {
+                            format!("The inner edges could not be rounded: {e}")
+                        } else {
+                            format!("The outer edges could not be rounded: {e}")
+                        }),
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl ShellParams {
@@ -120,6 +201,7 @@ impl ShellParams {
             heavier: Vec::new(),
             inner_round: 0.0,
             outer_round: 0.0,
+            round_fit: false,
         }
     }
 }
@@ -182,20 +264,86 @@ pub fn shell(base: &Solid, p: &ShellParams) -> Result<(Solid, Vec<String>), DocE
             history: History::default(),
         };
     }
-    let (solid, mut more) = round_shell(&r.solid, base, p.inner_round, p.outer_round, p.thickness);
+    // The wall that grows outwards from a body with an opening, as Open CASCADE makes it, cannot be rounded (every round on it fails). The same body made from the closed one
+    // with the part beyond the opening cut off can: that is what is rounded.
+    let mut round_from = r.solid.clone();
+    if p.side == ShellSide::Outwards
+        && (p.inner_round > 0.0 || p.outer_round > 0.0)
+        && !open.is_empty()
+        && p.heavier.is_empty()
+    {
+        if let Some(rebuilt) = outward_with_openings(base, &open, p.thickness, p.round_corners) {
+            round_from = rebuilt;
+        }
+    }
+    let (solid, mut more) = round_shell(
+        &round_from,
+        base,
+        p.inner_round,
+        p.outer_round,
+        p.thickness,
+        p.round_fit,
+        p.side,
+    );
     notes.append(&mut more);
     Ok((solid, notes))
 }
 
+/// The closed hollow body that grows outwards, cut off at the planes of the opening faces (square to an axis): the shell with openings made so that it can be rounded.
+fn outward_with_openings(
+    base: &Solid,
+    open: &[FaceId],
+    thickness: f64,
+    round_corners: bool,
+) -> Option<Solid> {
+    let mut cur = base.shell(&[], thickness, false, round_corners).ok()?.solid;
+    for f in open {
+        let i = base.face_info(*f).ok()?;
+        if i.kind != FaceKind::Plane {
+            return None;
+        }
+        let n = i.normal.normalize_or_zero();
+        let (axis, big) = (0..3)
+            .map(|k| (k, n[k].abs()))
+            .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+        if big < 0.999 {
+            return None;
+        }
+        // a block on the outer side of the plane of the face, as big as the world
+        let h = 10_000.0;
+        let at = i.origin[axis];
+        let (mut lo, mut hi) = (DVec3::splat(-h), DVec3::splat(h));
+        if n[axis] > 0.0 {
+            lo[axis] = at;
+            hi[axis] = at + h;
+        } else {
+            lo[axis] = at - h;
+            hi[axis] = at;
+        }
+        let block = Solid::cuboid(lo, hi).ok()?;
+        cur = cur.boolean_checked(&block, BooleanOp::Cut).ok()?.solid;
+    }
+    cur.is_valid().then_some(cur)
+}
+
 /// The inner edges of the hollow and the outer edges of a shell rounded: a face is a face of the cavity when the point just beyond it (outside the material) lies inside
 /// the body the shell started from; an edge between two faces of the cavity is an inner edge, an edge between two other faces an outer one.
-fn round_shell(solid: &Solid, base: &Solid, inner: f64, outer: f64, wall: f64) -> (Solid, Vec<String>) {
+fn round_shell(
+    solid: &Solid,
+    base: &Solid,
+    inner: f64,
+    outer: f64,
+    wall: f64,
+    fit: bool,
+    side: ShellSide,
+) -> (Solid, Vec<String>) {
     let mut notes = Vec::new();
     if inner <= 1e-9 && outer <= 1e-9 {
         return (solid.clone(), notes);
     }
-    // a point is deep when the body the shell started from reaches a little way round it on every side: the edges of the cavity lie so, those of the outside and the rim of the opening do not
-    let deep = |p: DVec3| {
+    // How many of the six points a little way round a point lie inside the body the shell started from: 6 inside it (the cavity of a wall that grew inwards), none outside it
+    // (the outer skin of a wall that grew outwards), else on its surface (the outer skin of a wall that grew inwards, the cavity of a wall that grew outwards).
+    let around = |p: DVec3| {
         [
             DVec3::X,
             DVec3::NEG_X,
@@ -205,11 +353,22 @@ fn round_shell(solid: &Solid, base: &Solid, inner: f64, outer: f64, wall: f64) -
             DVec3::NEG_Z,
         ]
         .iter()
-        .all(|d| base.contains_point(p + *d * 0.05).unwrap_or(false))
+        .filter(|d| base.contains_point(p + **d * 0.05).unwrap_or(false))
+        .count()
     };
-    let deep_edge =
-        |e: rolidium_kernel::EdgeId| solid.edge_info(e).is_ok_and(|i| deep(i.start) && deep(i.end));
-    // a face of the cavity has an edge that is deep
+    let in_cavity = |p: DVec3| {
+        let n = around(p);
+        match side {
+            ShellSide::Outwards => (1..=5).contains(&n),
+            _ => n == 6,
+        }
+    };
+    let deep_edge = |e: rolidium_kernel::EdgeId| {
+        solid
+            .edge_info(e)
+            .is_ok_and(|i| in_cavity(i.start) && in_cavity(i.end))
+    };
+    // a face of the cavity has an edge that lies in it
     let mut cavity: std::collections::HashSet<u32> = std::collections::HashSet::new();
     for f in solid.faces() {
         if solid
@@ -240,10 +399,7 @@ fn round_shell(solid: &Solid, base: &Solid, inner: f64, outer: f64, wall: f64) -
             .map(|(e, _)| rolidium_kernel::EdgeId(*e))
             .collect();
         if !es.is_empty() {
-            match cur.fillet(&es, inner) {
-                Ok(r) => cur = r.solid,
-                Err(e) => notes.push(format!("The inner edges could not be rounded: {e}")),
-            }
+            round_group(&mut cur, &es, inner, fit, "inner", &mut notes);
         }
     }
     // A radius that is (nearly) the thickness of the wall takes the whole rim of the wall away in one place: Open CASCADE faults on that (found by a stress test), so it is
@@ -276,10 +432,7 @@ fn round_shell(solid: &Solid, base: &Solid, inner: f64, outer: f64, wall: f64) -
             })
             .collect();
         if !es.is_empty() {
-            match cur.fillet(&es, outer) {
-                Ok(r) => cur = r.solid,
-                Err(e) => notes.push(format!("The outer edges could not be rounded: {e}")),
-            }
+            round_group(&mut cur, &es, outer, fit, "outer", &mut notes);
         }
     }
     (cur, notes)
@@ -414,7 +567,13 @@ fn shell_with_details_once(
                     .filter_map(|d| d.round_hole)
                     .filter_map(|c| {
                         let axis = c.axis.normalize();
-                        Solid::cylinder(c.radius + t, c.height + 2.0 * t + 2.0, c.base - axis * (t + 1.0), axis).ok()
+                        Solid::cylinder(
+                            c.radius + t,
+                            c.height + 2.0 * t + 2.0,
+                            c.base - axis * (t + 1.0),
+                            axis,
+                        )
+                        .ok()
                     })
                     .collect();
                 if !pipes.is_empty() {

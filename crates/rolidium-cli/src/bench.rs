@@ -270,6 +270,7 @@ fn viewport_bench() {
             mesh: &mesh,
             color: [0.7, 0.7, 0.75],
             stamp: 0,
+            face_colors: &[],
         }],
     );
     let mut cam = Camera::default();
@@ -288,6 +289,7 @@ fn viewport_bench() {
         grid_levels: None,
         scene_radius: 0.0,
         xray: false,
+        xray_bodies: Vec::new(),
         clip: None,
     };
     r.render_and_wait(&device, &queue, &frame).unwrap();

@@ -485,7 +485,8 @@ impl App {
                     }
                 ),
             };
-            crate::viewlabel::text(&painter, 
+            crate::viewlabel::text(
+                &painter,
                 cs + Vec2::new(18.0, -26.0),
                 egui::Align2::LEFT_BOTTOM,
                 text,

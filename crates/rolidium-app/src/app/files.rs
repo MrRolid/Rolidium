@@ -192,6 +192,7 @@ impl App {
         // a new or an opened document starts with the whole model in sight: no section, no X-ray
         self.section = viewmodes::SectionUi::default();
         self.xray = false;
+        self.xray_bodies.clear();
         self.tool_view_saved = None;
         self.pick_dirty = true;
         self.fitted = false;

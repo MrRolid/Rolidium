@@ -199,6 +199,9 @@ pub struct SketchDoc {
 #[derive(Debug, Clone, Default)]
 pub struct State {
     pub bodies: Vec<Body>,
+    /// Faces that have a colour of their own (the colour of the body is kept for the others): the face is found again by its anchor after the body was edited, and a face that
+    /// is not found takes the colour of the body.
+    pub face_colors: Vec<(BodyId, FaceAnchor, [f32; 3])>,
     /// Triangle meshes (STL), numbered like the bodies; a group may hold them.
     pub meshes: Vec<MeshBody>,
     pub sketches: Vec<SketchDoc>,
@@ -387,6 +390,21 @@ pub enum Command {
         edges: Vec<u32>,
         size: f64,
         chamfer: bool,
+    },
+    /// Rounds the edges with `size`, or, where that does not fit (the edges are close, a neighbouring face is in the way), with the largest radius that does: every edge
+    /// gets `size` or the most that goes through without running into the rounds of its neighbours. The notice says how many got less.
+    FilletEdgesFit {
+        body: BodyId,
+        edges: Vec<u32>,
+        size: f64,
+    },
+    /// The colour of a body.
+    SetBodyColor { body: BodyId, color: [f32; 3] },
+    /// The colour of one face of a body (`None`: it has the colour of the body again).
+    SetFaceColor {
+        body: BodyId,
+        face: FaceId,
+        color: Option<[f32; 3]>,
     },
     /// Change the size of an existing round or chamfer; `face` is any face of it. Size 0 removes it.
     EditBlend {
@@ -987,124 +1005,135 @@ impl Job {
 impl Job {
     /// Pulls several faces and sketch regions one after another, each by its own distance (`distances[i]` for `items[i]`), all or nothing. With `name_failures` a refusal
     /// says which of the items it was and why.
-    fn pull_many(&self, st: State, items: &[PullItem], distances: &[f64], mode: PullMode, name_failures: bool) -> Result<Computed, DocError> {
+    fn pull_many(
+        &self,
+        st: State,
+        items: &[PullItem],
+        distances: &[f64],
+        mode: PullMode,
+        name_failures: bool,
+    ) -> Result<Computed, DocError> {
         let mode = &mode;
 
         if items.is_empty() {
-                    return Err(KernelError::Invalid("there is nothing to pull".into()).into());
+            return Err(KernelError::Invalid("there is nothing to pull".into()).into());
+        }
+        // a region is known by the curves that belong to it alone (its index changes when another region of the sketch is used up), a face by its id,
+        // which the history of the pull of a face of the same body carries on
+        enum Key {
+            Face(BodyId, FaceId),
+            Region(SketchId, Vec<rolidium_sketch::EntityId>, usize),
+        }
+        let mut keys: Vec<Key> = Vec::new();
+        for it in items.iter() {
+            match it {
+                PullItem::Face { body, face } => keys.push(Key::Face(*body, *face)),
+                PullItem::Region { sketch, region } => {
+                    let sd = st
+                        .sketches
+                        .iter()
+                        .find(|s| s.id == *sketch)
+                        .ok_or(DocError::NoSuchSketch)?;
+                    let regs = sd.sketch.regions();
+                    let r = regs.get(*region).ok_or(DocError::NoSuchRegion)?;
+                    let mut ex = r.exclusive_entities.clone();
+                    ex.sort();
+                    keys.push(Key::Region(*sketch, ex, *region));
                 }
-                // a region is known by the curves that belong to it alone (its index changes when another region of the sketch is used up), a face by its id,
-                // which the history of the pull of a face of the same body carries on
-                enum Key {
-                    Face(BodyId, FaceId),
-                    Region(SketchId, Vec<rolidium_sketch::EntityId>, usize),
-                }
-                let mut keys: Vec<Key> = Vec::new();
-                for it in items.iter() {
-                    match it {
-                        PullItem::Face { body, face } => keys.push(Key::Face(*body, *face)),
-                        PullItem::Region { sketch, region } => {
-                            let sd = st
-                                .sketches
-                                .iter()
-                                .find(|s| s.id == *sketch)
-                                .ok_or(DocError::NoSuchSketch)?;
-                            let regs = sd.sketch.regions();
-                            let r = regs.get(*region).ok_or(DocError::NoSuchRegion)?;
-                            let mut ex = r.exclusive_entities.clone();
-                            ex.sort();
-                            keys.push(Key::Region(*sketch, ex, *region));
-                        }
-                    }
-                }
-                let cur_name: std::collections::HashMap<BodyId, String> = st.bodies.iter().map(|b| (b.id, b.name.clone())).collect();
+            }
+        }
+        let cur_name: std::collections::HashMap<BodyId, String> =
+            st.bodies.iter().map(|b| (b.id, b.name.clone())).collect();
         let mut cur: State = st;
-                let mut first: Option<BodyId> = None;
-                let mut notices: Vec<String> = Vec::new();
-                for k in 0..keys.len() {
-                    let command = match &keys[k] {
-                        Key::Face(b, f) => Command::PullFace {
-                            body: *b,
-                            face: *f,
-                            distance: distances[k],
-                            mode: *mode,
-                        },
-                        Key::Region(sk, ex, idx) => {
-                            let sd = cur
-                                .sketches
-                                .iter()
-                                .find(|s| s.id == *sk)
-                                .ok_or(DocError::NoSuchSketch)?;
-                            let regs = sd.sketch.regions();
-                            let at = if ex.is_empty() {
-                                *idx
-                            } else {
-                                regs.iter()
-                                    .position(|r| {
-                                        let mut e = r.exclusive_entities.clone();
-                                        e.sort();
-                                        e == *ex
-                                    })
-                                    .ok_or(DocError::NoSuchRegion)?
-                            };
-                            Command::PullRegion {
-                                sketch: *sk,
-                                region: at,
-                                distance: distances[k],
-                                mode: *mode,
+        let mut first: Option<BodyId> = None;
+        let mut notices: Vec<String> = Vec::new();
+        for k in 0..keys.len() {
+            let command = match &keys[k] {
+                Key::Face(b, f) => Command::PullFace {
+                    body: *b,
+                    face: *f,
+                    distance: distances[k],
+                    mode: *mode,
+                },
+                Key::Region(sk, ex, idx) => {
+                    let sd = cur
+                        .sketches
+                        .iter()
+                        .find(|s| s.id == *sk)
+                        .ok_or(DocError::NoSuchSketch)?;
+                    let regs = sd.sketch.regions();
+                    let at = if ex.is_empty() {
+                        *idx
+                    } else {
+                        regs.iter()
+                            .position(|r| {
+                                let mut e = r.exclusive_entities.clone();
+                                e.sort();
+                                e == *ex
+                            })
+                            .ok_or(DocError::NoSuchRegion)?
+                    };
+                    Command::PullRegion {
+                        sketch: *sk,
+                        region: at,
+                        distance: distances[k],
+                        mode: *mode,
+                    }
+                }
+            };
+            let job = Job {
+                command,
+                base: Arc::new(cur),
+                base_revision: self.base_revision,
+                next_id: self.next_id + k as u64,
+            };
+            let c = match job.compute_command() {
+                Ok(c) => c,
+                Err(e) if name_failures => {
+                    let what = match &items[k] {
+                        PullItem::Face { body, .. } => {
+                            let name = cur_name.get(body).cloned().unwrap_or_default();
+                            format!("selected face number {} (of {})", k + 1, name)
+                        }
+                        PullItem::Region { .. } => format!("selected region number {}", k + 1),
+                    };
+                    return Err(KernelError::Invalid(format!(
+                        "Up to: {what} cannot be moved to the target: {e}"
+                    ))
+                    .into());
+                }
+                Err(e) => return Err(e),
+            };
+            first = first.or(c.touched_body);
+            if let Some(n) = c.notice.clone() {
+                if !notices.contains(&n) {
+                    notices.push(n);
+                }
+            }
+            // the faces that are still to be pulled keep their place in the body that was changed
+            if let Some((b, h)) = &c.history {
+                for later in keys.iter_mut().skip(k + 1) {
+                    if let Key::Face(lb, lf) = later {
+                        if lb == b {
+                            let s = h.successors(0, *lf);
+                            if let [one] = s[..] {
+                                *lf = one;
                             }
                         }
-                    };
-                    let job = Job {
-                        command,
-                        base: Arc::new(cur),
-                        base_revision: self.base_revision,
-                        next_id: self.next_id + k as u64,
-                    };
-                    let c = match job.compute_command() {
-                        Ok(c) => c,
-                        Err(e) if name_failures => {
-                            let what = match &items[k] {
-                                PullItem::Face { body, .. } => {
-                                    let name = cur_name.get(body).cloned().unwrap_or_default();
-                                    format!("selected face number {} (of {})", k + 1, name)
-                                }
-                                PullItem::Region { .. } => format!("selected region number {}", k + 1),
-                            };
-                            return Err(KernelError::Invalid(format!("Up to: {what} cannot be moved to the target: {e}")).into());
-                        }
-                        Err(e) => return Err(e),
-                    };
-                    first = first.or(c.touched_body);
-                    if let Some(n) = c.notice.clone() {
-                        if !notices.contains(&n) {
-                            notices.push(n);
-                        }
                     }
-                    // the faces that are still to be pulled keep their place in the body that was changed
-                    if let Some((b, h)) = &c.history {
-                        for later in keys.iter_mut().skip(k + 1) {
-                            if let Key::Face(lb, lf) = later {
-                                if lb == b {
-                                    let s = h.successors(0, *lf);
-                                    if let [one] = s[..] {
-                                        *lf = one;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    cur = c.state;
                 }
-                let mut c = self.done(cur, "Pull");
-                c.touched_body = first;
-                c.notice = if notices.is_empty() {
-                    None
-                } else {
-                    Some(notices.join("; "))
-                };
-                Ok(c)
-                }
+            }
+            cur = c.state;
+        }
+        let mut c = self.done(cur, "Pull");
+        c.touched_body = first;
+        c.notice = if notices.is_empty() {
+            None
+        } else {
+            Some(notices.join("; "))
+        };
+        Ok(c)
+    }
 }
 
 impl Job {
@@ -2073,6 +2102,32 @@ impl Job {
                 c.notice = notice;
                 Ok(c)
             }
+            Command::FilletEdgesFit { body, edges, size } => {
+                let b = st
+                    .bodies
+                    .iter_mut()
+                    .find(|b| b.id == *body)
+                    .ok_or(DocError::NoSuchBody)?;
+                if edges.is_empty() {
+                    return Err(KernelError::Invalid("no edge is selected".into()).into());
+                }
+                let ids: Vec<rolidium_kernel::EdgeId> =
+                    edges.iter().map(|e| rolidium_kernel::EdgeId(*e)).collect();
+                let (solid, history, smaller) = round_edges_fit(&b.solid, &ids, *size)?;
+                remap_features(&mut b.features, &history);
+                b.solid = solid;
+                let mut c = self.done(st, "Round");
+                c.history = Some((*body, history));
+                c.touched_body = Some(*body);
+                c.notice = (smaller > 0).then(|| {
+                    format!(
+                        "{smaller} of {} edges got a smaller radius than {} mm (the most that fits)",
+                        ids.len(),
+                        mm(*size)
+                    )
+                });
+                Ok(c)
+            }
             Command::ChamferAngled {
                 body,
                 edges,
@@ -2982,6 +3037,36 @@ impl Job {
                 let mut c = self.done(st, "Import STEP");
                 c.touched_body = first;
                 Ok(c)
+            }
+            Command::SetBodyColor { body, color } => {
+                if !color.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)) {
+                    return Err(KernelError::Invalid("a colour is three numbers between 0 and 1".into()).into());
+                }
+                st.bodies
+                    .iter_mut()
+                    .find(|b| b.id == *body)
+                    .ok_or(DocError::NoSuchBody)?
+                    .color = *color;
+                Ok(self.done(st, "Colour"))
+            }
+            Command::SetFaceColor { body, face, color } => {
+                let solid = st
+                    .bodies
+                    .iter()
+                    .find(|b| b.id == *body)
+                    .ok_or(DocError::NoSuchBody)?
+                    .solid
+                    .clone();
+                let anchor = FaceAnchor::of(&solid, *face)?;
+                // the entry of this face (found again by its anchor) is replaced, or taken away
+                st.face_colors.retain(|(b, a, _)| !(*b == *body && a.find(&solid).is_some_and(|f| f == *face)));
+                if let Some(c) = color {
+                    if !c.iter().all(|x| x.is_finite() && (0.0..=1.0).contains(x)) {
+                        return Err(KernelError::Invalid("a colour is three numbers between 0 and 1".into()).into());
+                    }
+                    st.face_colors.push((*body, anchor, *c));
+                }
+                Ok(self.done(st, "Face colour"))
             }
             Command::SetMaterial { body, material } => {
                 if let Some(m) = material {
@@ -4071,6 +4156,19 @@ impl Document {
         Ok(c)
     }
 
+    /// The faces of a body that have a colour of their own, by the number of the face now.
+    pub fn face_colors_of(&self, body: BodyId) -> Vec<(u32, [f32; 3])> {
+        let st = &self.current;
+        let Some(b) = st.bodies.iter().find(|b| b.id == body) else {
+            return Vec::new();
+        };
+        st.face_colors
+            .iter()
+            .filter(|(id, _, _)| *id == body)
+            .filter_map(|(_, a, c)| a.find(&b.solid).map(|f| (f.0, *c)))
+            .collect()
+    }
+
     pub fn undo(&mut self) -> bool {
         match self.undo.pop() {
             Some((prev, label)) => {
@@ -4112,6 +4210,39 @@ pub fn combine_volume_ok(op: BooleanOp, target: f64, tool: f64, result: f64) -> 
         BooleanOp::Cut => result > 0.0 && result <= target + tol,
         BooleanOp::Common => result > 0.0 && result <= target.min(tool) + tol,
     }
+}
+
+/// Rounds `ids` with `size`; where that does not go through, each edge gets the largest radius that does (alone, and then together with the others, the radii
+/// being made smaller until the rounds do not run into each other). Gives the solid, the history and how many edges got less than `size`.
+fn round_edges_fit(
+    solid: &Solid,
+    ids: &[rolidium_kernel::EdgeId],
+    size: f64,
+) -> Result<(Solid, rolidium_kernel::History, usize), DocError> {
+    if let Ok(r) = solid.fillet(ids, size) {
+        return Ok((r.solid, r.history, 0));
+    }
+    // what each edge can have by itself
+    let mut radii: Vec<(rolidium_kernel::EdgeId, f64)> = Vec::new();
+    for e in ids {
+        if let Some(m) = rolidium_kernel::largest_working_size(size, |v| solid.fillet(&[*e], v).is_ok()) {
+            radii.push((*e, m.min(size)));
+        }
+    }
+    if radii.is_empty() {
+        return Err(blend_too_large(size, None, false).into());
+    }
+    // together: the radii are made smaller until the rounds of neighbours do not run into each other
+    let mut scale = 1.0;
+    for _ in 0..10 {
+        let list: Vec<(rolidium_kernel::EdgeId, f64)> = radii.iter().map(|(e, r)| (*e, r * scale)).collect();
+        if let Ok(r) = solid.fillet_radii(&list) {
+            let smaller = ids.len() - list.iter().filter(|(_, v)| *v >= size - 1e-9).count();
+            return Ok((r.solid, r.history, smaller));
+        }
+        scale *= 0.85;
+    }
+    Err(blend_too_large(size, None, false).into())
 }
 
 /// A length for a message: at most two decimals, no trailing zeros ("2.5", "10").

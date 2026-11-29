@@ -66,6 +66,8 @@ pub struct BodyDraw<'a> {
     pub stamp: u64,
     pub mesh: &'a Mesh,
     pub color: [f32; 3],
+    /// Faces (indices as in the mesh) that have a colour of their own.
+    pub face_colors: &'a [(u32, [f32; 3])],
 }
 
 /// Translucent preview geometry (triangle list and line list).
@@ -158,8 +160,58 @@ pub struct Frame {
     pub scene_radius: f32,
     /// The X-ray view: every body is half transparent (the edges of all of them are seen), the selected ones less so.
     pub xray: bool,
+    /// Bodies (ids) that are drawn half transparent, each one alone (the whole scene when `xray` is set).
+    pub xray_bodies: Vec<u64>,
     /// The section: a plane `[nx, ny, nz, d]`; what lies on the side where `n . p + d` is negative is not drawn (and cannot be picked). The inside of the cut bodies is coloured.
     pub clip: Option<[f32; 4]>,
+}
+
+/// The triangles of the faces that have one colour of their own.
+struct ColorPart {
+    ibuf: wgpu::Buffer,
+    count: u32,
+    bind: wgpu::BindGroup,
+}
+
+/// The triangles of a mesh split by the colours of the faces: the ones that keep the colour of the body, and a group for every other colour.
+fn split_by_face_colors(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    mesh: &Mesh,
+    colors: &[(u32, [f32; 3])],
+) -> (Option<(wgpu::Buffer, u32)>, Vec<ColorPart>) {
+    if colors.is_empty() {
+        return (None, Vec::new());
+    }
+    let mut base: Vec<u32> = Vec::new();
+    let mut groups: Vec<([f32; 3], Vec<u32>)> = Vec::new();
+    for (t, tri) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+        let face = mesh.tri_face.get(t).copied().unwrap_or(u32::MAX);
+        match colors.iter().find(|(f, _)| *f == face) {
+            None => base.extend_from_slice(tri),
+            Some((_, c)) => match groups.iter_mut().find(|(g, _)| g == c) {
+                Some((_, v)) => v.extend_from_slice(tri),
+                None => groups.push((*c, tri.to_vec())),
+            },
+        }
+    }
+    let mk = |data: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("body indices (a colour)"),
+            contents: if data.is_empty() { &[0u8; 12] } else { bytemuck::cast_slice(data) },
+            usage: wgpu::BufferUsages::INDEX,
+        })
+    };
+    let base_count = base.len() as u32;
+    let parts = groups
+        .into_iter()
+        .map(|(c, v)| ColorPart {
+            ibuf: mk(&v),
+            count: v.len() as u32,
+            bind: uniform_bind(device, layout, [c[0], c[1], c[2], 1.0]),
+        })
+        .collect();
+    (Some((mk(&base), base_count)), parts)
 }
 
 struct GpuBody {
@@ -168,6 +220,11 @@ struct GpuBody {
     /// The pick slot the vertices were made for (it is part of their ids).
     slot: usize,
     color: [f32; 3],
+    /// The faces with a colour of their own, as they were given.
+    face_colors: Vec<(u32, [f32; 3])>,
+    /// Without them: the triangles of the faces that have the colour of the body (all of them when no face has a colour of its own), and the groups of the others.
+    base: Option<(wgpu::Buffer, u32)>,
+    parts: Vec<ColorPart>,
     vbuf: wgpu::Buffer,
     ibuf: wgpu::Buffer,
     index_count: u32,
@@ -667,6 +724,12 @@ impl Renderer {
                     });
                 if let Some(o) = found {
                     let mut o = o;
+                    if o.face_colors != b.face_colors {
+                        let (base, parts) = split_by_face_colors(device, &self.body_layout, m, b.face_colors);
+                        o.base = base;
+                        o.parts = parts;
+                        o.face_colors = b.face_colors.to_vec();
+                    }
                     if o.color != b.color {
                         o.bind = uniform_bind(
                             device,
@@ -714,11 +777,15 @@ impl Renderer {
                 &self.body_layout,
                 [b.color[0], b.color[1], b.color[2], 1.0],
             );
+            let (base, parts) = split_by_face_colors(device, &self.body_layout, m, b.face_colors);
             self.bodies.push(GpuBody {
                 id: b.id,
                 stamp: b.stamp,
                 slot,
                 color: b.color,
+                face_colors: b.face_colors.to_vec(),
+                base,
+                parts,
                 vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("body vertices"),
                     contents: bytemuck::cast_slice(&verts),
@@ -961,8 +1028,8 @@ impl Renderer {
             clip: frame.clip.unwrap_or([0.0; 4]),
             opts: [
                 if frame.clip.is_some() { 1.0 } else { 0.0 },
-                if frame.xray { 0.26 } else { 1.0 },
-                if frame.xray { 0.62 } else { 1.0 },
+                if frame.xray || !frame.xray_bodies.is_empty() { 0.26 } else { 1.0 },
+                if frame.xray || !frame.xray_bodies.is_empty() { 0.62 } else { 1.0 },
                 if frame.clip.is_some() { 1.0 } else { 0.0 },
             ],
         };
@@ -1010,16 +1077,34 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.globals_bind, &[]);
-            pass.set_pipeline(if frame.xray {
-                &self.mesh_xray_pipe
-            } else {
-                &self.mesh_pipe
-            });
             for b in &self.bodies {
+                pass.set_pipeline(if frame.xray || frame.xray_bodies.contains(&b.id) {
+                    &self.mesh_xray_pipe
+                } else {
+                    &self.mesh_pipe
+                });
                 pass.set_bind_group(1, &b.bind, &[]);
                 pass.set_vertex_buffer(0, b.vbuf.slice(..));
-                pass.set_index_buffer(b.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..b.index_count, 0, 0..1);
+                match &b.base {
+                    None => {
+                        pass.set_index_buffer(b.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..b.index_count, 0, 0..1);
+                    }
+                    Some((ib, n)) => {
+                        if *n > 0 {
+                            pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                            pass.draw_indexed(0..*n, 0, 0..1);
+                        }
+                        // the faces that have a colour of their own
+                        for part in &b.parts {
+                            if part.count > 0 {
+                                pass.set_bind_group(1, &part.bind, &[]);
+                                pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                                pass.draw_indexed(0..part.count, 0, 0..1);
+                            }
+                        }
+                    }
+                }
             }
             pass.set_pipeline(&self.line_pipe);
             pass.set_bind_group(1, &self.edge_bind, &[]);

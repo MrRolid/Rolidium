@@ -79,6 +79,8 @@ pub fn ranked() -> Vec<(&'static str, f32)> {
 pub fn top3_text() -> String {
     ranked()
         .iter()
+        // the wait for the frame rate ceiling is no part of the work
+        .filter(|(n, _)| !n.starts_with("waiting for"))
         .take(3)
         .map(|(n, ms)| format!("{n} {ms:.1}"))
         .collect::<Vec<_>>()

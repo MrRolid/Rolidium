@@ -103,7 +103,11 @@ impl Catalog {
         }
         // "fillet: fillet failed (...)": the name of the native call and a colon in front of a message that is known
         if let Some((head, rest)) = text.split_once(": ") {
-            if !head.is_empty() && head.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-') {
+            if !head.is_empty()
+                && head
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+            {
                 let t = self.translate_depth(rest, depth + 1);
                 if t != rest {
                     return t;
@@ -364,7 +368,10 @@ mod tests {
         std::env::set_var("ROLIDIUM_LANG_DIR", &dir);
         set_language("cs");
         let t = tr_joined("The inner edges could not be rounded: fillet: fillet failed (radius too large for the selected edges?)");
-        assert!(t.starts_with("Vnit") && t.contains("zaoblen") && !t.contains("fillet"), "{t}");
+        assert!(
+            t.starts_with("Vnit") && t.contains("zaoblen") && !t.contains("fillet"),
+            "{t}"
+        );
         let t = tr_joined("The outer edges could not be rounded: fillet: fillet: the kernel crashed with SIGSEGV (a bad memory access or a stack overflow)");
         assert!(t.contains("SIGSEGV") && !t.contains("kernel crashed"), "{t}");
         let t = tr_joined("The outer edges could not be rounded: The operation produced an invalid solid, so it was not applied");
@@ -429,7 +436,16 @@ mod coverage {
     fn scan(text: &str, out: &mut Vec<String>) {
         let text = text.split("#[cfg(test)]").next().unwrap_or(text);
         let bytes = text.as_bytes();
-        for name in ["tr", "trf", "set_status", "set_status_quiet", "Invalid", "fail", "notes.push", "warnings.push"] {
+        for name in [
+            "tr",
+            "trf",
+            "set_status",
+            "set_status_quiet",
+            "Invalid",
+            "fail",
+            "notes.push",
+            "warnings.push",
+        ] {
             let pat = format!("{name}(");
             let mut from = 0;
             while let Some(i) = text[from..].find(&pat) {
@@ -631,7 +647,12 @@ mod coverage {
         // a text that is nothing but placeholders and punctuation has nothing to translate
         // the first piece of a message the C++ side puts together with the numbers (`"... (edge " + n + ")"`) is not a message: the whole one is in EXTRA
         keys.retain(|k| !(k.ends_with('(') || k.ends_with(' ')));
-        keys.retain(|k| k.chars().any(|c| c.is_alphabetic()) && !k.chars().all(|c| c == '{' || c == '}' || c == ':' || c == ' ' || c == ','));
+        keys.retain(|k| {
+            k.chars().any(|c| c.is_alphabetic())
+                && !k
+                    .chars()
+                    .all(|c| c == '{' || c == '}' || c == ':' || c == ' ' || c == ',')
+        });
         keys.sort();
         keys.dedup();
         keys.retain(|k| !k.is_empty());

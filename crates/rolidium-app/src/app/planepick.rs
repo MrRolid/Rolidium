@@ -145,7 +145,8 @@ impl App {
                         painter.line_segment([q[0].lerp(q[3], t), q[1].lerp(q[2], t)], grid);
                     }
                     if let Some(c) = ui.input(|i| i.pointer.latest_pos()) {
-                        crate::viewlabel::text(&painter, 
+                        crate::viewlabel::text(
+                            &painter,
                             c + Vec2::new(16.0, -22.0),
                             egui::Align2::LEFT_BOTTOM,
                             tr("Click on the face to draw on"),

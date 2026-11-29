@@ -178,13 +178,26 @@ fn pipes_round_close_holes_meet_into_one_wall_when_the_wall_is_thick_enough() {
             p.open = vec![top_anchor(&base)];
         }
         let mut d = d0.clone();
-        d.apply(Command::AddLink { kind: LinkKind::Shell(p), sources: vec![], name: String::new() }).unwrap();
+        d.apply(Command::AddLink {
+            kind: LinkKind::Shell(p),
+            sources: vec![],
+            name: String::new(),
+        })
+        .unwrap();
         let s = &d.body(id).unwrap().solid;
-        let w = d.state().links.first().map(|l| l.warnings.clone()).unwrap_or_default();
+        let w = d
+            .state()
+            .links
+            .first()
+            .map(|l| l.warnings.clone())
+            .unwrap_or_default();
         assert!(s.is_valid(), "wall {thickness}: valid solid");
         // the old way (the holes only cut through the walls of the plain box) leaves out the pipes: the new solid has the volume of them as well
         let plain = Solid::cuboid(DVec3::ZERO, DVec3::new(60.0, 40.0, 30.0)).unwrap();
-        let top = plain.faces().find(|f| plain.face_info(*f).unwrap().normal.z > 0.9).unwrap();
+        let top = plain
+            .faces()
+            .find(|f| plain.face_info(*f).unwrap().normal.z > 0.9)
+            .unwrap();
         let opened: Vec<_> = if open { vec![top] } else { vec![] };
         let mut old = plain.shell(&opened, thickness, true, false).unwrap().solid;
         for (cx, cy) in [(12.0, 10.0), (12.0, 30.0), (48.0, 10.0), (48.0, 30.0)] {
@@ -196,7 +209,10 @@ fn pipes_round_close_holes_meet_into_one_wall_when_the_wall_is_thick_enough() {
         let (vn, vo) = (s.volume().unwrap(), old.volume().unwrap());
         if thickness > 2.25 {
             assert!(w.iter().any(|m| m.contains("pipes")), "wall {thickness}: {w:?}");
-            assert!(vn > vo + 3000.0, "wall {thickness}: the pipes round the holes are there: {vn} against {vo}; {w:?}");
+            assert!(
+                vn > vo + 3000.0,
+                "wall {thickness}: the pipes round the holes are there: {vn} against {vo}; {w:?}"
+            );
         }
     }
 }
@@ -204,9 +220,86 @@ fn pipes_round_close_holes_meet_into_one_wall_when_the_wall_is_thick_enough() {
 #[test]
 fn a_wall_that_does_not_fit_says_the_largest_one_that_does() {
     let (mut d, b) = doc_with(Solid::cuboid(DVec3::ZERO, DVec3::new(40.0, 30.0, 20.0)).unwrap());
-    let r = d.apply(Command::AddLink { kind: LinkKind::Shell(ShellParams::new(b, 15.0)), sources: vec![], name: String::new() });
-    let e = r.map(|_| ()).expect_err("15 mm walls do not fit a body 20 mm high").to_string();
+    let r = d.apply(Command::AddLink {
+        kind: LinkKind::Shell(ShellParams::new(b, 15.0)),
+        sources: vec![],
+        name: String::new(),
+    });
+    let e = r
+        .map(|_| ())
+        .expect_err("15 mm walls do not fit a body 20 mm high")
+        .to_string();
     assert!(e.contains("largest wall that works is about"), "{e}");
-    let n: f64 = e.split("about ").nth(1).unwrap().split(" mm").next().unwrap().parse().unwrap();
+    let n: f64 = e
+        .split("about ")
+        .nth(1)
+        .unwrap()
+        .split(" mm")
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!((n - 9.9).abs() < 1.2, "a little under half of 20 mm: {n}");
+}
+
+#[test]
+fn a_round_that_does_not_fit_says_the_largest_and_with_fit_uses_it() {
+    let base = holes_box();
+    let (d0, id) = doc_with(base.clone());
+    for (side, thickness, inner, outer) in [
+        (ShellSide::Inwards, 2.0, 1.0, 0.0),
+        (ShellSide::Outwards, 2.5, 0.0, 1.0),
+    ] {
+        for fit in [false, true] {
+            let mut p = ShellParams::new(id, thickness);
+            p.side = side;
+            p.open = vec![top_anchor(&base)];
+            p.inner_round = inner;
+            p.outer_round = outer;
+            p.round_fit = fit;
+            let mut d = d0.clone();
+            d.apply(Command::AddLink {
+                kind: LinkKind::Shell(p),
+                sources: vec![],
+                name: String::new(),
+            })
+            .unwrap();
+            let w = d
+                .state()
+                .links
+                .first()
+                .map(|l| l.warnings.clone())
+                .unwrap_or_default();
+            assert!(d.body(id).unwrap().solid.is_valid());
+            let text = w.join(" | ");
+            println!("{side:?} fit {fit}: {text}");
+            if side == ShellSide::Inwards {
+                if fit {
+                    assert!(text.contains("instead of"), "{text}");
+                } else {
+                    assert!(text.contains("largest radius that works"), "{text}");
+                }
+            } else {
+                // the wall that grows outwards is rounded all the way (it used to say: invalid solid)
+                assert!(!text.contains("could not be rounded"), "{text}");
+                let vol_unrounded = {
+                    let mut q = ShellParams::new(id, thickness);
+                    q.side = side;
+                    q.open = vec![top_anchor(&base)];
+                    let mut d2 = d0.clone();
+                    d2.apply(Command::AddLink {
+                        kind: LinkKind::Shell(q),
+                        sources: vec![],
+                        name: String::new(),
+                    })
+                    .unwrap();
+                    d2.body(id).unwrap().solid.volume().unwrap()
+                };
+                assert!(
+                    d.body(id).unwrap().solid.volume().unwrap() < vol_unrounded - 20.0,
+                    "the outer edges are rounded: less material"
+                );
+            }
+        }
+    }
 }

@@ -154,7 +154,10 @@ impl App {
             let wall = normal.map(|n| n.normalize_or_zero()).filter(|n| n.length() > 0.5);
             let axis = match wall {
                 Some(n) => {
-                    let (ax, big) = (0..3).map(|i| (i, n[i].abs())).fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+                    let (ax, big) =
+                        (0..3)
+                            .map(|i| (i, n[i].abs()))
+                            .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
                     if big > 0.999 {
                         ax
                     } else {
@@ -322,5 +325,86 @@ impl App {
             self.pick_dirty = true;
             self.layers_changed = true;
         }
+    }
+
+    /// The colour swatches of the right button menu of a body (one click chooses), and a picker for any other colour; gives the colour that was chosen.
+    fn colour_choice(ui: &mut egui::Ui, current: [f32; 3]) -> Option<[f32; 3]> {
+        const SWATCHES: [[f32; 3]; 12] = [
+            [0.72, 0.76, 0.82],
+            [0.90, 0.30, 0.30],
+            [0.95, 0.60, 0.20],
+            [0.95, 0.85, 0.30],
+            [0.45, 0.78, 0.40],
+            [0.30, 0.75, 0.70],
+            [0.30, 0.55, 0.90],
+            [0.55, 0.40, 0.85],
+            [0.88, 0.45, 0.75],
+            [0.95, 0.95, 0.95],
+            [0.45, 0.45, 0.48],
+            [0.12, 0.12, 0.14],
+        ];
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+            for c in SWATCHES {
+                let col = Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8);
+                let r = ui.add(egui::Button::new("").fill(col).min_size(egui::vec2(20.0, 20.0)));
+                if r.clicked() {
+                    chosen = Some(c);
+                }
+            }
+        });
+        let mut rgb = current;
+        ui.horizontal(|ui| {
+            ui.label(tr("Other colour"));
+            if ui.color_edit_button_rgb(&mut rgb).changed() {
+                chosen = Some(rgb);
+            }
+        });
+        chosen
+    }
+
+    /// The part of the right button menu of a body that is about how it looks: X-ray of this body alone, the colour of the body, the colour of the face under the pointer.
+    /// Gives the command when a colour was chosen.
+    pub(super) fn body_look_menu(&mut self, ui: &mut egui::Ui, body: BodyId, face: Option<u32>) -> Option<Command> {
+        let mut cmd = None;
+        let mut on = self.xray_bodies.contains(&body);
+        let r = ui.checkbox(&mut on, tr("X-ray of this body only"));
+        self.probe_widget("ctx_xray_body", r.rect);
+        if r.clicked() {
+            if on {
+                self.xray_bodies.insert(body);
+            } else {
+                self.xray_bodies.remove(&body);
+            }
+            self.layers_changed = true;
+            ui.close();
+        }
+        let current = self.doc.body(body).map_or([0.7; 3], |b| b.color);
+        ui.menu_button(tr("Body colour"), |ui| {
+            if let Some(c) = Self::colour_choice(ui, current) {
+                cmd = Some(Command::SetBodyColor { body, color: c });
+            }
+        });
+        if let Some(f) = face {
+            ui.menu_button(tr("Face colour"), |ui| {
+                let has = self.doc.face_colors_of(body).iter().find(|(x, _)| *x == f).map(|(_, c)| *c);
+                if let Some(c) = Self::colour_choice(ui, has.unwrap_or(current)) {
+                    cmd = Some(Command::SetFaceColor {
+                        body,
+                        face: FaceId(f),
+                        color: Some(c),
+                    });
+                }
+                if has.is_some() && ui.button(tr("Back to the colour of the body")).clicked() {
+                    cmd = Some(Command::SetFaceColor {
+                        body,
+                        face: FaceId(f),
+                        color: None,
+                    });
+                }
+            });
+        }
+        cmd
     }
 }

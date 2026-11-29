@@ -184,6 +184,7 @@ fn preview_png(gpu: &GpuHandle, meshes: &[MeshEntry]) -> Option<Vec<u8>> {
             id: m.id,
             mesh: &m.mesh,
             color: m.color,
+            face_colors: &m.face_colors,
             stamp: m.stamp,
         })
         .collect();
@@ -199,6 +200,7 @@ fn preview_png(gpu: &GpuHandle, meshes: &[MeshEntry]) -> Option<Vec<u8>> {
         grid_levels: None,
         scene_radius: 0.0,
         xray: false,
+        xray_bodies: Vec::new(),
         clip: None,
     };
     let rgba = r.render_to_rgba(&gpu.device, &gpu.queue, &frame).ok()?;

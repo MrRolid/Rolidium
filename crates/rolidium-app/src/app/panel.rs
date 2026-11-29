@@ -647,6 +647,8 @@ impl App {
         let mut whole_chain = self.blend_chain;
         let mut keep_angle = self.cap_keep_angle;
         let mut angle_text = self.chamfer_angle_text.clone();
+        let hint = self.blend_hint;
+        let mut fit = self.blend_fit;
         let mut docks = std::mem::take(&mut self.docks);
         let dock = docks.panel(ctx, "dim", pos, Some(anchor_screen), 250.0, &title, true, |ui| {
             if let Target::Edges { joint: true, .. } = &target {
@@ -772,6 +774,20 @@ impl App {
             }
             if is_edges {
                 edge_text = Some(self.dim.fields[0].clone());
+                // the round does not fit: the largest that does is offered, and a mode that takes the largest where the asked one does not fit
+                if let (Some(x), false) = (hint, chamfer) {
+                    let r = ui.button(trf("Use {} mm", &[format!("{x}")]));
+                    self.probe_widget("blend_use_largest", r.rect);
+                    if r.clicked() {
+                        edge_text = Some(format!("{x}"));
+                        acts.push(Act::EdgeSize(x));
+                    }
+                }
+                if !chamfer {
+                    let r = ui.checkbox(&mut fit, tr("The largest that fits"));
+                    self.probe_widget("blend_fit", r.rect);
+                    r.on_hover_text(tr("Every edge gets the radius you ask for, or the largest one that goes through without running into the round of its neighbour"));
+                }
                 if ui.button(tr("Apply")).clicked() {
                     acts.push(parse_num(&self.dim.fields[0]).map_or(
                         Act::Entity(vec![String::new()]),
@@ -786,6 +802,7 @@ impl App {
             dismiss = true;
         }
         self.edge_chamfer = chamfer;
+        self.blend_fit = fit;
         self.pull_mode = mode;
         self.chamfer_flip = flip;
         self.blend_chain = whole_chain;
@@ -828,6 +845,16 @@ impl App {
                         distance: v,
                         angle_deg: angle,
                         flip: self.chamfer_flip,
+                    });
+                    self.set_status(tr("Computing…"), false);
+                    return;
+                }
+                self.blend_hint = None;
+                if self.blend_fit && !self.edge_chamfer {
+                    self.submit(Command::FilletEdgesFit {
+                        body: *body,
+                        edges: edges.clone(),
+                        size: v,
                     });
                     self.set_status(tr("Computing…"), false);
                     return;

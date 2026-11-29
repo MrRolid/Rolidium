@@ -231,7 +231,11 @@ fn a_shape_that_stands_on_the_curve_is_one_of_the_pieces_not_one_more() {
     use rolidium_doc::rolidium_sketch::{DVec2, Entity, PlaneDef};
     use rolidium_doc::{SketchPattern, SketchTarget};
     let mut d = Document::new();
-    let plane = PlaneDef { origin: DVec3::ZERO, normal: DVec3::Z, x_dir: DVec3::X };
+    let plane = PlaneDef {
+        origin: DVec3::ZERO,
+        normal: DVec3::Z,
+        x_dir: DVec3::X,
+    };
     // a quarter of a circle of 30 mm as the curve (points on it), and a small circle that stands on it a little way from the start
     let arc: Vec<DVec2> = (0..=30)
         .map(|i| {
@@ -242,7 +246,10 @@ fn a_shape_that_stands_on_the_curve_is_one_of_the_pieces_not_one_more() {
     let c = d
         .apply(Command::AddEntity {
             target: SketchTarget::New { plane, body: None },
-            entity: Entity::Circle { center: DVec2::new(30.0 * 0.05f64.cos(), 30.0 * 0.05f64.sin()), radius: 2.0 },
+            entity: Entity::Circle {
+                center: DVec2::new(30.0 * 0.05f64.cos(), 30.0 * 0.05f64.sin()),
+                radius: 2.0,
+            },
         })
         .unwrap();
     let sk = c.created_sketch.unwrap();
@@ -273,15 +280,32 @@ fn a_shape_that_stands_on_the_curve_is_one_of_the_pieces_not_one_more() {
     let c2 = d2
         .apply(Command::AddEntity {
             target: SketchTarget::New { plane, body: None },
-            entity: Entity::Circle { center: DVec2::new(10.0, 10.0), radius: 2.0 },
+            entity: Entity::Circle {
+                center: DVec2::new(10.0, 10.0),
+                radius: 2.0,
+            },
         })
         .unwrap();
     let sk2 = c2.created_sketch.unwrap();
     d2.apply(Command::SketchPattern {
         sketch: sk2,
         entities: vec![],
-        pattern: SketchPattern::Path { points: arc.clone(), closed: false, count: 5, pitch: 0.0, start: 0.0, end: 0.0, ends: true, orient: false, on_curve: true },
+        pattern: SketchPattern::Path {
+            points: arc.clone(),
+            closed: false,
+            count: 5,
+            pitch: 0.0,
+            start: 0.0,
+            end: 0.0,
+            ends: true,
+            orient: false,
+            on_curve: true,
+        },
     })
     .unwrap();
-    assert_eq!(d2.sketch(sk2).unwrap().sketch.entities().len(), 6, "a shape away from the curve stays and five pieces are added");
+    assert_eq!(
+        d2.sketch(sk2).unwrap().sketch.entities().len(),
+        6,
+        "a shape away from the curve stays and five pieces are added"
+    );
 }

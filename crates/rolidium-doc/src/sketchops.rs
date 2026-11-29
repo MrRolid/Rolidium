@@ -294,7 +294,17 @@ pub(crate) fn pattern(sk: &mut SketchDoc, ids: &[EntityId], p: &SketchPattern) -
                     .map(|(i, (p, _))| (i, (DVec2::new(p.x, p.y) - centre).length()))
                     .min_by(|a, b| a.1.total_cmp(&b.1));
                 match nearest {
-                    Some((i, d)) if on && d <= 0.5 * if spacing.is_finite() && spacing < f64::MAX { spacing } else { size } => Some(i),
+                    Some((i, d))
+                        if on
+                            && d <= 0.5
+                                * if spacing.is_finite() && spacing < f64::MAX {
+                                    spacing
+                                } else {
+                                    size
+                                } =>
+                    {
+                        Some(i)
+                    }
                     _ => None,
                 }
             } else {
@@ -346,7 +356,11 @@ fn distance_to_polyline(p: DVec2, pts: &[DVec2], closed: bool) -> f64 {
         .map(|i| {
             let (a, b) = (pts[i], pts[(i + 1) % n]);
             let ab = b - a;
-            let t = if ab.length_squared() < 1e-18 { 0.0 } else { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) };
+            let t = if ab.length_squared() < 1e-18 {
+                0.0
+            } else {
+                ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+            };
             (p - (a + ab * t)).length()
         })
         .fold(f64::MAX, f64::min)

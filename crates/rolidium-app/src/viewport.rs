@@ -42,6 +42,7 @@ impl CallbackTrait for ViewportCb {
                         id: e.id,
                         mesh: &e.mesh,
                         color: e.color,
+                        face_colors: &e.face_colors,
                         stamp: e.stamp,
                     })
                     .collect();

@@ -93,7 +93,8 @@ impl App {
                 EdgeSnap::Equal => tr("equal distance"),
                 EdgeSnap::Middle(_) => tr("edge middle"),
             };
-            crate::viewlabel::text(&painter, 
+            crate::viewlabel::text(
+                &painter,
                 ps + Vec2::new(14.0, 12.0),
                 egui::Align2::LEFT_TOP,
                 text,

@@ -244,6 +244,7 @@ pub fn render_test_scene(
             mesh: &mesh,
             color: [0.62, 0.68, 0.76],
             stamp: 0,
+            face_colors: &[],
         }],
     );
     let plane = PlaneDef::base();
@@ -285,6 +286,7 @@ pub fn render_test_scene(
         grid_levels: None,
         scene_radius: 0.0,
         xray: false,
+        xray_bodies: Vec::new(),
         clip: None,
     };
     let rgba = r.render_to_rgba(device, queue, &frame)?;

@@ -281,6 +281,8 @@ pub struct App {
     shell: shelltool::ShellUi,
     /// The X-ray view and the section (only the picture changes).
     xray: bool,
+    /// Bodies that are shown half transparent, each one alone (the right button menu of a body).
+    xray_bodies: std::collections::BTreeSet<BodyId>,
     section: viewmodes::SectionUi,
     text: texttool::TextUi,
     /// How many vertices of curves the last uploaded layers hold (for the self-test: what is drawn must match the document).
@@ -316,6 +318,8 @@ pub struct App {
     /// Smoothed work of the window per frame in ms: the whole `ui`, the viewport, and the part of it that finds what is under the pointer.
     work_ms: [f32; 3],
     last_ui_ms: std::rc::Rc<std::cell::Cell<f32>>,
+    /// How long the frame waited for the ceiling of the frame rate (inside `ui`, so it is in `last_ui_ms`, but it is no work).
+    last_pace_ms: f32,
     last_work_log: Instant,
     fps_smooth: f32,
     /// Why the view asked for the next frame: the pointer moved, a pick read-back is running (for the diagnostic panel).
@@ -475,6 +479,8 @@ pub struct App {
     keep_move_sel: Vec<BodyId>,
     move_ui: movetool::MoveUi,
     ctx_target: Option<CtxTarget>,
+    /// The face that was under the pointer when the menu was opened (for the colour of a face).
+    ctx_face: Option<(BodyId, u32)>,
     rename: Option<(ItemId, String)>,
     chain_cache: std::cell::RefCell<ChainCache>,
     /// The edges that a round also treats, asked on threads for bodies of many faces: what is being asked, and the answers that came.
@@ -482,6 +488,9 @@ pub struct App {
     warmed: std::collections::HashSet<usize>,
     /// The X-ray and the section as they were before a tool turned them on (the tool gives them back when it ends).
     tool_view_saved: Option<(bool, viewmodes::SectionUi)>,
+    /// The largest radius that works, told by the last refusal of a round (the panel offers it), and the mode that takes the largest where the asked one does not fit.
+    blend_hint: Option<f64>,
+    blend_fit: bool,
     /// How many faults of the kernel the person has been told about.
     crashes_seen: u32,
     /// The boxes of the edges of every mesh on the screen for the view they were made for.
@@ -588,6 +597,7 @@ impl App {
             layers_sig: 0,
             shell: Default::default(),
             xray: false,
+            xray_bodies: Default::default(),
             section: Default::default(),
             text: Default::default(),
             drawn_curve_vertices: 0,
@@ -620,6 +630,7 @@ impl App {
             frame_ms: 0.0,
             work_ms: [0.0; 3],
             last_ui_ms: Default::default(),
+            last_pace_ms: 0.0,
             last_work_log: Instant::now(),
             fps_smooth: 0.0,
             repaint_why: (false, false, false, false),
@@ -737,10 +748,13 @@ impl App {
             keep_move_sel: Vec::new(),
             move_ui: Default::default(),
             ctx_target: None,
+            ctx_face: None,
             rename: None,
             chain_cache: Default::default(),
             warmed: Default::default(),
             crashes_seen: 0,
+            blend_hint: None,
+            blend_fit: false,
             tool_view_saved: None,
             edge_screen: Default::default(),
             probe_bodies: Default::default(),
@@ -808,7 +822,15 @@ impl App {
     /// Shows a message in the status bar. An error message also plays the soft error tone (not more
     /// often than twice a second, and never during self-tests).
     fn set_status(&mut self, text: impl Into<String>, error: bool) {
-        let text = text.into();
+        let text: String = text.into();
+        if error {
+            // "... The largest radius that works is about 0.22 mm; ...": the number is kept for the button of the panel
+            self.blend_hint = text
+                .split("largest radius that works is about ")
+                .nth(1)
+                .and_then(|r| r.split(' ').next())
+                .and_then(|n| n.parse::<f64>().ok());
+        }
         // a command that was refused (a mesh cannot take part in it) has said why: the "Computing…" that the caller sets next must not hide that
         if matches!(text.as_str(), "Computing…" | "Rebuilding…")
             && self
@@ -1057,7 +1079,11 @@ impl App {
         }
     }
 
-    fn set_meshes(&mut self, meshes: Vec<MeshEntry>) {
+    fn set_meshes(&mut self, mut meshes: Vec<MeshEntry>) {
+        // the faces that have a colour of their own come from the document
+        for e in meshes.iter_mut() {
+            e.face_colors = self.doc.face_colors_of(e.id);
+        }
         self.meshes = Arc::new(meshes);
         self.meshes_changed = true;
         self.hover_id = ID_NONE;
@@ -2412,7 +2438,10 @@ impl App {
             }
             Err(err) => {
                 // a click without a drag makes a shape with no size: nothing is made and nothing is said about it
-                if !matches!(&err, rolidium_doc::DocError::Sketch(rolidium_doc::rolidium_sketch::SketchError::Degenerate)) {
+                if !matches!(
+                    &err,
+                    rolidium_doc::DocError::Sketch(rolidium_doc::rolidium_sketch::SketchError::Degenerate)
+                ) {
                     self.set_status(err.to_string(), true);
                 }
                 false
@@ -2992,6 +3021,8 @@ impl App {
                     ..
                 }
                 | Command::DeleteLink { .. }
+                | Command::SetBodyColor { .. }
+                | Command::SetFaceColor { .. }
         );
         // a command that is made here and not on the worker can still change bodies (a curve edited, the sweeps along it follow): their
         // meshes are made again whatever the command was
@@ -3079,6 +3110,10 @@ impl App {
                         },
                         "Hidden",
                     ));
+                }
+                let face = self.ctx_face.filter(|(b, _)| *b == body).map(|(_, f)| f);
+                if let Some(c) = self.body_look_menu(ui, body, face) {
+                    chosen = Some((c, "Colour"));
                 }
             }
             CtxTarget::Edge(body, edge) => {
@@ -3605,6 +3640,7 @@ impl App {
         if resp.secondary_clicked() && !no_menu {
             let raw_face = if resp.hovered() { self.hovered_face() } else { None };
             self.ctx_target = self.context_target(raw_face);
+            self.ctx_face = raw_face;
         }
         if !no_menu {
             resp.context_menu(|ui| self.context_menu_ui(ui));
@@ -3728,6 +3764,7 @@ impl App {
                 grid_levels: Some(self.grid_levels(rect)),
                 scene_radius,
                 xray: self.xray,
+                xray_bodies: self.xray_bodies.iter().copied().collect(),
                 clip: self.view_clip(),
             },
             pick_at,
@@ -3765,7 +3802,8 @@ impl App {
                 ));
             }
             let painter = ui.painter().with_clip_rect(rect);
-            crate::viewlabel::text(&painter, 
+            crate::viewlabel::text(
+                &painter,
                 cur + Vec2::new(16.0, -22.0),
                 egui::Align2::LEFT_BOTTOM,
                 text,
@@ -3773,7 +3811,8 @@ impl App {
                 crate::theme::rgb(255, 230, 140),
             );
             if let Some(why) = &self.mesh_ui.blocked {
-                crate::viewlabel::text(&painter, 
+                crate::viewlabel::text(
+                    &painter,
                     cur + Vec2::new(16.0, 22.0),
                     egui::Align2::LEFT_TOP,
                     meshtool::short_reason(why),
@@ -3809,7 +3848,8 @@ impl App {
                         );
                     }
                 }
-                crate::viewlabel::text(&painter, 
+                crate::viewlabel::text(
+                    &painter,
                     cur + Vec2::new(20.0, 16.0),
                     egui::Align2::LEFT_TOP,
                     label,
@@ -4469,7 +4509,8 @@ impl App {
                 .and_then(|r| self.project(plane.to_3d(r).as_vec3(), rect))
             {
                 painter.circle_stroke(rp, 8.0, Stroke::new(2.0, crate::theme::rgb(255, 150, 60)));
-                crate::viewlabel::text(&painter, 
+                crate::viewlabel::text(
+                    &painter,
                     rp + Vec2::new(10.0, -16.0),
                     egui::Align2::LEFT_BOTTOM,
                     tr("reference"),
@@ -4624,7 +4665,8 @@ impl App {
         }
         let font = egui::FontId::proportional(13.0);
         if !tag.is_empty() {
-            crate::viewlabel::text(&painter, 
+            crate::viewlabel::text(
+                &painter,
                 c + Vec2::new(14.0, 10.0),
                 egui::Align2::LEFT_TOP,
                 tag,
@@ -4680,7 +4722,8 @@ impl App {
         // the right button multiplies a circle inside a closed shape: said under the diameter box
         if let Some(h) = self.multi_hint() {
             let n = (sm.field_texts(snap.pos).len() + usize::from(sm.pieces_available())) as f32;
-            crate::viewlabel::text(&painter, 
+            crate::viewlabel::text(
+                &painter,
                 c + Vec2::new(14.0, -58.0 + 21.0 * n + 2.0),
                 egui::Align2::LEFT_TOP,
                 h,
@@ -5259,7 +5302,10 @@ impl eframe::App for App {
         let _timer = Timer(Instant::now(), self.last_ui_ms.clone());
         crate::prof::next_frame();
         crate::prof::take_kernel();
-        self.work_ms[0] = self.work_ms[0] * 0.9 + self.last_ui_ms.get() * 0.1;
+        // the work of the frame before, without the time it waited for the ceiling of the frame rate (that is not work: the program sleeps then)
+        let work = (self.last_ui_ms.get() - self.last_pace_ms).max(0.0);
+        self.work_ms[0] = self.work_ms[0] * 0.9 + work * 0.1;
+        crate::prof::add("waiting for the frame rate ceiling (not work)", self.last_pace_ms);
         if self.last_work_log.elapsed().as_secs() >= 2 && std::env::var_os("ROLIDIUM_FRAME_LOG").is_some() {
             self.last_work_log = Instant::now();
             log(&format!(
@@ -5284,9 +5330,12 @@ impl eframe::App for App {
                 } else {
                     iv
                 };
+                let t = Instant::now();
                 crate::settings::pace(&mut self.frame_deadline, iv);
+                self.last_pace_ms = t.elapsed().as_secs_f32() * 1000.0;
             } else {
                 self.frame_deadline = None;
+                self.last_pace_ms = 0.0;
             }
         }
         let now = Instant::now();
@@ -5573,6 +5622,9 @@ impl eframe::App for App {
                                                                     b.name.clone(),
                                                                 ));
                                                                 ui.close();
+                                                            }
+                                                            if let Some(c) = self.body_look_menu(ui, b.id, None) {
+                                                                tree_cmd = Some((c, "Colour"));
                                                             }
                                                         });
                                                     });
@@ -5965,10 +6017,11 @@ impl eframe::App for App {
                     .map_or("-".to_string(), |v| format!("{v:.1} ms (incl. meshing)"))
             );
             let text = format!(
-                "{text}\nwork of the window per frame: {:.1} ms (viewport {:.1}, pointer {:.1})\nthe three dearest parts (ms): {}\nceiling: {}\nhand-over (as requested): {}\nframes drawn: {}",
+                "{text}\nwork of the window per frame: {:.1} ms (viewport {:.1}, pointer {:.1}; the wait for the frame rate ceiling, {:.1} ms, is not counted)\nthe three dearest parts (ms): {}\nceiling: {}\nhand-over (as requested): {}\nframes drawn: {}",
                 self.work_ms[0],
                 self.work_ms[1],
                 self.work_ms[2],
+                self.last_pace_ms,
                 crate::prof::top3_text(),
                 match self.settings.fps_cap.as_str() {
                     "monitor" => "by the monitor".to_string(),

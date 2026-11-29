@@ -415,6 +415,7 @@ fn link_json(l: &crate::Link) -> Value {
             j.insert("round_corners".into(), json!(p.round_corners));
             j.insert("inner_round".into(), json!(p.inner_round));
             j.insert("outer_round".into(), json!(p.outer_round));
+            j.insert("round_fit".into(), json!(p.round_fit));
             j.insert(
                 "open".into(),
                 Value::Array(p.open.iter().map(face_anchor_json).collect()),
@@ -698,6 +699,7 @@ fn link_from(
             round_corners: j["round_corners"].as_bool().unwrap_or(false),
             inner_round: get_f(&j["inner_round"]).unwrap_or(0.0),
             outer_round: get_f(&j["outer_round"]).unwrap_or(0.0),
+            round_fit: j["round_fit"].as_bool().unwrap_or(false),
             heavier: j["heavier"]
                 .as_array()
                 .map(|a| {
@@ -841,6 +843,18 @@ pub fn save_to_bytes(
             let mut meta = doc.extras.bodies.get(&b.id).cloned().unwrap_or_default();
             meta.insert("name".into(), json!(b.name));
             meta.insert("color".into(), json!(b.color));
+            // the faces that have a colour of their own (an older program does not know the key and keeps it when it saves the file again)
+            let fc: Vec<Value> = st
+                .face_colors
+                .iter()
+                .filter(|(id, _, _)| *id == b.id)
+                .map(|(_, a, c)| json!({"anchor": face_anchor_json(a), "color": c}))
+                .collect();
+            if fc.is_empty() {
+                meta.remove("face_colors");
+            } else {
+                meta.insert("face_colors".into(), Value::Array(fc));
+            }
             meta.insert("visible".into(), json!(b.visible));
             match &b.material {
                 Some(m) => {
@@ -1173,6 +1187,14 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
                 density: d,
             })
         });
+        if let Some(list) = meta.get("face_colors").and_then(Value::as_array) {
+            for e in list {
+                let c = e["color"].as_array().filter(|a| a.len() == 3).map(|a| [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.7) as f32));
+                if let (Ok(a), Some(c)) = (face_anchor_from_json(&e["anchor"]), c) {
+                    state.face_colors.push((id, a, c));
+                }
+            }
+        }
         let body = Body {
             id,
             name: meta
@@ -1188,7 +1210,7 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
         };
         take_keys(
             &mut meta,
-            &["name", "color", "visible", "face_count", "features", "material"],
+            &["name", "color", "visible", "face_count", "features", "material", "face_colors"],
         );
         if !meta.is_empty() {
             extras.bodies.insert(id, meta);

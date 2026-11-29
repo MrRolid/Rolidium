@@ -313,6 +313,7 @@ mod tests {
                 face(Vec3::new(-1000.0, -2.0, -2.0), Vec3::new(1000.0, 2.0, 2.0)),
             ]),
             color: [1.0; 3],
+            face_colors: Vec::new(),
             stamp: 0,
         };
         assert_eq!(faces_in_view(&e, &vp), vec![true, false, false, true]);

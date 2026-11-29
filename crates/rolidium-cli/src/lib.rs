@@ -1686,6 +1686,7 @@ impl Runner {
                 id: *id,
                 mesh: m,
                 stamp: 0,
+                face_colors: &[],
                 color: *c,
             })
             .collect();
@@ -1725,6 +1726,7 @@ impl Runner {
             grid_levels: None,
             scene_radius: 0.0,
             xray: self.render_xray,
+            xray_bodies: Vec::new(),
             clip: self.render_clip,
         };
         let rgba = renderer
