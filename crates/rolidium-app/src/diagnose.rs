@@ -754,7 +754,37 @@ pub fn summary_text(i: &SummaryInput, m: &Machine) -> String {
         }
         None => t.push_str("Window: none\n"),
     }
+    t.push_str("\n== The last operations of the kernel (before the end of the log) ==\n");
+    let last = last_kernel_lines(&crate::logging::read_log(), 6);
+    if last.is_empty() {
+        t.push_str("none recorded\n");
+    }
+    for l in last {
+        t.push_str(&l);
+        t.push('\n');
+    }
     sanitize(&t)
+}
+
+/// The last `n` lines of the log that the kernel wrote before an operation (`kernel round ...`) or about a fault it caught (`KERNEL CRASH ...`), and the line of the next
+/// start of the program when it follows them with nothing in between that says the program ended (a crash leaves no such line).
+pub fn last_kernel_lines(log: &str, n: usize) -> Vec<String> {
+    let lines: Vec<&str> = log.lines().collect();
+    let mut found: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.contains("] kernel ") || l.contains("KERNEL CRASH"))
+        .map(|(i, _)| i)
+        .collect();
+    let skip = found.len().saturating_sub(n);
+    found.drain(..skip);
+    let mut out: Vec<String> = found.iter().map(|i| lines[*i].to_string()).collect();
+    if let Some(last) = found.last() {
+        if let Some(start) = lines[*last + 1..].iter().find(|l| l.contains("] starting: ")) {
+            out.push(format!("(the program started again after it: {start})"));
+        }
+    }
+    out
 }
 
 /// A zip made of the given files only (the report without diagnostics, saved to a file).
@@ -1028,5 +1058,23 @@ mod tests {
             std::time::Duration::from_secs(5),
         );
         assert!(matches!(o.ending, Ending::CannotStart(_)));
+    }
+}
+
+#[cfg(test)]
+mod journal_tests {
+    use super::*;
+
+    #[test]
+    fn the_report_names_the_last_kernel_operations_and_the_start_after_them() {
+        let log = "[1] starting: Rolidium 0.3.2\n[2] kernel round [ThreadId(1)] radius 1 edges 4 on 14 faces\n[3] kernel shell [ThreadId(1)] thickness 2.3 inwards open faces 1\n[4] scene on the graphics card: 2 bodies\n[9] starting: Rolidium 0.3.2\n[10] graphics: trying\n";
+        let v = last_kernel_lines(log, 1);
+        assert_eq!(v.len(), 2, "{v:?}");
+        assert!(
+            v[0].contains("kernel shell") && v[0].contains("thickness 2.3"),
+            "{v:?}"
+        );
+        assert!(v[1].contains("started again"), "{v:?}");
+        assert!(last_kernel_lines("[1] nothing\n", 5).is_empty());
     }
 }

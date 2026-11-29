@@ -1188,6 +1188,11 @@ pub(crate) fn derived_edit(before: &State, after: &State) -> Option<(LinkId, Str
 /// A shell or a text link calculated on a copy of the state and thrown away: the solid the body would get, and the remarks. `editing`: the link whose
 /// numbers are being changed (`kind` replaces them), otherwise `kind` is a new link. For the live preview of the tools.
 pub fn trial(st: &State, kind: LinkKind, editing: Option<LinkId>) -> Result<(Solid, Vec<String>), DocError> {
+    rolidium_kernel::journal::note("link-trial", || {
+        let t = format!("{kind:?}");
+        let end = t.char_indices().nth(400).map(|(i, _)| i).unwrap_or(t.len());
+        t[..end].to_string()
+    });
     let target = kind.mode().target().ok_or(DocError::NoSuchBody)?;
     let mut s = st.clone();
     let mut next = s

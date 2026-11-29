@@ -211,6 +211,10 @@ pub mod ffi {
         fn face_scales(shape: &Shape) -> Result<Vec<f64>>;
         fn take_stages() -> String;
         fn set_threads(n: i32);
+        fn journal_path(path: &str);
+        fn journal_line(line: &str, context: bool);
+        fn crash_count() -> i32;
+        fn provoke_fault(kind: i32) -> Result<()>;
         fn shared_keys(shape: &Shape) -> Result<Vec<u64>>;
         fn cancel_requested() -> bool;
         fn take_thread_stats() -> Vec<f64>;

@@ -13,6 +13,7 @@
 mod blend;
 mod feature;
 mod frustum;
+pub mod journal;
 mod looptool;
 mod measure;
 mod mesh;

@@ -518,6 +518,13 @@ impl Solid {
 
     #[doc(hidden)]
     pub fn boolean_unify_opt(&self, other: &Solid, op: BooleanOp, unify: bool) -> Result<OpResult> {
+        crate::journal::note("boolean", || {
+            format!(
+                "{op:?} unify {unify} target {} faces, tool {} faces",
+                self.face_count(),
+                other.face_count()
+            )
+        });
         let code = match op {
             BooleanOp::Fuse => 0,
             BooleanOp::Cut => 1,
@@ -527,6 +534,13 @@ impl Solid {
     }
 
     pub fn fillet(&self, edges: &[EdgeId], radius: f64) -> Result<OpResult> {
+        crate::journal::note("round", || {
+            format!(
+                "radius {radius} edges {} on {} faces",
+                edges.len(),
+                self.face_count()
+            )
+        });
         let chain = self.smooth_chain(edges, crate::blend::CHAIN_ANGLE_DEG);
         let ids: Vec<u32> = chain.iter().map(|e| e.0).collect();
         let r = finish(native::fillet_edges(self.raw(), &ids, radius)?)?;
@@ -548,6 +562,17 @@ impl Solid {
 
     /// Rounds several edges in one operation, each with its own radius.
     pub fn fillet_radii(&self, edges: &[(EdgeId, f64)]) -> Result<OpResult> {
+        crate::journal::note("round-radii", || {
+            format!(
+                "edges {} radii {:?} on {} faces",
+                edges.len(),
+                edges
+                    .iter()
+                    .map(|e| e.1)
+                    .fold((f64::MAX, 0.0f64), |a, r| (a.0.min(r), a.1.max(r))),
+                self.face_count()
+            )
+        });
         let all = self.chain_map(edges);
         let ids: Vec<u32> = all.iter().map(|e| e.0 .0).collect();
         let radii: Vec<f64> = all.iter().map(|e| e.1).collect();
@@ -624,6 +649,13 @@ impl Solid {
     }
 
     pub fn chamfer(&self, edges: &[EdgeId], distance: f64) -> Result<OpResult> {
+        crate::journal::note("chamfer", || {
+            format!(
+                "distance {distance} edges {} on {} faces",
+                edges.len(),
+                self.face_count()
+            )
+        });
         let chain = self.smooth_chain(edges, crate::blend::CHAIN_ANGLE_DEG);
         let ids: Vec<u32> = chain.iter().map(|e| e.0).collect();
         let r = finish(native::chamfer_edges(self.raw(), &ids, distance)?)?;
@@ -647,6 +679,15 @@ impl Solid {
         inwards: bool,
         round_corners: bool,
     ) -> Result<OpResult> {
+        crate::journal::note("shell", || {
+            format!(
+                "thickness {thickness} {} open faces {} round corners {round_corners} on {} faces ({})",
+                if inwards { "inwards" } else { "outwards" },
+                open.len(),
+                self.face_count(),
+                self.face_kinds_text()
+            )
+        });
         if !(thickness.is_finite() && thickness > 1e-6) {
             return Err(KernelError::Invalid(
                 "the wall thickness must be a positive number".into(),
@@ -658,6 +699,20 @@ impl Solid {
     }
 
     /// A hollow body whose walls lie half inside and half outside the surface of the body (`thickness` in all).
+    /// The kinds of the faces as one short text ("planes 12, cylinders 4"), for the journal.
+    pub(crate) fn face_kinds_text(&self) -> String {
+        let mut n = [0usize; 6];
+        for f in self.faces() {
+            if let Ok(i) = self.face_info(f) {
+                n[(i.kind as usize).min(5)] += 1;
+            }
+        }
+        format!(
+            "planes {}, cylinders {}, cones {}, spheres {}, tori {}, other {}",
+            n[0], n[1], n[2], n[3], n[4], n[5]
+        )
+    }
+
     pub fn shell_centre(&self, open: &[FaceId], thickness: f64, round_corners: bool) -> Result<OpResult> {
         let inner = self.shell(open, thickness / 2.0, true, round_corners)?;
         let outer = self.shell(open, thickness / 2.0, false, round_corners)?;
@@ -673,6 +728,13 @@ impl Solid {
     /// (restoring the sharp edges) and, unless `size` is zero, the sharp edges are rounded or
     /// chamfered again with the new size. On failure the solid is untouched.
     pub fn edit_blend(&self, faces: &[FaceId], size: f64, chamfer: bool) -> Result<OpResult> {
+        crate::journal::note("edit-blend", || {
+            format!(
+                "size {size} chamfer {chamfer} faces {} on {} faces",
+                faces.len(),
+                self.face_count()
+            )
+        });
         self.edit_blend_angled(faces, size, chamfer, 45.0, false)
     }
 
@@ -1110,6 +1172,13 @@ impl Solid {
     /// neighbouring faces that are not perpendicular to the pulled face are not extended or
     /// trimmed; a true face offset is planned.
     pub fn pull_face(&self, face: FaceId, distance: f64) -> Result<OpResult> {
+        crate::journal::note("pull", || {
+            format!(
+                "face {} distance {distance} on {} faces",
+                face.0,
+                self.face_count()
+            )
+        });
         let info = self.face_info(face)?;
         if info.kind == FaceKind::Plane && distance.is_finite() && distance.abs() >= 1e-6 {
             // an end of a plain cone or cylinder: the cone is extended or shortened with its angle (a prism on the end would not)
@@ -1128,6 +1197,13 @@ impl Solid {
 
     /// [`Self::pull_face`] without looking at rounds and chamfers next to the face.
     pub fn pull_face_plain(&self, face: FaceId, distance: f64) -> Result<OpResult> {
+        crate::journal::note("pull-plain", || {
+            format!(
+                "face {} distance {distance} on {} faces",
+                face.0,
+                self.face_count()
+            )
+        });
         let info = self.face_info(face)?;
         if info.kind != FaceKind::Plane {
             return Err(KernelError::NotPlanar);

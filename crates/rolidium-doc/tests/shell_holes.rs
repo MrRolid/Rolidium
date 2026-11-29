@@ -1,0 +1,168 @@
+// Copyright (c) 2026 Rolid spol. s r.o.
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A box with four pairs of close through holes made hollow: the pipes round the holes of a pair meet when the wall is thick enough. The model is built here
+//! (14 faces: the six of the box and eight holes); a stress test (ignored) changes the thickness and the radii of the rounds at random, in and out.
+use rolidium_doc::{Command, Document, FaceAnchor, LinkKind, ShellParams, ShellSide};
+use rolidium_kernel::{DVec3, FaceKind, Solid};
+
+/// 60 x 40 x 30 with eight holes of diameter 5; the holes of a pair are 9.5 mm apart (a wall of 2.25 mm round each makes the pipes just meet).
+pub fn holes_box() -> Solid {
+    let mut s = Solid::cuboid(DVec3::ZERO, DVec3::new(60.0, 40.0, 30.0)).unwrap();
+    for (cx, cy) in [(12.0, 10.0), (12.0, 30.0), (48.0, 10.0), (48.0, 30.0)] {
+        for dx in [-4.75, 4.75] {
+            let hole = Solid::cylinder(2.5, 30.0, DVec3::new(cx + dx, cy, 0.0), DVec3::Z).unwrap();
+            s = s.boolean(&hole, rolidium_kernel::BooleanOp::Cut).unwrap().solid;
+        }
+    }
+    s
+}
+
+pub fn doc_with(s: Solid) -> (Document, u64) {
+    let mut d = Document::new();
+    d.apply(Command::AddNamedSolids {
+        solids: vec![(s, "box".into())],
+    })
+    .unwrap();
+    let id = d.bodies()[0].id;
+    (d, id)
+}
+
+fn top_anchor(s: &Solid) -> FaceAnchor {
+    let f = s
+        .faces()
+        .find(|f| {
+            let i = s.face_info(*f).unwrap();
+            i.kind == FaceKind::Plane && i.normal.dot(DVec3::Z) > 0.999
+        })
+        .unwrap();
+    FaceAnchor::of(s, f).unwrap()
+}
+
+#[test]
+fn the_model_has_fourteen_faces() {
+    assert_eq!(holes_box().face_count(), 14);
+}
+
+/// `ROLIDIUM_JOURNAL=<file>` writes the journal; run with `--ignored --nocapture`. A crash of the process leaves the last operation in the journal.
+#[test]
+#[ignore]
+fn shell_stress_with_random_thicknesses_and_rounds() {
+    if let Some(p) = std::env::var_os("ROLIDIUM_JOURNAL") {
+        rolidium_kernel::journal::set_file(std::path::Path::new(&p));
+    }
+    let base = holes_box();
+    let (d0, id) = doc_with(base.clone());
+    let mut seed: u64 = 0x2545F4914F6CDD1D;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (mut ok, mut failed, mut slow) = (0, 0, 0);
+    let mut worst = 0.0f64;
+    for i in 0..400 {
+        let mut p = ShellParams::new(
+            id,
+            1.0 + (rnd() * 20.0).round() / 10.0 + 0.05 * (rnd() * 10.0).round(),
+        );
+        p.side = if rnd() < 0.5 {
+            ShellSide::Inwards
+        } else {
+            ShellSide::Outwards
+        };
+        if rnd() < 0.7 {
+            p.open = vec![top_anchor(&base)];
+        }
+        p.round_corners = rnd() < 0.3;
+        if rnd() < 0.5 {
+            p.inner_round = ((rnd() * 20.0).round() + 1.0) / 10.0;
+        }
+        if rnd() < 0.5 {
+            p.outer_round = ((rnd() * 20.0).round() + 1.0) / 10.0;
+        }
+        let t = std::time::Instant::now();
+        let mut d = d0.clone();
+        let line = format!(
+            "thickness {:.2} {:?} open {} corners {} inner {} outer {}",
+            p.thickness,
+            p.side,
+            p.open.len(),
+            p.round_corners,
+            p.inner_round,
+            p.outer_round
+        );
+        let r = d.apply(Command::AddLink {
+            kind: LinkKind::Shell(p),
+            sources: vec![],
+            name: String::new(),
+        });
+        let secs = t.elapsed().as_secs_f64();
+        worst = worst.max(secs);
+        if secs > 5.0 {
+            slow += 1;
+        }
+        match r {
+            Ok(_) => {
+                let warns = d
+                    .state()
+                    .links
+                    .first()
+                    .map(|l| l.warnings.clone())
+                    .unwrap_or_default();
+                ok += 1;
+                println!("{i:3} ok   {secs:5.2}s {line} {warns:?}");
+            }
+            Err(e) => {
+                failed += 1;
+                println!("{i:3} FAIL {secs:5.2}s {line}: {e}");
+            }
+        }
+    }
+    println!(
+        "ok {ok}, refused {failed}, slower than 5 s {slow}, the slowest {worst:.1} s, faults caught {}",
+        rolidium_kernel::journal::crashes_caught()
+    );
+}
+
+/// The fault that the stress test found: a round of 12 edges of the shell of the model (wall 1 mm, top open, outer round 1 mm: as much as the wall) made OCCT write through
+/// a bad pointer; such a radius is not tried now (and a fault that does happen ends only the call: tests of rolidium-kernel).
+#[test]
+fn a_round_as_big_as_the_wall_is_not_tried_because_open_cascade_faults_on_it() {
+    let base = holes_box();
+    let (d0, id) = doc_with(base.clone());
+    let mut p = ShellParams::new(id, 1.0);
+    p.side = ShellSide::Inwards;
+    p.open = vec![top_anchor(&base)];
+    p.inner_round = 1.6;
+    p.outer_round = 1.0;
+    for outer in [0.3, 0.5, 0.8, 0.9, 1.0, 1.2] {
+        for inner in [0.0, 0.3, 1.6] {
+            let mut p = p.clone();
+            p.outer_round = outer;
+            p.inner_round = inner;
+            let before = rolidium_kernel::journal::crashes_caught();
+            let mut d = d0.clone();
+            let r = d.apply(Command::AddLink {
+                kind: LinkKind::Shell(p),
+                sources: vec![],
+                name: String::new(),
+            });
+            let w = d
+                .state()
+                .links
+                .first()
+                .map(|l| l.warnings.clone())
+                .unwrap_or_default();
+            assert!(r.is_ok(), "outer {outer} inner {inner}: {r:?}");
+            assert_eq!(
+                rolidium_kernel::journal::crashes_caught(),
+                before,
+                "outer {outer} inner {inner}: Open CASCADE faulted: {w:?}"
+            );
+            if (outer - 1.0f64).abs() < 1e-9 {
+                assert!(w.iter().any(|m| m.contains("equal to the wall")), "{w:?}");
+            }
+        }
+    }
+}

@@ -182,14 +182,14 @@ pub fn shell(base: &Solid, p: &ShellParams) -> Result<(Solid, Vec<String>), DocE
             history: History::default(),
         };
     }
-    let (solid, mut more) = round_shell(&r.solid, base, p.inner_round, p.outer_round);
+    let (solid, mut more) = round_shell(&r.solid, base, p.inner_round, p.outer_round, p.thickness);
     notes.append(&mut more);
     Ok((solid, notes))
 }
 
 /// The inner edges of the hollow and the outer edges of a shell rounded: a face is a face of the cavity when the point just beyond it (outside the material) lies inside
 /// the body the shell started from; an edge between two faces of the cavity is an inner edge, an edge between two other faces an outer one.
-fn round_shell(solid: &Solid, base: &Solid, inner: f64, outer: f64) -> (Solid, Vec<String>) {
+fn round_shell(solid: &Solid, base: &Solid, inner: f64, outer: f64, wall: f64) -> (Solid, Vec<String>) {
     let mut notes = Vec::new();
     if inner <= 1e-9 && outer <= 1e-9 {
         return (solid.clone(), notes);
@@ -246,6 +246,17 @@ fn round_shell(solid: &Solid, base: &Solid, inner: f64, outer: f64) -> (Solid, V
             }
         }
     }
+    // A radius that is (nearly) the thickness of the wall takes the whole rim of the wall away in one place: Open CASCADE faults on that (found by a stress test), so it is
+    // not tried; the largest radius that is tried is a little less than the wall.
+    let outer = if outer > 1e-9 && (outer - wall).abs() <= 0.03 * wall {
+        notes.push(format!(
+            "The outer edges were not rounded: a radius equal to the wall ({wall:.2} mm) cannot be made; use at most {:.2} mm",
+            wall * 0.9
+        ));
+        0.0
+    } else {
+        outer
+    };
     if outer > 1e-9 {
         // the edges of the solid as it is now (the numbers have changed): found again by their place
         let mids: Vec<DVec3> = count

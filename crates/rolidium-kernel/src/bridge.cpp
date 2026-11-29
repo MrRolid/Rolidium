@@ -9,8 +9,16 @@
 
 #include <chrono>
 #include <algorithm>
+#if defined(__linux__)
+#include <csetjmp>
+#include <csignal>
+#include <cstdio>
+#include <unistd.h>
+#endif
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
+#include <mutex>
 #include <sstream>
 #include <string>
 
@@ -196,6 +204,119 @@ struct RunTimer {
     }
 };
 
+// ---- a crash inside Open CASCADE ends only the call (Linux) ----
+// A fault signal (a bad pointer, a division by zero, an abort of the C++ library) inside a guarded call jumps back to the guard of that call, which turns it into an
+// ordinary error; the program goes on. The handler runs on an alternative stack of its own (a deep recursion that overflows the stack is caught too). A thread that is
+// not inside a guarded call (a thread of Open CASCADE's own pool, the window) gets what was there before. After a crash the memory of the kernel may be damaged, so
+// the count of the crashes is kept and the program tells the person to save and restart.
+std::atomic<int> g_crashes{0};
+std::string g_journal_path;
+std::mutex g_journal_mutex;
+
+void journal_append(const std::string& line) {
+    if (g_journal_path.empty()) return;
+    std::lock_guard<std::mutex> lk(g_journal_mutex);
+    FILE* f = std::fopen(g_journal_path.c_str(), "a");
+    if (!f) return;
+    std::fprintf(f, "[%lld] %s\n", (long long)std::time(nullptr), line.c_str());
+    std::fclose(f);
+}
+
+// What the thread is doing, for the line that tells where it crashed (the Rust side puts the parameters here before a heavy operation).
+thread_local char t_context[400] = {0};
+
+#if defined(__linux__)
+thread_local sigjmp_buf* t_jump = nullptr;
+thread_local volatile int t_signal = 0;
+thread_local bool t_altstack = false;
+struct sigaction g_old_actions[4];
+const int g_signals[4] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL};
+struct sigaction g_old_abort;
+
+void crash_handler(int sig, siginfo_t* info, void* ctx) {
+    if (t_jump) {
+        t_signal = sig;
+        siglongjmp(*t_jump, 1);
+    }
+    // not ours: what was installed before (the stack-overflow report of the Rust runtime, or the default that ends the program)
+    const struct sigaction* old = nullptr;
+    if (sig == SIGABRT) old = &g_old_abort;
+    else for (int i = 0; i < 4; i++) if (g_signals[i] == sig) old = &g_old_actions[i];
+    if (old && (old->sa_flags & SA_SIGINFO) && old->sa_sigaction) {
+        old->sa_sigaction(sig, info, ctx);
+    } else if (old && old->sa_handler && old->sa_handler != SIG_DFL && old->sa_handler != SIG_IGN) {
+        old->sa_handler(sig);
+    } else {
+        signal(sig, SIG_DFL);
+        raise(sig);
+    }
+}
+
+void install_crash_guard() {
+    static bool done = [] {
+        for (int i = 0; i < 4; i++) {
+            struct sigaction sa;
+            sa.sa_sigaction = crash_handler;
+            sigemptyset(&sa.sa_mask);
+            sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
+            sigaction(g_signals[i], &sa, &g_old_actions[i]);
+        }
+        struct sigaction sa;
+        sa.sa_sigaction = crash_handler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
+        sigaction(SIGABRT, &sa, &g_old_abort);
+        return true;
+    }();
+    (void)done;
+    if (!t_altstack) {
+        t_altstack = true;
+        stack_t st;
+        st.ss_size = 1 << 17;
+        st.ss_sp = std::malloc(st.ss_size);
+        st.ss_flags = 0;
+        if (st.ss_sp) sigaltstack(&st, nullptr);
+    }
+}
+
+const char* signal_name(int s) {
+    switch (s) {
+        case SIGSEGV: return "SIGSEGV (a bad memory access or a stack overflow)";
+        case SIGBUS: return "SIGBUS (a bad memory access)";
+        case SIGFPE: return "SIGFPE (an arithmetic fault)";
+        case SIGILL: return "SIGILL (an illegal instruction)";
+        case SIGABRT: return "SIGABRT (the library aborted)";
+        default: return "a fault signal";
+    }
+}
+#endif
+
+template <typename F>
+auto protect_call(const char* name, F&& f) -> decltype(f()) {
+#if defined(__linux__)
+    install_crash_guard();
+    sigjmp_buf jb;
+    sigjmp_buf* previous = t_jump;
+    if (sigsetjmp(jb, 1) != 0) {
+        int sig = t_signal;
+        t_jump = previous;
+        g_crashes.fetch_add(1);
+        std::string what = std::string(name) + ": the kernel crashed with " + signal_name(sig);
+        journal_append("KERNEL CRASH caught in " + std::string(name) + ": " + signal_name(sig) + " | " + t_context);
+        throw std::runtime_error(what);
+    }
+    struct Restore {
+        sigjmp_buf* prev;
+        ~Restore() { t_jump = prev; }
+    } restore{previous};
+    t_jump = &jb;
+    return f();
+#else
+    (void)name;
+    return f();
+#endif
+}
+
 template <bool Lock, typename F>
 auto guarded_impl(const char* name, F&& f) -> decltype(f()) {
     std::unique_lock<std::recursive_mutex> lock(g_lock, std::defer_lock);
@@ -213,7 +334,7 @@ auto guarded_impl(const char* name, F&& f) -> decltype(f()) {
     }();
     (void)quiet;
     try {
-        return f();
+        return protect_call(name, f);
     } catch (const Standard_Failure& e) {
         const char* m = e.GetMessageString();
         fail(std::string(name) + ": Open CASCADE error: " + (m && *m ? m : "unspecified failure"));
@@ -2374,6 +2495,43 @@ namespace rol {
 
 // How many threads one parallel job of Open CASCADE may take from its pool. The pool itself is never resized (that is refused while it works),
 // only the number a single job locks is set, which is a plain number and safe at any time.
+// The file the journal lines go to (the log of the program), and one line of it; the line the Rust side writes before a heavy operation also becomes the
+// context that a crash inside the operation reports.
+void journal_path(rust::Str path) {
+    std::lock_guard<std::mutex> lk(g_journal_mutex);
+    g_journal_path = std::string(path);
+}
+void journal_line(rust::Str line, bool context) {
+    std::string l(line);
+    if (context) std::snprintf(t_context, sizeof t_context, "%s", l.c_str());
+    journal_append(l);
+}
+int32_t crash_count() { return g_crashes.load(); }
+static volatile int g_sink = 0;
+// Only for the tests: a deliberate fault inside a guarded call (0 a null write, 1 an endless recursion, 2 a division by zero, 3 an abort).
+void provoke_fault(int32_t kind) {
+    guarded("provoke_fault", [&] {
+        volatile int* nothing = nullptr;
+        volatile int zero = 0;
+        switch (kind) {
+            case 0: *nothing = 1; break;
+            case 1: {
+                struct R { static int go(int n) { volatile char pad[512]; pad[0] = (char)n; return go(n + 1) + pad[0]; } };
+                R::go(0);
+                break;
+            }
+            case 2: {
+                // an integer division by zero; some compilers drop the division when its result is not used, so the result is stored where it is seen
+                volatile int num = 7;
+                volatile int out = num / zero;
+                g_sink = out;
+                break;
+            }
+            default: std::abort();
+        }
+    });
+}
+
 void set_threads(int32_t n) {
     g_threads.store(n);
     if (n > 0) OSD_ThreadPool::DefaultPool()->SetNbDefaultThreadsToLaunch(n);

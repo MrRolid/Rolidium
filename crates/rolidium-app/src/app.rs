@@ -470,6 +470,8 @@ pub struct App {
     /// The edges that a round also treats, asked on threads for bodies of many faces: what is being asked, and the answers that came.
     /// The bodies of many faces whose slow answers were worked out in the background (by the identity of the shape).
     warmed: std::collections::HashSet<usize>,
+    /// How many faults of the kernel the person has been told about.
+    crashes_seen: u32,
     /// The boxes of the edges of every mesh on the screen for the view they were made for.
     edge_screen: std::cell::RefCell<std::collections::HashMap<u64, EdgeScreen>>,
     probe_bodies: std::cell::RefCell<Option<(u64, Vec<serde_json::Value>)>>,
@@ -726,6 +728,7 @@ impl App {
             rename: None,
             chain_cache: Default::default(),
             warmed: Default::default(),
+            crashes_seen: 0,
             edge_screen: Default::default(),
             probe_bodies: Default::default(),
             chain_pending: Default::default(),

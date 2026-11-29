@@ -981,6 +981,12 @@ impl Job {
 impl Job {
     /// Runs the command. Native panics are converted into an error.
     pub fn run(self) -> Result<Computed, DocError> {
+        // the command is written to the journal (the log of the program) before it is run, so that after a crash the last command is known
+        rolidium_kernel::journal::note("command", || {
+            let t = format!("{:?}", self.command);
+            let end = t.char_indices().nth(400).map(|(i, _)| i).unwrap_or(t.len());
+            t[..end].to_string()
+        });
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.compute()));
         match r {
             Ok(r) => r,

@@ -18,6 +18,15 @@ impl App {
     pub(super) fn busy_tick(&mut self) {
         self.take_chain_answers();
         self.warm_big_bodies();
+        // a fault inside the kernel was caught and the operation ended with an error: the memory of the kernel may be damaged, so the person is told to save and restart
+        let caught = rolidium_kernel::journal::crashes_caught();
+        if caught > self.crashes_seen {
+            self.crashes_seen = caught;
+            self.set_status(
+                "The kernel crashed during the last operation, which was cancelled. Save your work and restart the program soon.",
+                true,
+            );
+        }
         // a tool that was left (another tool, a new document) takes its panel state and its preview with it
         if self.tool != Tool::Shell
             && (self.shell.body.is_some() || self.shell.preview_on || self.shell.editing.is_some())
