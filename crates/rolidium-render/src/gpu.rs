@@ -198,7 +198,11 @@ fn split_by_face_colors(
     let mk = |data: &[u32]| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("body indices (a colour)"),
-            contents: if data.is_empty() { &[0u8; 12] } else { bytemuck::cast_slice(data) },
+            contents: if data.is_empty() {
+                &[0u8; 12]
+            } else {
+                bytemuck::cast_slice(data)
+            },
             usage: wgpu::BufferUsages::INDEX,
         })
     };
@@ -1028,8 +1032,16 @@ impl Renderer {
             clip: frame.clip.unwrap_or([0.0; 4]),
             opts: [
                 if frame.clip.is_some() { 1.0 } else { 0.0 },
-                if frame.xray || !frame.xray_bodies.is_empty() { 0.26 } else { 1.0 },
-                if frame.xray || !frame.xray_bodies.is_empty() { 0.62 } else { 1.0 },
+                if frame.xray || !frame.xray_bodies.is_empty() {
+                    0.26
+                } else {
+                    1.0
+                },
+                if frame.xray || !frame.xray_bodies.is_empty() {
+                    0.62
+                } else {
+                    1.0
+                },
                 if frame.clip.is_some() { 1.0 } else { 0.0 },
             ],
         };

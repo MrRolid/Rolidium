@@ -437,6 +437,18 @@
     "animation": null
   },
   {
+    "id": "trim",
+    "title": "Trim",
+    "shortcut": "Z",
+    "text": "In a sketch: click a line, an arc, a circle or a side of a rectangle and the piece of it between the nearest crossings (or the places where other shapes touch it) is removed. Drag over several shapes to remove every piece you pass over; the preview shows in red what would disappear. A shape with no crossing goes whole, a rectangle falls apart into its sides first.",
+    "tips": [
+      "Z or Esc ends the tool; choosing a drawing tool ends it too.",
+      "Every trim is a step of Undo."
+    ],
+    "illustration": "trim.svg",
+    "animation": null
+  },
+  {
     "id": "feedback",
     "title": "Report a bug or an idea",
     "shortcut": "",

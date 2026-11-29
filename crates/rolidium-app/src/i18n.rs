@@ -363,20 +363,28 @@ mod tests {
     /// A message of the kernel that another message wraps, with the name of the native call in front, is translated as a whole.
     #[test]
     fn composed_messages_of_the_kernel_are_translated_inside_out() {
-        let dir = std::env::temp_dir().join(format!("rolidium-lang-c-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("ROLIDIUM_LANG_DIR", &dir);
-        set_language("cs");
-        let t = tr_joined("The inner edges could not be rounded: fillet: fillet failed (radius too large for the selected edges?)");
+        // (the catalogue itself, not the language of the program: tests run side by side)
+        let cs = Catalog::parse(include_str!("../../../assets/lang/cs.txt"));
+        let join = |t: &str| -> String {
+            let whole = cs.translate(t);
+            if whole != t || !t.contains("; ") {
+                whole
+            } else {
+                t.split("; ")
+                    .map(|p| cs.translate(p))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            }
+        };
+        let t = join("The inner edges could not be rounded: fillet: fillet failed (radius too large for the selected edges?)");
         assert!(
             t.starts_with("Vnit") && t.contains("zaoblen") && !t.contains("fillet"),
             "{t}"
         );
-        let t = tr_joined("The outer edges could not be rounded: fillet: fillet: the kernel crashed with SIGSEGV (a bad memory access or a stack overflow)");
+        let t = join("The outer edges could not be rounded: fillet: fillet: the kernel crashed with SIGSEGV (a bad memory access or a stack overflow)");
         assert!(t.contains("SIGSEGV") && !t.contains("kernel crashed"), "{t}");
-        let t = tr_joined("The outer edges could not be rounded: The operation produced an invalid solid, so it was not applied");
+        let t = join("The outer edges could not be rounded: The operation produced an invalid solid, so it was not applied");
         assert!(t.starts_with("Vn") && !t.contains("produced"), "{t}");
-        set_language("en");
     }
 
     #[test]
@@ -502,7 +510,15 @@ mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
-        "Pieces", "the flat faces do not close ({} edges belong to one face only; the part has details as small as the accuracy)",
+        "Pieces", "The inner edges could not be rounded: {}", "The outer edges could not be rounded: {}",
+        "The inner edges could not be rounded with {} mm: the largest radius that works is about {} mm",
+        "The outer edges could not be rounded with {} mm: the largest radius that works is about {} mm",
+        "The inner edges were rounded with {} mm instead of {} mm (the most that fits)", "The outer edges were rounded with {} mm instead of {} mm (the most that fits)",
+        "Only {} of the {} inner edges could be rounded with {} mm, the others stay sharp", "Only {} of the {} outer edges could be rounded with {} mm, the others stay sharp",
+        "The inner edges could not be rounded with {} mm on {} of {} edges: a smaller radius or the option the most that fits makes the rest work",
+        "The outer edges could not be rounded with {} mm on {} of {} edges: a smaller radius or the option the most that fits makes the rest work",
+        "{} of {} edges got a smaller radius than {} mm (the most that fits)",
+        "the flat faces do not close ({} edges belong to one face only; the part has details as small as the accuracy)",
         "two points of a face are the same point (edge {})", "an arc of a face could not be made (edge {}, kind {}, error {}, parameters {} {}, radius {})",
         "a flat face could not be made (face {})", "a face could not be made (face {})", "the faces could not be sewn together ({} edges stay open)",
         "The body '{}' is made by the link '{}', so editing it by hand would break the link. Remove the link first (the command 'unlink' keeps the bodies as they are), or leave the body alone",

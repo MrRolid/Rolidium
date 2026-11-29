@@ -13,6 +13,7 @@ pub mod join;
 pub mod multi;
 mod plane;
 mod regions;
+pub mod trim;
 
 pub use plane::PlaneDef;
 pub use regions::Region;

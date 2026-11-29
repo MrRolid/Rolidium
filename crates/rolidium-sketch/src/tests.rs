@@ -374,3 +374,118 @@ fn an_auxiliary_axis_makes_no_region_and_does_not_close_a_profile() {
     assert!((d - v(0.0, 1.0)).length() < 1e-12);
     assert!(circle(0.0, 0.0, 1.0).axis_line().is_none());
 }
+
+mod trim_tests {
+    use super::*;
+    use crate::trim::{pick, trim_at};
+
+    fn line(ax: f64, ay: f64, bx: f64, by: f64) -> Entity {
+        Entity::Line {
+            a: DVec2::new(ax, ay),
+            b: DVec2::new(bx, by),
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_line_removes_the_piece_between_the_nearest_crossings() {
+        let mut sk = Sketch::new();
+        let main = sk.add(line(0.0, 0.0, 100.0, 0.0)).unwrap();
+        sk.add(line(30.0, -10.0, 30.0, 10.0)).unwrap();
+        sk.add(line(60.0, -10.0, 60.0, 10.0)).unwrap();
+        // between the crossings at 30 and 60
+        let t = trim_at(&sk, main, DVec2::new(45.0, 0.0)).unwrap();
+        assert_eq!(t.remove, main);
+        assert_eq!(t.add.len(), 2);
+        assert!(
+            t.add.contains(&line(0.0, 0.0, 30.0, 0.0)) && t.add.contains(&line(60.0, 0.0, 100.0, 0.0)),
+            "{:?}",
+            t.add
+        );
+        // before the first crossing: only the end goes
+        let t = trim_at(&sk, main, DVec2::new(10.0, 0.0)).unwrap();
+        assert_eq!(t.add, vec![line(30.0, 0.0, 100.0, 0.0)]);
+        // a line with no crossing goes whole
+        let alone = sk.add(line(0.0, 50.0, 40.0, 50.0)).unwrap();
+        let t = trim_at(&sk, alone, DVec2::new(20.0, 50.0)).unwrap();
+        assert!(t.add.is_empty());
+    }
+
+    #[test]
+    fn a_circle_is_cut_by_two_crossings_and_the_rest_stays_an_arc() {
+        let mut sk = Sketch::new();
+        let c = sk
+            .add(Entity::Circle {
+                center: DVec2::ZERO,
+                radius: 10.0,
+            })
+            .unwrap();
+        sk.add(line(-20.0, 5.0, 20.0, 5.0)).unwrap();
+        // the line crosses the circle twice: a click on the upper part removes the cap above the line
+        let t = trim_at(&sk, c, DVec2::new(0.0, 10.0)).unwrap();
+        assert_eq!(t.add.len(), 1);
+        match t.add[0] {
+            Entity::Arc { radius, sweep, .. } => {
+                assert!((radius - 10.0).abs() < 1e-9);
+                // the cap is 2 * asin... : the angle between the crossings is 2 * 60 degrees, the rest 240
+                assert!((sweep - 4.0 * std::f64::consts::PI / 3.0).abs() < 1e-6, "{sweep}");
+            }
+            e => panic!("{e:?}"),
+        }
+        // a circle with one crossing only (a line touching it from inside) goes whole
+        let mut sk2 = Sketch::new();
+        let c2 = sk2
+            .add(Entity::Circle {
+                center: DVec2::ZERO,
+                radius: 10.0,
+            })
+            .unwrap();
+        let t = trim_at(&sk2, c2, DVec2::new(10.0, 0.0)).unwrap();
+        assert!(t.add.is_empty());
+    }
+
+    #[test]
+    fn a_rectangle_falls_apart_into_its_sides_and_the_clicked_one_is_trimmed() {
+        let mut sk = Sketch::new();
+        let r = sk
+            .add(Entity::Rect {
+                a: DVec2::ZERO,
+                b: DVec2::new(40.0, 20.0),
+            })
+            .unwrap();
+        // a line crossing the bottom side at x = 15
+        sk.add(line(15.0, -10.0, 15.0, 10.0)).unwrap();
+        let t = trim_at(&sk, r, DVec2::new(30.0, 0.0)).unwrap();
+        // three whole sides and the piece of the bottom side from 0 to 15
+        assert_eq!(t.add.len(), 4, "{:?}", t.add);
+        assert!(t.add.contains(&line(0.0, 0.0, 15.0, 0.0)));
+    }
+
+    #[test]
+    fn an_arc_is_trimmed_and_the_pick_takes_the_nearest_shape() {
+        let mut sk = Sketch::new();
+        let a = sk
+            .add(Entity::Arc {
+                center: DVec2::ZERO,
+                radius: 10.0,
+                start: 0.0,
+                sweep: std::f64::consts::PI,
+            })
+            .unwrap();
+        sk.add(line(0.0, 0.0, 0.0, 20.0)).unwrap();
+        // the line crosses the arc at the top (angle 90 degrees): a click at the right side removes the right half
+        let t = trim_at(&sk, a, DVec2::new(9.0, 4.0)).unwrap();
+        assert_eq!(t.add.len(), 1);
+        match t.add[0] {
+            Entity::Arc { start, sweep, .. } => {
+                assert!(
+                    (start - std::f64::consts::FRAC_PI_2).abs() < 1e-6
+                        && (sweep - std::f64::consts::FRAC_PI_2).abs() < 1e-6,
+                    "{start} {sweep}"
+                );
+            }
+            e => panic!("{e:?}"),
+        }
+        assert_eq!(pick(&sk, DVec2::new(10.2, 0.0), 0.5), Some(a));
+        assert_eq!(pick(&sk, DVec2::new(50.0, 50.0), 0.5), None);
+    }
+}

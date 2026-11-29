@@ -399,7 +399,10 @@ pub enum Command {
         size: f64,
     },
     /// The colour of a body.
-    SetBodyColor { body: BodyId, color: [f32; 3] },
+    SetBodyColor {
+        body: BodyId,
+        color: [f32; 3],
+    },
     /// The colour of one face of a body (`None`: it has the colour of the body again).
     SetFaceColor {
         body: BodyId,
@@ -461,6 +464,12 @@ pub enum Command {
     DeleteEntity {
         sketch: SketchId,
         entity: rolidium_sketch::EntityId,
+    },
+    /// Trim: the piece of the shape under `at` between the nearest crossings (see `rolidium_sketch::trim`) is removed; a rectangle becomes its sides.
+    TrimEntity {
+        sketch: SketchId,
+        entity: rolidium_sketch::EntityId,
+        at: rolidium_sketch::DVec2,
     },
     /// Deletes several shapes of one sketch at once (one step of Undo).
     DeleteEntities {
@@ -2456,6 +2465,23 @@ impl Job {
                 }
                 Ok(self.done(st, "Delete shapes"))
             }
+            Command::TrimEntity { sketch, entity, at } => {
+                let idx = st
+                    .sketches
+                    .iter()
+                    .position(|s| s.id == *sketch)
+                    .ok_or(DocError::NoSuchSketch)?;
+                let t = rolidium_sketch::trim::trim_at(&st.sketches[idx].sketch, *entity, *at)
+                    .ok_or_else(|| KernelError::Invalid("There is nothing to trim here".into()))?;
+                st.sketches[idx].sketch.remove(&[t.remove]);
+                for e in t.add {
+                    st.sketches[idx].sketch.add(e)?;
+                }
+                if st.sketches[idx].sketch.is_empty() {
+                    st.sketches.remove(idx);
+                }
+                Ok(self.done(st, "Trim"))
+            }
             Command::DeleteEntity { sketch, entity } => {
                 let idx = st
                     .sketches
@@ -3040,7 +3066,9 @@ impl Job {
             }
             Command::SetBodyColor { body, color } => {
                 if !color.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)) {
-                    return Err(KernelError::Invalid("a colour is three numbers between 0 and 1".into()).into());
+                    return Err(
+                        KernelError::Invalid("a colour is three numbers between 0 and 1".into()).into(),
+                    );
                 }
                 st.bodies
                     .iter_mut()
@@ -3059,10 +3087,13 @@ impl Job {
                     .clone();
                 let anchor = FaceAnchor::of(&solid, *face)?;
                 // the entry of this face (found again by its anchor) is replaced, or taken away
-                st.face_colors.retain(|(b, a, _)| !(*b == *body && a.find(&solid).is_some_and(|f| f == *face)));
+                st.face_colors
+                    .retain(|(b, a, _)| !(*b == *body && a.find(&solid).is_some_and(|f| f == *face)));
                 if let Some(c) = color {
                     if !c.iter().all(|x| x.is_finite() && (0.0..=1.0).contains(x)) {
-                        return Err(KernelError::Invalid("a colour is three numbers between 0 and 1".into()).into());
+                        return Err(
+                            KernelError::Invalid("a colour is three numbers between 0 and 1".into()).into(),
+                        );
                     }
                     st.face_colors.push((*body, anchor, *c));
                 }

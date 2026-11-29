@@ -1189,7 +1189,10 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
         });
         if let Some(list) = meta.get("face_colors").and_then(Value::as_array) {
             for e in list {
-                let c = e["color"].as_array().filter(|a| a.len() == 3).map(|a| [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.7) as f32));
+                let c = e["color"]
+                    .as_array()
+                    .filter(|a| a.len() == 3)
+                    .map(|a| [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.7) as f32));
                 if let (Ok(a), Some(c)) = (face_anchor_from_json(&e["anchor"]), c) {
                     state.face_colors.push((id, a, c));
                 }
@@ -1210,7 +1213,15 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
         };
         take_keys(
             &mut meta,
-            &["name", "color", "visible", "face_count", "features", "material", "face_colors"],
+            &[
+                "name",
+                "color",
+                "visible",
+                "face_count",
+                "features",
+                "material",
+                "face_colors",
+            ],
         );
         if !meta.is_empty() {
             extras.bodies.insert(id, meta);

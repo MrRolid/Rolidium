@@ -139,6 +139,9 @@ icons = {
     "sketch_plane": neutral(path("M3 17 L8 11 H21 L16 17 Z")) + accent(path("M12 14 V3 M8.5 6.5 L12 3 L15.5 6.5")),
     "sketch_plane_at": neutral(path("M3 18 L8 11 H21 L16 18 Z")) + accent(path("M12 14.5 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 M14 9 V12 M14 17 V20 M9 14.5 H12 M16 14.5 H19")),
     "settings": neutral(path(GEAR)) + accent(path("M12 9 A3 3 0 1 1 11.99 9 Z")),
+    "trim": neutral(path("M3 12 H8.5 M15.5 12 H21 M12 3.5 V20.5")) + accent(path("M9.5 12 H14.5", extra=' stroke-dasharray="1.6 2"')),
+    # drawn by hand in earlier rounds, kept as the files are (the marker None: the file is not written again)
+    "shell": None, "text": None, "xray": None, "section": None,
 }
 
 # --------------------------- help illustrations (before / after) ---------------------------
@@ -260,6 +263,8 @@ help_art = {
     "sketch_plane": scene(plane(L[0] - 22, L[1] - 26), plane(R[0] - 22, R[1] - 50)),
     "sketch_plane_at": scene(f'<path d="M{L[0]-30} {L[1]-8} L{L[0]-14} {L[1]-40} H{L[0]+36} L{L[0]+20} {L[1]-8} Z" fill="none" stroke="{N}" stroke-width="2"/><circle cx="{L[0]+6}" cy="{L[1]-24}" r="4" fill="{A}"/>', f'<path d="M{R[0]-30} {R[1]-8} L{R[0]-14} {R[1]-40} H{R[0]+36} L{R[0]+20} {R[1]-8} Z" fill="{A}" fill-opacity=".25" stroke="{A}" stroke-width="2"/><circle cx="{R[0]+6}" cy="{R[1]-24}" r="4" fill="{A}"/>'),
     "settings": scene(b0(L[0] - 18, L[1] - 24), b0(R[0] - 18, R[1] - 24) + f'<path d="{gear_path(8, 14, 10.5, R[0] + 20, R[1] - 70)}" stroke="{A}" stroke-width="2" fill="{A}" fill-opacity=".2"/>'),
+    "trim": scene(f'<path d="M{L[0]-40} {L[1]-30} H{L[0]+40}" stroke="{N}" stroke-width="3" fill="none"/><path d="M{L[0]-10} {L[1]-56} V{L[1]-4} M{L[0]+14} {L[1]-56} V{L[1]-4}" stroke="{N}" stroke-width="3" fill="none"/>', f'<path d="M{R[0]-40} {R[1]-30} H{R[0]-10} M{R[0]+14} {R[1]-30} H{R[0]+40}" stroke="{N}" stroke-width="3" fill="none"/><path d="M{R[0]-10} {R[1]-56} V{R[1]-4} M{R[0]+14} {R[1]-56} V{R[1]-4}" stroke="{N}" stroke-width="3" fill="none"/><path d="M{R[0]-8} {R[1]-30} H{R[0]+12}" stroke="{A}" stroke-width="4" stroke-dasharray="3 4" fill="none"/>'),
+    "shell": None, "text": None, "xray": None, "section": None,
     "round": scene(rect2d(L[0] - 30, L[1] - 50, 60, 46) + f'<circle cx="{L[0]+30}" cy="{L[1]-50}" r="4" fill="{A}"/>',
                    f'<path d="M{R[0]-30} {R[1]-4} V{R[1]-50} H{R[0]+14} A16 16 0 0 1 {R[0]+30} {R[1]-34} V{R[1]-4} Z" fill="{N}" fill-opacity=".04" stroke="{N}" stroke-width="1.8"/>'
                    f'<path d="M{R[0]+14} {R[1]-50} A16 16 0 0 1 {R[0]+30} {R[1]-34}" stroke="{A}" stroke-width="3" fill="none"/>'),
@@ -318,6 +323,7 @@ tools = [
     ("finish", "Finish sketch", "K", "Leaves the sketch and returns to the view you had before it. The shapes you drew stay in the document as a sketch. K, D and P do the same.", ["The view turns back by itself (the setting 'Turn the view square to the sketch automatically' switches this off)."]),
     ("fill", "Fill", "F", "Makes a flat shape out of a closed loop. Click an edge of a body (the edge of a hole, the inner circle of a pipe) or the lines of a shape; Shift adds more edges when the loop is made of several. The shape appears on the plane of the loop with exactly the same geometry (a circle stays a circle) and the Pull tool starts with it, so you can close the hole or make a plug.", ["A negative distance goes into the body and fills the hole; a positive one makes a plug on top.", "If the edges are not closed or not flat, a message says why."]),
     ("join", "Join ends", "J", "Joins open lines and curves that almost meet. Select the lines you want (nothing selected means the whole sketch), choose the largest gap to bridge, and the dashed preview shows the new connections. Enter confirms, Esc cancels. Tiny gaps are closed by moving the ends together; larger ones get a short line.", ["Ends are paired starting with the closest ones; every end is used at most once.", "Ends that stay free are highlighted in the preview."]),
+    ("trim", "Trim", "Z", "In a sketch: click a line, an arc, a circle or a side of a rectangle and the piece of it between the nearest crossings (or the places where other shapes touch it) is removed. Drag over several shapes to remove every piece you pass over; the preview shows in red what would disappear. A shape with no crossing goes whole, a rectangle falls apart into its sides first.", ["Z or Esc ends the tool; choosing a drawing tool ends it too.", "Every trim is a step of Undo."]),
     ("feedback", "Report a bug or an idea", "", "The folded row at the bottom of the right column opens a panel. Choose Bug or Idea, write what happened or what you would like (up to 1000 characters) and, if you wish, leave an e-mail for a reply. When you click the row, the program takes a picture of its own window (what you were looking at, before the panel opens); it stays in memory until you send. The diagnostics and the window picture are attached by default to a bug and not to an idea (you can change it); Take again takes the picture again with the panel hidden; Show what is sent lists every file with a check box (window.png first): a file you switch off is not sent. The diagnostics are made in the background from what the program already has in memory (about 2 seconds at most, never more than 5). The test scene of the other graphics interfaces is only in About > Save diagnostics. Nothing is sent before you press Send. If the server does not answer, your text stays and you can save the report to a file.", ["An idea needs some text; a bug can be sent without text only with the diagnostics.", "The diagnostics hold no models, no names of models, no name of the computer and no user name."]),
     ("measure", "Measure", "E", "Click two elements: a vertex, a point of a sketch line or a curve, an edge or a face. The distance appears in the view as a dimension line, with its X, Y and Z parts in a panel; two flat faces or straight edges also give their angle, two parallel faces their distance and two cylindrical faces the distance of their axes. After the first click the Selection panel shows that element alone (length, area, diameter).", ["Click a value in the panel to copy it. Several measurements can stay on the screen; Esc clears them.", "Measurements are temporary and are not saved in the file."]),
     ("line3d", "3D line", "", "Switch on 3D in the toolbar next to the Line tool: the points are no longer tied to the sketch plane. They snap to vertices, edge midpoints, circle centres and points of sketches and curves. X, Y or Z locks a direction and a typed length sets the segment; a corner radius rounds the corners (the path of a bent tube). Enter or a double click finishes the line as a Curve.", ["Without a snap and without a locked direction the point lies in the current sketch plane.", "Use the curve as the path of a Sweep."]),
@@ -339,13 +345,20 @@ def write(path, text):
 os.makedirs("assets/icons", exist_ok=True)
 os.makedirs("assets/help", exist_ok=True)
 for name, body in icons.items():
+    if body is None:
+        continue
     head = HEAD.replace('stroke-width="1.75"', 'stroke-width="0.9"') if name in FILE_BLOCK_ICONS else HEAD
     write(f"assets/icons/{name}.svg", head + body + "</svg>\n")
 for name, svg in help_art.items():
+    if svg is None:
+        continue
     write(f"assets/help/{name}.svg", svg + "\n")
-write("assets/help/tools.json", json.dumps([
+_tools = [
     {"id": i, "title": t, "shortcut": k, "text": x, "tips": tips, "illustration": f"{i}.svg", "animation": None}
-    for i, t, k, x, tips in tools], indent=2) + "\n")
+    for i, t, k, x, tips in tools]
+# the cards that were written by hand in earlier rounds (the Shell, the Text, the X-ray, the Section) are kept from scripts/tools_extra.json
+_tools += json.load(open("scripts/tools_extra.json", encoding="utf-8"))
+write("assets/help/tools.json", json.dumps(_tools, indent=2, ensure_ascii=False) + "\n")
 
 # preview page: the three application icon candidates first
 def sized(svg_text, px):

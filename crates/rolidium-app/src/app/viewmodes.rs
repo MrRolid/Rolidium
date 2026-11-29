@@ -366,7 +366,12 @@ impl App {
 
     /// The part of the right button menu of a body that is about how it looks: X-ray of this body alone, the colour of the body, the colour of the face under the pointer.
     /// Gives the command when a colour was chosen.
-    pub(super) fn body_look_menu(&mut self, ui: &mut egui::Ui, body: BodyId, face: Option<u32>) -> Option<Command> {
+    pub(super) fn body_look_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: BodyId,
+        face: Option<u32>,
+    ) -> Option<Command> {
         let mut cmd = None;
         let mut on = self.xray_bodies.contains(&body);
         let r = ui.checkbox(&mut on, tr("X-ray of this body only"));
@@ -388,7 +393,12 @@ impl App {
         });
         if let Some(f) = face {
             ui.menu_button(tr("Face colour"), |ui| {
-                let has = self.doc.face_colors_of(body).iter().find(|(x, _)| *x == f).map(|(_, c)| *c);
+                let has = self
+                    .doc
+                    .face_colors_of(body)
+                    .iter()
+                    .find(|(x, _)| *x == f)
+                    .map(|(_, c)| *c);
                 if let Some(c) = Self::colour_choice(ui, has.unwrap_or(current)) {
                     cmd = Some(Command::SetFaceColor {
                         body,

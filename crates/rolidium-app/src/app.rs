@@ -66,6 +66,7 @@ mod snap;
 mod sources;
 mod texttool;
 mod toolbar;
+mod trimtool;
 mod updates;
 mod viewanim;
 mod viewmodes;
@@ -491,6 +492,8 @@ pub struct App {
     /// The largest radius that works, told by the last refusal of a round (the panel offers it), and the mode that takes the largest where the asked one does not fit.
     blend_hint: Option<f64>,
     blend_fit: bool,
+    /// The Trim tool of the sketch.
+    trim: trimtool::TrimUi,
     /// How many faults of the kernel the person has been told about.
     crashes_seen: u32,
     /// The boxes of the edges of every mesh on the screen for the view they were made for.
@@ -753,6 +756,7 @@ impl App {
             chain_cache: Default::default(),
             warmed: Default::default(),
             crashes_seen: 0,
+            trim: Default::default(),
             blend_hint: None,
             blend_fit: false,
             tool_view_saved: None,
@@ -2386,6 +2390,8 @@ impl App {
     }
 
     fn leave_sketch(&mut self) {
+        self.trim.on = false;
+        self.trim.preview = None;
         if self.sk.take().is_some() {
             self.return_from_sketch();
             self.set_status("Left sketch mode", false);
@@ -2826,6 +2832,7 @@ impl App {
                 Key::C => self.sk.as_mut().unwrap().set_tool(SkTool::Circle),
                 Key::A => self.sk.as_mut().unwrap().set_tool(SkTool::Arc),
                 Key::X => self.sk.as_mut().unwrap().set_tool(SkTool::Axis),
+                Key::Z if !modifiers.command => self.toggle_trim(),
                 Key::V => self.view_normal_to_sketch(),
                 Key::N => self.begin_plane_at(),
                 // T and B work as in 3D: the same wizard, for the shapes of the sketch
@@ -2844,6 +2851,7 @@ impl App {
                     self.leave_sketch();
                 }
                 Key::Escape if self.link_ui.sk_open.is_some() => self.close_sketch_pattern(),
+                Key::Escape if self.trim.on => self.toggle_trim(),
                 Key::Escape => {
                     // a sketch started from the 3D view: Esc stops the shape, and when none is being drawn it ends the sketch (an empty one leaves nothing behind)
                     if self
@@ -3873,6 +3881,7 @@ impl App {
         }
         self.empty_hint_paint(ui, rect);
         self.view_mode_chip_paint(ui, rect);
+        self.trim_paint(ui, rect);
         self.plane_move_paint(ui, rect);
         self.plane_at_paint(ui, rect);
         self.paint_curve_ends(ui, rect);
@@ -4180,6 +4189,18 @@ impl App {
             (true, Some((o, d))) => plane.ray_hit(o.as_dvec3(), d.as_dvec3()),
             _ => None,
         };
+        // the Trim tool: choosing a drawing tool ends it; while it is on, the pointer is for it alone
+        if self.trim.on && sm.tool != SkTool::None {
+            self.trim.on = false;
+            self.trim.preview = None;
+        }
+        if self.trim.on {
+            let raw = hit.map(|(r, _)| r);
+            let mpp = raw.map_or(1.0, |r| self.mm_per_px(&plane, r, rect));
+            if self.trim_input(resp, raw, mpp) {
+                return;
+            }
+        }
         let snap: Option<Snap> = hit.map(|(raw, _)| {
             let mpp = self.mm_per_px(&plane, raw, rect);
             let g = if self.settings.snap {

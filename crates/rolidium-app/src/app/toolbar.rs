@@ -17,6 +17,7 @@ enum Tb {
     Mode3d,
     Helix,
     Line3d,
+    Trim,
 }
 
 struct Item {
@@ -97,6 +98,22 @@ impl App {
                 // from the 3D view too: the face to draw on is chosen first
                 why: None,
             });
+            if t == SkTool::Axis {
+                // Trim: the piece of a shape between its nearest crossings goes (works in a sketch only)
+                items.push(Item {
+                    act: Tb::Trim,
+                    id: "trim",
+                    label: "Trim",
+                    key: "Z",
+                    group: 1,
+                    selected: self.trim.on,
+                    why: if in_sketch {
+                        None
+                    } else {
+                        Some("Trim works in a sketch: press K to start one")
+                    },
+                });
+            }
             if t == SkTool::Line {
                 // the 3D switch of the Line tool: points are not tied to the sketch plane
                 let why = first.or(if tool == Some(SkTool::Line) {
@@ -192,6 +209,7 @@ impl App {
             Tb::PlanView => self.view_normal_to_sketch(),
             Tb::Mode3d => self.leave_sketch(),
             Tb::Helix => self.activate_helix(),
+            Tb::Trim => self.toggle_trim(),
             Tb::Line3d => {
                 self.line3.on = !self.line3.on;
                 if !self.line3.on {
