@@ -1255,18 +1255,14 @@ impl App {
             return;
         };
         let painter = ui.painter_at(rect);
-        let galley = painter.layout_no_wrap(
+        crate::viewlabel::text(
+            &painter,
+            cur + Vec2::new(16.0, 18.0),
+            egui::Align2::LEFT_TOP,
             t.clone(),
             egui::FontId::proportional(15.0),
             crate::theme::rgb(255, 230, 140),
         );
-        let at = cur + Vec2::new(16.0, 18.0);
-        painter.rect_filled(
-            Rect::from_min_size(at, galley.size()).expand(4.0),
-            4.0,
-            egui::Color32::from_black_alpha(180),
-        );
-        painter.galley(at, galley, crate::theme::rgb(255, 230, 140));
     }
 
     /// Whether a face is the round face of a hole or a pin of a body that has more than the round part itself (a plain cylinder is a body to repeat).

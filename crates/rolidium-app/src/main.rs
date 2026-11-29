@@ -29,6 +29,7 @@ mod sound;
 mod startup;
 mod support;
 mod theme;
+mod viewlabel;
 mod viewport;
 mod winconsole;
 #[cfg(windows)]

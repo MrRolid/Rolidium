@@ -331,6 +331,12 @@ pub enum Command {
         distance: f64,
         mode: PullMode,
     },
+    /// Pulls several faces and sketch regions at once, each by its own distance (the way "Up to" goes): one command, one step of Undo; when one cannot be pulled the
+    /// refusal says which and why, and nothing changes.
+    PullEach {
+        items: Vec<(PullItem, f64)>,
+        mode: PullMode,
+    },
     /// Pulls several faces and sketch regions at once by the same distance: one command, one step of Undo, and nothing changes when one of them cannot be pulled.
     PullMany {
         items: Vec<PullItem>,
@@ -979,6 +985,129 @@ impl Job {
 }
 
 impl Job {
+    /// Pulls several faces and sketch regions one after another, each by its own distance (`distances[i]` for `items[i]`), all or nothing. With `name_failures` a refusal
+    /// says which of the items it was and why.
+    fn pull_many(&self, st: State, items: &[PullItem], distances: &[f64], mode: PullMode, name_failures: bool) -> Result<Computed, DocError> {
+        let mode = &mode;
+
+        if items.is_empty() {
+                    return Err(KernelError::Invalid("there is nothing to pull".into()).into());
+                }
+                // a region is known by the curves that belong to it alone (its index changes when another region of the sketch is used up), a face by its id,
+                // which the history of the pull of a face of the same body carries on
+                enum Key {
+                    Face(BodyId, FaceId),
+                    Region(SketchId, Vec<rolidium_sketch::EntityId>, usize),
+                }
+                let mut keys: Vec<Key> = Vec::new();
+                for it in items.iter() {
+                    match it {
+                        PullItem::Face { body, face } => keys.push(Key::Face(*body, *face)),
+                        PullItem::Region { sketch, region } => {
+                            let sd = st
+                                .sketches
+                                .iter()
+                                .find(|s| s.id == *sketch)
+                                .ok_or(DocError::NoSuchSketch)?;
+                            let regs = sd.sketch.regions();
+                            let r = regs.get(*region).ok_or(DocError::NoSuchRegion)?;
+                            let mut ex = r.exclusive_entities.clone();
+                            ex.sort();
+                            keys.push(Key::Region(*sketch, ex, *region));
+                        }
+                    }
+                }
+                let cur_name: std::collections::HashMap<BodyId, String> = st.bodies.iter().map(|b| (b.id, b.name.clone())).collect();
+        let mut cur: State = st;
+                let mut first: Option<BodyId> = None;
+                let mut notices: Vec<String> = Vec::new();
+                for k in 0..keys.len() {
+                    let command = match &keys[k] {
+                        Key::Face(b, f) => Command::PullFace {
+                            body: *b,
+                            face: *f,
+                            distance: distances[k],
+                            mode: *mode,
+                        },
+                        Key::Region(sk, ex, idx) => {
+                            let sd = cur
+                                .sketches
+                                .iter()
+                                .find(|s| s.id == *sk)
+                                .ok_or(DocError::NoSuchSketch)?;
+                            let regs = sd.sketch.regions();
+                            let at = if ex.is_empty() {
+                                *idx
+                            } else {
+                                regs.iter()
+                                    .position(|r| {
+                                        let mut e = r.exclusive_entities.clone();
+                                        e.sort();
+                                        e == *ex
+                                    })
+                                    .ok_or(DocError::NoSuchRegion)?
+                            };
+                            Command::PullRegion {
+                                sketch: *sk,
+                                region: at,
+                                distance: distances[k],
+                                mode: *mode,
+                            }
+                        }
+                    };
+                    let job = Job {
+                        command,
+                        base: Arc::new(cur),
+                        base_revision: self.base_revision,
+                        next_id: self.next_id + k as u64,
+                    };
+                    let c = match job.compute_command() {
+                        Ok(c) => c,
+                        Err(e) if name_failures => {
+                            let what = match &items[k] {
+                                PullItem::Face { body, .. } => {
+                                    let name = cur_name.get(body).cloned().unwrap_or_default();
+                                    format!("selected face number {} (of {})", k + 1, name)
+                                }
+                                PullItem::Region { .. } => format!("selected region number {}", k + 1),
+                            };
+                            return Err(KernelError::Invalid(format!("Up to: {what} cannot be moved to the target: {e}")).into());
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    first = first.or(c.touched_body);
+                    if let Some(n) = c.notice.clone() {
+                        if !notices.contains(&n) {
+                            notices.push(n);
+                        }
+                    }
+                    // the faces that are still to be pulled keep their place in the body that was changed
+                    if let Some((b, h)) = &c.history {
+                        for later in keys.iter_mut().skip(k + 1) {
+                            if let Key::Face(lb, lf) = later {
+                                if lb == b {
+                                    let s = h.successors(0, *lf);
+                                    if let [one] = s[..] {
+                                        *lf = one;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    cur = c.state;
+                }
+                let mut c = self.done(cur, "Pull");
+                c.touched_body = first;
+                c.notice = if notices.is_empty() {
+                    None
+                } else {
+                    Some(notices.join("; "))
+                };
+                Ok(c)
+                }
+}
+
+impl Job {
     /// Runs the command. Native panics are converted into an error.
     pub fn run(self) -> Result<Computed, DocError> {
         // the command is written to the journal (the log of the program) before it is run, so that after a crash the last command is known
@@ -1255,107 +1384,10 @@ impl Job {
                 items,
                 distance,
                 mode,
-            } => {
-                if items.is_empty() {
-                    return Err(KernelError::Invalid("there is nothing to pull".into()).into());
-                }
-                // a region is known by the curves that belong to it alone (its index changes when another region of the sketch is used up), a face by its id,
-                // which the history of the pull of a face of the same body carries on
-                enum Key {
-                    Face(BodyId, FaceId),
-                    Region(SketchId, Vec<rolidium_sketch::EntityId>, usize),
-                }
-                let mut keys: Vec<Key> = Vec::new();
-                for it in items {
-                    match it {
-                        PullItem::Face { body, face } => keys.push(Key::Face(*body, *face)),
-                        PullItem::Region { sketch, region } => {
-                            let sd = st
-                                .sketches
-                                .iter()
-                                .find(|s| s.id == *sketch)
-                                .ok_or(DocError::NoSuchSketch)?;
-                            let regs = sd.sketch.regions();
-                            let r = regs.get(*region).ok_or(DocError::NoSuchRegion)?;
-                            let mut ex = r.exclusive_entities.clone();
-                            ex.sort();
-                            keys.push(Key::Region(*sketch, ex, *region));
-                        }
-                    }
-                }
-                let mut cur: State = st;
-                let mut first: Option<BodyId> = None;
-                let mut notices: Vec<String> = Vec::new();
-                for k in 0..keys.len() {
-                    let command = match &keys[k] {
-                        Key::Face(b, f) => Command::PullFace {
-                            body: *b,
-                            face: *f,
-                            distance: *distance,
-                            mode: *mode,
-                        },
-                        Key::Region(sk, ex, idx) => {
-                            let sd = cur
-                                .sketches
-                                .iter()
-                                .find(|s| s.id == *sk)
-                                .ok_or(DocError::NoSuchSketch)?;
-                            let regs = sd.sketch.regions();
-                            let at = if ex.is_empty() {
-                                *idx
-                            } else {
-                                regs.iter()
-                                    .position(|r| {
-                                        let mut e = r.exclusive_entities.clone();
-                                        e.sort();
-                                        e == *ex
-                                    })
-                                    .ok_or(DocError::NoSuchRegion)?
-                            };
-                            Command::PullRegion {
-                                sketch: *sk,
-                                region: at,
-                                distance: *distance,
-                                mode: *mode,
-                            }
-                        }
-                    };
-                    let job = Job {
-                        command,
-                        base: Arc::new(cur),
-                        base_revision: self.base_revision,
-                        next_id: self.next_id + k as u64,
-                    };
-                    let c = job.compute_command()?;
-                    first = first.or(c.touched_body);
-                    if let Some(n) = c.notice.clone() {
-                        if !notices.contains(&n) {
-                            notices.push(n);
-                        }
-                    }
-                    // the faces that are still to be pulled keep their place in the body that was changed
-                    if let Some((b, h)) = &c.history {
-                        for later in keys.iter_mut().skip(k + 1) {
-                            if let Key::Face(lb, lf) = later {
-                                if lb == b {
-                                    let s = h.successors(0, *lf);
-                                    if let [one] = s[..] {
-                                        *lf = one;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    cur = c.state;
-                }
-                let mut c = self.done(cur, "Pull");
-                c.touched_body = first;
-                c.notice = if notices.is_empty() {
-                    None
-                } else {
-                    Some(notices.join("; "))
-                };
-                Ok(c)
+            } => self.pull_many(st, items, &vec![*distance; items.len()], *mode, false),
+            Command::PullEach { items, mode } => {
+                let (its, ds): (Vec<PullItem>, Vec<f64>) = items.iter().cloned().unzip();
+                self.pull_many(st, &its, &ds, *mode, true)
             }
             Command::FillLoop { body, edges } => {
                 let b = st

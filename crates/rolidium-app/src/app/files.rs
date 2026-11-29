@@ -189,6 +189,11 @@ impl App {
         self.hover_region = None;
         self.regions_rev = u64::MAX;
         self.layers_changed = true;
+        // a new or an opened document starts with the whole model in sight: no section, no X-ray
+        self.section = viewmodes::SectionUi::default();
+        self.xray = false;
+        self.tool_view_saved = None;
+        self.pick_dirty = true;
         self.fitted = false;
         self.autosave_state = None;
         // a document that was opened is not where the guide starts; a new one calls `start_first_steps` afterwards

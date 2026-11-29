@@ -137,6 +137,12 @@ fn fs_line(i: LOut) -> @location(0) vec4<f32> {
     return i.color;
 }
 
+// Lines and triangles of the overlay (the curves and regions of sketches, curves of 3D, marks, previews of shapes) are never cut by the section: only the bodies are.
+@fragment
+fn fs_free(i: LOut) -> @location(0) vec4<f32> {
+    return i.color;
+}
+
 // ---- thick lines: one instance per segment, expanded into a screen-space quad ----
 struct TIn {
     @location(0) a: vec3<f32>,

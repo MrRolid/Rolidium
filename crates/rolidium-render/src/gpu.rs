@@ -220,6 +220,7 @@ pub struct Renderer {
     mesh_xray_pipe: wgpu::RenderPipeline,
     id_pipe: wgpu::RenderPipeline,
     line_pipe: wgpu::RenderPipeline,
+    line_free_pipe: wgpu::RenderPipeline,
     prev_tri_pipe: wgpu::RenderPipeline,
     thick_pipe: wgpu::RenderPipeline,
     ids_dirty: bool,
@@ -457,6 +458,27 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        let line_free_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("lines (overlay)"),
+            layout: Some(&scene_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_line"),
+                compilation_options: Default::default(),
+                buffers: &[Some(line_vb.clone())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_free"),
+                compilation_options: Default::default(),
+                targets: &[color_target(alpha)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::LineList),
+            depth_stencil: Some(depth(false, 0)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
         let prev_tri_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("preview triangles"),
             layout: Some(&scene_layout),
@@ -468,7 +490,7 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_line"),
+                entry_point: Some("fs_free"),
                 compilation_options: Default::default(),
                 targets: &[color_target(alpha)],
             }),
@@ -495,7 +517,7 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_line"),
+                entry_point: Some("fs_free"),
                 compilation_options: Default::default(),
                 targets: &[color_target(alpha)],
             }),
@@ -592,6 +614,7 @@ impl Renderer {
             mesh_xray_pipe,
             id_pipe,
             line_pipe,
+            line_free_pipe,
             prev_tri_pipe,
             thick_pipe,
             ids_dirty: true,
@@ -1034,7 +1057,7 @@ impl Renderer {
                     pass.draw(0..p.tri_count, 0..1);
                 }
                 if p.line_count > 0 {
-                    pass.set_pipeline(&self.line_pipe);
+                    pass.set_pipeline(&self.line_free_pipe);
                     pass.set_bind_group(1, &p.line_bind, &[]);
                     pass.set_vertex_buffer(0, p.line_buf.slice(..));
                     pass.draw(0..p.line_count, 0..1);

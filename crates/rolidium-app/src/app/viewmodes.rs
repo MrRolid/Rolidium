@@ -5,7 +5,7 @@
 //! and are used by the Shell tool to show the thickness of a wall.
 
 use super::*;
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 
 /// The section: a plane across the model.
 #[derive(Clone, Debug)]
@@ -130,9 +130,13 @@ impl App {
         self.layers_changed = true;
     }
 
-    /// The Shell tool shows the thickness of the walls: a section through the middle of the body, looking at the cut, unless the person has one already.
+    /// A tool shows what is inside: a section through the middle of the body, looking at the cut (unless the person has a section or the X-ray on already). The view as it
+    /// was before is kept, and when the tool ends (`on` false) it is given back, whatever happened to the section meanwhile.
     pub(super) fn section_for_tool(&mut self, on: bool, centre: Option<DVec3>) {
         if on {
+            if self.tool_view_saved.is_none() {
+                self.tool_view_saved = Some((self.xray, self.section.clone()));
+            }
             if self.section.on || self.xray {
                 return;
             }
@@ -152,14 +156,45 @@ impl App {
             self.section.pos = centre.map_or((self.section.lo + self.section.hi) / 2.0, |c| c[axis]);
             self.section.on = true;
             self.section.by_tool = true;
-        } else if self.section.by_tool {
-            self.section.on = false;
-            self.section.by_tool = false;
+        } else if let Some((xray, section)) = self.tool_view_saved.take() {
+            self.xray = xray;
+            self.section = section;
         } else {
             return;
         }
         self.pick_dirty = true;
         self.layers_changed = true;
+    }
+
+    /// While a section or the X-ray is on, a label in the view says so (the part that is cut away is not there, which looks like a fault of the drawing).
+    pub(super) fn view_mode_chip_paint(&self, ui: &egui::Ui, rect: Rect) {
+        let mut parts: Vec<String> = Vec::new();
+        if self.section.on {
+            let axis = ["X", "Y", "Z", ""][self.section.axis.min(3)];
+            parts.push(trf(
+                "Section is on ({} {} mm): part of the model is cut away. Y turns it off",
+                &[axis.to_string(), format!("{:.1}", self.section.pos)],
+            ));
+        }
+        if self.xray {
+            parts.push(tr("X-ray is on. Q turns it off"));
+        }
+        if parts.is_empty() {
+            return;
+        }
+        let painter = ui.painter().with_clip_rect(rect);
+        let mut y = rect.min.y + 10.0;
+        for t in parts {
+            let r = crate::viewlabel::text(
+                &painter,
+                Pos2::new(rect.center().x, y),
+                egui::Align2::CENTER_TOP,
+                t,
+                egui::FontId::proportional(14.0),
+                crate::theme::rgb(255, 190, 90),
+            );
+            y = r.max.y + 6.0;
+        }
     }
 
     /// A click on a flat face while the section waits for a face: its plane is the section.

@@ -93,7 +93,7 @@ impl App {
                 EdgeSnap::Equal => tr("equal distance"),
                 EdgeSnap::Middle(_) => tr("edge middle"),
             };
-            painter.text(
+            crate::viewlabel::text(&painter, 
                 ps + Vec2::new(14.0, 12.0),
                 egui::Align2::LEFT_TOP,
                 text,
@@ -565,7 +565,8 @@ impl App {
         }
         if let Some(l) = h.label {
             if let Some(p) = self.project(h.plane.to_3d(h.cur).as_vec3(), rect) {
-                ui.painter().text(
+                crate::viewlabel::text(
+                    ui.painter(),
                     p + egui::vec2(14.0, -18.0),
                     egui::Align2::LEFT_BOTTOM,
                     tr(l),

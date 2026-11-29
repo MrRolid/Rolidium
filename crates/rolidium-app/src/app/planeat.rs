@@ -686,7 +686,7 @@ impl App {
             sheet(&prop.plane, half, 55);
             if let Some(c) = self.project(h.point.as_vec3(), rect) {
                 painter.circle_filled(c, 5.0, col);
-                painter.text(
+                crate::viewlabel::text(&painter, 
                     c + Vec2::new(10.0, -10.0),
                     egui::Align2::LEFT_BOTTOM,
                     format!(
@@ -721,7 +721,7 @@ impl App {
                 };
                 painter.circle_filled(s, 6.0, col);
                 painter.circle_stroke(s, 8.0, Stroke::new(1.5, col));
-                painter.text(
+                crate::viewlabel::text(&painter, 
                     s + Vec2::new(11.0, -9.0),
                     egui::Align2::LEFT_BOTTOM,
                     label,

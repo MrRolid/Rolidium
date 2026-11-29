@@ -113,7 +113,7 @@ impl App {
                 at.x.clamp(rect.min.x + 8.0, (rect.max.x - 90.0).max(rect.min.x + 8.0));
             at.y =
                 at.y.clamp(rect.min.y + 8.0, (rect.max.y - 24.0).max(rect.min.y + 8.0));
-            painter.text(at, egui::Align2::LEFT_TOP, text, font.clone(), col);
+            crate::viewlabel::text(&painter, at, egui::Align2::LEFT_TOP, text, font.clone(), col);
         };
         if let Some(sm) = &self.sk {
             let half = (self.camera.distance * 0.45) as f64;
@@ -145,7 +145,7 @@ impl App {
                         painter.line_segment([q[0].lerp(q[3], t), q[1].lerp(q[2], t)], grid);
                     }
                     if let Some(c) = ui.input(|i| i.pointer.latest_pos()) {
-                        painter.text(
+                        crate::viewlabel::text(&painter, 
                             c + Vec2::new(16.0, -22.0),
                             egui::Align2::LEFT_BOTTOM,
                             tr("Click on the face to draw on"),

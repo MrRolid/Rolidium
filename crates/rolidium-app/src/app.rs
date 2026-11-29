@@ -173,6 +173,16 @@ struct UpToState {
     kind: PullKind,
     origin: DVec3,
     normal: Vec3,
+    /// The other faces and regions that are selected together with the first: each of them goes up to the target along its own normal.
+    others: Vec<UpToItem>,
+}
+
+/// One of the faces or regions that "Up to" takes to the target.
+#[derive(Clone, Copy)]
+struct UpToItem {
+    kind: PullKind,
+    origin: DVec3,
+    normal: Vec3,
 }
 
 impl PullState {
@@ -470,6 +480,8 @@ pub struct App {
     /// The edges that a round also treats, asked on threads for bodies of many faces: what is being asked, and the answers that came.
     /// The bodies of many faces whose slow answers were worked out in the background (by the identity of the shape).
     warmed: std::collections::HashSet<usize>,
+    /// The X-ray and the section as they were before a tool turned them on (the tool gives them back when it ends).
+    tool_view_saved: Option<(bool, viewmodes::SectionUi)>,
     /// How many faults of the kernel the person has been told about.
     crashes_seen: u32,
     /// The boxes of the edges of every mesh on the screen for the view they were made for.
@@ -729,6 +741,7 @@ impl App {
             chain_cache: Default::default(),
             warmed: Default::default(),
             crashes_seen: 0,
+            tool_view_saved: None,
             edge_screen: Default::default(),
             probe_bodies: Default::default(),
             chain_pending: Default::default(),
@@ -1910,47 +1923,72 @@ impl App {
         if !self.idle() {
             return;
         }
-        let state = if let Some((s, i)) = self.region_sel {
-            self.regions.iter().find(|r| r.id == s).and_then(|sr| {
-                (i < sr.regions.len()).then(|| UpToState {
-                    kind: PullKind::Region { sketch: s, idx: i },
-                    origin: sr.plane.origin,
-                    normal: sr.plane.normal.as_vec3(),
-                })
-            })
-        } else if let [(b, f)] = self.selection[..] {
+        let mut items: Vec<UpToItem> = Vec::new();
+        // the faces that are selected (a flat one, or a round one: a hole, a pin, a round: up to the target along its normal, the diameter follows)
+        for &(b, f) in &self.selection {
             let flat = self
                 .entry(b)
                 .and_then(|m| m.faces.get(f as usize))
                 .filter(|m| m.kind == FaceKind::Plane)
-                .map(|m| UpToState {
+                .map(|m| UpToItem {
                     kind: PullKind::Face { body: b, face: f },
                     origin: m.origin,
                     normal: m.normal.as_vec3().normalize(),
                 });
-            // a round face (a hole, a pin, a round): up to the target along its normal; the diameter follows
-            flat.or_else(|| {
+            let item = flat.or_else(|| {
                 self.round_pull_info(b, f)?;
                 let (point, normal) = self.round_pull_grab(b, f)?;
-                Some(UpToState {
+                Some(UpToItem {
                     kind: PullKind::Face { body: b, face: f },
                     origin: point.as_dvec3(),
                     normal,
                 })
-            })
-        } else {
-            None
-        };
-        match state {
-            Some(st) => {
-                self.up_to = Some(st);
-                self.set_status(
-                    "Up to: click a face, an edge, a vertex or a point on a face (Esc cancels)",
-                    false,
-                );
+            });
+            if let Some(it) = item {
+                items.push(it);
             }
-            None => self.set_status("Select a flat face or a sketch region first", true),
         }
+        // the regions of sketches that are selected
+        let mut regions: Vec<(SketchId, usize)> = self.region_multi.clone();
+        if let Some(r) = self.region_sel {
+            if !regions.contains(&r) {
+                regions.push(r);
+            }
+        }
+        for (s, i) in regions {
+            if let Some(sr) = self.regions.iter().find(|r| r.id == s) {
+                if i < sr.regions.len() {
+                    items.push(UpToItem {
+                        kind: PullKind::Region { sketch: s, idx: i },
+                        origin: sr.plane.origin,
+                        normal: sr.plane.normal.as_vec3(),
+                    });
+                }
+            }
+        }
+        if items.is_empty() {
+            self.set_status("Select a flat face or a sketch region first", true);
+            return;
+        }
+        let first = items.remove(0);
+        let more = items.len();
+        self.up_to = Some(UpToState {
+            kind: first.kind,
+            origin: first.origin,
+            normal: first.normal,
+            others: items,
+        });
+        self.set_status(
+            if more == 0 {
+                tr("Up to: click a face, an edge, a vertex or a point on a face (Esc cancels)")
+            } else {
+                trf(
+                    "Up to: click a face, an edge, a vertex or a point on a face; all {} selected faces go there (Esc cancels)",
+                    &[(more + 1).to_string()],
+                )
+            },
+            false,
+        );
     }
 
     /// What the cursor is over for "up to": a vertex, else an edge, else a face.
@@ -2014,11 +2052,62 @@ impl App {
             .map(|f| f.origin)
             .collect();
         let d = snap::align_to_planes(raw, up.origin, n, planes);
-        if d.abs() < 1e-3 {
-            self.set_status("The face is already there", false);
+        if up.others.is_empty() {
+            if d.abs() < 1e-3 {
+                self.set_status("The face is already there", false);
+                return;
+            }
+            self.submit_pull(up.kind, up.origin, up.normal, d, PullMode::Auto);
             return;
         }
-        self.submit_pull(up.kind, up.origin, up.normal, d, PullMode::Auto);
+        // several faces: each goes to the target along its own normal
+        let mut each: Vec<(PullItem, f64)> = Vec::new();
+        let all: Vec<UpToItem> = std::iter::once(UpToItem {
+            kind: up.kind,
+            origin: up.origin,
+            normal: up.normal,
+        })
+        .chain(up.others.iter().copied())
+        .collect();
+        for it in all {
+            let nn = it.normal.as_dvec3();
+            let raw = snap::up_to_distance(it.origin, nn, target);
+            // the exact planes of the faces that are parallel to this one (the target of an edge or a vertex is single precision)
+            let pl: Vec<DVec3> = self
+                .meshes
+                .iter()
+                .flat_map(|m| m.faces.iter())
+                .filter(|f| f.kind == FaceKind::Plane && f.normal.dot(nn).abs() > 0.9999)
+                .map(|f| f.origin)
+                .collect();
+            let dist = snap::align_to_planes(raw, it.origin, nn, pl);
+            if dist.abs() < 1e-3 {
+                continue;
+            }
+            let item = match it.kind {
+                PullKind::Face { body, face } => PullItem::Face {
+                    body,
+                    face: FaceId(face),
+                },
+                PullKind::Region { sketch, idx } => PullItem::Region { sketch, region: idx },
+                PullKind::Edges { .. } => continue,
+            };
+            each.push((item, dist));
+        }
+        if each.is_empty() {
+            self.set_status("The faces are already there", false);
+            return;
+        }
+        if !self.idle() {
+            self.set_status("Still working on the previous operation", true);
+            return;
+        }
+        self.pending = None;
+        self.submit(Command::PullEach {
+            items: each,
+            mode: PullMode::Auto,
+        });
+        self.set_status("Computing…", false);
     }
 
     fn cancel_pull(&mut self) {
@@ -3673,7 +3762,7 @@ impl App {
                 ));
             }
             let painter = ui.painter().with_clip_rect(rect);
-            painter.text(
+            crate::viewlabel::text(&painter, 
                 cur + Vec2::new(16.0, -22.0),
                 egui::Align2::LEFT_BOTTOM,
                 text,
@@ -3681,7 +3770,7 @@ impl App {
                 crate::theme::rgb(255, 230, 140),
             );
             if let Some(why) = &self.mesh_ui.blocked {
-                painter.text(
+                crate::viewlabel::text(&painter, 
                     cur + Vec2::new(16.0, 22.0),
                     egui::Align2::LEFT_TOP,
                     meshtool::short_reason(why),
@@ -3717,7 +3806,7 @@ impl App {
                         );
                     }
                 }
-                painter.text(
+                crate::viewlabel::text(&painter, 
                     cur + Vec2::new(20.0, 16.0),
                     egui::Align2::LEFT_TOP,
                     label,
@@ -3740,6 +3829,7 @@ impl App {
             self.link_cursor_paint(ui, rect);
         }
         self.empty_hint_paint(ui, rect);
+        self.view_mode_chip_paint(ui, rect);
         self.plane_move_paint(ui, rect);
         self.plane_at_paint(ui, rect);
         self.paint_curve_ends(ui, rect);
@@ -4376,7 +4466,7 @@ impl App {
                 .and_then(|r| self.project(plane.to_3d(r).as_vec3(), rect))
             {
                 painter.circle_stroke(rp, 8.0, Stroke::new(2.0, crate::theme::rgb(255, 150, 60)));
-                painter.text(
+                crate::viewlabel::text(&painter, 
                     rp + Vec2::new(10.0, -16.0),
                     egui::Align2::LEFT_BOTTOM,
                     tr("reference"),
@@ -4531,7 +4621,7 @@ impl App {
         }
         let font = egui::FontId::proportional(13.0);
         if !tag.is_empty() {
-            painter.text(
+            crate::viewlabel::text(&painter, 
                 c + Vec2::new(14.0, 10.0),
                 egui::Align2::LEFT_TOP,
                 tag,
@@ -4587,7 +4677,7 @@ impl App {
         // the right button multiplies a circle inside a closed shape: said under the diameter box
         if let Some(h) = self.multi_hint() {
             let n = (sm.field_texts(snap.pos).len() + usize::from(sm.pieces_available())) as f32;
-            painter.text(
+            crate::viewlabel::text(&painter, 
                 c + Vec2::new(14.0, -58.0 + 21.0 * n + 2.0),
                 egui::Align2::LEFT_TOP,
                 h,

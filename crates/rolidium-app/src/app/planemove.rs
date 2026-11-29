@@ -200,7 +200,7 @@ impl App {
         } else {
             format!("{} mm", pm.typed)
         };
-        painter.text(
+        crate::viewlabel::text(&painter, 
             b + Vec2::new(14.0, -10.0),
             egui::Align2::LEFT_BOTTOM,
             text,
@@ -208,7 +208,7 @@ impl App {
             col,
         );
         if pm.waiting_target {
-            painter.text(
+            crate::viewlabel::text(&painter, 
                 a + Vec2::new(14.0, 14.0),
                 egui::Align2::LEFT_TOP,
                 tr("click a vertex, an edge or a face"),
