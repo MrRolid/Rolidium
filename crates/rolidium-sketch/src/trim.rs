@@ -215,8 +215,7 @@ pub fn trim_at(sk: &Sketch, id: EntityId, at: DVec2) -> Option<Trim> {
         .flat_map(|(_, e)| curve_of(e))
         .collect();
     let mut keep: Vec<Entity> = Vec::new();
-    let target: Curve;
-    match entity {
+    let target: Curve = match entity {
         Entity::Rect { .. } => {
             let sides = curve_of(&entity);
             let k = (0..4).min_by(|a, b| dist_to(&sides[*a], at).total_cmp(&dist_to(&sides[*b], at)))?;
@@ -229,10 +228,10 @@ pub fn trim_at(sk: &Sketch, id: EntityId, at: DVec2) -> Option<Trim> {
                     keep.push(Entity::Line { a: *a, b: *b });
                 }
             }
-            target = sides[k];
+            sides[k]
         }
-        _ => target = *curve_of(&entity).first()?,
-    }
+        _ => *curve_of(&entity).first()?,
+    };
     let total = span(&target);
     // the cuts: where the other shapes meet this one, inside it (not at its ends)
     let mut cuts: Vec<f64> = others
