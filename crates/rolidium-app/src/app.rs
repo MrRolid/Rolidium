@@ -2411,7 +2411,10 @@ impl App {
                 true
             }
             Err(err) => {
-                self.set_status(err.to_string(), true);
+                // a click without a drag makes a shape with no size: nothing is made and nothing is said about it
+                if !matches!(&err, rolidium_doc::DocError::Sketch(rolidium_doc::rolidium_sketch::SketchError::Degenerate)) {
+                    self.set_status(err.to_string(), true);
+                }
                 false
             }
         }

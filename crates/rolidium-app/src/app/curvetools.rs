@@ -929,7 +929,7 @@ impl App {
             field(ui, &tr("Start angle"), &mut h.start, "°", true);
             field(ui, &tr("Cone angle"), &mut h.cone, "°", true);
             if let Some(e) = &h.error {
-                ui.colored_label(crate::theme::rgb(255, 120, 110), tr(e));
+                ui.colored_label(crate::theme::rgb(255, 120, 110), crate::i18n::tr_joined(e));
             }
             ui.horizontal(|ui| {
                 if ui

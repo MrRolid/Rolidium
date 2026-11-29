@@ -563,7 +563,7 @@ impl App {
                     );
                 }
                 if let Some(e) = &u.error {
-                    ui.colored_label(crate::theme::rgb(255, 120, 120), tr(e));
+                    ui.colored_label(crate::theme::rgb(255, 120, 120), crate::i18n::tr_joined(e));
                 }
                 ui.weak(tr("Click another face to move the text there"));
                 ui.horizontal(|ui| {

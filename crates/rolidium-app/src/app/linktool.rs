@@ -2631,10 +2631,11 @@ impl App {
                             let r = ui.selectable_label(self.link_sel == Some(l.id), t);
                             let r = match (&l.error, l.warnings.first()) {
                                 (Some(e), _) => r.on_hover_text(format!(
-                                    "{}: {e}",
-                                    tr("The last calculation failed; the link keeps its last result")
+                                    "{}: {}",
+                                    tr("The last calculation failed; the link keeps its last result"),
+                                    crate::i18n::tr_joined(e)
                                 )),
-                                (None, Some(w)) => r.on_hover_text(w),
+                                (None, Some(w)) => r.on_hover_text(crate::i18n::tr_joined(w)),
                                 _ => r.on_hover_text(tr("Click to change the numbers of the link")),
                             };
                             self.probe_widget(&format!("link_row_{}", l.id), r.rect);

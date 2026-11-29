@@ -76,12 +76,21 @@ impl Catalog {
     }
 
     pub fn translate(&self, text: &str) -> String {
+        self.translate_depth(text, 0)
+    }
+
+    /// The translation of a message; a text with the values of a pattern translates the values too (a message that has another message inside it), and the name of
+    /// the native operation that the kernel puts before its message ("fillet: ...") is left out when the rest is known.
+    fn translate_depth(&self, text: &str, depth: u32) -> String {
         if let Some(t) = self.exact.get(text) {
             return t.clone();
         }
+        if depth > 4 {
+            return text.to_string();
+        }
         for (parts, out) in &self.patterns {
             if let Some(vals) = match_pattern(parts, text) {
-                let mut it = vals.into_iter();
+                let mut it = vals.into_iter().map(|v| self.translate_depth(&v, depth + 1));
                 let mut res = String::new();
                 for (i, piece) in out.split("{}").enumerate() {
                     if i > 0 {
@@ -90,6 +99,15 @@ impl Catalog {
                     res.push_str(piece);
                 }
                 return res;
+            }
+        }
+        // "fillet: fillet failed (...)": the name of the native call and a colon in front of a message that is known
+        if let Some((head, rest)) = text.split_once(": ") {
+            if !head.is_empty() && head.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-') {
+                let t = self.translate_depth(rest, depth + 1);
+                if t != rest {
+                    return t;
+                }
             }
         }
         text.to_string()
@@ -338,6 +356,22 @@ mod tests {
         assert_eq!(parse_num("inf"), None);
     }
 
+    /// A message of the kernel that another message wraps, with the name of the native call in front, is translated as a whole.
+    #[test]
+    fn composed_messages_of_the_kernel_are_translated_inside_out() {
+        let dir = std::env::temp_dir().join(format!("rolidium-lang-c-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("ROLIDIUM_LANG_DIR", &dir);
+        set_language("cs");
+        let t = tr_joined("The inner edges could not be rounded: fillet: fillet failed (radius too large for the selected edges?)");
+        assert!(t.starts_with("Vnit") && t.contains("zaoblen") && !t.contains("fillet"), "{t}");
+        let t = tr_joined("The outer edges could not be rounded: fillet: fillet: the kernel crashed with SIGSEGV (a bad memory access or a stack overflow)");
+        assert!(t.contains("SIGSEGV") && !t.contains("kernel crashed"), "{t}");
+        let t = tr_joined("The outer edges could not be rounded: The operation produced an invalid solid, so it was not applied");
+        assert!(t.starts_with("Vn") && !t.contains("produced"), "{t}");
+        set_language("en");
+    }
+
     #[test]
     fn language_switch_without_restart() {
         // Uses a private directory so the test does not depend on installed files.
@@ -395,7 +429,7 @@ mod coverage {
     fn scan(text: &str, out: &mut Vec<String>) {
         let text = text.split("#[cfg(test)]").next().unwrap_or(text);
         let bytes = text.as_bytes();
-        for name in ["tr", "trf", "set_status", "set_status_quiet", "Invalid", "fail"] {
+        for name in ["tr", "trf", "set_status", "set_status_quiet", "Invalid", "fail", "notes.push", "warnings.push"] {
             let pat = format!("{name}(");
             let mut from = 0;
             while let Some(i) = text[from..].find(&pat) {
@@ -452,7 +486,15 @@ mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
-        "Pieces", "Round size {} → {} mm", "Diameter {} → {} mm", "the round is gone", "the hole is closed", "the pin is gone",
+        "Pieces", "the flat faces do not close ({} edges belong to one face only; the part has details as small as the accuracy)",
+        "two points of a face are the same point (edge {})", "an arc of a face could not be made (edge {}, kind {}, error {}, parameters {} {}, radius {})",
+        "a flat face could not be made (face {})", "a face could not be made (face {})", "the faces could not be sewn together ({} edges stay open)",
+        "The body '{}' is made by the link '{}', so editing it by hand would break the link. Remove the link first (the command 'unlink' keeps the bodies as they are), or leave the body alone",
+        "selected face number {} (of {})", "selected region number {}", "Open CASCADE error: {}", "unspecified failure", "unknown native error",
+        "the kernel crashed with {}", "SIGSEGV (a bad memory access or a stack overflow)", "SIGBUS (a bad memory access)", "SIGFPE (an arithmetic fault)",
+        "SIGILL (an illegal instruction)", "SIGABRT (the library aborted)",
+        "The kernel crashed during the last operation, which was cancelled. Save your work and restart the program soon.",
+        "Round size {} → {} mm", "Diameter {} → {} mm", "the round is gone", "the hole is closed", "the pin is gone",
         "Organic model, it stays a mesh", "The round next to the wall could not be kept at the new place, so the wall was moved without it",
         "The pull went away from the body, so it was cut the other way", "{} edges where two parts of the mesh touched were separated",
         "the mesh had {} separate pieces: a solid was made of each", "Checking the mesh", "Converting a piece of the mesh", "Looking for flat and round faces",
@@ -552,7 +594,12 @@ mod coverage {
         // every message of the kernel and of the document that can reach the user
         rs_files(&root().join("crates/rolidium-kernel/src"), &mut files);
         rs_files(&root().join("crates/rolidium-doc/src"), &mut files);
+        rs_files(&root().join("crates/rolidium-sketch/src"), &mut files);
         let mut keys = Vec::new();
+        // the C++ side of the kernel: `fail("...")` messages
+        if let Ok(cpp) = std::fs::read_to_string(root().join("crates/rolidium-kernel/src/bridge.cpp")) {
+            scan(&cpp, &mut keys);
+        }
         for f in files {
             let name = f.file_name().unwrap().to_string_lossy().to_string();
             if [
@@ -581,6 +628,10 @@ mod coverage {
             }
         }
         keys.extend(EXTRA.iter().map(|s| s.to_string()));
+        // a text that is nothing but placeholders and punctuation has nothing to translate
+        // the first piece of a message the C++ side puts together with the numbers (`"... (edge " + n + ")"`) is not a message: the whole one is in EXTRA
+        keys.retain(|k| !(k.ends_with('(') || k.ends_with(' ')));
+        keys.retain(|k| k.chars().any(|c| c.is_alphabetic()) && !k.chars().all(|c| c == '{' || c == '}' || c == ':' || c == ' ' || c == ','));
         keys.sort();
         keys.dedup();
         keys.retain(|k| !k.is_empty());

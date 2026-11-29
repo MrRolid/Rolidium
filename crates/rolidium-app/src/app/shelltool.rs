@@ -552,13 +552,13 @@ impl App {
                 });
             }
             if let Some(e) = &ui_state.error {
-                ui.colored_label(crate::theme::rgb(255, 120, 120), e.as_str());
+                ui.colored_label(crate::theme::rgb(255, 120, 120), crate::i18n::tr_joined(e));
                 ui.weak(tr(
                     "A wall may be thicker than the body allows, or a small feature may be thinner than the wall: make the wall thinner, or make the feature smaller",
                 ));
             }
             for n in &ui_state.notes {
-                ui.colored_label(crate::theme::rgb(200, 200, 130), tr(n));
+                ui.colored_label(crate::theme::rgb(200, 200, 130), crate::i18n::tr_joined(n));
             }
             ui.horizontal(|ui| {
                 let r = ui.button(tr("Apply"));

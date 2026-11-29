@@ -280,9 +280,32 @@ pub(crate) fn pattern(sk: &mut SketchDoc, ids: &[EntityId], p: &SketchPattern) -
             let (p0, t0) = places[0];
             let origin = if *on_curve { centre } else { DVec2::new(p0.x, p0.y) };
             let a0 = t0.y.atan2(t0.x);
+            // shapes that stand on the curve themselves are one of the pieces, not one more: the place that is nearest to them is left empty
+            let size = (hi - lo).max_element().max(1e-9);
+            let own_place = if *on_curve && centre.is_finite() {
+                let on = distance_to_polyline(centre, points, *closed) <= 0.02 * size + 1e-6;
+                let spacing = places
+                    .windows(2)
+                    .map(|w| (w[1].0 - w[0].0).length())
+                    .fold(f64::MAX, f64::min);
+                let nearest = places
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (p, _))| (i, (DVec2::new(p.x, p.y) - centre).length()))
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                match nearest {
+                    Some((i, d)) if on && d <= 0.5 * if spacing.is_finite() && spacing < f64::MAX { spacing } else { size } => Some(i),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             for (i, (pos, tan)) in places.iter().enumerate() {
                 if i == 0 && !*on_curve {
                     continue; // the shapes are the first piece
+                }
+                if Some(i) == own_place {
+                    continue;
                 }
                 let d = DVec2::new(pos.x, pos.y) - origin;
                 let angle = if *orient { tan.y.atan2(tan.x) - a0 } else { 0.0 };
@@ -307,6 +330,26 @@ pub(crate) fn pattern(sk: &mut SketchDoc, ids: &[EntityId], p: &SketchPattern) -
         }
     }
     Ok(added)
+}
+
+/// The distance of a point from a polyline (closed: the last point joins the first).
+fn distance_to_polyline(p: DVec2, pts: &[DVec2], closed: bool) -> f64 {
+    let n = pts.len();
+    if n == 0 {
+        return f64::MAX;
+    }
+    if n == 1 {
+        return (p - pts[0]).length();
+    }
+    let segs = if closed { n } else { n - 1 };
+    (0..segs)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            let ab = b - a;
+            let t = if ab.length_squared() < 1e-18 { 0.0 } else { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) };
+            (p - (a + ab * t)).length()
+        })
+        .fold(f64::MAX, f64::min)
 }
 
 /// Mirrors the shapes (`ids`, empty: all of them) in the line through `a` and `b`; with `keep` the originals stay, else they are replaced.
