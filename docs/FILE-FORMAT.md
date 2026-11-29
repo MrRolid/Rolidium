@@ -186,3 +186,10 @@ The ids are of the same series as the ids of the bodies (a group lists a mesh in
 ```
 
 `verified` says that the mesh was checked and is closed and consistent (the edits of a wall or a hole then need no new check). Unknown fields are kept like those of a body. `meshes/<id>.rmesh` is the welded indexed mesh in a compact form (stored in the zip as it is, it is already deflated): the 5 bytes `RMSH1`, then a zlib stream of: the number of vertices (u32 LE), the number of triangles (u32 LE), the coordinates (3 f32 per vertex, taken as u32 bit patterns) as four **byte planes** (all the first bytes, then all the second bytes, and so on), and the vertex indices of the triangles as differences to the previous index (zigzag coded) in four byte planes. A mesh from a printer is mostly neighbouring numbers, so the planes pack well: a sphere of 2 million triangles is 3 MB (the binary STL is 99 MB); a mesh of scattered numbers is bigger. The regions (walls and holes) are not stored: they are found again, in the background, when the file is opened.
+
+## Colours of faces (0.3.2)
+
+`bodies/<id>.json` may contain `"face_colors": [{"anchor": {"kind": "plane", "normal": [x, y, z], "origin": [x, y, z], "radius": 0, "area": 800}, "color": [r, g, b]}]` (colours 0 to 1): the faces that have a colour of
+their own. The face is found again by its anchor when the body has been edited; a face that is not found has the colour of the body (`"color"`, which was always there). The format version stays 2. A
+program that does not know the key (0.3.1 and older) ignores it, shows the colours of the bodies only, and keeps the key when it saves the file again (the unknown keys of a body are carried over).
+

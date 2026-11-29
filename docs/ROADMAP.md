@@ -228,6 +228,15 @@ Nothing here is done, and it is not decided which parts will be in the open core
 * Editing the G-code by hand resets the status to unverified.
 * The header of every program carries the Rolidium version and a fingerprint of the settings it was generated with.
 
+## After 0.3.2
+
+* **Meshes made of small details (body-edc.stl)** become flat faces only: the cylinders, spheres and tori are found, but the faces do not sew together (113 edges stay open at the tolerance 0.05); the case is kept for after the release.
+* **A container with a round bottom** (cylinders r = 1 next to the torus of the bottom cut off) was not reproduced without the file.
+* **Rounds:** *Merge* (where the rounds of close edges overlap, fill the narrow gap and round it as one shape) and *Up to* for a round (the radius so that the round reaches a clicked edge or face, e.g. a full round of the top of a wall).
+* **Colours** of bodies and faces in STEP and 3MF export.
+* **A fault inside the kernel on Windows** and in the threads of Open CASCADE's own pool is not turned into an error yet (see D78).
+* **Trim** removes the pieces of one drag as several steps of Undo; one step for the whole drag.
+
 ## Done
 
 What is finished is listed in the [changelog](../CHANGELOG.md). Items that were on this page before:
