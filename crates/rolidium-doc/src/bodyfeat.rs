@@ -289,6 +289,8 @@ fn round_shell(solid: &Solid, base: &Solid, inner: f64, outer: f64, wall: f64) -
 struct Detail {
     tool: Solid,
     is_hole: bool,
+    /// A plain round hole (nothing but the cylinder): the wall round it is a pipe.
+    round_hole: Option<rolidium_kernel::CylinderInfo>,
 }
 
 /// The holes and pins of `solid` (round faces that are features) taken out one by one: the plain body and the tools that make them again.
@@ -308,8 +310,14 @@ fn without_details(solid: &Solid) -> (Solid, Vec<Detail>) {
                 continue;
             }
             if let Ok(t) = cur.feature_tool(f) {
+                // a plain round hole: the cylinder and its two ends
+                let round = cur
+                    .cylinder_info(f)
+                    .ok()
+                    .flatten()
+                    .filter(|c| c.is_hole && t.solid.face_count() == 3);
                 if let Ok(r) = cur.remove_feature(f) {
-                    found = Some((a, t, r.solid));
+                    found = Some((a, t, r.solid, round));
                     break;
                 }
             }
@@ -317,10 +325,11 @@ fn without_details(solid: &Solid) -> (Solid, Vec<Detail>) {
                 skip.push(a);
             }
         }
-        let Some((_, t, next)) = found else { break };
+        let Some((_, t, next, round)) = found else { break };
         tools.push(Detail {
             tool: t.solid,
             is_hole: t.is_hole,
+            round_hole: round,
         });
         cur = next;
     }
@@ -331,6 +340,43 @@ fn without_details(solid: &Solid) -> (Solid, Vec<Detail>) {
 /// off, the shell is made of the plain body, and they are put back (a text that sticks out or is engraved into a wall is thinner than the wall, so no
 /// offset can follow it). Returns the solid, the remarks.
 pub fn shell_with_details(
+    base: &Solid,
+    p: &ShellParams,
+    plain: Option<&Solid>,
+    texts: &[TextParams],
+) -> Result<(Solid, Vec<String>), DocError> {
+    match shell_with_details_once(base, p, plain, texts) {
+        Ok(r) => Ok(r),
+        Err(e) => {
+            // the largest wall that works is looked for (halving), so that the message can say it
+            let (mut lo, mut hi) = (0.0f64, p.thickness);
+            if p.thickness > 0.2 && !matches!(e, DocError::Kernel(KernelError::Cancelled)) {
+                for _ in 0..6 {
+                    let mid = (lo + hi) / 2.0;
+                    let mut q = p.clone();
+                    q.thickness = mid;
+                    if shell_with_details_once(base, &q, plain, texts).is_ok() {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+            }
+            if lo >= 0.1 {
+                let largest = (lo * 10.0).floor() / 10.0;
+                Err(KernelError::Invalid(format!(
+                    "A wall of {:.2} mm does not fit this body: the largest wall that works is about {largest:.1} mm (above it the walls round the small details and the close holes run into each other)",
+                    p.thickness
+                ))
+                .into())
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+fn shell_with_details_once(
     base: &Solid,
     p: &ShellParams,
     plain: Option<&Solid>,
@@ -359,6 +405,42 @@ pub fn shell_with_details(
                 }
             })?;
             notes.append(&mut n);
+            // The walls round the holes: pipes (the hole made bigger by the wall) are added to the hollow body, cut to the body, and where pipes of neighbouring holes meet they
+            // are one wall. Done for a wall that grows inwards; when it does not work the holes are only cut through the walls, as before.
+            if p.side == ShellSide::Inwards {
+                let t = p.thickness;
+                let pipes: Vec<Solid> = tools
+                    .iter()
+                    .filter_map(|d| d.round_hole)
+                    .filter_map(|c| {
+                        let axis = c.axis.normalize();
+                        Solid::cylinder(c.radius + t, c.height + 2.0 * t + 2.0, c.base - axis * (t + 1.0), axis).ok()
+                    })
+                    .collect();
+                if !pipes.is_empty() {
+                    let with_pipes = (|| -> Result<Solid, DocError> {
+                        let mut w = s.clone();
+                        for pipe in &pipes {
+                            w = w.boolean_checked(pipe, BooleanOp::Fuse)?.solid;
+                        }
+                        // what sticks out of the body is cut off
+                        let w = w.boolean_checked(&start, BooleanOp::Common)?.solid;
+                        Ok(w)
+                    })();
+                    match with_pipes {
+                        Ok(w) => {
+                            s = w;
+                            notes.push(format!(
+                                "The walls round {} holes are pipes; where the pipes of neighbouring holes meet they are one wall",
+                                pipes.len()
+                            ));
+                        }
+                        Err(_) => notes.push(
+                            "The pipes round the holes could not be made, so the holes only go through the walls".to_string(),
+                        ),
+                    }
+                }
+            }
             for d in &tools {
                 s = s
                     .boolean_checked(

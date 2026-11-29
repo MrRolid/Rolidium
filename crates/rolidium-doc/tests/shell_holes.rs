@@ -166,3 +166,47 @@ fn a_round_as_big_as_the_wall_is_not_tried_because_open_cascade_faults_on_it() {
         }
     }
 }
+
+#[test]
+fn pipes_round_close_holes_meet_into_one_wall_when_the_wall_is_thick_enough() {
+    let base = holes_box();
+    for (thickness, open) in [(2.0, true), (2.3, true), (2.5, true), (2.3, false)] {
+        let (d0, id) = doc_with(base.clone());
+        let mut p = ShellParams::new(id, thickness);
+        p.side = ShellSide::Inwards;
+        if open {
+            p.open = vec![top_anchor(&base)];
+        }
+        let mut d = d0.clone();
+        d.apply(Command::AddLink { kind: LinkKind::Shell(p), sources: vec![], name: String::new() }).unwrap();
+        let s = &d.body(id).unwrap().solid;
+        let w = d.state().links.first().map(|l| l.warnings.clone()).unwrap_or_default();
+        assert!(s.is_valid(), "wall {thickness}: valid solid");
+        // the old way (the holes only cut through the walls of the plain box) leaves out the pipes: the new solid has the volume of them as well
+        let plain = Solid::cuboid(DVec3::ZERO, DVec3::new(60.0, 40.0, 30.0)).unwrap();
+        let top = plain.faces().find(|f| plain.face_info(*f).unwrap().normal.z > 0.9).unwrap();
+        let opened: Vec<_> = if open { vec![top] } else { vec![] };
+        let mut old = plain.shell(&opened, thickness, true, false).unwrap().solid;
+        for (cx, cy) in [(12.0, 10.0), (12.0, 30.0), (48.0, 10.0), (48.0, 30.0)] {
+            for dx in [-4.75, 4.75] {
+                let hole = Solid::cylinder(2.5, 30.0, DVec3::new(cx + dx, cy, 0.0), DVec3::Z).unwrap();
+                old = old.boolean(&hole, rolidium_kernel::BooleanOp::Cut).unwrap().solid;
+            }
+        }
+        let (vn, vo) = (s.volume().unwrap(), old.volume().unwrap());
+        if thickness > 2.25 {
+            assert!(w.iter().any(|m| m.contains("pipes")), "wall {thickness}: {w:?}");
+            assert!(vn > vo + 3000.0, "wall {thickness}: the pipes round the holes are there: {vn} against {vo}; {w:?}");
+        }
+    }
+}
+
+#[test]
+fn a_wall_that_does_not_fit_says_the_largest_one_that_does() {
+    let (mut d, b) = doc_with(Solid::cuboid(DVec3::ZERO, DVec3::new(40.0, 30.0, 20.0)).unwrap());
+    let r = d.apply(Command::AddLink { kind: LinkKind::Shell(ShellParams::new(b, 15.0)), sources: vec![], name: String::new() });
+    let e = r.map(|_| ()).expect_err("15 mm walls do not fit a body 20 mm high").to_string();
+    assert!(e.contains("largest wall that works is about"), "{e}");
+    let n: f64 = e.split("about ").nth(1).unwrap().split(" mm").next().unwrap().parse().unwrap();
+    assert!((n - 9.9).abs() < 1.2, "a little under half of 20 mm: {n}");
+}

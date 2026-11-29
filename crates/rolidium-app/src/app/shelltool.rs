@@ -31,6 +31,8 @@ pub struct ShellUi {
     pub editing: Option<LinkId>,
     /// The person chose a closed hollow body (no opening) on purpose.
     pub closed: bool,
+    /// The normal of the wall that was clicked first (the section of a closed hollow body is parallel to it).
+    pub first_normal: Option<DVec3>,
     /// The inner and the outer edges are rounded, with these radii.
     pub round_inner: bool,
     pub inner_radius: f64,
@@ -149,7 +151,8 @@ impl App {
         let b = self.shell.body?;
         Some(ShellParams {
             target: b,
-            open: self.shell.open.clone(),
+            // a closed hollow body has no opening (the walls that were clicked are kept in the list for when the person goes back)
+            open: if self.shell.closed { Vec::new() } else { self.shell.open.clone() },
             thickness: self.shell.thickness,
             side: self.shell.side,
             round_corners: self.shell.round,
@@ -221,6 +224,12 @@ impl App {
             // the wall that was clicked is the first opening at once (a box becomes a box open at that side)
             if self.shell.body == Some(b) && self.shell.editing.is_none() {
                 if let Some(a) = self.shell_anchor_of_click(b, f) {
+                    self.shell.first_normal = self
+                        .entry(b)
+                        .and_then(|m| m.faces.get(f as usize))
+                        .filter(|m| m.kind == FaceKind::Plane)
+                        .map(|m| m.normal.normalize_or_zero());
+                    self.shell.closed = false;
                     self.shell.open = vec![a];
                     self.shell.key.clear();
                     self.shell_sync_selection();
@@ -246,6 +255,10 @@ impl App {
             return;
         };
         let thicken = self.shell.thicken;
+        if !thicken && self.shell.closed {
+            // a wall that is clicked in the closed mode is a wall to take away: back to the open one
+            self.shell.closed = false;
+        }
         let list = if thicken {
             &mut self.shell.walls
         } else {
@@ -298,14 +311,18 @@ impl App {
                                 self.shell.error = None;
                                 self.shell.notes = notes;
                                 self.shell.preview_on = true;
-                                // the thickness of the walls is seen only through a cut or through the walls: a section through the middle of the body
-                                if !self.section.by_tool {
+                                // the thickness of the walls is seen only through a cut: of a closed hollow body (an open one is seen into through the opening) a section through
+                                // the middle, parallel to the wall that was clicked first
+                                if self.shell.closed {
                                     let c = self
                                         .doc
                                         .body(body)
                                         .and_then(|b| b.solid.bounding_box().ok())
                                         .map(|(lo, hi)| (lo + hi) * 0.5);
-                                    self.section_for_tool(true, c);
+                                    let n = self.shell.first_normal;
+                                    self.section_for_tool(true, c, n);
+                                } else {
+                                    self.section_for_tool(false, None, None);
                                 }
                                 self.set_preview(Some(meshops::PreviewMesh {
                                     mesh,
@@ -354,7 +371,7 @@ impl App {
     }
 
     pub(super) fn shell_close(&mut self) {
-        self.section_for_tool(false, None);
+        self.section_for_tool(false, None, None);
         self.shell = ShellUi::default();
         self.drop_mesh_previews();
         self.clear_selection();
@@ -477,28 +494,42 @@ impl App {
             });
             ui.separator();
             if !ui_state.thicken {
-                ui.colored_label(
-                    crate::theme::rgb(255, 200, 100),
-                    trf("Removed walls: {}", &[ui_state.open.len().to_string()]),
-                );
-                if ui_state.open.is_empty() {
-                    ui.label(tr("Click a wall that should disappear (Ctrl or Shift adds more), or choose a closed hollow body"));
-                    let r = ui.selectable_label(ui_state.closed, tr("Closed hollow body (no opening)"));
+                // open or closed, said first: the first click on a wall takes it away
+                ui.horizontal(|ui| {
+                    let r = ui.selectable_label(!ui_state.closed, tr("Open (without the wall I clicked)"));
+                    probe_w.borrow_mut().push(("shell_open_mode", r.rect));
+                    if r.clicked() {
+                        ui_state.closed = false;
+                    }
+                    let r = ui.selectable_label(ui_state.closed, tr("Closed hollow"));
                     probe_w.borrow_mut().push(("shell_closed", r.rect));
                     if r.clicked() {
-                        ui_state.closed = !ui_state.closed;
+                        ui_state.closed = true;
                     }
-                } else {
+                });
+                ui.colored_label(
+                    crate::theme::rgb(255, 200, 100),
+                    if ui_state.closed {
+                        tr("Closed hollow body: no wall is taken away")
+                    } else {
+                        trf("Removed walls: {}", &[ui_state.open.len().to_string()])
+                    },
+                );
+                if !ui_state.closed {
                     ui.colored_label(
                         crate::theme::rgb(120, 220, 255),
-                        tr("Click more walls that should disappear (Ctrl), or confirm with Enter"),
+                        if ui_state.open.is_empty() {
+                            tr("Click a wall that should disappear (Ctrl or Shift adds more)")
+                        } else {
+                            tr("Click more walls that should disappear (Ctrl), or confirm with Enter")
+                        },
                     );
                 }
                 let mut gone = None;
-                for (i, a) in ui_state.open.iter().enumerate() {
+                for (i, a) in ui_state.open.iter().enumerate().filter(|_| !ui_state.closed) {
                     ui.horizontal(|ui| {
                         ui.label(face_name(a));
-                        if ui.small_button(tr("Close")).clicked() {
+                        if ui.small_button(tr("Keep the wall")).clicked() {
                             gone = Some(i);
                         }
                     });

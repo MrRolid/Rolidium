@@ -132,7 +132,7 @@ impl App {
 
     /// A tool shows what is inside: a section through the middle of the body, looking at the cut (unless the person has a section or the X-ray on already). The view as it
     /// was before is kept, and when the tool ends (`on` false) it is given back, whatever happened to the section meanwhile.
-    pub(super) fn section_for_tool(&mut self, on: bool, centre: Option<DVec3>) {
+    pub(super) fn section_for_tool(&mut self, on: bool, centre: Option<DVec3>, normal: Option<DVec3>) {
         if on {
             if self.tool_view_saved.is_none() {
                 self.tool_view_saved = Some((self.xray, self.section.clone()));
@@ -150,10 +150,25 @@ impl App {
             } else {
                 2
             };
+            // parallel to a wall that was given: its own axis when it lies along one, else its plane
+            let wall = normal.map(|n| n.normalize_or_zero()).filter(|n| n.length() > 0.5);
+            let axis = match wall {
+                Some(n) => {
+                    let (ax, big) = (0..3).map(|i| (i, n[i].abs())).fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+                    if big > 0.999 {
+                        ax
+                    } else {
+                        self.section.normal = n;
+                        3
+                    }
+                }
+                None => axis,
+            };
             self.section.axis = axis;
-            self.section.flip = fwd[axis] < 0.0;
+            let along = self.section.axis_normal();
+            self.section.flip = fwd.as_dvec3().dot(along) < 0.0;
             self.section_range();
-            self.section.pos = centre.map_or((self.section.lo + self.section.hi) / 2.0, |c| c[axis]);
+            self.section.pos = centre.map_or((self.section.lo + self.section.hi) / 2.0, |c| c.dot(along));
             self.section.on = true;
             self.section.by_tool = true;
         } else if let Some((xray, section)) = self.tool_view_saved.take() {
