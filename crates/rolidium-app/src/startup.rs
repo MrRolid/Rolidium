@@ -568,7 +568,16 @@ mod tests {
         std::fs::write(d.join("startup-2.mark"), "version=0.0.1\nbackend=vulkan\n").unwrap();
         // 3. rubbish
         std::fs::write(d.join("startup-3.mark"), "x").unwrap();
-        let got = scan_stale(&d, cur);
+        // The lock goes with the open file; while another test of this process starts a child program (the tests of the diagnostics do) the child holds a copy of the
+        // descriptor until it has called exec, so the lock may be seen for a moment after `drop`: that was the one flaky failure of this test. It is waited for.
+        let mut got = scan_stale(&d, cur);
+        for _ in 0..40 {
+            if !got.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            got = scan_stale(&d, cur);
+        }
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].backend, "dx12");
         assert!(!d.join("startup-2.mark").exists() && !d.join("startup-3.mark").exists());

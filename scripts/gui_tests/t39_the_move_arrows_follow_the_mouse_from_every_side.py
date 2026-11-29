@@ -42,9 +42,22 @@ def try_axes(label, kind, ident, row):
         ux, uy = dx / ln, dy / ln
         x0, y0 = c[0] + dx * 0.9, c[1] + dy * 0.9
         before = centre_of(q, kind, ident)
-        release = drag(x0, y0, x0 + ux * 40, y0 + uy * 40, steps=10)
-        time.sleep(0.3)
-        release()
+        # a drag that the window did not take (the press came while it was busy with the frame before) is made again: the test is about the direction of the move
+        for attempt in range(3):
+            release = drag(x0, y0, x0 + ux * 40, y0 + uy * 40, steps=10)
+            time.sleep(0.3)
+            release()
+            t_end = time.time() + 6.0
+            moved_now = False
+            while time.time() < t_end:
+                z = probe()
+                if not z["busy"] and abs(centre_of(z, kind, ident)[ax] - before[ax]) > 1e-6:
+                    moved_now = True
+                    break
+                time.sleep(0.2)
+            if moved_now:
+                break
+            settle(0.5)
         q = wait_for(lambda z: not z["busy"] and abs(centre_of(z, kind, ident)[ax] - before[ax]) > 1e-6, f"{label} {kind} {name}: the body moved", 20)
         after = centre_of(q, kind, ident)
         moved = after[ax] - before[ax]

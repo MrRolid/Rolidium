@@ -210,7 +210,14 @@ impl App {
         let Some(b) = self.shell.body else { return };
         let Some(body) = self.doc.body(b) else { return };
         let mut v: Vec<(BodyId, u32)> = Vec::new();
-        for a in self.shell.open.iter().chain(self.shell.walls.iter()) {
+        // While the preview shows the hollow body, the walls that were taken away are not tinted on the original (the tint lies in the plane of the cut and of the walls of an
+        // outward shell, and the two drew over each other as stripes); the walls that are to be thickened are.
+        let open: &[FaceAnchor] = if self.shell.preview_on {
+            &[]
+        } else {
+            &self.shell.open
+        };
+        for a in open.iter().chain(self.shell.walls.iter()) {
             if let Some(f) = a.find(&body.solid) {
                 v.push((b, f.0));
             }
@@ -319,6 +326,7 @@ impl App {
                 self.shell.error = None;
                 self.shell.key.clear();
                 self.set_preview(None);
+                self.shell_sync_selection();
             }
             return;
         }
@@ -334,6 +342,7 @@ impl App {
                                 self.shell.error = None;
                                 self.shell.notes = notes;
                                 self.shell.preview_on = true;
+                                self.shell_sync_selection();
                                 self.set_preview(Some(meshops::PreviewMesh {
                                     mesh,
                                     hides: Some(body),
