@@ -2338,9 +2338,8 @@ impl App {
             self.quick_first = true;
         }
         self.sk = Some(sm);
-        if quick.is_none() {
-            self.turn_to_sketch();
-        }
+        // the view turns square to the plane of the sketch, also when the sketch was started from the 3D view by a click (the first point stays where it was clicked)
+        self.turn_to_sketch();
         self.selection.clear();
         self.region_sel = None;
         self.hover_region = None;
