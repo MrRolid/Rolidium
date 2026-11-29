@@ -328,7 +328,7 @@ impl App {
     }
 
     /// The colour swatches of the right button menu of a body (one click chooses), and a picker for any other colour; gives the colour that was chosen.
-    fn colour_choice(ui: &mut egui::Ui, current: [f32; 3]) -> Option<[f32; 3]> {
+    fn colour_choice(ui: &mut egui::Ui, current: [f32; 3], seen: &mut Vec<(&'static str, Rect)>) -> Option<[f32; 3]> {
         const SWATCHES: [[f32; 3]; 12] = [
             [0.72, 0.76, 0.82],
             [0.90, 0.30, 0.30],
@@ -346,9 +346,12 @@ impl App {
         let mut chosen = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
-            for c in SWATCHES {
+            for (i, c) in SWATCHES.into_iter().enumerate() {
                 let col = Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8);
                 let r = ui.add(egui::Button::new("").fill(col).min_size(egui::vec2(20.0, 20.0)));
+                if i == 1 {
+                    seen.push(("ctx_swatch_red", r.rect));
+                }
                 if r.clicked() {
                     chosen = Some(c);
                 }
@@ -386,20 +389,21 @@ impl App {
             ui.close();
         }
         let current = self.doc.body(body).map_or([0.7; 3], |b| b.color);
-        ui.menu_button(tr("Body colour"), |ui| {
-            if let Some(c) = Self::colour_choice(ui, current) {
+        let mut seen: Vec<(&'static str, Rect)> = Vec::new();
+        let m = ui.menu_button(tr("Body colour"), |ui| {
+            if let Some(c) = Self::colour_choice(ui, current, &mut seen) {
                 cmd = Some(Command::SetBodyColor { body, color: c });
             }
         });
+        self.probe_widget("ctx_body_colour", m.response.rect);
+        for (n, r) in seen.drain(..) {
+            self.probe_widget(n, r);
+        }
         if let Some(f) = face {
-            ui.menu_button(tr("Face colour"), |ui| {
-                let has = self
-                    .doc
-                    .face_colors_of(body)
-                    .iter()
-                    .find(|(x, _)| *x == f)
-                    .map(|(_, c)| *c);
-                if let Some(c) = Self::colour_choice(ui, has.unwrap_or(current)) {
+            let mut seen_face: Vec<(&'static str, Rect)> = Vec::new();
+            let m = ui.menu_button(tr("Face colour"), |ui| {
+                let has = self.doc.face_colors_of(body).iter().find(|(x, _)| *x == f).map(|(_, c)| *c);
+                if let Some(c) = Self::colour_choice(ui, has.unwrap_or(current), &mut seen_face) {
                     cmd = Some(Command::SetFaceColor {
                         body,
                         face: FaceId(f),
@@ -414,6 +418,11 @@ impl App {
                     });
                 }
             });
+            self.probe_widget("ctx_face_colour", m.response.rect);
+            for (n, r) in seen_face.drain(..) {
+                let n = if n == "ctx_swatch_red" { "ctx_face_swatch_red" } else { n };
+                self.probe_widget(n, r);
+            }
         }
         cmd
     }
