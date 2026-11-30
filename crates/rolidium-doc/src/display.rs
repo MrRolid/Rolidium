@@ -579,8 +579,9 @@ static REGIONS: std::sync::Mutex<
     )>,
 > = std::sync::Mutex::new(Vec::new());
 
-/// How many meshes with regions are kept.
-const REGIONS_KEPT: usize = 6;
+/// How many meshes with regions are kept at the most. A mesh that nothing but this list holds any more (it was deleted, and Undo does not have it) is dropped at once; the meshes of the
+/// document are all kept (with a limit of 6 a document of 7 meshes found the regions of one after another for ever: each one pushed another out).
+const REGIONS_KEPT: usize = 64;
 
 /// The regions found for this mesh, if they are known.
 pub fn regions_of(
@@ -600,7 +601,7 @@ pub fn keep_regions(
     regions: std::sync::Arc<rolidium_mesh::regions::Regions>,
 ) {
     let mut v = REGIONS.lock().unwrap_or_else(|e| e.into_inner());
-    v.retain(|(m, _)| !std::sync::Arc::ptr_eq(m, mesh));
+    v.retain(|(m, _)| !std::sync::Arc::ptr_eq(m, mesh) && std::sync::Arc::strong_count(m) > 1);
     v.push((mesh.clone(), regions));
     while v.len() > REGIONS_KEPT {
         v.remove(0);

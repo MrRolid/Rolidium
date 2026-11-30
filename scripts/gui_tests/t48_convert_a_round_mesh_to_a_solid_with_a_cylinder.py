@@ -19,7 +19,7 @@ click(*screen(p, "mesh_convert"))
 p = wait_for(lambda q: len(q["bodies"]) == 2 and not q["busy"], "the solid is made", 60)
 b = p["bodies"][1]
 check(b["faces"] == 3, f"two discs and one round face: {b['faces']} faces")
-check(close(b["volume"], 3.14159265 * 25 * 20, 0.2), f"the volume is that of the true cylinder, a little more than the mesh's: {b['volume']} (mesh {v_mesh})")
+check(close(b["volume"], 3.14159265 * 25 * 20, 1.0), f"the volume is that of the true cylinder (within the rounding of the coordinates at the accuracy of 0.05 mm), a little more than the mesh's: {b['volume']} (mesh {v_mesh})")
 p = settle(0.6)
 c = p["extra"]["conversion"]
 check(c and c["kinds"][:5] == [2, 1, 0, 0, 0] and c["single"] == 0, f"the report: one cylinder, two planes: {c}")

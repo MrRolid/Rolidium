@@ -175,6 +175,7 @@ impl App {
     }
 
     pub(super) fn replace_document(&mut self, doc: Document, path: Option<PathBuf>) {
+        self.meshes_epoch += 1;
         self.end_tools();
         self.trim = Default::default();
         self.doc = doc;

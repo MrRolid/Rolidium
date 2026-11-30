@@ -522,9 +522,11 @@ pub struct App {
     last_title: String,
     autosave_state: Option<Arc<rolidium_doc::State>>,
     autosave_inflight: bool,
-    /// The revision of the document at each request of display meshes that has not been answered (the worker answers in order): an answer made for a revision that is not
-    /// the present one is not shown (a command that finished meanwhile has its own meshes).
+    /// The epoch of the document at each request of display meshes that has not been answered (the worker answers in order): an answer made for another epoch is not shown (a
+    /// command that finished, a step back or forward, a new or an opened document: the meshes of the present document came, or come, by themselves). Not the revision: that changes
+    /// with the regions a mesh gets, and an answer would never be shown while they are found one after another.
     meshes_requests: std::collections::VecDeque<u64>,
+    meshes_epoch: u64,
     /// The tool that made a command has closed, and its preview stays in the view (and the body it replaces stays hidden) until the result of the command is drawn.
     hold_preview: bool,
     last_autosave: Instant,
@@ -788,6 +790,7 @@ impl App {
             autosave_state: None,
             autosave_inflight: false,
             meshes_requests: Default::default(),
+            meshes_epoch: 0,
             hold_preview: false,
             last_autosave: Instant::now(),
             recovery: None,
@@ -945,7 +948,7 @@ impl App {
             .collect();
         let meshes = self.display_meshes();
         if self.worker.send(Work::Meshes { bodies, meshes }) {
-            self.meshes_requests.push_back(self.doc.revision());
+            self.meshes_requests.push_back(self.meshes_epoch);
             if self.busy == Busy::No {
                 self.busy = Busy::Meshes;
             }
@@ -1036,6 +1039,7 @@ impl App {
                     let notice = computed.notice.clone();
                     match self.doc.commit(computed) {
                         Ok(()) => {
+                            self.meshes_epoch += 1;
                             self.set_meshes(meshes);
                             // the result is drawn: the preview that stood in its place goes (the meshes just set do not have it)
                             if std::mem::take(&mut self.hold_preview) {
@@ -1091,7 +1095,7 @@ impl App {
                 Done::Meshes(Ok(meshes)) => {
                     let asked = self.meshes_requests.pop_front();
                     // an answer made for the document before a command (or a step back) is not shown: the meshes of the present document came, or come, by themselves
-                    if asked.is_none_or(|r| r == self.doc.revision()) {
+                    if asked.is_none_or(|e| e == self.meshes_epoch) {
                         self.set_meshes(meshes);
                     }
                     if self.busy == Busy::Meshes && self.meshes_requests.is_empty() {
@@ -1271,6 +1275,7 @@ impl App {
     }
 
     fn after_history_jump(&mut self, what: &str) {
+        self.meshes_epoch += 1;
         self.end_tools();
         self.clear_selection();
         self.clear_edge_preview();
