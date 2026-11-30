@@ -5,6 +5,8 @@ reasons are in [DECISIONS.md](DECISIONS.md).
 
 ## Next
 
+Questions that are open and that the people who use the program can answer are in [OPEN-QUESTIONS.md](OPEN-QUESTIONS.md).
+
 The theme of the next releases (0.2.1 and following, numbered in small steps): **Rolidium for 3D printing.** In rough order:
 
 1. **Repeat along a line and around a circle, and groups of bodies.** *(Done in the 0.2.1 development, see the changelog. Left over: groups in STEP files as an assembly structure, because the prebuilt OpenCascade has no XCAF libraries; a live mirror is only for a separate mirror image, a merged mirror is made once; patterns and mirrors of sketch shapes are copies, not links.)* A pattern of a body or a feature (holes, screws, carriages) along a line or
