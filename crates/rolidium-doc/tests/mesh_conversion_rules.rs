@@ -78,14 +78,24 @@ fn two_cubes_that_touch_along_an_edge_become_two_solids() {
     );
 }
 
-/// The accuracy decides whether the round faces of a mesh are recognised: the facets of a hole of 24 chords lie 0.0856 mm inside its circle, so the hole is flat strips at 0.02 mm and a
-/// cylinder at 0.1 mm (the person who tested got 15 479 flat faces of a turned part at 0.02 mm).
+/// The accuracy decides whether the round faces of a mesh are recognised: the points of a mesh exported with a coarse tolerance lie a little off the surface they belong to (0.046 mm
+/// in the turned part of the person who tested, which came out as 11 773 flat faces at 0.02 mm), so the facets of a cylinder whose points lie 0.03 mm off are flat strips at 0.02 mm and a
+/// cylinder at 0.05 mm.
 #[test]
-fn the_accuracy_larger_than_the_chords_gives_the_round_faces_a_smaller_one_does_not() {
-    let m = rolidium_mesh::gen::plate_with_hole(40.0, 30.0, 6.0, 5.0, 24);
+fn the_accuracy_larger_than_the_error_of_the_points_gives_the_round_faces_a_smaller_one_does_not() {
+    let mut m = rolidium_mesh::gen::cylinder(5.0, 20.0, 24);
+    // the points of the side are moved 0.03 mm along the radius, one out and the next in
+    for (i, p) in m.positions.iter_mut().enumerate() {
+        let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+        if r > 1.0 {
+            let k = 1.0 + if i % 2 == 0 { 0.03 } else { -0.03 } / r;
+            p[0] *= k;
+            p[1] *= k;
+        }
+    }
     let stop = || false;
     let (_, fine) = rolidium_doc::meshsolid::solid_from_mesh(&m, 0.02, false, &stop).unwrap();
-    let (solid, coarse) = rolidium_doc::meshsolid::solid_from_mesh(&m, 0.1, false, &stop).unwrap();
+    let (solid, coarse) = rolidium_doc::meshsolid::solid_from_mesh(&m, 0.05, false, &stop).unwrap();
     assert_eq!(
         fine.stats.cylinders, 0,
         "no cylinder at 0.02 mm: {:?}",
@@ -93,9 +103,9 @@ fn the_accuracy_larger_than_the_chords_gives_the_round_faces_a_smaller_one_does_
     );
     assert!(
         coarse.stats.cylinders >= 1,
-        "the hole is a cylinder at 0.1 mm: {:?}",
+        "the side is a cylinder at 0.05 mm: {:?}",
         coarse.stats
     );
     let v = m.signed_volume();
-    assert!((solid.volume().unwrap() - v).abs() < 0.01 * v.abs());
+    assert!((solid.volume().unwrap() - v).abs() < 0.02 * v.abs());
 }

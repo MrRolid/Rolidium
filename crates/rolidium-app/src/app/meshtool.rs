@@ -612,7 +612,7 @@ impl App {
             let r = ui
                 .add(egui::TextEdit::singleline(&mut self.mesh_ui.conv_tol).desired_width(40.0))
                 .on_hover_text(tr(
-                    "How far a point of the mesh may be from the surface of its face. The facets of a round part lie inside its true surface (up to 0.05 mm for a mesh of coarse facets): with a smaller number its round faces are not recognised and come out as many flat strips. 0.05 mm is the usual choice, up to 0.1 mm for a coarser mesh",
+                    "How far a point of the mesh may be from the surface of its face. The points of a mesh exported with a coarse tolerance lie a little off the surface they belong to (up to 0.05 mm): with a smaller number its round faces are not recognised and come out as many flat strips. 0.05 mm is the usual choice, up to 0.1 mm for a coarser mesh",
                 ));
             self.probe_widget("mesh_convert_tol", r.rect);
         });
