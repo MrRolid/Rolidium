@@ -522,6 +522,11 @@ pub struct App {
     last_title: String,
     autosave_state: Option<Arc<rolidium_doc::State>>,
     autosave_inflight: bool,
+    /// The revision of the document at each request of display meshes that has not been answered (the worker answers in order): an answer made for a revision that is not
+    /// the present one is not shown (a command that finished meanwhile has its own meshes).
+    meshes_requests: std::collections::VecDeque<u64>,
+    /// The tool that made a command has closed, and its preview stays in the view (and the body it replaces stays hidden) until the result of the command is drawn.
+    hold_preview: bool,
     last_autosave: Instant,
     recovery: Option<files::Recovery>,
     /// Set while an autosave is being opened: the path of the document it came from.
@@ -782,6 +787,8 @@ impl App {
             last_title: String::new(),
             autosave_state: None,
             autosave_inflight: false,
+            meshes_requests: Default::default(),
+            hold_preview: false,
             last_autosave: Instant::now(),
             recovery: None,
             recovering: None,
@@ -924,6 +931,11 @@ impl App {
     }
 
     fn request_meshes(&mut self) {
+        // while a command runs its result brings the meshes itself; a request made now would show the bodies as they were before it
+        if self.busy == Busy::Command {
+            self.strip_preview_entry();
+            return;
+        }
         let bodies = self
             .doc
             .bodies()
@@ -933,7 +945,24 @@ impl App {
             .collect();
         let meshes = self.display_meshes();
         if self.worker.send(Work::Meshes { bodies, meshes }) {
-            self.busy = Busy::Meshes;
+            self.meshes_requests.push_back(self.doc.revision());
+            if self.busy == Busy::No {
+                self.busy = Busy::Meshes;
+            }
+        }
+    }
+
+    /// The mesh of the preview is taken out of the meshes that are shown (the request for the meshes without it has to wait for the end of a command).
+    fn strip_preview_entry(&mut self) {
+        if self.preview_mesh.is_none() && self.meshes.iter().any(|m| m.id == meshops::PREVIEW_ID) {
+            let v: Vec<MeshEntry> = self
+                .meshes
+                .iter()
+                .filter(|m| m.id != meshops::PREVIEW_ID)
+                .cloned()
+                .collect();
+            self.meshes = Arc::new(v);
+            self.meshes_changed = true;
         }
     }
 
@@ -1008,6 +1037,11 @@ impl App {
                     match self.doc.commit(computed) {
                         Ok(()) => {
                             self.set_meshes(meshes);
+                            // the result is drawn: the preview that stood in its place goes (the meshes just set do not have it)
+                            if std::mem::take(&mut self.hold_preview) {
+                                self.preview_mesh = None;
+                                self.layers_changed = true;
+                            }
                             self.after_commit(touched);
                             if let Some(n) = notice {
                                 // the sentence of a repair says what was done: it is no error (not even when nothing needed doing)
@@ -1022,6 +1056,7 @@ impl App {
                     }
                     self.pending = None;
                     self.busy = Busy::No;
+                    self.release_preview_hold();
                     if let Some(sk) = filled {
                         self.fill_after(sk);
                     }
@@ -1035,9 +1070,12 @@ impl App {
                     self.reselect_blend = None;
                     self.pending = None;
                     self.busy = Busy::No;
+                    self.release_preview_hold();
                     self.derived_ask = Some((cmd, link, link_name, body_name));
                 }
                 Done::Command(Err(msg)) => {
+                    self.busy = Busy::No;
+                    self.release_preview_hold();
                     self.mesh_ui.select_new = false;
                     self.mesh_ui.keep_face = None;
                     self.mesh_ui.keep_body = None;
@@ -1051,11 +1089,20 @@ impl App {
                     }
                 }
                 Done::Meshes(Ok(meshes)) => {
-                    self.set_meshes(meshes);
-                    self.busy = Busy::No;
+                    let asked = self.meshes_requests.pop_front();
+                    // an answer made for the document before a command (or a step back) is not shown: the meshes of the present document came, or come, by themselves
+                    if asked.is_none_or(|r| r == self.doc.revision()) {
+                        self.set_meshes(meshes);
+                    }
+                    if self.busy == Busy::Meshes && self.meshes_requests.is_empty() {
+                        self.busy = Busy::No;
+                    }
                 }
                 Done::Meshes(Err(msg)) => {
-                    self.busy = Busy::No;
+                    self.meshes_requests.pop_front();
+                    if self.busy == Busy::Meshes && self.meshes_requests.is_empty() {
+                        self.busy = Busy::No;
+                    }
                     if !self.was_cancelled(&msg) {
                         self.set_status(msg, true);
                     }
@@ -1124,6 +1171,13 @@ impl App {
     }
 
     /// Re-selects the pulled face after a successful face pull so the user can keep pulling it.
+    /// A preview that was kept while a command ran is dropped (the command did not give a result to draw in its place).
+    fn release_preview_hold(&mut self) {
+        if std::mem::take(&mut self.hold_preview) {
+            self.set_preview(None);
+        }
+    }
+
     fn after_commit(&mut self, touched: Option<BodyId>) {
         self.clear_selection();
         if std::mem::take(&mut self.mesh_ui.select_new) {

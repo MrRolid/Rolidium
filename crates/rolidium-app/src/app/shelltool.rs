@@ -510,7 +510,24 @@ impl App {
             },
         };
         self.submit(cmd);
-        self.shell_close();
+        if self.busy != Busy::Command {
+            // the document did not take it (it is still busy): the panel stays with its numbers, nothing is lost, and the message says why
+            return;
+        }
+        self.shell_close_holding_preview();
+    }
+
+    /// The tool is done and its panel closes, but the preview (the hollow body in the place of the body) stays in the view until the result of the command is drawn:
+    /// between the preview and the result the original body is never seen.
+    fn shell_close_holding_preview(&mut self) {
+        self.section_for_tool(false, None, None);
+        self.shell = ShellUi::default();
+        self.hold_preview = self.preview_mesh.is_some();
+        self.clear_selection();
+        if self.tool == Tool::Shell {
+            self.tool = Tool::Select;
+        }
+        self.layers_changed = true;
     }
 
     #[allow(deprecated)]

@@ -235,6 +235,7 @@ impl App {
             "combine": self.probe_combine(),
             "pick": json!({"ms": round3(self.pick_stats.get().0 as f64), "bvh": self.pick_stats.get().1, "count": self.pick_stats.get().2}),
             "triangles_shown": self.meshes.iter().map(|m| m.mesh.triangle_count()).sum::<usize>(),
+            "display": self.meshes.iter().map(|m| json!({"id": m.id, "stamp": m.stamp, "faces": m.faces.len(), "triangles": m.mesh.triangle_count(), "volume": round3(mesh_volume(&m.mesh))})).collect::<Vec<_>>(),
             "face": self.probe_face(),
             "mesh_job": self.mesh_ui.job.as_ref().map(|j| round3(j.fraction() as f64)),
             "stl_dialog": self.probe_dialog(),
@@ -489,4 +490,21 @@ fn link_count(k: &rolidium_doc::LinkKind) -> u32 {
         rolidium_doc::LinkKind::Path(p, _) => rolidium_doc::path_places(p).map_or(0, |v| v.len() as u32),
         _ => 0,
     }
+}
+
+/// The volume the display mesh of a body encloses (what the window draws), to be compared with the volume of the solid.
+fn mesh_volume(m: &rolidium_kernel::Mesh) -> f64 {
+    m.indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| {
+            let (a, b, c) = (
+                m.positions[t[0] as usize],
+                m.positions[t[1] as usize],
+                m.positions[t[2] as usize],
+            );
+            a.as_dvec3().dot(b.as_dvec3().cross(c.as_dvec3())) / 6.0
+        })
+        .sum()
 }

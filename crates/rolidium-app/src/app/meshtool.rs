@@ -1004,7 +1004,8 @@ impl App {
                 }
                 None => !self.simplify_result_for(self.body_sel),
             };
-            if stale {
+            // (a preview that is kept while the command of its tool runs belongs to no tool any more, and is not stale)
+            if stale && !self.hold_preview {
                 self.drop_mesh_previews();
             }
         }
