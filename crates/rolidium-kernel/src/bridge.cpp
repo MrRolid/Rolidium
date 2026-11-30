@@ -19,6 +19,9 @@
 #include <cstdlib>
 #include <ctime>
 #include <mutex>
+#include <memory>
+#include <thread>
+#include <condition_variable>
 #include <sstream>
 #include <string>
 
@@ -317,6 +320,11 @@ auto protect_call(const char* name, F&& f) -> decltype(f()) {
 #endif
 }
 
+static double now_s() {
+    static const auto t0 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
 template <bool Lock, typename F>
 auto guarded_impl(const char* name, F&& f) -> decltype(f()) {
     std::unique_lock<std::recursive_mutex> lock(g_lock, std::defer_lock);
@@ -327,6 +335,20 @@ auto guarded_impl(const char* name, F&& f) -> decltype(f()) {
         g_hit.store(false);
     }
     RunTimer run_timer(name);
+    // ROLIDIUM_TRACE_NATIVE=1: every native call tells its name and its time on the standard error (to find which call does not look at the cancel flag)
+    static const bool trace = std::getenv("ROLIDIUM_TRACE_NATIVE") != nullptr;
+    struct Tracer {
+        const char* n;
+        bool on;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~Tracer() {
+            if (on) {
+                double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                if (ms > 200) std::fprintf(stderr, "native %s %.0f ms (ended at %.2f s)\n", n, ms, now_s());
+            }
+        }
+    } tracer{name, trace};
+    if (trace) std::fprintf(stderr, "native >> %s (at %.2f s)\n", name, now_s());
     static const bool quiet = [] {
         // Open CASCADE prints diagnostics to stdout; we report errors through Results instead.
         Message::DefaultMessenger()->RemovePrinters(STANDARD_TYPE(Message_Printer));
@@ -399,6 +421,49 @@ static Message_ProgressRange progress() { return g_indicator->Start(); }
 static void check_cancelled() {
     if (g_cancel.load() || g_hit.load()) fail("cancelled");
 }
+
+// A calculation of Open CASCADE that cannot be stopped (the integral of the volume of a body of thousands of faces takes seconds and has no progress indicator) runs on a
+// thread of its own while this call waits for it and looks at the cancel flag: a cancelled call returns at once and the thread finishes by itself, its answer is thrown
+// away. Only for calculations that read the shape and write nothing that is shared.
+template <typename R, typename F>
+R run_cancellable(const char* name, F f) {
+    struct St {
+        std::mutex m;
+        std::condition_variable cv;
+        bool done = false;
+        bool failed = false;
+        std::string err;
+        R val{};
+    };
+    auto st = std::make_shared<St>();
+    std::thread([st, f, name]() mutable {
+        R v{};
+        bool failed = false;
+        std::string err;
+        try {
+            v = guarded_free(name, [&] { return f(); });
+        } catch (const std::exception& e) {
+            failed = true;
+            err = e.what();
+        } catch (...) {
+            failed = true;
+            err = "unknown native error";
+        }
+        std::lock_guard<std::mutex> lk(st->m);
+        st->val = v;
+        st->failed = failed;
+        st->err = err;
+        st->done = true;
+        st->cv.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> lk(st->m);
+    while (!st->cv.wait_for(lk, std::chrono::milliseconds(15), [&] { return st->done; })) {
+        if (g_cancel.load()) fail("cancelled");
+    }
+    if (st->failed) fail(st->err);
+    return st->val;
+}
+
 
 /// a minus b, cancellable.
 static TopoDS_Shape cut_cancellable(const TopoDS_Shape& a, const TopoDS_Shape& b, const char* what) {
@@ -820,6 +885,7 @@ std::shared_ptr<Shape> solid_from_polygons(rust::Slice<const double> pts, rust::
         std::vector<std::pair<TopoDS_Shape, size_t>> origin;
         const size_t nf = face_offsets.size() - 1;
         for (size_t f = 0; f < nf; ++f) {
+            if ((f & 15) == 0) check_cancelled();
             if (face_offsets[f] == face_offsets[f + 1]) continue;
             bool made_face = false;
             try {
@@ -918,13 +984,20 @@ std::shared_ptr<Shape> solid_from_polygons(rust::Slice<const double> pts, rust::
         }
         ShapeFix_Shell fs(shell);
         fs.FixFaceOrientation(shell);
-        fs.Perform();
+        fs.Perform(progress());
+        check_cancelled();
         TopoDS_Shell fixed = fs.Shell();
+        check_cancelled();
         ShapeFix_Solid fsol;
         TopoDS_Solid solid = fsol.SolidFromShell(fixed);
-        GProp_GProps props;
-        BRepGProp::VolumeProperties(solid, props);
-        if (props.Mass() < 0) solid.Reverse();
+        // the volume integral of thousands of faces takes seconds and cannot be stopped: it runs apart, and a cancel does not wait for it
+        TopoDS_Shape solid_shape = solid;
+        double signed_volume = run_cancellable<double>("volume_integral", [solid_shape] {
+            GProp_GProps v;
+            BRepGProp::VolumeProperties(solid_shape, v);
+            return v.Mass();
+        });
+        if (signed_volume < 0) solid.Reverse();
         return wrap(solid);
     });
 }
@@ -1046,6 +1119,7 @@ std::shared_ptr<Shape> solid_from_surfaces(rust::Slice<const double> pts, rust::
         size_t added = 0;
         const size_t nf = face_offsets.size() - 1;
         for (size_t f = 0; f < nf; ++f) {
+            if ((f & 15) == 0) check_cancelled();
             if (face_offsets[f] == face_offsets[f + 1]) continue;
             const uint32_t l0 = face_offsets[f], l1 = face_offsets[f + 1];
             // the face is made with the loops in the given order and, when it has several, reversed: on a periodic surface the shape healing may put the
@@ -1182,7 +1256,8 @@ std::shared_ptr<Shape> solid_from_surfaces(rust::Slice<const double> pts, rust::
             ++added;
         }
         if (added == 0) fail("there are no faces");
-        sew.Perform();
+        sew.Perform(progress());
+        check_cancelled();
         if (std::getenv("ROLIDIUM_DEBUG_SURFACES")) std::fprintf(stderr, "sewing: free %d multiple %d degenerated %d\n", sew.NbFreeEdges(), sew.NbMultipleEdges(), sew.NbDegeneratedShapes());
         // faces that were not sewn into a closed shell do not become a solid whatever is done to them afterwards; saying so now saves the healing and the checks
         if (sew.NbFreeEdges() > 0) fail("the faces could not be sewn together (" + std::to_string(sew.NbFreeEdges()) + " edges stay open)");
@@ -1192,16 +1267,22 @@ std::shared_ptr<Shape> solid_from_surfaces(rust::Slice<const double> pts, rust::
         if (shell.IsNull()) fail("the faces could not be sewn into a shell");
         ShapeFix_Shell fs(shell);
         fs.FixFaceOrientation(shell);
-        fs.Perform();
+        fs.Perform(progress());
+        check_cancelled();
         TopoDS_Shell fixed = fs.Shell();
+        check_cancelled();
         ShapeFix_Solid fsol;
         TopoDS_Solid solid = fsol.SolidFromShell(fixed);
-        GProp_GProps props;
-        BRepGProp::VolumeProperties(solid, props);
-        if (props.Mass() < 0) solid.Reverse();
+        TopoDS_Shape solid_shape = solid;
+        double signed_volume = run_cancellable<double>("volume_integral", [solid_shape] {
+            GProp_GProps v;
+            BRepGProp::VolumeProperties(solid_shape, v);
+            return v.Mass();
+        });
+        if (signed_volume < 0) solid.Reverse();
         if (std::getenv("ROLIDIUM_DEBUG_SURFACES")) {
             BRepCheck_Analyzer an(solid);
-            std::fprintf(stderr, "shell closed %d solid valid %d volume %g\n", (int)BRep_Tool::IsClosed(fixed), (int)an.IsValid(), props.Mass());
+            std::fprintf(stderr, "shell closed %d solid valid %d volume %g\n", (int)BRep_Tool::IsClosed(fixed), (int)an.IsValid(), signed_volume);
             for (TopExp_Explorer ex(solid, TopAbs_FACE); ex.More(); ex.Next()) {
                 BRepCheck_Analyzer fa(ex.Current());
                 std::fprintf(stderr, " face valid %d\n", (int)fa.IsValid());
@@ -1440,6 +1521,7 @@ rust::Vec<uint32_t> face_edges(const Shape& sh, uint32_t index) {
 
 OpResult boolean_op(const Shape& a, const Shape& b, uint32_t op, bool unify) {
     return guarded("boolean", [&] {
+        check_cancelled();
         std::unique_ptr<BRepAlgoAPI_BooleanOperation> alg;
         if (op == 0) alg.reset(new BRepAlgoAPI_Fuse());
         else if (op == 1) alg.reset(new BRepAlgoAPI_Cut());
@@ -1478,6 +1560,7 @@ OpResult boolean_op(const Shape& a, const Shape& b, uint32_t op, bool unify) {
 
 OpResult unify_same_domain(const Shape& sh) {
     return guarded("unify_same_domain", [&] {
+        check_cancelled();
         ShapeUpgrade_UnifySameDomain usd(sh.s, true, true, false);
         usd.Build();
         return make_result(usd.Shape(), usd.History(), &sh, nullptr);
@@ -1486,6 +1569,7 @@ OpResult unify_same_domain(const Shape& sh) {
 
 OpResult fillet_edges(const Shape& sh, rust::Slice<const uint32_t> edges, double radius) {
     return guarded("fillet", [&] {
+        check_cancelled();
         if (!(radius > 0)) fail("fillet radius must be positive");
         BRepFilletAPI_MakeFillet mk(sh.s);
         for (uint32_t e : edges) mk.Add(radius, edge_at(sh, e));
@@ -1516,6 +1600,7 @@ OpResult fillet_edges(const Shape& sh, rust::Slice<const uint32_t> edges, double
 
 OpResult fillet_edges_radii(const Shape& sh, rust::Slice<const uint32_t> edges, rust::Slice<const double> radii) {
     return guarded("fillet", [&] {
+        check_cancelled();
         if (edges.size() != radii.size() || edges.size() == 0) fail("fillet needs one radius per edge");
         BRepFilletAPI_MakeFillet mk(sh.s);
         for (size_t i = 0; i < edges.size(); ++i) {
@@ -1558,6 +1643,7 @@ OpResult fillet_edges_radii(const Shape& sh, rust::Slice<const uint32_t> edges, 
 OpResult chamfer_edges_asym(const Shape& sh, rust::Slice<const uint32_t> edges, rust::Slice<const uint32_t> faces,
                             rust::Slice<const double> d1, rust::Slice<const double> d2) {
     return guarded("chamfer", [&] {
+        check_cancelled();
         if (edges.size() != faces.size() || edges.size() == 0) fail("chamfer needs a reference face per edge");
         if (d1.size() != edges.size() || d2.size() != edges.size()) fail("chamfer needs two distances per edge");
         BRepFilletAPI_MakeChamfer mk(sh.s);
@@ -1595,6 +1681,7 @@ OpResult chamfer_edges_asym(const Shape& sh, rust::Slice<const uint32_t> edges, 
 
 OpResult chamfer_edges(const Shape& sh, rust::Slice<const uint32_t> edges, double distance) {
     return guarded("chamfer", [&] {
+        check_cancelled();
         if (!(distance > 0)) fail("chamfer distance must be positive");
         BRepFilletAPI_MakeChamfer mk(sh.s);
         for (uint32_t e : edges) mk.Add(distance, edge_at(sh, e));
@@ -1628,11 +1715,13 @@ OpResult chamfer_edges(const Shape& sh, rust::Slice<const uint32_t> edges, doubl
 
 OpResult defeature_faces(const Shape& sh, rust::Slice<const uint32_t> faces) {
     return guarded("defeature", [&] {
+        check_cancelled();
         BRepAlgoAPI_Defeaturing df;
         df.SetShape(sh.s);
         for (uint32_t f : faces) df.AddFaceToRemove(face_at(sh, f));
         df.SetToFillHistory(true);
-        df.Build();
+        df.Build(progress());
+        check_cancelled();
         if (!df.IsDone() || df.HasErrors()) fail("the faces cannot be removed (the neighbouring faces cannot be extended to close the gap)");
         TopoDS_Shape res = df.Shape();
         if (res.IsNull()) fail("removing the faces produced an empty result");
@@ -1646,27 +1735,29 @@ OpResult defeature_faces(const Shape& sh, rust::Slice<const uint32_t> faces) {
 // that stick out (otherwise they are mitred).
 OpResult shell_solid(const Shape& sh, rust::Slice<const uint32_t> faces, double thickness, bool arcs) {
     return guarded("shell", [&] {
+        check_cancelled();
         if (!(std::abs(thickness) > 1e-6)) fail("the wall thickness must not be zero");
         GeomAbs_JoinType jt = arcs ? GeomAbs_Arc : GeomAbs_Intersection;
         OpResult r;
         if (faces.size() == 0) {
             // closed: the cavity is the solid offset inwards
             BRepOffsetAPI_MakeOffsetShape off;
-            off.PerformByJoin(sh.s, -std::abs(thickness) * (thickness < 0 ? 1.0 : -1.0), 1e-4, BRepOffset_Skin, false, false, jt);
+            off.PerformByJoin(sh.s, -std::abs(thickness) * (thickness < 0 ? 1.0 : -1.0), 1e-4, BRepOffset_Skin, false, false, jt, false, progress());
             check_cancelled();
             if (!off.IsDone()) fail("the cavity cannot be made (the walls are thicker than the body allows)");
             TopoDS_Shape cavity = off.Shape();
             if (cavity.IsNull()) fail("the cavity is empty");
             BRepAlgoAPI_Cut cut(thickness < 0 ? sh.s : cavity, thickness < 0 ? cavity : sh.s);
             cut.SetToFillHistory(true);
-            cut.Build();
+            cut.Build(progress());
+            check_cancelled();
             if (!cut.IsDone() || cut.HasErrors()) fail("the hollow body cannot be made");
             return make_result(first_solid(cut.Shape()), cut.History(), &sh, nullptr);
         }
         TopTools_ListOfShape rem;
         for (uint32_t f : faces) rem.Append(face_at(sh, f));
         BRepOffsetAPI_MakeThickSolid mk;
-        mk.MakeThickSolidByJoin(sh.s, rem, thickness, 1e-4, BRepOffset_Skin, false, false, jt);
+        mk.MakeThickSolidByJoin(sh.s, rem, thickness, 1e-4, BRepOffset_Skin, false, false, jt, false, progress());
         check_cancelled();
         if (!mk.IsDone()) fail("the shell cannot be made (a wall is thicker than the body allows, or a small feature is thinner than the wall)");
         TopoDS_Shape res = mk.Shape();
@@ -1836,6 +1927,7 @@ void loft_add(Loft& l, const Shape& face) {
 
 std::shared_ptr<Shape> loft_finish(Loft& l) {
     return guarded("loft", [&] {
+        check_cancelled();
         if (l.outer.size() < 2) fail("a loft needs at least two profiles");
         auto build = [&](const std::vector<TopoDS_Wire>& wires) {
             BRepOffsetAPI_ThruSections ts(true, l.ruled, 1e-6);
@@ -1978,6 +2070,7 @@ rust::Vec<double> path_points(const Shape& path, double deflection) {
 // constant orientation to the direction (ax, ay, az) (the axis of a helix); `rounded` rounds the corners of the path.
 std::shared_ptr<Shape> sweep_face(const Shape& face, const Shape& path, bool fixed, double ax, double ay, double az, bool rounded) {
     return guarded("sweep", [&] {
+        check_cancelled();
         TopoDS_Face f = TopoDS::Face(face.s);
         TopoDS_Wire outer = BRepTools::OuterWire(f);
         auto pipe = [&](const TopoDS_Wire& profile) {
@@ -2013,7 +2106,9 @@ void sewer_add(Sewer& sw, const Shape& sh) {
 
 std::shared_ptr<Shape> sewer_finish(Sewer& sw) {
     return guarded("sew_faces", [&] {
-        sw.sew.Perform();
+        check_cancelled();
+        sw.sew.Perform(progress());
+        check_cancelled();
         TopoDS_Shape sewn = sw.sew.SewedShape();
         if (sewn.IsNull()) fail("sewing produced nothing");
         TopoDS_Shell shell;
@@ -2327,9 +2422,13 @@ rust::String shape_diag(const Shape& sh) {
 
 double volume_of(const Shape& sh) {
     return guarded("volume", [&] {
-        GProp_GProps v;
-        BRepGProp::VolumeProperties(sh.s, v);
-        return v.Mass();
+        check_cancelled();
+        TopoDS_Shape s = sh.s;
+        return run_cancellable<double>("volume_integral", [s] {
+            GProp_GProps v;
+            BRepGProp::VolumeProperties(s, v);
+            return v.Mass();
+        });
     });
 }
 
@@ -2357,9 +2456,11 @@ Props props(const Shape& sh) {
 
 rust::Vec<double> section_plane(const Shape& sh, std::array<double, 3> o, std::array<double, 3> n, double tol) {
     return guarded("section", [&] {
+        check_cancelled();
         gp_Pln pl(gp_Pnt(o[0], o[1], o[2]), gp_Dir(n[0], n[1], n[2]));
         BRepAlgoAPI_Section sec(sh.s, pl, false);
-        sec.Build();
+        sec.Build(progress());
+        check_cancelled();
         if (!sec.IsDone() || sec.HasErrors()) fail("section failed");
         rust::Vec<double> out;
         for (TopExp_Explorer ex(sec.Shape(), TopAbs_EDGE); ex.More(); ex.Next()) {

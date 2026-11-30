@@ -215,6 +215,11 @@ fn describe_panic(p: Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "unknown panic".into())
 }
 
+/// Never called: a provoked fault always ends with an error.
+fn unreachable_fault() -> (Computed, Vec<MeshEntry>) {
+    panic!("the provoked fault did not fail")
+}
+
 fn handle(work: Work, cache: &mut MeshCache) -> Done {
     // a cancel request belongs to the job that was running; every new job starts clean
     // (the autosave runs beside the operations and must not clear their cancel request)
@@ -223,6 +228,18 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
     }
     match work {
         Work::Command(job) => {
+            // for the GUI tests: the kernel faults once inside this command (the fault is caught and the command ends with an error)
+            if let Some(kind) = std::env::var("ROLIDIUM_TEST_FAULT_ON_COMMAND")
+                .ok()
+                .and_then(|v| v.parse::<i32>().ok())
+            {
+                std::env::remove_var("ROLIDIUM_TEST_FAULT_ON_COMMAND");
+                return Done::Command(
+                    rolidium_kernel::journal::provoke_fault(kind)
+                        .map(|_| unreachable_fault())
+                        .map_err(|e| e.to_string()),
+                );
+            }
             // for the GUI tests: pretend the operation takes this long (it still reacts to Cancel)
             if let Some(ms) = std::env::var("ROLIDIUM_TEST_DELAY_MS")
                 .ok()

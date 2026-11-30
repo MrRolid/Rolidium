@@ -496,6 +496,10 @@ pub struct App {
     trim: trimtool::TrimUi,
     /// How many faults of the kernel the person has been told about.
     crashes_seen: u32,
+    /// After a fault inside the kernel was caught: the offer to save a copy of the document in a file of its own (the original is not touched).
+    crash_offer: Option<PathBuf>,
+    /// The file of the copy that is being written (the answer of the autosave thread is told from an autosave by it).
+    recovery_save: Option<PathBuf>,
     /// The boxes of the edges of every mesh on the screen for the view they were made for.
     edge_screen: std::cell::RefCell<std::collections::HashMap<u64, EdgeScreen>>,
     probe_bodies: std::cell::RefCell<Option<(u64, Vec<serde_json::Value>)>>,
@@ -763,6 +767,8 @@ impl App {
             chain_cache: Default::default(),
             warmed: Default::default(),
             crashes_seen: 0,
+            crash_offer: None,
+            recovery_save: None,
             trim: Default::default(),
             blend_hint: None,
             blend_fit: false,
@@ -5726,7 +5732,7 @@ impl eframe::App for App {
                                                             format!("{}  ({})", b.name, tr("hidden"))
                                                         };
                                                         if derived {
-                                                            t = format!("⛓ {t}");
+                                                            t = format!("{LINKED_MARK} {t}");
                                                         }
                                                         let r =
                                                             ui.selectable_label(marked.contains(&b.id), t);
@@ -6150,6 +6156,7 @@ impl eframe::App for App {
         prof!("section_panel", self.section_panel(&ctx, vr));
         prof!("text_panel", self.text_panel(&ctx, vr));
         prof!("busy_overlay", self.busy_overlay(&ctx, vr));
+        self.crash_offer_window(&ctx);
         self.mesh_overlay(&ctx, vr);
         prof!("measure_panel", self.measure_panel(&ctx, vr));
         self.body_dims_ui(&ctx, vr);
@@ -6410,6 +6417,32 @@ impl eframe::App for App {
             self.camera.orbit(6.0, 0.0);
             ctx.request_repaint();
         }
+    }
+}
+
+/// The mark before the name of a body that a link made (a pattern, a mirror, a shell). It has to be a character that the fonts of the program have
+/// (a test checks it; the chain character U+26D3 is in none of them and was drawn as an empty box).
+pub const LINKED_MARK: &str = "\u{2194}";
+
+#[cfg(test)]
+mod marks {
+    use super::*;
+
+    #[test]
+    fn the_marks_in_the_lists_exist_in_the_fonts() {
+        let ctx = egui::Context::default();
+        install_fallback_fonts(&ctx);
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        let all = ctx.fonts_mut(|f| {
+            LINKED_MARK
+                .chars()
+                .chain("\u{25A6}".chars())
+                .all(|c| f.has_glyph(&egui::FontId::proportional(14.0), c))
+        });
+        assert!(all, "a mark of a list is not in the fonts");
+        // and the one that was drawn as an empty box is not, so the test would notice it
+        assert!(!ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::proportional(14.0), '\u{26D3}')));
+        out.textures_delta.clear();
     }
 }
 

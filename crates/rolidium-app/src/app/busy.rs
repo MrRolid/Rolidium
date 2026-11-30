@@ -26,6 +26,10 @@ impl App {
                 "The kernel crashed during the last operation, which was cancelled. Save your work and restart the program soon.",
                 true,
             );
+            // the memory of the kernel may be damaged: a copy of the document goes into a new file, so that the work is safe whatever happens next
+            if self.crash_offer.is_none() {
+                self.crash_offer = Some(self.recovery_path());
+            }
         }
         // a tool that was left (another tool, a new document) takes its panel state and its preview with it
         if self.tool != Tool::Shell
@@ -113,10 +117,9 @@ impl App {
                         } else {
                             trf("Computing… {} s", &[format!("{secs:.1}")])
                         });
-                        if ui
-                            .add_enabled(!self.cancelling, egui::Button::new(tr("Cancel")))
-                            .clicked()
-                        {
+                        let r = ui.add_enabled(!self.cancelling, egui::Button::new(tr("Cancel")));
+                        self.probe_widget("busy_cancel", r.rect);
+                        if r.clicked() {
                             cancel = true;
                         }
                         ui.label(egui::RichText::new("(Esc)").weak());
@@ -163,6 +166,86 @@ impl App {
             let alive: std::collections::HashSet<usize> =
                 self.doc.bodies().iter().map(|b| b.solid.shape_id()).collect();
             self.warmed.retain(|k| alive.contains(k));
+        }
+    }
+}
+
+impl App {
+    /// The file for the copy after a crash of the kernel: `<name>-recovered.rolidium` next to the document (or in the folder of the last files), never a file that exists.
+    pub(super) fn recovery_path(&self) -> PathBuf {
+        let (dir, stem) = match &self.file_path {
+            Some(p) => (
+                p.parent().map(|d| d.to_path_buf()).unwrap_or_default(),
+                p.file_stem().map_or_else(|| "document".to_string(), |s| s.to_string_lossy().to_string()),
+            ),
+            None => (PathBuf::from(&self.settings.file_dir), "untitled".to_string()),
+        };
+        let stem = stem.trim_end_matches("-recovered").to_string();
+        let mut n = 1;
+        loop {
+            let name = if n == 1 {
+                format!("{stem}-recovered.rolidium")
+            } else {
+                format!("{stem}-recovered-{n}.rolidium")
+            };
+            let p = dir.join(name);
+            if !p.exists() {
+                return p;
+            }
+            n += 1;
+        }
+    }
+
+    /// Writes the copy (on the thread of the autosave, so the document stays as it is: its file and its "saved" state do not change).
+    pub(super) fn save_recovery_copy(&mut self, path: PathBuf) {
+        let w = Work::SaveFile {
+            doc: Box::new(self.doc.clone()),
+            path: path.clone(),
+            gpu: None,
+            meshes: self.meshes.clone(),
+            autosave: true,
+        };
+        if self.worker.send(w) {
+            self.recovery_save = Some(path);
+        }
+    }
+
+    #[allow(deprecated)]
+    pub(super) fn crash_offer_window(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.crash_offer.clone() else { return };
+        let mut save = false;
+        let mut later = false;
+        egui::Window::new(tr("The kernel crashed"))
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(tr(
+                    "A fault inside the geometry kernel was caught and the operation was cancelled. The memory of the kernel may be damaged, so save your work in a new file now and restart the program.",
+                ));
+                ui.add_space(4.0);
+                ui.label(trf("The copy goes to {}. The original file is not changed.", &[path.display().to_string()]));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let r = ui.button(tr("Save a copy"));
+                    self.probe_widget("crash_save", r.rect);
+                    if r.clicked() {
+                        save = true;
+                    }
+                    let r = ui.button(tr("Not now"));
+                    self.probe_widget("crash_later", r.rect);
+                    if r.clicked() {
+                        later = true;
+                    }
+                });
+            });
+        if save {
+            self.crash_offer = None;
+            self.save_recovery_copy(path);
+        } else if later {
+            self.crash_offer = None;
         }
     }
 }

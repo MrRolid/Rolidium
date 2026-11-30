@@ -4,7 +4,7 @@
 # Builds all packages from a clean committed state: rolidium-<version>-linux-x86_64.tar.gz, rolidium_<version>_amd64.deb,
 # Rolidium-<version>-x86_64.AppImage, rolidium-<version>-windows-x86_64.zip, rolidium-demos-<version>.zip and SHA256SUMS for all of them.
 # One command: scripts/package.sh [release|dev]
-#   release  into dist/release/, only from a clean checkout of exactly the tag v<version> (the program then reports "<version>"); it refuses otherwise.
+#   release  into dist/release/ (or the directory in PACKAGE_RELEASE_DIR, for example dist/release-0.3.2), only from a clean checkout of exactly the tag v<version> (the program then reports "<version>"); it refuses otherwise.
 #   dev      into dist/dev/, any commit; the files are named <version>-dev.<N>.g<commit> (N = git rev-list --count HEAD; the .deb is <version>~dev.<N>.g<commit>, lower than the release and higher than the build before) and the program reports "<version>-dev.<N> <commit>".
 #   (no argument: release when HEAD is exactly the tag, dev otherwise.) dist/release/ is never touched by a dev build.
 # Needs the Linux build tools, the Windows cross-build tools (docs/WINDOWS.md), dpkg-deb + fakeroot and appimagetool (BUILDING.md), and the demos
@@ -23,7 +23,7 @@ mode=${1:-auto}
 [ "$mode" = auto ] && { [ $exact = yes ] && mode=release || mode=dev; }
 case "$mode" in
   release) [ $exact = yes ] || { echo "release packages are made only from a clean checkout of exactly the tag v$version" >&2; exit 1; }
-           OUT=dist/release; fver=$version; debver=$version ;;
+           OUT=${PACKAGE_RELEASE_DIR:-dist/release}; fver=$version; debver=$version ;;
   dev)     OUT=dist/dev; fver="$version-dev.$count.g$hash"; debver="$version~dev.$count.g$hash" ;;
   *)       echo "usage: scripts/package.sh [release|dev]" >&2; exit 1 ;;
 esac

@@ -47,6 +47,10 @@ The theme of the next releases (0.2.1 and following, numbered in small steps): *
      Test for the specification: a box with a text sunk into it whose letters have a stem of 1 mm, and a shell of 2 mm, must go through (the text is taken off, the shell is made, the text is put back).
    * **Text and a logo on a body.** Letters engraved into or embossed on a flat face, also a logo from an SVG file (moved here from *Then*; the shell above needs it).
    * **A simplified conversion of organic meshes into patches** (a coarse set of flat or smooth faces) as a choice at the import.
+   * **Conversion of a big mesh in two steps (a tip from a user, to be made into a feature in the next version).** Simplify a big mesh to 10 to 15 % of its triangles first, and the conversion to a solid is then
+     quick and the solid is usable (a pull and a hole in seconds, not minutes). To do: offer it in the import and conversion dialog (a share with the estimate of the deviation), say it in the message when a
+     conversion is slow or refused, and measure on the private files which share keeps the round faces and the sharp edges. The rest of the conversion work (tens of faces instead of thousands, short pulls) moves to
+     the next version too.
 
 ## Order of work after the test of 0.3.2 (dev.189)
 

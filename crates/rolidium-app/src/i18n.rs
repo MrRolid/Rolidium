@@ -88,18 +88,27 @@ impl Catalog {
         if depth > 4 {
             return text.to_string();
         }
+        // the pattern with the most fixed text wins: "{}: {} mm" also fits "Deviation from the original: largest 1 mm, mean 2 mm", and the pattern made for that message must not lose to it
+        let mut best: Option<(usize, Vec<String>, &String)> = None;
         for (parts, out) in &self.patterns {
-            if let Some(vals) = match_pattern(parts, text) {
-                let mut it = vals.into_iter().map(|v| self.translate_depth(&v, depth + 1));
-                let mut res = String::new();
-                for (i, piece) in out.split("{}").enumerate() {
-                    if i > 0 {
-                        res.push_str(&it.next().unwrap_or_default());
-                    }
-                    res.push_str(piece);
-                }
-                return res;
+            let fixed: usize = parts.iter().map(|p| p.len()).sum();
+            if best.as_ref().is_some_and(|b| b.0 >= fixed) {
+                continue;
             }
+            if let Some(vals) = match_pattern(parts, text) {
+                best = Some((fixed, vals, out));
+            }
+        }
+        if let Some((_, vals, out)) = best {
+            let mut it = vals.into_iter().map(|v| self.translate_depth(&v, depth + 1));
+            let mut res = String::new();
+            for (i, piece) in out.split("{}").enumerate() {
+                if i > 0 {
+                    res.push_str(&it.next().unwrap_or_default());
+                }
+                res.push_str(piece);
+            }
+            return res;
         }
         // "fillet: fillet failed (...)": the name of the native call and a colon in front of a message that is known
         if let Some((head, rest)) = text.split_once(": ") {
@@ -453,8 +462,20 @@ mod coverage {
             "fail",
             "notes.push",
             "warnings.push",
+            // messages that are put together from parts (a reason from the kernel inside a message of the document, a text with the numbers of a result)
+            "Err",
+            "Native",
+            "failure = ",
+            "reason = ",
+            "reason: ",
+            "why = ",
+            "problem = ",
         ] {
-            let pat = format!("{name}(");
+            let pat = if name.ends_with(' ') || name.ends_with(':') {
+                name.to_string()
+            } else {
+                format!("{name}(")
+            };
             let mut from = 0;
             while let Some(i) = text[from..].find(&pat) {
                 let at = from + i;
@@ -537,6 +558,48 @@ mod coverage {
                 if !m.contains('{') {
                     out.push(m.to_string());
                 }
+            }
+        }
+    }
+
+    /// `format!` texts that are lines of the log, of the journal of the kernel or of a report for the developers, not messages for the person.
+    const NOT_MESSAGES: &[&str] = &[
+        "distance {} edges {} on {} faces",
+        "face {} distance {} on {} faces",
+        "radius {} edges {} on {} faces",
+        "size {} chamfer {} faces {} on {} faces",
+        "thickness {} {} open faces {} round corners {} on {} faces ({})",
+        "planes {}, cylinders {}, cones {}, spheres {}, tori {}, other {}",
+        "the report is larger than 2 MB",
+        "the test process ended while this adapter was being used",
+    ];
+
+    /// The literals of `format!("...")` that read as a sentence (four words or more).
+    fn scan_formats(text: &str, out: &mut Vec<String>) {
+        let text = text.split("#[cfg(test)]").next().unwrap_or(text);
+        let mut from = 0;
+        while let Some(i) = text[from..].find("format!(") {
+            let at = from + i + 8;
+            from = at;
+            let rest = text[at..].trim_start();
+            let Some(lit) = rest.strip_prefix('"') else { continue };
+            let mut s = String::new();
+            let mut chars = lit.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => match chars.next() {
+                        Some('n') => s.push('\n'),
+                        Some(o) => s.push(o),
+                        None => break,
+                    },
+                    '"' => break,
+                    c => s.push(c),
+                }
+            }
+            let s = inline_values(&s);
+            let words = s.split_whitespace().filter(|w| w.chars().any(|c| c.is_alphabetic())).count();
+            if words >= 4 && !s.contains("{:?}") && !s.contains(":?}") && !s.contains('\n') && s.chars().next().is_some_and(|c| c.is_alphabetic() || c == '{') && !NOT_MESSAGES.contains(&s.as_str()) {
+                out.push(s);
             }
         }
     }
@@ -673,6 +736,7 @@ mod coverage {
         rs_files(&root().join("crates/rolidium-kernel/src"), &mut files);
         rs_files(&root().join("crates/rolidium-doc/src"), &mut files);
         rs_files(&root().join("crates/rolidium-sketch/src"), &mut files);
+        rs_files(&root().join("crates/rolidium-mesh/src"), &mut files);
         let mut keys = Vec::new();
         // the C++ side of the kernel: `fail("...")` messages
         if let Ok(cpp) = std::fs::read_to_string(root().join("crates/rolidium-kernel/src/bridge.cpp")) {
@@ -691,7 +755,13 @@ mod coverage {
             {
                 continue;
             }
-            scan(&std::fs::read_to_string(&f).unwrap(), &mut keys);
+            let text = std::fs::read_to_string(&f).unwrap();
+            scan(&text, &mut keys);
+            // the libraries below the window make their messages with `format!` (a reason of the kernel inside a message of the document, the numbers of a result): every
+            // such text of four words or more is a message that can reach the person, unless it is a line of the log (a `{:?}`) or a key of the file
+            if !f.starts_with(root().join("crates/rolidium-app")) {
+                scan_formats(&text, &mut keys);
+            }
         }
         // help cards
         let json: serde_json::Value =
@@ -706,6 +776,7 @@ mod coverage {
             }
         }
         keys.extend(EXTRA.iter().map(|s| s.to_string()));
+        keys.retain(|k| !NOT_MESSAGES.contains(&k.as_str()));
         // a text that is nothing but placeholders and punctuation has nothing to translate
         // the first piece of a message the C++ side puts together with the numbers (`"... (edge " + n + ")"`) is not a message: the whole one is in EXTRA
         keys.retain(|k| !(k.ends_with('(') || k.ends_with(' ')));
@@ -792,6 +863,48 @@ mod coverage {
         // English is the identity: a message is shown as it is when no translation is loaded
         set_language("en");
         assert_eq!(tr("Undo"), "Undo");
+    }
+
+    /// The messages that were seen in English in the Czech window (a text put together from parts: a reason of the kernel inside a message of the document) come out
+    /// translated, with the numbers, in every language.
+    #[test]
+    fn composed_messages_are_translated_in_every_language() {
+        let cases = [
+            ("{} triangles are not possible: the sharp edges and the borders of holes cannot be removed (or the surface would fold over); the smallest possible is {}", vec!["500", "1 200"]),
+            ("no way worked within {} s; the last one said: {}", vec!["45", "solid_from_polygons: the flat faces do not close (3 edges belong to one face only; the part has details as small as the accuracy)"]),
+            ("Deviation from the original: largest {} mm, mean {} mm", vec!["0.0123", "0.00456"]),
+        ];
+        for (code, _) in EMBEDDED {
+            set_language(code);
+            for (text, vals) in &cases {
+                let vals: Vec<String> = vals.iter().map(|v| v.to_string()).collect();
+                // the message as the program makes it (English, the values in it), then shown through the translation
+                let english = trf_en(text, &vals);
+                let out = tr(&english);
+                assert_ne!(out, english, "{code}: not translated: {text}");
+                assert!(!out.contains("{}"), "{code}: {out}");
+                // the reason of the kernel inside the message is translated too
+                if text.starts_with("no way") {
+                    assert!(!out.contains("flat faces do not close"), "{code}: the inner reason is English: {out}");
+                }
+                for v in vals.iter().filter(|v| v.len() < 12) {
+                    assert!(out.contains(v.as_str()), "{code}: the value {v} is lost: {out}");
+                }
+            }
+        }
+        set_language("en");
+    }
+
+    fn trf_en(text: &str, args: &[String]) -> String {
+        let mut out = String::new();
+        let mut it = args.iter();
+        for (i, piece) in text.split("{}").enumerate() {
+            if i > 0 {
+                out.push_str(it.next().map_or("", |s| s.as_str()));
+            }
+            out.push_str(piece);
+        }
+        out
     }
 
     /// Every language file has exactly the keys of the others, with the same placeholders.

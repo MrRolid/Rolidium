@@ -120,3 +120,41 @@ fn a_bad_colour_is_refused() {
         })
         .is_err());
 }
+
+/// Writes a file with the colour of a body and of two faces, for the check with a real older package (ROLIDIUM_OUT=<file>; the check is in the release notes):
+/// `ROLIDIUM_OUT=/tmp/c.rolidium cargo test -p rolidium-doc --test colors -- --ignored write_a_file`
+#[test]
+#[ignore]
+fn write_a_file_with_colours_for_an_older_program() {
+    let Ok(out) = std::env::var("ROLIDIUM_OUT") else {
+        return;
+    };
+    let (mut d, id) = doc();
+    d.apply(Command::SetBodyColor {
+        body: id,
+        color: [0.9, 0.1, 0.1],
+    })
+    .unwrap();
+    let f = top(&d, id);
+    d.apply(Command::SetFaceColor {
+        body: id,
+        face: f,
+        color: Some([0.1, 0.9, 0.1]),
+    })
+    .unwrap();
+    let bytes = rolidium_doc::file::save_to_bytes(&d, None, "0.3.2").unwrap();
+    std::fs::write(out, bytes).unwrap();
+}
+
+/// Reads a file and says the colours of the body and of the faces that have one (ROLIDIUM_IN=<file>).
+#[test]
+#[ignore]
+fn read_the_colours_of_a_file() {
+    let Ok(path) = std::env::var("ROLIDIUM_IN") else {
+        return;
+    };
+    let d = Document::from_loaded(rolidium_doc::file::load_file(std::path::Path::new(&path)).unwrap());
+    for b in d.bodies() {
+        println!("COLOURS body {} colour {:?} faces {:?}", b.name, b.color, d.face_colors_of(b.id));
+    }
+}

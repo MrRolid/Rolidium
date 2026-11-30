@@ -286,6 +286,12 @@ impl App {
     }
 
     pub(super) fn saved(&mut self, path: PathBuf, state: Arc<State>, autosave: bool) {
+        if autosave && self.recovery_save.as_ref() == Some(&path) {
+            // the copy after a crash of the kernel: the document keeps its file and its state
+            self.recovery_save = None;
+            self.set_status(trf("Saved a copy as {}", &[path.display().to_string()]), false);
+            return;
+        }
         if autosave {
             self.autosave_inflight = false;
             self.autosave_state = Some(state);

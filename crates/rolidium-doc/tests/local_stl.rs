@@ -264,3 +264,155 @@ fn table_row_of_a_private_file() {
         solid.face_count(), rep.kinds[0], rep.kinds[1], rep.kinds[2], rep.kinds[3], rep.kinds[4], rep.route, mesh.triangle_count()
     );
 }
+
+/// How long a cancelled pull takes to give the window back on the converted private file (`ROLIDIUM_STL=<file>`; the converted document is kept in
+/// `ROLIDIUM_CONVERTED=<file.rolidium>` so that the next run does not convert again; `ROLIDIUM_CANCEL_AFTER_MS`, default 1000).
+/// `cargo test --release -p rolidium-doc --test local_stl -- --ignored --nocapture cancelled_pull`
+#[test]
+#[ignore]
+fn cancelled_pull_on_a_converted_private_file() {
+    use rolidium_doc::PullMode;
+    let Ok(path) = std::env::var("ROLIDIUM_STL") else {
+        return;
+    };
+    let kept = std::env::var("ROLIDIUM_CONVERTED").ok().map(std::path::PathBuf::from);
+    if let Ok(log) = std::env::var("ROLIDIUM_JOURNAL") {
+        rolidium_kernel::journal::set_file(std::path::Path::new(&log));
+    }
+    let mut d = match kept.as_ref().filter(|p| p.exists()) {
+        Some(p) => Document::from_loaded(rolidium_doc::file::load_file(p).unwrap()),
+        None => {
+            let bytes = std::fs::read(&path).unwrap();
+            let mut m = rolidium_mesh::stl::parse(&bytes).unwrap();
+            let tol = rolidium_mesh::check::merge_tolerance(&m);
+            rolidium_mesh::check::merge_vertices(&mut m, tol);
+            let mut d = Document::new();
+            d.apply(Command::AddMeshes {
+                meshes: vec![NewMesh {
+                    name: "m".into(),
+                    mesh: Arc::new(m),
+                    verified: true,
+                }],
+            })
+            .unwrap();
+            let id = d.meshes()[0].id;
+            d.apply(Command::ConvertMesh {
+                body: id,
+                tolerance: 0.05,
+                round: false,
+                keep: false,
+            })
+            .unwrap();
+            if let Some(p) = &kept {
+                let bytes = rolidium_doc::file::save_to_bytes(&d, None, "test").unwrap();
+                rolidium_doc::file::save_atomic(p, &bytes).unwrap();
+            }
+            d
+        }
+    };
+    let body = d.bodies()[0].id;
+    let solid = d.body(body).unwrap().solid.clone();
+    let mut flats: Vec<(rolidium_kernel::FaceId, f64)> = solid
+        .faces()
+        .filter_map(|f| solid.face_info(f).ok().map(|i| (f, i)))
+        .filter(|(_, i)| i.kind == rolidium_kernel::FaceKind::Plane)
+        .map(|(f, i)| (f, i.area))
+        .collect();
+    flats.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let face = flats[0].0;
+    let after: u64 = std::env::var("ROLIDIUM_CANCEL_AFTER_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1000);
+    rolidium_kernel::reset_cancel();
+    let before = d.state().clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let t = Instant::now();
+    let h = std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(move || {
+            let r = d.apply(Command::PullFace {
+                body,
+                face,
+                distance: 1.0,
+                mode: PullMode::Auto,
+            });
+            let _ = tx.send(r.map(|_| ()).map_err(|e| e.to_string()));
+            d
+        })
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(after));
+    rolidium_kernel::request_cancel();
+    eprintln!("cancel requested");
+    let t_cancel = Instant::now();
+    let r = rx.recv_timeout(std::time::Duration::from_secs(180));
+    println!(
+        "CANCEL: asked after {:.1} s, the pull ended {:.1} s after the request: {:?}",
+        t_cancel.duration_since(t).as_secs_f64(),
+        t_cancel.elapsed().as_secs_f64(),
+        r.as_ref().map(|r| r.as_ref().map_err(|e| e.chars().take(80).collect::<String>()))
+    );
+    let d = h.join().unwrap();
+    rolidium_kernel::reset_cancel();
+    assert_eq!(d.state().bodies.len(), before.bodies.len());
+}
+
+/// How long a cancelled conversion takes to give the window back (`ROLIDIUM_STL=<file>`, the cancel is asked for after each of the times in `ROLIDIUM_CANCEL_AT_MS`, default `3000,12000,25000`).
+/// `cargo test --release -p rolidium-doc --test local_stl -- --ignored --nocapture cancelled_conversion`
+#[test]
+#[ignore]
+fn cancelled_conversion_of_a_private_file() {
+    let Ok(path) = std::env::var("ROLIDIUM_STL") else {
+        return;
+    };
+    let times: Vec<u64> = std::env::var("ROLIDIUM_CANCEL_AT_MS")
+        .unwrap_or_else(|_| "3000,12000,25000".into())
+        .split(',')
+        .filter_map(|t| t.trim().parse().ok())
+        .collect();
+    for at in times {
+        let bytes = std::fs::read(&path).unwrap();
+        let mut m = rolidium_mesh::stl::parse(&bytes).unwrap();
+        let tol = rolidium_mesh::check::merge_tolerance(&m);
+        rolidium_mesh::check::merge_vertices(&mut m, tol);
+        let mut d = Document::new();
+        d.apply(Command::AddMeshes {
+            meshes: vec![NewMesh {
+                name: "m".into(),
+                mesh: Arc::new(m),
+                verified: true,
+            }],
+        })
+        .unwrap();
+        let id = d.meshes()[0].id;
+        rolidium_kernel::reset_cancel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = Instant::now();
+        let h = std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(move || {
+                let r = d.apply(Command::ConvertMesh {
+                    body: id,
+                    tolerance: 0.05,
+                    round: false,
+                    keep: false,
+                });
+                let _ = tx.send(r.map(|_| ()).map_err(|e| e.to_string()));
+                d
+            })
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(at));
+        rolidium_kernel::request_cancel();
+        let asked = Instant::now();
+        let r = rx.recv_timeout(std::time::Duration::from_secs(120));
+        println!(
+            "CANCEL CONVERSION: asked after {:.1} s, the conversion ended {:.1} s after the request: {:?}",
+            asked.duration_since(t).as_secs_f64(),
+            asked.elapsed().as_secs_f64(),
+            r.as_ref().map(|r| r.as_ref().map_err(|e| e.chars().take(60).collect::<String>()))
+        );
+        let d = h.join().unwrap();
+        rolidium_kernel::reset_cancel();
+        assert!(d.bodies().is_empty(), "a cancelled conversion leaves the document as it was");
+    }
+}
