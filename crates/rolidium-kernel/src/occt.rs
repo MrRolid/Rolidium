@@ -104,6 +104,7 @@ pub mod ffi {
         fn compound_append(acc: &Shape, s: &Shape, first: bool) -> Result<SharedPtr<Shape>>;
         fn mirror_shape(shape: &Shape, point: [f64; 3], normal: [f64; 3]) -> Result<OpResult>;
         fn scale_shape(shape: &Shape, centre: [f64; 3], f: [f64; 3]) -> Result<OpResult>;
+        fn surface_problems() -> Vec<u32>;
         fn solid_from_surfaces(
             pts: &[f64],
             point_tol: &[f64],

@@ -189,7 +189,7 @@ impl Default for Settings {
             donate_index: None,
             auto_turn_view: true,
             body_dims: true,
-            convert_tolerance: 0.02,
+            convert_tolerance: 0.05,
             convert_round: true,
             convert_keep: false,
             new_doc_sketch: true,

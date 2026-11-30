@@ -158,3 +158,109 @@ fn pull_after_a_round_of_a_private_file() {
         }
     }
 }
+
+/// The table of the conversion of the private files: the faces, the time of the conversion, the time of a pull of the biggest flat wall, the display mesh of the result.
+/// `ROLIDIUM_STL=<file> ROLIDIUM_TOL=0.05 cargo test --release -p rolidium-doc --test local_stl -- --ignored --nocapture table_row`
+#[test]
+#[ignore]
+fn table_row_of_a_private_file() {
+    use rolidium_doc::PullMode;
+    let Ok(path) = std::env::var("ROLIDIUM_STL") else {
+        return;
+    };
+    let bytes = std::fs::read(&path).unwrap();
+    let mut m = rolidium_mesh::stl::parse(&bytes).unwrap();
+    let tol = rolidium_mesh::check::merge_tolerance(&m);
+    rolidium_mesh::check::merge_vertices(&mut m, tol);
+    let tris = m.triangles.len();
+    let mut d = Document::new();
+    d.apply(Command::AddMeshes {
+        meshes: vec![NewMesh {
+            name: "m".into(),
+            mesh: Arc::new(m),
+            verified: true,
+        }],
+    })
+    .unwrap();
+    let id = d.meshes()[0].id;
+    let t = Instant::now();
+    let r = d.apply(Command::ConvertMesh {
+        body: id,
+        tolerance: std::env::var("ROLIDIUM_TOL")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.02),
+        round: false,
+        keep: false,
+    });
+    let secs = t.elapsed().as_secs_f64();
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    if let Err(e) = r {
+        println!(
+            "ROW {name}: {tris} triangles, refused after {secs:.1} s: {}",
+            e.to_string().chars().take(80).collect::<String>()
+        );
+        return;
+    }
+    let rep = rolidium_doc::meshes::conversion_report(d.bodies()[0].id).unwrap();
+    let body = d.bodies()[0].id;
+    let solid = d.body(body).unwrap().solid.clone();
+    let t = Instant::now();
+    let mesh = solid.display_mesh().unwrap();
+    let mesh_secs = t.elapsed().as_secs_f64();
+    // a pull of the biggest, a middle and a small flat wall; one that takes more than ROLIDIUM_PULL_LIMIT seconds (default 60) is given up (the thread is left to run) and said so
+    let limit: u64 = std::env::var("ROLIDIUM_PULL_LIMIT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
+    let mut flats: Vec<(rolidium_kernel::FaceId, f64)> = solid
+        .faces()
+        .filter_map(|f| solid.face_info(f).ok().map(|i| (f, i)))
+        .filter(|(_, i)| i.kind == rolidium_kernel::FaceKind::Plane)
+        .map(|(f, i)| (f, i.area))
+        .collect();
+    flats.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut pulls = Vec::new();
+    if !flats.is_empty() {
+        for (label, k) in [
+            ("biggest", 0),
+            ("middle", flats.len() / 2),
+            ("small", flats.len() * 9 / 10),
+        ] {
+            let (face, area) = flats[k.min(flats.len() - 1)];
+            let mut dd = d.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let t = Instant::now();
+            std::thread::Builder::new()
+                .stack_size(256 << 20)
+                .spawn(move || {
+                    let r = dd.apply(Command::PullFace {
+                        body,
+                        face,
+                        distance: 1.0,
+                        mode: PullMode::Auto,
+                    });
+                    let _ = tx.send(r.is_ok());
+                })
+                .unwrap();
+            let text = match rx.recv_timeout(std::time::Duration::from_secs(limit)) {
+                Ok(ok) => format!(
+                    "{label} wall ({area:.0} mm2) {:.1} s{}",
+                    t.elapsed().as_secs_f64(),
+                    if ok { "" } else { " (refused)" }
+                ),
+                Err(_) => format!("{label} wall ({area:.0} mm2) more than {limit} s"),
+            };
+            pulls.push(text);
+        }
+    }
+    let pull = pulls.join(", ");
+    println!(
+        "ROW {name}: {tris} triangles -> faces {} (flat {}, cylinders {}, cones {}, spheres {}, tori {}), route {}, convert {secs:.1} s, display mesh {mesh_secs:.1} s ({} triangles), pull of {pull}",
+        solid.face_count(), rep.kinds[0], rep.kinds[1], rep.kinds[2], rep.kinds[3], rep.kinds[4], rep.route, mesh.triangle_count()
+    );
+}

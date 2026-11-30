@@ -77,3 +77,25 @@ fn two_cubes_that_touch_along_an_edge_become_two_solids() {
         "the notice says what was done"
     );
 }
+
+/// The accuracy decides whether the round faces of a mesh are recognised: the facets of a hole of 24 chords lie 0.0856 mm inside its circle, so the hole is flat strips at 0.02 mm and a
+/// cylinder at 0.1 mm (the person who tested got 15 479 flat faces of a turned part at 0.02 mm).
+#[test]
+fn the_accuracy_larger_than_the_chords_gives_the_round_faces_a_smaller_one_does_not() {
+    let m = rolidium_mesh::gen::plate_with_hole(40.0, 30.0, 6.0, 5.0, 24);
+    let stop = || false;
+    let (_, fine) = rolidium_doc::meshsolid::solid_from_mesh(&m, 0.02, false, &stop).unwrap();
+    let (solid, coarse) = rolidium_doc::meshsolid::solid_from_mesh(&m, 0.1, false, &stop).unwrap();
+    assert_eq!(
+        fine.stats.cylinders, 0,
+        "no cylinder at 0.02 mm: {:?}",
+        fine.stats
+    );
+    assert!(
+        coarse.stats.cylinders >= 1,
+        "the hole is a cylinder at 0.1 mm: {:?}",
+        coarse.stats
+    );
+    let v = m.signed_volume();
+    assert!((solid.volume().unwrap() - v).abs() < 0.01 * v.abs());
+}

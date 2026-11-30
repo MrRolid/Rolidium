@@ -58,6 +58,8 @@ pub struct FEdge {
 
 #[derive(Debug, Clone, Default)]
 pub struct FFace {
+    /// The triangles of the (cleaned) mesh the face is made of: what is taken out of the round faces when the kernel does not accept the face.
+    pub tris: Vec<u32>,
     pub surface: u32,
     /// The area of the triangles of the face.
     pub area: f64,
@@ -744,6 +746,17 @@ const STEP_COS: f64 = 0.64;
 
 /// The conversion, see the module documentation. `stop` is asked now and then; `None` when it says yes.
 pub fn fit(m: &TriMesh, o: &FitOptions, stop: &dyn Fn() -> bool) -> Option<Fitted> {
+    fit_with(m, o, stop, &std::collections::HashSet::new())
+}
+
+/// Like [`fit`]; a face that has a triangle of `demote` (numbers in the cleaned mesh, as `FFace::tris` gives them) is not a round face: it is made of the flat groups it was found from
+/// (a flat face: single triangles). The kernel could not make that face, and the rest of the part keeps its round faces.
+pub fn fit_with(
+    m: &TriMesh,
+    o: &FitOptions,
+    stop: &dyn Fn() -> bool,
+    demote: &std::collections::HashSet<u32>,
+) -> Option<Fitted> {
     let tolerance = o.tolerance;
     let mut stats = FitStats::default();
     // the vertices, rounded when asked; points that became one are one point
@@ -1332,6 +1345,68 @@ pub fn fit(m: &TriMesh, o: &FitOptions, stop: &dyn Fn() -> bool) -> Option<Fitte
                 hi
             );
         }
+    }
+    // the faces the kernel did not accept: round ones are made of their flat groups, flat ones of single triangles
+    if !demote.is_empty() {
+        let mut next: Vec<Region> = Vec::with_capacity(regions.len());
+        for r in regions.drain(..) {
+            if !r.tris.iter().any(|t| demote.contains(t)) {
+                next.push(r);
+                continue;
+            }
+            if r.round {
+                let mine: std::collections::HashSet<u32> = r.tris.iter().copied().collect();
+                let mut seen: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+                for &t in &r.tris {
+                    let g = group_of[t as usize];
+                    if g != NONE && seen.insert(g) {
+                        let tris: Vec<u32> = groups[g as usize]
+                            .iter()
+                            .copied()
+                            .filter(|x| mine.contains(x))
+                            .collect();
+                        if let Some(&first) = tris.first() {
+                            let (nn, _) = normals[first as usize];
+                            next.push(Region {
+                                surf: Surf::Plane {
+                                    n: nn,
+                                    off: dot(nn, corners(first as usize)[0]),
+                                },
+                                tris,
+                                round: false,
+                            });
+                        }
+                    }
+                }
+                // triangles that no group has stay single
+                for &t in &r.tris {
+                    if group_of[t as usize] == NONE {
+                        let (nn, _) = normals[t as usize];
+                        next.push(Region {
+                            surf: Surf::Plane {
+                                n: nn,
+                                off: dot(nn, corners(t as usize)[0]),
+                            },
+                            tris: vec![t],
+                            round: false,
+                        });
+                    }
+                }
+            } else {
+                for &t in &r.tris {
+                    let (nn, _) = normals[t as usize];
+                    next.push(Region {
+                        surf: Surf::Plane {
+                            n: nn,
+                            off: dot(nn, corners(t as usize)[0]),
+                        },
+                        tris: vec![t],
+                        round: false,
+                    });
+                }
+            }
+        }
+        regions = next;
     }
     // the region ids are renumbered after the removals
     region_of.iter_mut().for_each(|r| *r = NONE);
@@ -2034,6 +2109,7 @@ fn build(
             round_area += area;
         }
         let mut f = FFace {
+            tris: r.tris.clone(),
             surface: sid,
             area,
             loops: Vec::new(),
@@ -2469,5 +2545,29 @@ mod tests {
         assert_eq!(f.stats.planes, 2, "{:?}", f.stats);
         assert_eq!(f.stats.circles, 2, "{:?}", f.stats);
         assert!((f.surfaces.iter().find(|s| s.0 == 1).unwrap().1[6] - 5.0).abs() < 1e-3);
+    }
+
+    /// A face the kernel did not accept (its triangles are given) is not a cylinder any more: the facets of it are flat faces, and the rest of the part is as it was.
+    #[test]
+    fn a_demoted_cylinder_is_made_of_flat_faces_and_the_discs_stay() {
+        let m = gen::cylinder(5.0, 20.0, 24);
+        let f = fit(&m, &opts(), &|| false).unwrap();
+        let cyl = f
+            .faces
+            .iter()
+            .find(|x| f.surfaces[x.surface as usize].0 == 1)
+            .unwrap();
+        assert!(!cyl.tris.is_empty());
+        let demote: std::collections::HashSet<u32> = cyl.tris.iter().copied().collect();
+        let g = fit_with(&m, &opts(), &|| false, &demote).unwrap();
+        assert_eq!(g.stats.cylinders, 0, "{:?}", g.stats);
+        // the 24 facets are flat faces (two triangles of a facet are one face), and the two discs are as they were
+        assert!(g.stats.planes >= 2 + 24, "{:?}", g.stats);
+        let covered: usize = g.faces.iter().map(|x| x.tris.len()).sum();
+        assert_eq!(
+            covered,
+            f.faces.iter().map(|x| x.tris.len()).sum::<usize>(),
+            "every triangle is in a face"
+        );
     }
 }

@@ -936,12 +936,22 @@ std::shared_ptr<Shape> solid_from_polygons(rust::Slice<const double> pts, rust::
 /// Surface parameters (12 numbers each): plane: origin, normal; cylinder: origin, axis, radius; cone: origin, axis, semi-angle, radius at the origin;
 /// sphere: centre, axis, radius; torus: centre, axis, major radius, minor radius. Edge parameters (12 each): circle: centre, normal, xdir, radius (the arc
 /// runs counter-clockwise about the normal from the first to the second point); ellipse: centre, normal, xdir, major, minor.
+// The faces of the last `solid_from_surfaces` of this thread that did not come out as the mesh says (the area is more than a tenth off, or the face could not be made): the person of
+// the conversion takes them out of the round faces and tries again, so a face that does not work costs that face, not the whole conversion.
+static thread_local std::vector<uint32_t> g_surface_problems;
+rust::Vec<uint32_t> surface_problems() {
+    rust::Vec<uint32_t> v;
+    for (uint32_t x : g_surface_problems) v.push_back(x);
+    return v;
+}
+
 std::shared_ptr<Shape> solid_from_surfaces(rust::Slice<const double> pts, rust::Slice<const double> point_tol, rust::Slice<const uint32_t> surf_kind,
                                            rust::Slice<const double> surf_params, rust::Slice<const uint32_t> edge_kind, rust::Slice<const uint32_t> edge_v,
                                            rust::Slice<const double> edge_params, rust::Slice<const double> edge_tol, rust::Slice<const uint32_t> loop_edges,
                                            rust::Slice<const uint32_t> loop_offsets, rust::Slice<const uint32_t> face_offsets,
                                            rust::Slice<const uint32_t> face_surf, rust::Slice<const double> face_area, double tol) {
     return guarded("solid_from_surfaces", [&] {
+        g_surface_problems.clear();
         const size_t np = pts.size() / 3;
         BRep_Builder bb;
         std::vector<TopoDS_Vertex> verts(np);
@@ -1163,7 +1173,11 @@ std::shared_ptr<Shape> solid_from_surfaces(rust::Slice<const double> pts, rust::
                 }
                 if (err < 0.25) break;
             }
-            if (best.IsNull()) fail("a face could not be made (face " + std::to_string(f) + ")");
+            if (best.IsNull()) {
+                g_surface_problems.push_back((uint32_t)f);
+                fail("a face could not be made (face " + std::to_string(f) + ")");
+            }
+            if (best_err > 0.1) g_surface_problems.push_back((uint32_t)f);
             sew.Add(best);
             ++added;
         }

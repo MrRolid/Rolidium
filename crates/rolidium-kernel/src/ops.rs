@@ -260,6 +260,12 @@ impl Solid {
         Solid::from_shape(shape).validated_body()
     }
 
+    /// The faces (by their number in the `SurfaceSpec`) of the last `from_surfaces` on this thread that did not come out as the mesh says: the area more than a tenth off, or the face could
+    /// not be made. A conversion that failed takes them out of its round faces and tries again.
+    pub fn surface_problems() -> Vec<u32> {
+        native::surface_problems()
+    }
+
     /// A solid made of faces on analytic surfaces (planes, cylinders, cones, spheres, tori) with shared edges that are lines, circles or ellipses: a mesh of a
     /// technical part, recognised. The result is checked like every other (valid, closed, positive volume).
     pub fn from_surfaces(spec: &SurfaceSpec, tol: f64) -> Result<Solid> {
