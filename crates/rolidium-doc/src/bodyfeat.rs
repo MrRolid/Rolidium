@@ -214,6 +214,50 @@ fn shell_once(base: &Solid, p: &ShellParams, open: &[FaceId]) -> Result<OpResult
     })
 }
 
+/// Open Cascade sometimes answers a shell with the body it was given (a wall that is too thick for the details of the body, the faces that were to be taken away still there):
+/// the result is valid, so nothing else tells that it is not a shell. Such an answer is a failure, and the way that takes the details off is tried.
+fn shell_sanity(base: &Solid, p: &ShellParams, open: &[FaceId], made: &Solid) -> Result<(), DocError> {
+    let (v0, v1) = (base.volume()?, made.volume()?);
+    let same_volume = (v1 - v0).abs() <= 1e-6 * v0.abs().max(1e-9);
+    if same_volume && made.face_count() == base.face_count() && p.side != ShellSide::Outwards {
+        return Err(bad(
+            "the shell cannot be made (the wall leaves no cavity, or the small details of the body are thinner than the wall)",
+        ));
+    }
+    // the wall lies inside the body that was hollowed (a wall that grows inwards) or outside it (one that grows outwards): a result that does not is not a shell
+    if p.side != ShellSide::Centre {
+        if let Ok(both) = made.boolean_checked(base, BooleanOp::Common) {
+            let shared = both.solid.volume().unwrap_or(0.0);
+            let bad_overlap = match p.side {
+                ShellSide::Inwards => (shared - v1).abs() > 1e-3 * v1.abs().max(1e-9),
+                _ => shared > 1e-3 * v0.abs().max(1e-9),
+            };
+            if bad_overlap {
+                return Err(bad(
+                    "the shell cannot be made (the wall is not where it should be)",
+                ));
+            }
+        }
+    }
+    for f in open {
+        let Ok(a) = FaceAnchor::of(base, *f) else { continue };
+        let still_there = made.faces().any(|g| {
+            made.face_info(g).is_ok_and(|i| {
+                i.kind == a.kind
+                    && i.normal.normalize_or_zero().dot(a.normal.normalize_or_zero()) > 0.9999
+                    && (i.origin - a.origin).dot(a.normal.normalize_or_zero()).abs() < 1e-3
+                    && (i.area - a.area).abs() <= 0.005 * a.area.max(1e-9)
+            })
+        });
+        if still_there && same_volume {
+            return Err(bad(
+                "the shell cannot be made (the face that was to be taken away is still there)",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The shell of `base`, with the remarks about how it was made. `Err` when it cannot be made.
 pub fn shell(base: &Solid, p: &ShellParams) -> Result<(Solid, Vec<String>), DocError> {
     if !(p.thickness.is_finite() && p.thickness > 1e-6) {
@@ -227,6 +271,7 @@ pub fn shell(base: &Solid, p: &ShellParams) -> Result<(Solid, Vec<String>), DocE
         );
     }
     let mut r = shell_once(base, p, &open)?;
+    shell_sanity(base, p, &open, &r.solid)?;
     let mut notes = Vec::new();
     // thicker or thinner single walls: the face of the wall that moves (the cavity side for walls growing inwards, the outer side for walls growing outwards)
     for (anchor, extra) in &p.heavier {
@@ -489,9 +534,24 @@ fn without_details(solid: &Solid) -> (Solid, Vec<Detail>) {
     (cur, tools)
 }
 
+/// The largest value below `failing` (which is known not to work) for which `works` says yes, by halving; 0 when none does.
+fn largest_below(failing: f64, steps: usize, mut works: impl FnMut(f64) -> bool) -> f64 {
+    let (mut lo, mut hi) = (0.0f64, failing);
+    for _ in 0..steps {
+        let mid = (lo + hi) / 2.0;
+        if works(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
 /// The shell with the small features dealt with: when it cannot be made as the body is, the text of the links `texts` and the holes and pins are taken
 /// off, the shell is made of the plain body, and they are put back (a text that sticks out or is engraved into a wall is thinner than the wall, so no
-/// offset can follow it). Returns the solid, the remarks.
+/// offset can follow it). Returns the solid, the remarks. When it cannot be made, the error says whether the wall leaves no cavity (and the largest wall that
+/// does) or the details are in the way (and the largest wall that works).
 pub fn shell_with_details(
     base: &Solid,
     p: &ShellParams,
@@ -501,24 +561,80 @@ pub fn shell_with_details(
     match shell_with_details_once(base, p, plain, texts) {
         Ok(r) => Ok(r),
         Err(e) => {
-            // the largest wall that works is looked for (halving), so that the message can say it
-            let (mut lo, mut hi) = (0.0f64, p.thickness);
-            if p.thickness > 0.2 && !matches!(e, DocError::Kernel(KernelError::Cancelled)) {
-                for _ in 0..6 {
-                    let mid = (lo + hi) / 2.0;
-                    let mut q = p.clone();
-                    q.thickness = mid;
-                    if shell_with_details_once(base, &q, plain, texts).is_ok() {
-                        lo = mid;
-                    } else {
-                        hi = mid;
-                    }
-                }
+            if matches!(e, DocError::Kernel(KernelError::Cancelled)) || p.thickness <= 0.2 {
+                return Err(e);
             }
+            // Is it the cavity that is gone? The plain body (no holes, no pins, no text) made hollow with the same wall: when that does not work, the wall is thicker than
+            // the body allows. The holes of the body may leave no cavity too (the walls round them meet). The largest wall that does leave a cavity is told.
+            let start = plain.cloned().unwrap_or_else(|| base.clone());
+            let (stripped, _) = without_details(&start);
+            let plain_works = |t: f64| {
+                let mut q = p.clone();
+                q.thickness = t;
+                q.heavier.clear();
+                q.inner_round = 0.0;
+                q.outer_round = 0.0;
+                shell(&stripped, &q).is_ok()
+            };
+            let plain_fails = !plain_works(p.thickness);
+            let cap = if plain_fails {
+                largest_below(p.thickness, 12, plain_works)
+            } else {
+                p.thickness
+            };
+            let works = |t: f64| {
+                let mut q = p.clone();
+                q.thickness = t;
+                shell_with_details_once(base, &q, plain, texts).is_ok()
+            };
+            // A cavity of a wall `t` needs a ball of the radius `t` inside the body, and that needs two walls apart by 2 t in every direction in which the body is closed: the body
+            // is certainly hollow no more when it is not that wide (the directions of the openings do not count).
+            let gone_for_sure = {
+                let t = if p.side == ShellSide::Centre {
+                    p.thickness / 2.0
+                } else {
+                    p.thickness
+                };
+                let opened: Vec<usize> = p
+                    .open
+                    .iter()
+                    .filter_map(|a| {
+                        let n = a.normal.normalize_or_zero();
+                        (0..3).find(|k| n[*k].abs() > 0.999)
+                    })
+                    .collect();
+                match stripped.bounding_box() {
+                    Ok((lo, hi)) if p.side != ShellSide::Outwards && opened.len() == p.open.len() => {
+                        let ext = hi - lo;
+                        (0..3)
+                            .filter(|k| !opened.contains(k))
+                            .map(|k| ext[k])
+                            .fold(f64::MAX, f64::min)
+                            <= 2.0 * t * 1.001
+                    }
+                    _ => false,
+                }
+            };
+            if (plain_fails && gone_for_sure) || e.to_string().contains("leaves no cavity") {
+                let lo = largest_below(cap, if plain_fails { 6 } else { 7 }, works);
+                let lo = if plain_fails { lo.max(0.0) } else { lo };
+                return Err(KernelError::Invalid(if lo >= 0.1 {
+                    format!(
+                        "A wall of {:.2} mm leaves no cavity in this body: the largest wall that does is about {:.1} mm",
+                        p.thickness,
+                        (lo * 10.0).floor() / 10.0
+                    )
+                } else {
+                    format!("A wall of {:.2} mm leaves no cavity in this body", p.thickness)
+                })
+                .into());
+            }
+            // the cavity is there, but the details of the body are in the way: the largest wall that works with them
+            let lo = largest_below(p.thickness, 5, works);
             if lo >= 0.1 {
                 let largest = (lo * 10.0).floor() / 10.0;
                 Err(KernelError::Invalid(format!(
-                    "A wall of {:.2} mm does not fit this body: the largest wall that works is about {largest:.1} mm (above it the walls round the small details and the close holes run into each other)",
+                    "A wall of {:.2} mm cannot be made round the details of this body: the largest wall that works is about {largest:.1} mm",
                     p.thickness
                 ))
                 .into())
@@ -527,6 +643,38 @@ pub fn shell_with_details(
             }
         }
     }
+}
+
+/// A round hole made again in a hollow body whose wall is `t` thick: the pipe of the wall round it (inwards: the hole made wider by the wall, fused to the hollow body; outwards:
+/// the wall inside the hole, a pipe that narrows it, with the hole through the skin narrower by the wall), cut to the plain body `start`.
+fn hole_wall(
+    s: Solid,
+    start: &Solid,
+    c: &rolidium_kernel::CylinderInfo,
+    t: f64,
+    inwards: bool,
+) -> Result<Solid, DocError> {
+    let axis = c.axis.normalize();
+    let from = c.base - axis * (t + 1.0);
+    let height = c.height + 2.0 * t + 2.0;
+    if inwards {
+        let pipe = Solid::cylinder(c.radius + t, height, from, axis)?;
+        let w = s.boolean_checked(&pipe, BooleanOp::Fuse)?.solid;
+        // what sticks out of the body is cut off
+        return Ok(w.boolean_checked(start, BooleanOp::Common)?.solid);
+    }
+    // outwards: the skin is cut through by the hole made narrower by the wall (nothing when the wall fills the hole), and the wall inside the body is the pipe between that
+    // and the hole
+    let mut w = s;
+    let narrow = c.radius - t;
+    let mut wall = Solid::cylinder(c.radius, height, from, axis)?;
+    if narrow > 1e-6 {
+        let bore = Solid::cylinder(narrow, height, from, axis)?;
+        w = w.boolean_checked(&bore, BooleanOp::Cut)?.solid;
+        wall = wall.boolean_checked(&bore, BooleanOp::Cut)?.solid;
+    }
+    let inside = wall.boolean_checked(start, BooleanOp::Common)?.solid;
+    Ok(w.boolean_checked(&inside, BooleanOp::Fuse)?.solid)
 }
 
 fn shell_with_details_once(
@@ -538,6 +686,19 @@ fn shell_with_details_once(
     match shell(base, p) {
         Ok(r) => Ok(r),
         Err(first) => {
+            // half of the wall each way: the two hollow bodies made one
+            if p.side == ShellSide::Centre {
+                let mut inner = p.clone();
+                inner.thickness = p.thickness / 2.0;
+                inner.side = ShellSide::Inwards;
+                let mut outer = inner.clone();
+                outer.side = ShellSide::Outwards;
+                let (a, mut notes) = shell_with_details_once(base, &inner, plain, texts)?;
+                let (b, mut more) = shell_with_details_once(base, &outer, plain, texts)?;
+                notes.append(&mut more);
+                let r = a.boolean_checked(&b, BooleanOp::Fuse)?;
+                return Ok((r.solid.unify()?.solid, notes));
+            }
             // the text: start again from the body before it (the first link of text)
             let mut notes = Vec::new();
             let mut start = plain.cloned().unwrap_or_else(|| base.clone());
@@ -559,51 +720,42 @@ fn shell_with_details_once(
             })?;
             notes.append(&mut n);
             // The walls round the holes: pipes (the hole made bigger by the wall) are added to the hollow body, cut to the body, and where pipes of neighbouring holes meet they
-            // are one wall. Done for a wall that grows inwards; when it does not work the holes are only cut through the walls, as before.
-            if p.side == ShellSide::Inwards {
-                let t = p.thickness;
-                let pipes: Vec<Solid> = tools
-                    .iter()
-                    .filter_map(|d| d.round_hole)
-                    .filter_map(|c| {
-                        let axis = c.axis.normalize();
-                        Solid::cylinder(
-                            c.radius + t,
-                            c.height + 2.0 * t + 2.0,
-                            c.base - axis * (t + 1.0),
-                            axis,
-                        )
-                        .ok()
-                    })
-                    .collect();
-                if !pipes.is_empty() {
-                    let with_pipes = (|| -> Result<Solid, DocError> {
-                        let mut w = s.clone();
-                        for pipe in &pipes {
-                            w = w.boolean_checked(pipe, BooleanOp::Fuse)?.solid;
-                        }
-                        // what sticks out of the body is cut off
-                        let w = w.boolean_checked(&start, BooleanOp::Common)?.solid;
-                        Ok(w)
-                    })();
-                    match with_pipes {
-                        Ok(w) => {
-                            s = w;
-                            // what is done as it should be is for the log, not for the person
-                            rolidium_kernel::journal::note("shell", || {
-                                format!(
-                                    "the walls round {} holes are pipes; where the pipes of neighbouring holes meet they are one wall",
-                                    pipes.len()
-                                )
-                            });
-                        }
-                        Err(_) => notes.push(
-                            "The pipes round the holes could not be made, so the holes only go through the walls".to_string(),
-                        ),
+            // are one wall; for a wall that grows outwards the wall inside the hole. When it does not work the holes are only cut through the walls, as before.
+            let inwards = p.side == ShellSide::Inwards;
+            let holes: Vec<rolidium_kernel::CylinderInfo> =
+                tools.iter().filter_map(|d| d.round_hole).collect();
+            let mut walled = false;
+            if !holes.is_empty() {
+                let with_walls = (|| -> Result<Solid, DocError> {
+                    let mut w = s.clone();
+                    for c in &holes {
+                        w = hole_wall(w, &start, c, p.thickness, inwards)?;
                     }
+                    Ok(w)
+                })();
+                match with_walls {
+                    Ok(w) => {
+                        s = w;
+                        walled = true;
+                        // what is done as it should be is for the log, not for the person
+                        rolidium_kernel::journal::note("shell", || {
+                            format!(
+                                "the walls round {} holes are pipes; where the pipes of neighbouring holes meet they are one wall",
+                                holes.len()
+                            )
+                        });
+                    }
+                    Err(_) => notes.push(
+                        "The pipes round the holes could not be made, so the holes only go through the walls"
+                            .to_string(),
+                    ),
                 }
             }
             for d in &tools {
+                // (the round hole of a wall that grows outwards has its wall already: cutting the hole would take that away)
+                if walled && !inwards && d.round_hole.is_some() {
+                    continue;
+                }
                 s = s
                     .boolean_checked(
                         &d.tool,
@@ -630,6 +782,14 @@ fn shell_with_details_once(
                 rolidium_kernel::journal::note("shell", || {
                     "the text was taken off for the shell and put back".to_string()
                 });
+            }
+            // the walls round the holes and the walls of the body met everywhere: nothing is hollow, the body is as it was
+            if p.side == ShellSide::Inwards && texts.is_empty() {
+                if let (Ok(v0), Ok(v1)) = (base.volume(), s.volume()) {
+                    if v1 >= v0 * (1.0 - 1e-6) {
+                        return Err(bad("the wall leaves no cavity"));
+                    }
+                }
             }
             Ok((s, notes))
         }

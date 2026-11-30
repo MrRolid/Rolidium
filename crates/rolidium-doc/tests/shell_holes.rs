@@ -229,7 +229,10 @@ fn a_wall_that_does_not_fit_says_the_largest_one_that_does() {
         .map(|_| ())
         .expect_err("15 mm walls do not fit a body 20 mm high")
         .to_string();
-    assert!(e.contains("largest wall that works is about"), "{e}");
+    assert!(
+        e.contains("leaves no cavity") && e.contains("largest wall that does is about"),
+        "{e}"
+    );
     let n: f64 = e
         .split("about ")
         .nth(1)
