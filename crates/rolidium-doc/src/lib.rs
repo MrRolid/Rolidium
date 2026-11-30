@@ -70,6 +70,8 @@ pub enum DocError {
         body: BodyId,
         body_name: String,
     },
+    #[error("The path lies in the plane of the profile (or is a part of its outline). Choose a path that leaves that plane")]
+    PathInProfilePlane,
     #[error("The model was changed while the operation was running, so the result was discarded")]
     Stale,
     #[error("Internal error while computing the operation; the model was not changed ({0})")]
@@ -4080,6 +4082,11 @@ impl Document {
         mode: SweepMode,
     ) -> Result<LinkKind, DocError> {
         generate::sweep_kind(self.state(), profile, path, rounded, mode)
+    }
+
+    /// Why a path cannot carry a profile in a sweep, found before anything is calculated (the path lies in the plane of the profile); `None` when it can.
+    pub fn sweep_path_problem(&self, profile: &LoftRef, path: &SweepPath) -> Option<DocError> {
+        generate::sweep_path_problem(self.state(), profile, path).err()
     }
 
     /// A curve of a pattern or a sweep as a polyline (and whether it is closed): the shapes of a sketch that continue each other, a curve, edges of a body.

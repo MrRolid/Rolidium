@@ -64,6 +64,43 @@ pub(super) fn ray_mesh_face_hit(
     best.map(|(h, n)| ((o + d * h).as_dvec3(), n))
 }
 
+/// The nearest hit of the ray with a mesh that is seen: a hit on the side that the section cuts away does not count, the ray goes on behind it.
+pub(super) fn first_visible_hit(
+    mesh: &rolidium_kernel::Mesh,
+    bvh: Option<&super::pickcache::Bvh>,
+    o: Vec3,
+    d: Vec3,
+    clip: Option<[f32; 4]>,
+) -> Option<(f32, usize)> {
+    let mut start = 0.0f32;
+    for _ in 0..16 {
+        let from = o + d * start;
+        let hit = match bvh {
+            Some(b) => b.nearest(from, d),
+            None => {
+                let mut near: Option<(f32, usize)> = None;
+                for (t, tri) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+                    let q = |i: u32| mesh.positions[i as usize];
+                    if let Some(h) = ray_triangle(from, d, q(tri[0]), q(tri[1]), q(tri[2])) {
+                        if near.is_none_or(|b| h < b.0) {
+                            near = Some((h, t));
+                        }
+                    }
+                }
+                near
+            }
+        };
+        let (h, t) = hit?;
+        let at = from + d * h;
+        let cut = clip.is_some_and(|c| c[0] * at.x + c[1] * at.y + c[2] * at.z + c[3] < 0.0);
+        if !cut {
+            return Some((start + h, t));
+        }
+        start += h + 1e-3;
+    }
+    None
+}
+
 /// Möller–Trumbore: distance along the ray to the triangle, if hit.
 pub(super) fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
     let (e1, e2) = (b - a, c - a);
@@ -96,31 +133,41 @@ impl App {
         let mut used_bvh = false;
         let aspect = rect.width() / rect.height().max(1.0);
         let (o, d) = self.camera.ray(Self::ndc(p, rect), aspect);
+        let clip = self.view_clip();
+        let hidden = self.hidden_bodies();
+        // the nearest thing that is drawn (the first of the bodies and of the preview), the nearest of the preview, and the nearest of a body a tool shows in another form
         let mut best: Option<(f32, usize, usize)> = None;
+        let mut preview: Option<f32> = None;
+        let mut hid: Option<(f32, usize, usize)> = None;
         for (slot, m) in self.meshes.iter().enumerate() {
             let ready = self.pick_cache.borrow_mut().bvh(m.stamp, &m.mesh);
-            let hit = match ready.as_ref().and_then(|s| s.get()) {
-                Some(b) => {
-                    used_bvh = true;
-                    b.nearest(o, d)
+            let bvh = ready.as_ref().and_then(|s| s.get());
+            used_bvh |= bvh.is_some();
+            let hit = first_visible_hit(&m.mesh, bvh, o, d, clip);
+            let Some((h, t)) = hit else { continue };
+            if hidden.contains(&m.id) {
+                if hid.is_none_or(|b| h < b.0) {
+                    hid = Some((h, slot, t));
                 }
-                None => {
-                    let mut near: Option<(f32, usize)> = None;
-                    for (t, tri) in m.mesh.indices.as_chunks::<3>().0.iter().enumerate() {
-                        let q = |i: u32| m.mesh.positions[i as usize];
-                        if let Some(h) = ray_triangle(o, d, q(tri[0]), q(tri[1]), q(tri[2])) {
-                            if near.is_none_or(|b| h < b.0) {
-                                near = Some((h, t));
-                            }
-                        }
-                    }
-                    near
-                }
-            };
-            if let Some((h, t)) = hit {
+            } else if m.id == meshops::PREVIEW_ID {
+                preview = Some(preview.map_or(h, |b: f32| b.min(h)));
                 if best.is_none_or(|b| h < b.0) {
                     best = Some((h, slot, t));
                 }
+            } else if best.is_none_or(|b| h < b.0) {
+                best = Some((h, slot, t));
+            }
+        }
+        // A body that is hidden because a tool shows a result in its place is picked only where its surface is what is seen: nothing nearer in the scene, and the
+        // result in the same place or nearer (a wall that the result has not got, an opening, is not under the pointer).
+        if let Some((h, slot, t)) = hid {
+            let tol = self.hidden_pick_tolerance();
+            let seen = preview.is_none_or(|pv| pv <= h + tol);
+            let ordinary = best
+                .filter(|b| self.meshes[b.1].id != meshops::PREVIEW_ID)
+                .map(|b| b.0);
+            if seen && ordinary.is_none_or(|o| o >= h - 1e-4) {
+                best = Some((h, slot, t));
             }
         }
         let n = self.pick_stats.get().2 + 1;

@@ -48,6 +48,24 @@ impl Probe {
 }
 
 impl App {
+    /// The rectangles of the fields and of the labels drawn beside the cursor in the last frame.
+    fn probe_view_labels(&self) -> serde_json::Value {
+        let (f, l) = crate::viewlabel::last_frame();
+        let r = |v: Vec<Rect>| -> Vec<serde_json::Value> {
+            v.iter()
+                .map(|r| {
+                    json!([
+                        round3(f64::from(r.min.x)),
+                        round3(f64::from(r.min.y)),
+                        round3(f64::from(r.max.x)),
+                        round3(f64::from(r.max.y))
+                    ])
+                })
+                .collect()
+        };
+        json!({"fields": r(f), "labels": r(l)})
+    }
+
     /// Notes where a widget is (the middle of `r`, in points), so that a script can click it. Nothing happens without the probe.
     pub(super) fn probe_widget(&self, name: &str, r: Rect) {
         if self.probe.is_some() {
@@ -274,10 +292,13 @@ impl App {
             "pull_group": self.pull.as_ref().map_or(0, |p| p.group.len()),
             "regions_selected": regions_selected,
             "sk_pattern": json!({"open": self.link_ui.sk_open.map(|m| format!("{m:?}")), "want": self.link_ui.sk_want.map(|w| format!("{w:?}")), "guided": self.link_ui.sk_guided, "preview": self.link_ui.sk_preview.len(), "drawn": self.drawn_sk_preview, "all": self.link_ui.sk_all, "second": self.link_ui.sk_second, "path": self.link_ui.sk_path.as_ref().map(|p| p.0.len()), "path_closed": self.link_ui.sk_path.as_ref().map(|p| p.1), "full": self.link_ui.sk_full, "fit": self.link_ui.sk_fit, "step": round3(self.link_ui.sk_step_angle), "count": self.link_ui.sk_count, "angle": round3(self.link_ui.sk_angle), "centre": [round3(self.link_ui.sk_cx), round3(self.link_ui.sk_cy)]}),
-            "shell": json!({"body": self.shell.body, "open": self.shell.open.len(), "thickness": self.shell.thickness, "side": format!("{:?}", self.shell.side), "editing": self.shell.editing, "preview": self.shell.preview_on, "error": self.shell.error, "notes": self.shell.notes, "heavier": self.shell.heavier.len()}),
+            "shell": json!({"body": self.shell.body, "open": self.shell.open.len(), "thickness": self.shell.thickness, "side": format!("{:?}", self.shell.side), "editing": self.shell.editing, "preview": self.shell.preview_on, "calculating": self.shell.job_running(), "error": self.shell.error, "notes": self.shell.notes, "heavier": self.shell.heavier.len()}),
             "text": json!({"target": self.text.target.map(|t| format!("{t:?}")), "text": self.text.text, "outline": self.text.outline.len(), "engrave": self.text.engrave, "height": self.text.height, "depth": self.text.depth, "error": self.text.error, "editing": self.text.editing, "family": self.text.family, "origin": [self.text.origin.x, self.text.origin.y, self.text.origin.z], "x_dir": [round3(self.text.x_dir.x), round3(self.text.x_dir.y), round3(self.text.x_dir.z)]}),
             "perf": json!({"window_ms": round3(self.work_ms[0] as f64), "viewport_ms": round3(self.work_ms[1] as f64), "pointer_ms": round3(self.work_ms[2] as f64), "frame_ms": round3(self.frame_ms as f64), "faces": self.meshes.iter().map(|m| m.faces.len()).sum::<usize>(), "parts": crate::prof::all_text(), "worst_kernel": format!("{:?}", crate::prof::worst_kernel_call())}),
             "round_size": self.edge_size_text,
+            "view_labels": self.probe_view_labels(),
+            "sweep": json!({"profile": self.sweep.profile.is_some(), "path": self.sweep.path.is_some(), "preview": self.sweep.preview.len()}),
+            "tool_state": json!({"tool": format!("{:?}", self.tool), "preview_mesh": self.preview_mesh.is_some(), "preview": self.preview.is_some(), "loft": self.loft.profiles.len()}),
             "trim": json!({"on": self.trim.on, "preview": self.trim.preview.as_ref().map(|p| p.len())}),
             "colors": self.doc.bodies().iter().map(|b| json!({"id": b.id, "color": b.color, "faces": self.doc.face_colors_of(b.id).len()})).collect::<Vec<_>>(),
             "sketch_entities": self.doc.sketches().iter().map(|s| s.sketch.entities().iter().map(|(_, e)| format!("{e:?}")).collect::<Vec<_>>()).collect::<Vec<_>>(),

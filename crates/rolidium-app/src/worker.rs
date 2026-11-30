@@ -201,6 +201,7 @@ fn preview_png(gpu: &GpuHandle, meshes: &[MeshEntry]) -> Option<Vec<u8>> {
         scene_radius: 0.0,
         xray: false,
         xray_bodies: Vec::new(),
+        hidden_bodies: Vec::new(),
         clip: None,
     };
     let rgba = r.render_to_rgba(&gpu.device, &gpu.queue, &frame).ok()?;

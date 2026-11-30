@@ -46,6 +46,14 @@ pub struct ShellUi {
     pub error: Option<String>,
     pub notes: Vec<String>,
     pub preview_on: bool,
+    /// The face of the body under the pointer while the preview takes the place of the body (it is outlined, the body itself is not drawn).
+    pub hover_face: Option<u32>,
+}
+
+impl ShellUi {
+    pub fn job_running(&self) -> bool {
+        self.job.is_some()
+    }
 }
 
 /// The mesh of a solid for the preview.
@@ -55,6 +63,19 @@ pub(super) fn solid_preview_mesh(s: &rolidium_kernel::Solid) -> Result<Arc<rolid
         positions: m.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
         triangles: m.indices.as_chunks::<3>().0.to_vec(),
     }))
+}
+
+/// The part of the segment that the section keeps (all of it when there is no section).
+fn clip_segment(a: Vec3, b: Vec3, clip: Option<[f32; 4]>) -> Option<(Vec3, Vec3)> {
+    let Some(c) = clip else { return Some((a, b)) };
+    let n = Vec3::new(c[0], c[1], c[2]);
+    let (da, db) = (n.dot(a) + c[3], n.dot(b) + c[3]);
+    match (da >= 0.0, db >= 0.0) {
+        (true, true) => Some((a, b)),
+        (false, false) => None,
+        (true, false) => Some((a, a + (b - a) * (da / (da - db)))),
+        (false, true) => Some((a + (b - a) * (da / (da - db)), b)),
+    }
 }
 
 impl App {
@@ -299,11 +320,70 @@ impl App {
         self.shell_sync_selection();
     }
 
+    /// While the preview takes the place of the body, the body is not drawn: the walls that were taken away and the wall that is under the pointer (the one a click
+    /// would take away) are marked by their outlines.
+    pub(super) fn shell_layers(&self) -> Vec<PreviewDraw> {
+        let mut layers = Vec::new();
+        let Some(b) = self
+            .shell
+            .body
+            .filter(|b| self.tool == Tool::Shell && self.hidden_bodies().contains(b))
+        else {
+            return layers;
+        };
+        let (Some(m), Some(body)) = (self.entry(b), self.doc.body(b)) else {
+            return layers;
+        };
+        // what the section cuts away is not outlined either
+        let clip = self.view_clip();
+        let outline = |face: u32| -> Vec<Vec3> {
+            face_boundary(&m.mesh, face)
+                .0
+                .iter()
+                .filter_map(|(a, b)| clip_segment(*a, *b, clip))
+                .flat_map(|(a, b)| [a, b])
+                .collect()
+        };
+        let mut gone: Vec<Vec3> = Vec::new();
+        let open: &[FaceAnchor] = if self.shell.closed { &[] } else { &self.shell.open };
+        for a in open.iter().chain(self.shell.walls.iter()) {
+            if let Some(f) = a.find(&body.solid) {
+                gone.extend(outline(f.0));
+            }
+        }
+        if !gone.is_empty() {
+            layers.push(PreviewDraw {
+                thick: gone,
+                thick_color: [1.0, 0.72, 0.25, 1.0],
+                ..Default::default()
+            });
+        }
+        if let Some(f) = self.shell.hover_face {
+            let l = outline(f);
+            if !l.is_empty() {
+                layers.push(PreviewDraw {
+                    thick: l,
+                    thick_color: [0.45, 0.85, 1.0, 1.0],
+                    ..Default::default()
+                });
+            }
+        }
+        layers
+    }
+
     /// Frame by frame: the preview is asked for when the numbers changed and shown when it arrives.
     fn shell_tick(&mut self) {
         let Some(body) = self.shell.body else {
             return;
         };
+        let hover = self
+            .hovered_face()
+            .filter(|(b, _)| *b == body && self.hidden_bodies().contains(b))
+            .map(|(_, f)| f);
+        if hover != self.shell.hover_face {
+            self.shell.hover_face = hover;
+            self.layers_changed = true;
+        }
         let Some(p) = self.shell_params() else { return };
         // The thickness of the walls is seen only through a cut. An open hollow body is seen into through its opening; a closed one gets a section through the middle, parallel to
         // the wall that was clicked first; while the walls are being thickened a section is there as well, so that the inner walls can be clicked.

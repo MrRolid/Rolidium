@@ -1139,7 +1139,12 @@ impl App {
         } else if let Some(o) = self.pick_cycled(p, rect, true, true) {
             self.sweep.path = self.path_of(o);
             self.sweep_refresh_preview();
+            if self.sweep.path.is_some() {
+                // the reason that the last path was refused is no longer true
+                self.set_status("", false);
+            }
         }
+        // (a path that lies in the plane of the profile is refused in the refresh, with the reason)
         self.layers_changed = true;
     }
 
@@ -1149,6 +1154,12 @@ impl App {
         let (Some(profile), Some(path)) = (self.sweep.profile, self.sweep.path.clone()) else {
             return;
         };
+        // a path in the plane of the profile (a chord of the profile itself) carries it nowhere: refused here, nothing is calculated or drawn
+        if let Some(e) = self.doc.sweep_path_problem(&profile, &path) {
+            self.sweep.path = None;
+            self.set_status(e.to_string(), true);
+            return;
+        }
         let outline = self.loft_outline(&profile);
         let pts = self.sweep_path_points(&path);
         if outline.len() < 3 || pts.len() < 2 {

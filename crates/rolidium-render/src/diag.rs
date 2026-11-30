@@ -287,6 +287,7 @@ pub fn render_test_scene(
         scene_radius: 0.0,
         xray: false,
         xray_bodies: Vec::new(),
+        hidden_bodies: Vec::new(),
         clip: None,
     };
     let rgba = r.render_to_rgba(device, queue, &frame)?;

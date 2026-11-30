@@ -460,6 +460,126 @@ mod trim_tests {
         assert!(t.add.contains(&line(0.0, 0.0, 15.0, 0.0)));
     }
 
+    /// The user's steps: a rectangle whose top right corner is the centre of a circle, and a line across the rectangle. The part of the top side inside the circle goes (the
+    /// rectangle falls apart, the top side now ends on the circle), then the inner arc of the circle is clicked: it is the piece between the end of the top side and the
+    /// crossing of the right side, not the whole circle.
+    #[test]
+    fn a_circle_is_divided_at_the_end_of_a_line_that_lies_on_it_and_at_a_crossing() {
+        let mut sk = Sketch::new();
+        let c = sk
+            .add(Entity::Circle {
+                center: DVec2::ZERO,
+                radius: 10.0,
+            })
+            .unwrap();
+        let r = sk
+            .add(Entity::Rect {
+                a: DVec2::new(-30.0, -20.0),
+                b: DVec2::ZERO,
+            })
+            .unwrap();
+        sk.add(line(-35.0, -15.0, 5.0, -15.0)).unwrap();
+        // the first trim: the top side inside the circle
+        let t = trim_at(&sk, r, DVec2::new(-5.0, 0.0)).unwrap();
+        assert!(
+            t.add.contains(&line(-10.0, 0.0, -30.0, 0.0)) || t.add.contains(&line(-30.0, 0.0, -10.0, 0.0)),
+            "{:?}",
+            t.add
+        );
+        sk.remove(&[r]);
+        for e in t.add {
+            sk.add(e).unwrap();
+        }
+        // the second: the inner arc of the circle, between (-10, 0) (where the top side ends) and (0, -10) (where the right side crosses)
+        let click = DVec2::new(-7.07, -7.07);
+        let t = trim_at(&sk, c, click).unwrap();
+        assert_eq!(t.add.len(), 1, "{:?}", t.add);
+        match t.add[0] {
+            Entity::Arc { sweep, .. } => {
+                assert!((sweep - 1.5 * std::f64::consts::PI).abs() < 1e-6, "{sweep}")
+            }
+            e => panic!("{e:?}"),
+        }
+        assert!(
+            t.removed.len() >= 2 && t.removed.iter().all(|p| p.x <= 1e-6 && p.y <= 1e-6),
+            "{:?}",
+            t.removed
+        );
+    }
+
+    /// A cut at the angle 0 of a circle (its start) is a cut like any other: a line through the centre divides the circle into two halves.
+    #[test]
+    fn a_circle_is_cut_at_its_start_angle_too() {
+        for (y, deg) in [(0.0, 90.0f64), (0.0, 270.0), (0.0, 20.0), (0.0, 200.0)] {
+            let mut sk = Sketch::new();
+            let c = sk
+                .add(Entity::Circle {
+                    center: DVec2::ZERO,
+                    radius: 10.0,
+                })
+                .unwrap();
+            sk.add(line(-20.0, y, 20.0, y)).unwrap();
+            let a = deg.to_radians();
+            let t = trim_at(&sk, c, DVec2::new(10.0 * a.cos(), 10.0 * a.sin())).unwrap();
+            assert_eq!(t.add.len(), 1, "click at {deg}: {:?}", t.add);
+            match t.add[0] {
+                Entity::Arc { sweep, .. } => assert!(
+                    (sweep - std::f64::consts::PI).abs() < 1e-6,
+                    "click at {deg}: {sweep}"
+                ),
+                e => panic!("{e:?}"),
+            }
+        }
+    }
+
+    /// The ends of other shapes that lie on a curve (to the rounding of the numbers, from outside too) and tangents cut it like crossings do.
+    #[test]
+    fn the_end_of_a_shape_on_a_circle_and_a_tangent_divide_it_like_a_crossing() {
+        let circle = || {
+            let mut sk = Sketch::new();
+            let c = sk
+                .add(Entity::Circle {
+                    center: DVec2::new(5.0, 5.0),
+                    radius: 10.0,
+                })
+                .unwrap();
+            (sk, c)
+        };
+        let swept = |sk: &Sketch, c, click: DVec2| -> f64 {
+            let t = trim_at(sk, c, click).unwrap();
+            match t.add.as_slice() {
+                [Entity::Arc { sweep, .. }] => *sweep,
+                other => panic!("{other:?}"),
+            }
+        };
+        // two lines that end on the circle, one of them a hair outside it and one a hair inside: the circle falls into two arcs
+        let (mut sk, c) = circle();
+        sk.add(line(-30.0, 5.0, -5.0 - 1e-7, 5.0)).unwrap();
+        sk.add(line(5.0, -30.0, 5.0, -5.0 + 1e-7)).unwrap();
+        let s = swept(
+            &sk,
+            c,
+            DVec2::new(
+                5.0 - 10.0 * std::f64::consts::FRAC_1_SQRT_2,
+                5.0 - 10.0 * std::f64::consts::FRAC_1_SQRT_2,
+            ),
+        );
+        assert!((s - 1.5 * std::f64::consts::PI).abs() < 1e-3, "{s}");
+        // the end of an arc on the circle, and a line that only touches it
+        let (mut sk, c) = circle();
+        let a = Entity::arc_through(
+            DVec2::new(15.0, 5.0),
+            DVec2::new(25.0, 15.0),
+            DVec2::new(35.0, 5.0),
+        )
+        .unwrap();
+        sk.add(a).unwrap();
+        sk.add(line(-10.0, 15.0, 20.0, 15.0)).unwrap();
+        let s = swept(&sk, c, DVec2::new(10.0, 15.0));
+        // the cuts are at 0 degrees (the end of the arc) and at 90 degrees (the tangent): the quarter that was clicked goes
+        assert!((s - 1.5 * std::f64::consts::PI).abs() < 1e-6, "{s}");
+    }
+
     #[test]
     fn an_arc_is_trimmed_and_the_pick_takes_the_nearest_shape() {
         let mut sk = Sketch::new();

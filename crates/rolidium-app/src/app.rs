@@ -1217,6 +1217,7 @@ impl App {
     }
 
     fn after_history_jump(&mut self, what: &str) {
+        self.end_tools();
         self.clear_selection();
         self.clear_edge_preview();
         self.hover_region = None;
@@ -1233,6 +1234,43 @@ impl App {
         self.layers_changed = true;
         self.request_meshes();
         self.set_status(what, false);
+    }
+
+    /// The tool that is on ends and the temporary drawings of every tool go (previews, chosen profiles and paths, panels): a new or an opened document, an import, a step
+    /// back or forward and Esc all come here, so that nothing that was made for another state of the document is drawn or asked about. The sketch mode is not left here
+    /// (its own commands do that).
+    pub(super) fn end_tools(&mut self) {
+        self.revolve = None;
+        self.move_ui.drag = None;
+        self.pull = None;
+        self.up_to = None;
+        self.shape_drag = None;
+        self.hole_drag = None;
+        self.plane_move = None;
+        self.plane_at = None;
+        self.box_sel = None;
+        self.measure = Default::default();
+        self.join = Default::default();
+        self.combine = Default::default();
+        self.sweep = Default::default();
+        self.loft = Default::default();
+        self.line3 = Default::default();
+        self.close_link_tool();
+        self.close_sketch_pattern();
+        self.text = Default::default();
+        self.stretch = Default::default();
+        self.trim.preview = None;
+        self.trim.down = false;
+        // (the section or the X-ray that a tool turned on goes back to what it was)
+        self.section_for_tool(false, None, None);
+        self.shell = Default::default();
+        self.drop_mesh_previews();
+        self.clear_preview();
+        self.clear_edge_preview();
+        if self.tool != Tool::Select && self.sk.is_none() {
+            self.tool = Tool::Select;
+        }
+        self.layers_changed = true;
     }
 
     fn clear_preview(&mut self) {
@@ -1279,7 +1317,11 @@ impl App {
 
     fn hovered_face(&self) -> Option<(BodyId, u32)> {
         let (slot, face) = decode_pick(self.hover_id)?;
-        self.meshes.get(slot as usize).map(|m| (m.id, face))
+        // the preview of a tool has no faces of its own to point at
+        self.meshes
+            .get(slot as usize)
+            .filter(|m| m.id != meshops::PREVIEW_ID)
+            .map(|m| (m.id, face))
     }
 
     // ---- sketch regions cache and overlay layers ----
@@ -1484,6 +1526,7 @@ impl App {
         layers.extend(self.combine_layers());
         layers.extend(self.stretch_layers());
         layers.extend(self.link_layers());
+        layers.extend(self.shell_layers());
         layers.extend(self.text_layers());
         layers.extend(self.hole_drag_layers());
         layers.extend(self.shape_drag_layers());
@@ -2924,6 +2967,7 @@ impl App {
                     self.text_close();
                 } else {
                     self.clear_selection();
+                    self.end_tools();
                 }
             }
             Key::Enter => {
@@ -3755,6 +3799,7 @@ impl App {
                     || self.hover_region.is_some()
                     || self.hover_obj.is_some()
                     || self.pull.is_some()
+                    || self.hovered_face().is_none()
                 {
                     ID_NONE
                 } else if self.hovered_face().is_some_and(|(b, f)| self.is_mesh_rest(b, f)) {
@@ -3772,6 +3817,7 @@ impl App {
                 scene_radius,
                 xray: self.xray,
                 xray_bodies: self.xray_bodies.iter().copied().collect(),
+                hidden_bodies: self.hidden_bodies(),
                 clip: self.view_clip(),
             },
             pick_at,
@@ -4456,6 +4502,25 @@ impl App {
         let painter = ui.painter().with_clip_rect(rect);
         let Some(snap) = sm.snap else { return };
         let plane = sm.plane;
+        // the rows of the fields beside the cursor are drawn further down; the labels that are drawn before them keep out of their way
+        if let Some(c) = self.project(plane.to_3d(snap.pos).as_vec3(), rect) {
+            let ref_rows = if sm.drawing.is_none()
+                && sm.tool != SkTool::None
+                && !sm.edge_typing()
+                && sm.ref_point.is_some()
+            {
+                2
+            } else {
+                0
+            };
+            let rows = ref_rows.max(sm.field_texts(snap.pos).len() + usize::from(sm.pieces_available()));
+            if rows > 0 {
+                crate::viewlabel::reserve(Rect::from_min_size(
+                    c + Vec2::new(14.0, -58.0),
+                    Vec2::new(150.0, 21.0 * rows as f32 - 2.0),
+                ));
+            }
+        }
         // the live distances of a circle to the two nearest edges
         if sm.tool == SkTool::Circle {
             if let Some(d) = &sm.edge_dims {
@@ -5321,6 +5386,7 @@ impl eframe::App for App {
         }
         let _timer = Timer(Instant::now(), self.last_ui_ms.clone());
         crate::prof::next_frame();
+        crate::viewlabel::begin_frame();
         crate::prof::take_kernel();
         // the work of the frame before, without the time it waited for the ceiling of the frame rate (that is not work: the program sleeps then)
         let work = (self.last_ui_ms.get() - self.last_pace_ms).max(0.0);

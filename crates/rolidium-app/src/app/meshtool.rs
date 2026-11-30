@@ -831,6 +831,7 @@ impl App {
             .collect();
         let n = meshes.len();
         self.pending = None;
+        self.end_tools();
         if d.as_solid {
             // they become solids as soon as they are in the document
             self.mesh_ui.convert_after = Some(self.doc.meshes().iter().map(|m| m.id).collect());

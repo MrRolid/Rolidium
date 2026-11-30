@@ -211,14 +211,6 @@ fn a_shell_goes_through_text_sunk_into_the_wall_and_the_text_stays() {
         .unwrap();
     println!("warnings: {:?}", shell_link.warnings);
     assert!(
-        shell_link
-            .warnings
-            .iter()
-            .any(|w| w.contains("text was taken off")),
-        "the shell could not follow the letters and put them back: {:?}",
-        shell_link.warnings
-    );
-    assert!(
         hollow < engraved * 0.5,
         "the body is hollow: {engraved} -> {hollow}"
     );

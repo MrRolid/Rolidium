@@ -45,6 +45,8 @@ impl App {
             };
             let w = 9.0 + 7.5 * txt.chars().count().max(4) as f32;
             let r = Rect::from_center_size(mid, Vec2::new(w, 19.0));
+            // the labels that are drawn after the distance keep out of its way
+            crate::viewlabel::reserve(r);
             painter.rect_filled(r, 3.0, Color32::from_black_alpha(215));
             let active = edit.on && edit.active == i;
             painter.rect_stroke(

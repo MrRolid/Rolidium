@@ -175,6 +175,8 @@ impl App {
     }
 
     pub(super) fn replace_document(&mut self, doc: Document, path: Option<PathBuf>) {
+        self.end_tools();
+        self.trim = Default::default();
         self.doc = doc;
         self.file_path = path;
         self.clear_selection();
@@ -376,6 +378,7 @@ impl App {
             return;
         }
         self.pending = None;
+        self.end_tools();
         self.submit(Command::AddNamedSolids { solids });
         self.fitted = false;
         if k > 0 {

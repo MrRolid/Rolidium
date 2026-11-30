@@ -1727,6 +1727,7 @@ impl Runner {
             scene_radius: 0.0,
             xray: self.render_xray,
             xray_bodies: Vec::new(),
+            hidden_bodies: Vec::new(),
             clip: self.render_clip,
         };
         let rgba = renderer

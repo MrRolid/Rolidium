@@ -102,6 +102,25 @@ impl App {
         v
     }
 
+    /// The solid bodies that a tool does not draw because it shows its result in their place (the preview of a shell): they are not drawn, they are still there for the tool to pick.
+    pub(super) fn hidden_bodies(&self) -> Vec<BodyId> {
+        self.preview_mesh
+            .as_ref()
+            .and_then(|p| p.hides)
+            .filter(|b| self.doc.body(*b).is_some() && self.doc.mesh(*b).is_none())
+            .into_iter()
+            .collect()
+    }
+
+    /// How far behind the original body the result of a tool may be for the original to count as seen (the thickness of a wall).
+    pub(super) fn hidden_pick_tolerance(&self) -> f32 {
+        if self.tool == Tool::Shell {
+            (self.shell.thickness as f32).max(0.5)
+        } else {
+            0.5
+        }
+    }
+
     pub(super) fn simplify_probe(&self) -> serde_json::Value {
         serde_json::json!({
             "running": self.simplify.job.is_some(),

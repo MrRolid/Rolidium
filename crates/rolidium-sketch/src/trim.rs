@@ -116,7 +116,12 @@ fn meet(c1: &Curve, c2: &Curve) -> Vec<DVec2> {
             let d = b - a;
             let f = a - ce;
             let (qa, qb, qc) = (d.length_squared(), 2.0 * f.dot(d), f.length_squared() - rad * rad);
-            let disc = qb * qb - 4.0 * qa * qc;
+            let mut disc = qb * qb - 4.0 * qa * qc;
+            // a line that touches the circle (to rounding): one point
+            let dist_line = f.perp_dot(d).abs() / qa.sqrt();
+            if disc < 0.0 && (dist_line - rad).abs() <= 1e-7 * rad.max(1.0) {
+                disc = 0.0;
+            }
             if disc >= -1e-12 {
                 let sq = disc.max(0.0).sqrt();
                 for t in [(-qb - sq) / (2.0 * qa), (-qb + sq) / (2.0 * qa)] {
@@ -151,6 +156,18 @@ fn meet(c1: &Curve, c2: &Curve) -> Vec<DVec2> {
 fn dist_to(c: &Curve, p: DVec2) -> f64 {
     (point_at(c, param(c, p)) - p).length()
 }
+
+/// The ends of a curve that has ends (a whole circle has none).
+fn ends_of(c: &Curve) -> Vec<DVec2> {
+    match *c {
+        Curve::Seg(a, b) => vec![a, b],
+        Curve::Arc(_, _, _, sw) if sw >= TAU - 1e-9 => Vec::new(),
+        Curve::Arc(..) => vec![point_at(c, 0.0), point_at(c, span(c))],
+    }
+}
+
+/// How far from a curve the end of another may be and still end ON it (a gap of the size of the rounding of the numbers).
+const TOUCH: f64 = 1e-5;
 
 /// The shape that is nearest to `at` (within `tol`), among those of the sketch that can be trimmed.
 pub fn pick(sk: &Sketch, at: DVec2, tol: f64) -> Option<EntityId> {
@@ -233,17 +250,26 @@ pub fn trim_at(sk: &Sketch, id: EntityId, at: DVec2) -> Option<Trim> {
         _ => *curve_of(&entity).first()?,
     };
     let total = span(&target);
-    // the cuts: where the other shapes meet this one, inside it (not at its ends)
-    let mut cuts: Vec<f64> = others
+    // the cuts: where the other shapes cross this one or touch it (the end of a line or of an arc on it, a tangent), and not at its own ends. A whole circle has no ends: a cut
+    // at its start angle is a cut like any other.
+    let full_circle = matches!(target, Curve::Arc(_, _, _, s) if s >= TAU - 1e-9);
+    let mut pts: Vec<DVec2> = others.iter().flat_map(|o| meet(&target, o)).collect();
+    for o in &others {
+        for q in ends_of(o) {
+            if dist_to(&target, q) <= TOUCH {
+                pts.push(q);
+            }
+        }
+    }
+    let mut cuts: Vec<f64> = pts
         .iter()
-        .flat_map(|o| meet(&target, o))
-        .map(|p| param(&target, p))
-        .filter(|t| *t > EPS * total.max(1.0) && *t < total - EPS * total.max(1.0))
+        .map(|p| param(&target, *p))
+        .map(|t| if full_circle && t >= total - EPS { 0.0 } else { t })
+        .filter(|t| full_circle || (*t > EPS * total.max(1.0) && *t < total - EPS * total.max(1.0)))
         .collect();
     cuts.sort_by(|a, b| a.total_cmp(b));
     cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
     let tc = param(&target, at);
-    let full_circle = matches!(target, Curve::Arc(_, _, _, s) if s >= TAU - 1e-9);
     let mut add = keep;
     let removed;
     if full_circle {

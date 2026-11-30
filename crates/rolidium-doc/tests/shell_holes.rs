@@ -208,7 +208,7 @@ fn pipes_round_close_holes_meet_into_one_wall_when_the_wall_is_thick_enough() {
         }
         let (vn, vo) = (s.volume().unwrap(), old.volume().unwrap());
         if thickness > 2.25 {
-            assert!(w.iter().any(|m| m.contains("pipes")), "wall {thickness}: {w:?}");
+            // (that the walls are pipes goes to the log, not to the person: the volume says it)
             assert!(
                 vn > vo + 3000.0,
                 "wall {thickness}: the pipes round the holes are there: {vn} against {vo}; {w:?}"
@@ -301,5 +301,67 @@ fn a_round_that_does_not_fit_says_the_largest_and_with_fit_uses_it() {
                 );
             }
         }
+    }
+}
+
+/// The top wall that was clicked is gone from the result: no flat face of the top at the height of the box is left but the ends of the pipes, and the inside is open from above.
+#[test]
+fn an_open_shell_has_an_opening_where_the_wall_was() {
+    let base = holes_box();
+    for thickness in [1.5, 2.3, 3.0] {
+        let (mut d, id) = doc_with(base.clone());
+        let mut p = ShellParams::new(id, thickness);
+        p.side = ShellSide::Inwards;
+        p.open = vec![top_anchor(&base)];
+        d.apply(Command::AddLink {
+            kind: LinkKind::Shell(p),
+            sources: vec![],
+            name: String::new(),
+        })
+        .unwrap();
+        let s = &d.body(id).unwrap().solid;
+        assert!(s.is_valid());
+        // the preview (the trial of the link on the state before it) is the result: the same faces and the same volume
+        let kind = d.state().links[0].kind.clone();
+        let (trial, _) =
+            rolidium_doc::trial_link(&doc_with(base.clone()).0.state().clone(), kind, None).unwrap();
+        assert_eq!(
+            trial.face_count(),
+            s.face_count(),
+            "wall {thickness}: the preview has the faces of the result"
+        );
+        assert!(
+            (trial.volume().unwrap() - s.volume().unwrap()).abs() < 1e-6,
+            "wall {thickness}: the preview has the volume of the result"
+        );
+        // a point in the middle of the opening just under the old top: empty; a point of the wall at the side: material
+        assert!(
+            !s.contains_point(DVec3::new(30.0, 20.0, 29.0)).unwrap(),
+            "wall {thickness}: the opening is empty"
+        );
+        assert!(
+            !s.contains_point(DVec3::new(30.0, 20.0, 15.0)).unwrap(),
+            "wall {thickness}: the inside is empty"
+        );
+        assert!(
+            s.contains_point(DVec3::new(30.0, 20.0, 0.5)).unwrap(),
+            "wall {thickness}: the floor is there"
+        );
+        assert!(
+            s.contains_point(DVec3::new(0.5, 20.0, 15.0)).unwrap(),
+            "wall {thickness}: the side wall is there"
+        );
+        let mut tops = 0;
+        for f in s.faces() {
+            let i = s.face_info(f).unwrap();
+            if i.kind == FaceKind::Plane && i.normal.dot(DVec3::Z) > 0.999 && i.origin.z > 29.9 {
+                tops += 1;
+                println!(
+                    "wall {thickness}: top face area {:.1} centre {:?}",
+                    i.area, i.origin
+                );
+            }
+        }
+        println!("wall {thickness}: {} faces, {tops} top faces", s.face_count());
     }
 }

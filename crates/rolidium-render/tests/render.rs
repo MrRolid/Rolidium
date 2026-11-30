@@ -49,6 +49,7 @@ fn id_buffer_identifies_faces() {
         scene_radius: 0.0,
         xray: false,
         xray_bodies: Vec::new(),
+        hidden_bodies: Vec::new(),
         clip: None,
     };
     let ids = r.read_ids(&device, &queue, &frame).unwrap();
@@ -80,6 +81,7 @@ fn id_buffer_identifies_faces() {
         scene_radius: 0.0,
         xray: false,
         xray_bodies: Vec::new(),
+        hidden_bodies: Vec::new(),
         clip: None,
     };
     let ids = r.read_ids(&device, &queue, &frame).unwrap();
@@ -130,6 +132,7 @@ fn offscreen_render_is_not_blank_and_highlights() {
         scene_radius: 0.0,
         xray: false,
         xray_bodies: Vec::new(),
+        hidden_bodies: Vec::new(),
         clip: None,
     };
     let plain = r.render_to_rgba(&device, &queue, &frame).unwrap();
@@ -196,6 +199,7 @@ fn grid_is_visible_far_away_at_a_low_viewing_angle() {
         scene_radius: 190.0,
         xray: false,
         xray_bodies: Vec::new(),
+        hidden_bodies: Vec::new(),
         clip: None,
     };
     let rgba = r.render_to_rgba(&device, &queue, &frame).unwrap();
@@ -264,6 +268,7 @@ fn a_section_cuts_the_picture_and_fills_the_cut_and_x_ray_shows_through() {
         scene_radius: 0.0,
         xray: false,
         xray_bodies: Vec::new(),
+        hidden_bodies: Vec::new(),
         clip: None,
     };
     let plain = r.render_to_rgba(&device, &queue, &frame).unwrap();

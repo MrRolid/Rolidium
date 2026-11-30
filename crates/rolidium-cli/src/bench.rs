@@ -290,6 +290,7 @@ fn viewport_bench() {
         scene_radius: 0.0,
         xray: false,
         xray_bodies: Vec::new(),
+        hidden_bodies: Vec::new(),
         clip: None,
     };
     r.render_and_wait(&device, &queue, &frame).unwrap();

@@ -162,6 +162,8 @@ pub struct Frame {
     pub xray: bool,
     /// Bodies (ids) that are drawn half transparent, each one alone (the whole scene when `xray` is set).
     pub xray_bodies: Vec<u64>,
+    /// Bodies (ids) that are not drawn but can still be picked (what a tool shows in their place; the pick is the tool's own business).
+    pub hidden_bodies: Vec<u64>,
     /// The section: a plane `[nx, ny, nz, d]`; what lies on the side where `n . p + d` is negative is not drawn (and cannot be picked). The inside of the cut bodies is coloured.
     pub clip: Option<[f32; 4]>,
 }
@@ -1089,7 +1091,11 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.globals_bind, &[]);
-            for b in &self.bodies {
+            for b in self
+                .bodies
+                .iter()
+                .filter(|b| !frame.hidden_bodies.contains(&b.id))
+            {
                 pass.set_pipeline(if frame.xray || frame.xray_bodies.contains(&b.id) {
                     &self.mesh_xray_pipe
                 } else {
@@ -1120,14 +1126,22 @@ impl Renderer {
             }
             pass.set_pipeline(&self.line_pipe);
             pass.set_bind_group(1, &self.edge_bind, &[]);
-            for b in &self.bodies {
+            for b in self
+                .bodies
+                .iter()
+                .filter(|b| !frame.hidden_bodies.contains(&b.id))
+            {
                 if b.edge_count > 0 {
                     pass.set_vertex_buffer(0, b.ebuf.slice(..));
                     pass.draw(0..b.edge_count, 0..1);
                 }
             }
             pass.set_bind_group(1, &self.soft_bind, &[]);
-            for b in &self.bodies {
+            for b in self
+                .bodies
+                .iter()
+                .filter(|b| !frame.hidden_bodies.contains(&b.id))
+            {
                 if b.soft_count > 0 {
                     pass.set_vertex_buffer(0, b.sbuf.slice(..));
                     pass.draw(0..b.soft_count, 0..1);

@@ -483,6 +483,50 @@ mod coverage {
                 }
             }
         }
+        // The names of the steps of Undo and Redo, and the texts that say a command was done: `self.done(st, "Colour")`, `label = if .. { "Close hole" } else { "Remove pin" };`,
+        // `Some((Command::.., "Hidden"))` and `run_doc_command(cmd, "Renamed")`.
+        let literals_in = |span: &str, out: &mut Vec<String>| {
+            let mut chars = span.chars();
+            while let Some(c) = chars.next() {
+                if c != '"' {
+                    continue;
+                }
+                let mut s = String::new();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => {
+                            if let Some(o) = chars.next() {
+                                s.push(o);
+                            }
+                        }
+                        '"' => break,
+                        c => s.push(c),
+                    }
+                }
+                if s.chars().next().is_some_and(|c| c.is_uppercase()) {
+                    out.push(inline_values(&s));
+                }
+            }
+        };
+        for (pat, end) in [
+            ("done(st, ", ")"),
+            ("done(state, ", ")"),
+            ("label = ", ";"),
+            ("run_doc_command(", ";"),
+            ("Some((Command::", ";"),
+            ("Some((c, ", ";"),
+            ("Some((cmd, ", ";"),
+        ] {
+            let mut from = 0;
+            while let Some(i) = text[from..].find(pat) {
+                let at = from + i + pat.len();
+                from = at;
+                let stop = text[at..].find(end).map_or(text.len(), |j| at + j);
+                // a statement may be longer than its first line, but a text is not searched beyond 600 characters
+                let span = &text[at..stop.min(at + 600)];
+                literals_in(span, out);
+            }
+        }
         // `#[error("...")]` messages without values
         let mut from = 0;
         while let Some(i) = text[from..].find("#[error(\"") {
@@ -594,8 +638,7 @@ mod coverage {
         "The file is not an STL file (no triangles were found)",
         "The file contains numbers that are not finite",
         // the Shell and the Text tools, and the sketch pattern wizard
-        "Type the text", "The height of the letters must be a positive number", "The text was taken off for the shell and put back",
-        "{} hole(s) or pin(s) were taken off for the shell and put back",
+        "Type the text", "The height of the letters must be a positive number",
         "Click a point of the sketch, the centre of a circle, or an axis", "Click a line, an arc, a circle or an edge",
         "The wall thickness must be a positive number", "A face that was to be taken away is not on the body any more",
         "A wall that was to be thickened is not on the body any more", "A wall that is an opening cannot be thickened",

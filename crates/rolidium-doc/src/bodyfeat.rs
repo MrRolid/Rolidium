@@ -589,10 +589,13 @@ fn shell_with_details_once(
                     match with_pipes {
                         Ok(w) => {
                             s = w;
-                            notes.push(format!(
-                                "The walls round {} holes are pipes; where the pipes of neighbouring holes meet they are one wall",
-                                pipes.len()
-                            ));
+                            // what is done as it should be is for the log, not for the person
+                            rolidium_kernel::journal::note("shell", || {
+                                format!(
+                                    "the walls round {} holes are pipes; where the pipes of neighbouring holes meet they are one wall",
+                                    pipes.len()
+                                )
+                            });
                         }
                         Err(_) => notes.push(
                             "The pipes round the holes could not be made, so the holes only go through the walls".to_string(),
@@ -613,16 +616,20 @@ fn shell_with_details_once(
                     .solid;
             }
             if had_details {
-                notes.push(format!(
-                    "{} hole(s) or pin(s) were taken off for the shell and put back",
-                    tools.len()
-                ));
+                rolidium_kernel::journal::note("shell", || {
+                    format!(
+                        "{} hole(s) or pin(s) were taken off for the shell and put back",
+                        tools.len()
+                    )
+                });
             }
             for t in texts {
                 s = apply_text(&s, t)?;
             }
             if !texts.is_empty() {
-                notes.push("The text was taken off for the shell and put back".to_string());
+                rolidium_kernel::journal::note("shell", || {
+                    "the text was taken off for the shell and put back".to_string()
+                });
             }
             Ok((s, notes))
         }

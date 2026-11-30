@@ -222,6 +222,26 @@ def shot(name):
     print("shot", path)
 
 
+def pixel(name, x, y):
+    """The colour (r, g, b) of a pixel of a screenshot made by shot(name)."""
+    path = f"{SHOTS}/{_name}-{name}.png"
+    out = subprocess.run(["convert", path, "-format", f"%[fx:int(255*p{{{int(x)},{int(y)}}}.r)] %[fx:int(255*p{{{int(x)},{int(y)}}}.g)] %[fx:int(255*p{{{int(x)},{int(y)}}}.b)]", "info:"],
+                         capture_output=True, text=True).stdout.split()
+    return tuple(int(v) for v in out)
+
+
+def color_count(name, geometry):
+    """How many different colours a part of a screenshot has (a flat wall has few, an inside with pipes has many)."""
+    path = f"{SHOTS}/{_name}-{name}.png"
+    out = subprocess.run(["convert", path, "-crop", geometry, "+repage", "-format", "%k", "info:"], capture_output=True, text=True).stdout
+    return int(out or 0)
+
+
+def far(c1, c2, tol=30):
+    """Two colours that differ by more than `tol` in a channel."""
+    return max(abs(a - b) for a, b in zip(c1, c2)) > tol
+
+
 def check(cond, msg):
     print(("PASS " if cond else "FAIL ") + msg)
     if not cond:

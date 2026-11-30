@@ -137,16 +137,9 @@ pub(crate) fn path_polyline(st: &State, path: &SweepPath) -> Result<(Vec<DVec3>,
 }
 
 /// The solid of a sweep of `profile` along `path`.
-pub(crate) fn sweep(
-    st: &State,
-    profile: &LoftRef,
-    path: &SweepPath,
-    rounded: bool,
-) -> Result<Made, DocError> {
-    let mut used = Vec::new();
-    let mut target = None;
-    let g = gather(st, profile, &mut used, &mut target)?;
-    let kpath = match path {
+/// The kernel path of a sweep.
+fn sweep_kernel_path(st: &State, path: &SweepPath) -> Result<rolidium_kernel::Path, DocError> {
+    Ok(match path {
         SweepPath::Curve(id) => st
             .curves
             .iter()
@@ -172,7 +165,55 @@ pub(crate) fn sweep(
                 edges: &ids,
             })?
         }
+    })
+}
+
+/// A path that lies in the plane of the profile (a chord of the profile itself, for one) carries it nowhere: refused before any calculation.
+pub(crate) fn sweep_path_problem(st: &State, profile: &LoftRef, path: &SweepPath) -> Result<(), DocError> {
+    let mut used = Vec::new();
+    let mut target = None;
+    let g = gather(st, profile, &mut used, &mut target)?;
+    check_path_leaves_plane(st, &g, &sweep_kernel_path(st, path)?)
+}
+
+fn check_path_leaves_plane(st: &State, g: &Gathered, kpath: &rolidium_kernel::Path) -> Result<(), DocError> {
+    let plane = match g {
+        Gathered::Region(_, pl) => Some((pl.origin, pl.normal)),
+        Gathered::Face(b, f) => {
+            let i = body_of(st, *b)?.solid.face_info(*f)?;
+            (i.kind == rolidium_kernel::FaceKind::Plane).then_some((i.origin, i.normal))
+        }
+        Gathered::Edge(..) => None,
     };
+    let Some((o, n)) = plane else { return Ok(()) };
+    let pts = kpath.polyline(0.1)?;
+    if pts.len() < 2 {
+        return Ok(());
+    }
+    let (mut lo, mut hi) = (pts[0], pts[0]);
+    for p in &pts {
+        lo = lo.min(*p);
+        hi = hi.max(*p);
+    }
+    let tol = 1e-6 + 1e-5 * (hi - lo).length().max(1.0);
+    let n = n.normalize_or_zero();
+    if pts.iter().all(|p| (*p - o).dot(n).abs() <= tol) {
+        return Err(DocError::PathInProfilePlane);
+    }
+    Ok(())
+}
+
+pub(crate) fn sweep(
+    st: &State,
+    profile: &LoftRef,
+    path: &SweepPath,
+    rounded: bool,
+) -> Result<Made, DocError> {
+    let mut used = Vec::new();
+    let mut target = None;
+    let g = gather(st, profile, &mut used, &mut target)?;
+    let kpath = sweep_kernel_path(st, path)?;
+    check_path_leaves_plane(st, &g, &kpath)?;
     let swept = Solid::sweep(
         &input(st, &g)?,
         &kpath,
