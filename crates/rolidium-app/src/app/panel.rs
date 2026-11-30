@@ -17,6 +17,8 @@ pub struct DimPanel {
     /// What the fields said when they were made: a field that still says it has not been typed into.
     initial: Vec<String>,
     dismissed: String,
+    /// The tool that was on when the panel was closed with its cross: the panel stays closed for that selection in that tool only.
+    dismissed_tool: Option<Tool>,
     focus: bool,
     /// A second click on the selected shape: the field next to it takes the keyboard again.
     pub(super) refocus: bool,
@@ -448,6 +450,12 @@ impl App {
     /// A click on a shape of a sketch: the first click selects it, a second click on the selected shape (or a double click) puts the cursor into the
     /// field of its size next to it (a closed panel opens again).
     /// No field of the sizes has been typed into: Undo and Redo are then for the document, not for the text of the field.
+    /// The panel of the sizes that was closed with its cross comes back: a tool was chosen, or a new selection was made.
+    pub(super) fn reopen_dim_panel(&mut self) {
+        self.dim.dismissed.clear();
+        self.dim.dismissed_tool = None;
+    }
+
     pub(super) fn dim_untouched(&self) -> bool {
         self.dim.fields == self.dim.initial
     }
@@ -563,15 +571,19 @@ impl App {
             || self.link_ui.sk_open.is_some()
         {
             self.dim.key.clear();
+            self.dim.dismissed.clear();
             return;
         }
         let Some((key, target, anchor)) = self.dim_target() else {
             self.dim.key.clear();
+            self.dim.dismissed.clear();
             return;
         };
-        if key == self.dim.dismissed {
+        // a panel that was closed stays closed for that selection in that tool; another selection, another tool, a tool chosen again: the panel is there
+        if key == self.dim.dismissed && Some(self.tool) == self.dim.dismissed_tool {
             return;
         }
+        self.dim.dismissed.clear();
         let mut rows = target.rows();
         // the field of a round says Radius, that of a chamfer Distance
         for r in rows.iter_mut() {
@@ -811,8 +823,12 @@ impl App {
         if let Some(t) = edge_text {
             self.edge_size_text = t;
         }
+        if let Some(r) = dock.close {
+            self.probe_widget("dim_close", r);
+        }
         if dismiss {
             self.dim.dismissed = key;
+            self.dim.dismissed_tool = Some(self.tool);
             return;
         }
         for act in acts {

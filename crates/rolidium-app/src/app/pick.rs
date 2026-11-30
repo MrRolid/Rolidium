@@ -756,6 +756,8 @@ impl App {
     }
 
     pub(super) fn clear_selection(&mut self) {
+        // a new selection shows the panel of its sizes again, also when the panel was closed for the one before
+        self.reopen_dim_panel();
         self.selection.clear();
         self.region_sel = None;
         self.entity_sel = None;

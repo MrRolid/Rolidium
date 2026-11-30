@@ -23,6 +23,8 @@ pub struct Docks {
 
 pub struct DockOut {
     pub dismiss: bool,
+    /// Where the cross that closes the panel is (for the tests of the window).
+    pub close: Option<Rect>,
     #[allow(dead_code)]
     pub rect: Rect,
 }
@@ -95,6 +97,7 @@ impl Docks {
         let mut drag = Vec2::ZERO;
         let mut reset = false;
         let mut dismiss = false;
+        let mut close: Option<Rect> = None;
         let out = egui::Area::new(Id::new(("dock", kind)))
             .fixed_pos(pos)
             .order(Order::Foreground)
@@ -129,8 +132,12 @@ impl Docks {
                                 reset = true;
                             }
                         }
-                        if closable && ui.small_button("x").clicked() {
-                            dismiss = true;
+                        if closable {
+                            let r = ui.small_button("x");
+                            close = Some(r.rect);
+                            if r.clicked() {
+                                dismiss = true;
+                            }
                         }
                     });
                     body(ui);
@@ -145,7 +152,7 @@ impl Docks {
             self.moved
                 .insert(kind, clamp_inside(pos + drag, rect.size(), screen));
         }
-        DockOut { dismiss, rect }
+        DockOut { dismiss, close, rect }
     }
 }
 

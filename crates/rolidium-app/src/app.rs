@@ -2809,6 +2809,35 @@ impl App {
     }
 
     fn key_pressed(&mut self, key: Key, modifiers: egui::Modifiers, rect: Rect) {
+        // choosing a tool (a letter of the tools) shows the panel again that was closed with its cross
+        if !modifiers.command
+            && matches!(
+                key,
+                Key::S
+                    | Key::P
+                    | Key::M
+                    | Key::I
+                    | Key::T
+                    | Key::B
+                    | Key::L
+                    | Key::W
+                    | Key::H
+                    | Key::O
+                    | Key::G
+                    | Key::K
+                    | Key::R
+                    | Key::C
+                    | Key::A
+                    | Key::X
+                    | Key::N
+                    | Key::U
+                    | Key::E
+                    | Key::F
+                    | Key::J
+            )
+        {
+            self.reopen_dim_panel();
+        }
         if key == Key::Escape && self.can_cancel() && !self.idle() {
             return self.cancel_computation();
         }

@@ -189,6 +189,7 @@ impl App {
     }
 
     fn toolbar_click(&mut self, act: Tb) {
+        self.reopen_dim_panel();
         match act {
             Tb::Sketch => {
                 if self.sk.is_some() && !self.plane_pick {
@@ -504,6 +505,7 @@ impl App {
             if r.clicked() && in_sketch_select {
                 self.sketch_select_tool();
             } else if r.clicked() {
+                self.reopen_dim_panel();
                 self.tool = tool;
                 self.leave_sketch();
                 if tool == Tool::Loft {
@@ -531,6 +533,7 @@ impl App {
                 "F",
             );
             if r.clicked() {
+                self.reopen_dim_panel();
                 self.activate_fill();
             }
             icons::stateful();
@@ -545,6 +548,7 @@ impl App {
                 "J",
             );
             if r.clicked() {
+                self.reopen_dim_panel();
                 self.activate_join();
             }
             for (mode, id, name, key) in [
@@ -578,6 +582,7 @@ impl App {
                     key,
                 );
                 if r.clicked() {
+                    self.reopen_dim_panel();
                     self.activate_link_tool(mode);
                 }
             }
@@ -601,6 +606,7 @@ impl App {
                 "O",
             );
             if r.clicked() {
+                self.reopen_dim_panel();
                 self.activate_shell();
             }
             icons::stateful();
@@ -615,6 +621,7 @@ impl App {
                 "G",
             );
             if r.clicked() {
+                self.reopen_dim_panel();
                 self.activate_text();
             }
         });
