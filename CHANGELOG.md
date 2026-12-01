@@ -6,6 +6,10 @@ version numbers follow [Semantic Versioning](https://semver.org/) (before 1.0, a
 Versions 0.0.0 to 0.1.13 were internal development versions and were not published; they are summarised so that the history of the
 features is visible. 0.2.0 is the first public release.
 
+## [Unreleased] - 0.4.1
+
+(The series 0.4.x goes on until the goals of usability in `docs/ROADMAP.md` are met, D92.)
+
 ## [0.4.0] - 2026-12-01
 
 ### Added
