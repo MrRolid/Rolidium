@@ -230,6 +230,10 @@ pub struct Link {
     pub fill: Option<FillRule>,
     /// For a shell or a text: the solid this link made last (kept alive, so that it can be told whether another link changed the body since).
     pub produced: Option<Solid>,
+    /// For a link that works on one body (it is the `target`): the material that was added to the body by hand (`true`) or taken out of it (`false`) after the link
+    /// had made it, as the tools of those operations, in order. Every calculation of the link does them again, so that posts put into a hollow box stay when
+    /// the thickness of the wall changes (D89).
+    pub after: Vec<(Solid, bool)>,
 }
 
 /// A group of bodies in the right column. Groups nest; a body belongs to one group at most.
@@ -730,7 +734,17 @@ fn calculate(st: &State, link: &Link) -> Result<Outcome, DocError> {
 fn apply(st: &mut State, link: &mut Link, out: Outcome, next: &mut u64) {
     link.warnings = out.warnings;
     link.error = None;
-    if let (Some(solid), Some(t)) = (out.target, link.kind.mode().target()) {
+    if let (Some(mut solid), Some(t)) = (out.target, link.kind.mode().target()) {
+        // what was added to the body or taken out of it by hand is done again
+        for (tool, add) in &link.after {
+            let op = if *add { BooleanOp::Fuse } else { BooleanOp::Cut };
+            match solid.boolean_checked(tool, op) {
+                Ok(r) => solid = r.solid,
+                Err(_) => link.warnings.push(
+                    "something that was added to the body by hand could not be done again after the change".into(),
+                ),
+            }
+        }
         if link.kind.works_in_place() {
             link.produced = Some(solid.clone());
         }
@@ -914,6 +928,7 @@ pub(crate) fn create_with(
         stamp: 0,
         fill,
         produced: None,
+        after: Vec::new(),
     };
     let out = calculate(st, &link)?;
     apply(st, &mut link, out, next);
@@ -1049,7 +1064,15 @@ pub(crate) fn delete(st: &mut State, id: LinkId) -> Result<(), DocError> {
     match (link.kind.mode().target(), &link.base) {
         (Some(t), Some(base)) => {
             if let Some(b) = st.bodies.iter_mut().find(|b| b.id == t) {
-                b.solid = base.clone();
+                // what was added by hand stays
+                let mut solid = base.clone();
+                for (tool, add) in &link.after {
+                    let op = if *add { BooleanOp::Fuse } else { BooleanOp::Cut };
+                    if let Ok(r) = solid.boolean_checked(tool, op) {
+                        solid = r.solid;
+                    }
+                }
+                b.solid = solid;
             }
             for s in &link.sources {
                 if let Some(b) = st.bodies.iter_mut().find(|b| b.id == *s) {
@@ -1166,9 +1189,13 @@ pub(crate) fn refresh(st: &mut State, next: &mut u64) -> Vec<String> {
 }
 
 /// The first body of `after` that is a result of a link and was changed or removed by the command (compared with `before`): a hand edit of a derived body.
-pub(crate) fn derived_edit(before: &State, after: &State) -> Option<(LinkId, String, BodyId, String)> {
+pub(crate) fn derived_edit(
+    before: &State,
+    after: &State,
+    allowed: &std::collections::HashSet<BodyId>,
+) -> Option<(LinkId, String, BodyId, String)> {
     for l in &after.links {
-        for r in &l.results {
+        for r in l.results.iter().filter(|r| !allowed.contains(r)) {
             let was = before.bodies.iter().find(|b| b.id == *r);
             let is = after.bodies.iter().find(|b| b.id == *r);
             let changed = match (was, is) {
@@ -1673,4 +1700,232 @@ pub(crate) fn rule_stamp(st: &State, link: &Link) -> u64 {
             .hash(&mut h);
     }
     h.finish()
+}
+
+/// A rigid movement of a body: a turn by `angle` about the axis through `pivot`, then a shift (the numbers of the command Move).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rigid {
+    pub translation: DVec3,
+    pub pivot: DVec3,
+    pub axis: DVec3,
+    pub angle: f64,
+}
+
+impl Rigid {
+    fn q(&self) -> glam::DQuat {
+        if self.axis.length() > 1e-9 && self.angle.abs() > 1e-12 {
+            glam::DQuat::from_axis_angle(self.axis.normalize(), self.angle)
+        } else {
+            glam::DQuat::IDENTITY
+        }
+    }
+    fn point(&self, p: DVec3) -> DVec3 {
+        self.pivot + self.q() * (p - self.pivot) + self.translation
+    }
+    fn vector(&self, v: DVec3) -> DVec3 {
+        self.q() * v
+    }
+    fn axis_of(&self, a: &Axis) -> Axis {
+        Axis {
+            origin: self.point(a.origin),
+            dir: self.vector(a.dir),
+        }
+    }
+    fn solid(&self, s: &Solid) -> Result<Solid, DocError> {
+        Ok(s.moved(self.translation, self.pivot, self.axis, self.angle)?.solid)
+    }
+    fn anchor(&self, a: &bodyfeat::FaceAnchor) -> bodyfeat::FaceAnchor {
+        let mut a = a.clone();
+        a.origin = self.point(a.origin);
+        a.normal = self.vector(a.normal);
+        a
+    }
+}
+
+/// The geometry of a link that works on one body, carried along with a movement; `None` for a link that cannot follow (it follows curves or sketches of its own).
+fn moved_kind(kind: &LinkKind, mv: &Rigid) -> Option<LinkKind> {
+    let mut k = kind.clone();
+    match &mut k {
+        LinkKind::Linear(p, _) => {
+            p.axis = mv.axis_of(&p.axis);
+            if let Some(d) = &mut p.second {
+                d.axis = mv.axis_of(&d.axis);
+            }
+        }
+        LinkKind::Circular(p, _) => p.axis = mv.axis_of(&p.axis),
+        LinkKind::Mirror(m) => {
+            m.origin = mv.point(m.origin);
+            m.normal = mv.vector(m.normal);
+        }
+        LinkKind::Shell(p) => {
+            p.open = p.open.iter().map(|a| mv.anchor(a)).collect();
+            p.heavier = p.heavier.iter().map(|(a, t)| (mv.anchor(a), *t)).collect();
+        }
+        LinkKind::Text(t) => {
+            t.origin = mv.point(t.origin);
+            t.normal = mv.vector(t.normal);
+            t.x_dir = mv.vector(t.x_dir);
+        }
+        LinkKind::Path(..) | LinkKind::Loft { .. } | LinkKind::Sweep { .. } => return None,
+    }
+    Some(k)
+}
+
+/// A movement or a turn of bodies that links work on (`after` has them moved already): each such link is carried along: its solid before the link, the tools of the
+/// hand edits, the places and the axes, and its source bodies (the tools of a row of holes). The links keep their numbers and go on working at the new place. Returns the
+/// bodies that were taken care of; a body that cannot follow (a copy made by a pattern, a loft, a sweep, a pattern along a curve) is not among them, and the
+/// document refuses the movement as a hand edit of a derived body.
+pub(crate) fn follow_move(before: &State, after: &mut State, bodies: &[BodyId], mv: &Rigid) -> Vec<BodyId> {
+    let mut done = Vec::new();
+    'bodies: for &x in bodies {
+        let mine: Vec<usize> = after
+            .links
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.results.contains(&x))
+            .map(|(i, _)| i)
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        // every link that made this body must work on it (be its target) and be able to follow
+        let mut plans = Vec::new();
+        for &i in &mine {
+            let l = &after.links[i];
+            if l.kind.mode().target() != Some(x) || l.results != [x] {
+                continue 'bodies;
+            }
+            let Some(kind) = moved_kind(&l.kind, mv) else {
+                continue 'bodies;
+            };
+            if l.fill.as_ref().is_some_and(|f| matches!(f.rect, RectRef::Sketch { .. })) {
+                continue 'bodies;
+            }
+            // the source bodies go with it, unless they stand in another link or were moved too
+            for s in &l.sources {
+                if bodies.contains(s) {
+                    continue;
+                }
+                let elsewhere = after.links.iter().enumerate().any(|(j, o)| {
+                    !mine.contains(&j) && (o.sources.contains(s) || o.results.contains(s))
+                });
+                if elsewhere || !after.bodies.iter().any(|b| b.id == *s) {
+                    continue 'bodies;
+                }
+            }
+            plans.push((i, kind));
+        }
+        let mut st = after.clone();
+        let mut moved_sources: Vec<BodyId> = Vec::new();
+        for (i, kind) in plans {
+            let mut l = st.links[i].clone();
+            let ok = (|| -> Result<(), DocError> {
+                l.base = l.base.as_ref().map(|b| mv.solid(b)).transpose()?;
+                l.produced = l.produced.as_ref().map(|b| mv.solid(b)).transpose()?;
+                l.after = l
+                    .after
+                    .iter()
+                    .map(|(s, a)| Ok((mv.solid(s)?, *a)))
+                    .collect::<Result<_, DocError>>()?;
+                Ok(())
+            })();
+            if ok.is_err() {
+                continue 'bodies;
+            }
+            l.kind = kind;
+            if let Some(f) = &mut l.fill {
+                f.at = mv.point(f.at);
+                if let RectRef::Face { origin, normal, near } = &mut f.rect {
+                    *origin = mv.point(*origin);
+                    *normal = mv.vector(*normal);
+                    *near = mv.point(*near);
+                }
+            }
+            for s in l.sources.clone() {
+                if bodies.contains(&s) || moved_sources.contains(&s) {
+                    continue;
+                }
+                let Some(pos) = st.bodies.iter().position(|b| b.id == s) else {
+                    continue 'bodies;
+                };
+                match mv.solid(&st.bodies[pos].solid) {
+                    Ok(sol) => st.bodies[pos].solid = sol,
+                    Err(_) => continue 'bodies,
+                }
+                moved_sources.push(s);
+            }
+            st.links[i] = l;
+        }
+        // the links need no calculation: everything they stand on moved together
+        for &i in &mine {
+            let l = st.links[i].clone();
+            let seen = l
+                .sources
+                .iter()
+                .filter_map(|s| st.bodies.iter().find(|b| b.id == *s))
+                .map(|b| b.solid.clone())
+                .collect();
+            let stamp = stamp_of(&st, &l);
+            st.links[i].seen = seen;
+            st.links[i].stamp = stamp;
+        }
+        let _ = before;
+        if let (Some(&last), Some(body)) = (mine.last(), st.bodies.iter().find(|b| b.id == x)) {
+            if st.links[last].kind.works_in_place() {
+                st.links[last].produced = Some(body.solid.clone());
+            }
+        }
+        *after = st;
+        done.push(x);
+    }
+    done
+}
+
+/// Material that a command added to a body or took out of it by hand (the tools in `log`): when the body is the target of a link, the link keeps the tools (see
+/// `Link::after`) instead of the document refusing the edit. Returns the bodies that were taken care of.
+pub(crate) fn keep_material_edits(
+    before: &State,
+    after: &mut State,
+    log: &[(BodyId, Solid, BooleanOp)],
+) -> Vec<BodyId> {
+    let mut done = Vec::new();
+    let mut bodies: Vec<BodyId> = Vec::new();
+    for (b, ..) in log {
+        if !bodies.contains(b) {
+            bodies.push(*b);
+        }
+    }
+    for x in bodies {
+        let was = before.bodies.iter().find(|b| b.id == x);
+        let is = after.bodies.iter().find(|b| b.id == x);
+        let (Some(was), Some(is)) = (was, is) else { continue };
+        if was.solid.shape_id() == is.solid.shape_id() {
+            continue;
+        }
+        // the links that made the body: one that makes copies of it cannot keep the edit
+        let mine: Vec<usize> = after
+            .links
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.results.contains(&x))
+            .map(|(i, _)| i)
+            .collect();
+        if mine.is_empty() || mine.iter().any(|&i| after.links[i].kind.mode().target() != Some(x) || after.links[i].results != [x]) {
+            continue;
+        }
+        let last = *mine.last().unwrap();
+        let tools: Vec<(Solid, bool)> = log
+            .iter()
+            .filter(|(b, ..)| *b == x)
+            .map(|(_, s, op)| (s.clone(), *op == BooleanOp::Fuse))
+            .collect();
+        let l = &mut after.links[last];
+        l.after.extend(tools);
+        if l.kind.works_in_place() {
+            // the body is what the link made (another link of the chain starts from it)
+            l.produced = Some(is.solid.clone());
+        }
+        done.push(x);
+    }
+    done
 }

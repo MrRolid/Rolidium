@@ -22,7 +22,7 @@ rolidium-cli = { path = "../rolidium-cli" }
 rolidium-net = { path = "../rolidium-net" }
 rolidium-text = { path = "../rolidium-text" }
 glam.workspace = true
-eframe = { version = "0.37", default-features = false, features = ["wgpu", "x11", "wayland", "default_fonts"] }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "x11", "wayland", "default_fonts", "clipboard"] }
 egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

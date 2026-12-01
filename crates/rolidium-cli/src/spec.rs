@@ -469,7 +469,7 @@ Shapes drawn afterwards belong to one sketch until the next start_sketch. Plane 
     c(
         "regions",
         "list_regions",
-        "List the closed regions of the current sketch (index, area in mm2, holes). The index is what pull_region, sweep and revolve take.",
+        "List the closed regions of the current sketch: a label, area in mm2, the centre, the size and the holes. The label is what pull_region, sweep_along_path and revolve_region take. A label stays with its region: when you use one region (its shapes go) or draw another shape, the labels of the other regions do not change, and a label is never given to another region. A new region gets the next free label. If you give a label that no longer exists, the error lists the regions there are now.",
         &[],
         false,
         "",
@@ -480,7 +480,7 @@ Shapes drawn afterwards belong to one sketch until the next start_sketch. Plane 
         "Extrude a closed region of the current sketch along the normal of its plane by a distance (mm). A positive distance goes along the normal, a negative one against it. \
 Mode auto joins the result to a body it touches or makes a new body, add joins, cut removes material from the bodies the region passes through (use it for holes and pockets).",
         &[
-            p("region", Kind::Int, "Region index from list_regions (0 is the first)").range(0.0, 10000.0),
+            p("region", Kind::Int, "Region label from list_regions (stays the same when other regions are used)").range(0.0, 10000.0),
             p("distance", Kind::Num, "Extrusion distance, may be negative").unit("mm").range(-1.0e5, 1.0e5),
             p("mode", MODE_NEW, "auto, new, add or cut").opt(),
             NAME,
@@ -655,7 +655,7 @@ The helix starts at the +X side of its axis at the origin (move it with at). Use
 The profile should sit at the start of the path and be perpendicular to it. Result: a new body (new), added to a body (add), or removed from one (cut). \
 Fails with an explanation when the swept body would cut through itself (profile wider than the pitch, path bent too sharply).",
         &[
-            p("region", Kind::Int, "Region index of the profile in the current sketch").range(0.0, 10000.0),
+            p("region", Kind::Int, "Region label of the profile in the current sketch (from list_regions)").range(0.0, 10000.0),
             p("curve", Kind::Int, "Curve number (from describe_model) used as the path").opt().word("curve").range(1.0, 100000.0),
             p("chain", Kind::Nums, "Alternative path: sketch number and shape number of a sketch chain").opt().word("chain").items(2, 2),
             p("mode", Kind::Enum(&["auto", "new", "add", "cut"]), "auto, new, add or cut").opt(),
@@ -683,7 +683,7 @@ Fails with an explanation when the swept body would cut through itself (profile 
         "Revolve a closed region of the current sketch about an axis through the origin parallel to X, Y or Z (in the coordinates of the model, not of the sketch) by an angle. \
 The axis must not pass through the region. Instead of x, y or z write `axis-of S N`: the line or the auxiliary axis N of the sketch S (as in describe_model) is the axis.",
         &[
-            p("region", Kind::Int, "Region index in the current sketch").range(0.0, 10000.0),
+            p("region", Kind::Int, "Region label in the current sketch (from list_regions)").range(0.0, 10000.0),
             p("axis", AXIS, "x, y or z"),
             p("angle", Kind::Num, "Angle (360 for a full turn)").unit("degrees").range(0.1, 360.0),
             p("mode", MODE_NEW, "auto, new, add or cut").opt(),
@@ -859,7 +859,7 @@ Without a flag the body itself is mirrored. `keep` leaves the original and adds 
     c(
         "edit-link",
         "edit_link",
-        "Change a link and calculate it again: the number of pieces, the spacing (or `total`), the angle (or `full`) of a pattern, the point of a mirror plane, or the name. The bodies the link made keep their numbers where they can.",
+        "Change a link and calculate it again: the number of pieces, the spacing (or `total`), the angle (or `full`) of a pattern, the point of a mirror plane, the wall of a shell (`thickness`), or the name. The bodies the link made keep their numbers where they can.",
         &[
             p("link", Kind::Int, "Number of the link, from 1 (see links)").range(1.0, 100000.0),
             p("count", Kind::Int, "New number of pieces").opt().word("count").range(1.0, 1000.0),
@@ -867,6 +867,7 @@ Without a flag the body itself is mirrored. `keep` leaves the original and adds 
             p("angle", Kind::Num, "New angle between pieces").unit("degrees").opt().word("angle").range(-3600.0, 3600.0),
             p("full", Kind::Flag, "Spread the pieces round the whole circle").opt().word("full"),
             p("total", Kind::Flag, "The spacing is the whole length").opt().word("total"),
+            p("thickness", Kind::Num, "New wall thickness (a shell)").unit("mm").opt().word("thickness").range(0.01, 1000.0),
             NAME,
         ],
         true,

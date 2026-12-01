@@ -119,6 +119,37 @@ pub fn blit_params() -> [f32; 16] {
     *BLIT_PARAMS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The same effects on a picture that was drawn on the side (a snapshot, the sequence of pictures of the recording mode): `rgba` is `w * h * 4` bytes. The pixels that have the colour
+/// of the background get the gradient and the shadow, as the blit shader does it for the window; nothing happens when the effects are off.
+pub fn apply_background_effects(rgba: &mut [u8], w: u32, h: u32) {
+    let p = blit_params();
+    if p[0] <= 0.5 || w == 0 || h == 0 || rgba.len() < (w as usize) * (h as usize) * 4 {
+        return;
+    }
+    let bg = [p[1], p[2], p[3]];
+    let top = [p[4], p[5], p[6]];
+    let bottom = [p[8], p[9], p[10]];
+    let strength = p[7];
+    let (cx, cy, rx, ry) = (p[12], p[13], p[14].max(0.001), p[15].max(0.001));
+    for y in 0..h as usize {
+        let v = (y as f32 + 0.5) / h as f32;
+        let dy = (v - cy) / ry;
+        for x in 0..w as usize {
+            let i = (y * w as usize + x) * 4;
+            let c = [rgba[i] as f32 / 255.0, rgba[i + 1] as f32 / 255.0, rgba[i + 2] as f32 / 255.0];
+            if (0..3).all(|k| (c[k] - bg[k]).abs() < 0.012) {
+                let u = (x as f32 + 0.5) / w as f32;
+                let dx = (u - cx) / rx;
+                let k = (-(dx * dx + dy * dy) * 2.2).exp() * strength;
+                for ch in 0..3 {
+                    let g = top[ch] + (bottom[ch] - top[ch]) * v;
+                    rgba[i + ch] = ((g * (1.0 - k)).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                }
+            }
+        }
+    }
+}
+
 /// The background colour for a lightness: a grey with a little blue, as the model area always had.
 pub fn background_color() -> [f32; 3] {
     let l = background_lightness();

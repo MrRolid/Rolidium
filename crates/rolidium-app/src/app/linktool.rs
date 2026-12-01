@@ -2523,7 +2523,7 @@ impl App {
             return;
         };
         let text = trf(
-            "The body '{}' is made by the link '{}'. Editing it by hand would break the link.",
+            "The body '{}' is made by the link '{}'. This edit would break the link.",
             &[body_name.clone(), link_name.clone()],
         );
         let mut answer = None;
@@ -2534,9 +2534,11 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
                 ui.label(text);
-                ui.weak(tr("Removing the link keeps all its bodies as ordinary bodies, then the edit is made. Ctrl+Z brings the link back."));
+                ui.weak(tr("What you lose: the link no longer follows its numbers (the count, the spacing, the thickness, its source), so changing them later will not change this body. The body stays exactly as it is, with all the bodies of the link as ordinary bodies. Adding or taking away material and moving or turning the body are possible without this. Ctrl+Z brings the link back."));
                 ui.horizontal(|ui| {
-                    if ui.button(tr("Remove the link and edit")).clicked() {
+                    let r = ui.button(tr("Remove the link and continue"));
+                    self.probe_widget("derived_unlink", r.rect);
+                    if r.clicked() {
                         answer = Some(true);
                     }
                     if ui.button(tr("Cancel")).clicked() {

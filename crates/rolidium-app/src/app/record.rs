@@ -264,7 +264,7 @@ impl App {
                 }
             }
         }
-        // the sequence of pictures: 30 a second at the size of the picture, drawn on the side (the effects of the background are not in them)
+        // the sequence of pictures: 30 a second at the size of the picture, drawn on the side (with the gradient and the shadow of the background when they are on)
         if self.record.exporting {
             let due = self
                 .record

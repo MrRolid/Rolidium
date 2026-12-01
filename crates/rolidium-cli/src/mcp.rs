@@ -156,6 +156,7 @@ impl Server {
             None => None,
         };
         let mut runner = Runner::new();
+        runner.stable_regions = true;
         runner.quiet = true;
         Ok(Server {
             runner,
@@ -299,6 +300,19 @@ impl Server {
     }
 
     fn error_text(&self, msg: &str) -> String {
+        // a body made by a link: say which tool does the way out and with which number
+        if let Some(i) = msg.find("is made by the link '") {
+            let rest = &msg[i + "is made by the link '".len()..];
+            if let Some(end) = rest.find('\'') {
+                let name = &rest[..end];
+                if let Some(n) = self.runner.doc.state().links.iter().position(|l| l.name == name) {
+                    return format!(
+                        "{msg}\nTo go on: call the tool unlink with link={} (the bodies stay as they are, only the link goes), then repeat this step. Adding or removing material (combine_bodies, pull_region, revolve_region) and move_body or rotate_body work on such a body without this.",
+                        n + 1
+                    );
+                }
+            }
+        }
         match advice(msg) {
             Some(a) if !msg.contains(a) => format!("{msg}\nWhat to try: {a}"),
             _ => msg.to_string(),

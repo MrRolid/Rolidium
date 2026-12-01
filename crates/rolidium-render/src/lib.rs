@@ -19,7 +19,7 @@ pub use diag::{
     is_software, render_test_scene, run_adapter, AdapterRun, BackendChoice, SceneCheck, Step,
 };
 pub use gpu::{
-    background_color, background_lightness, blit_params, decode_pick, encode_pick, encode_png, grid_colors,
+    apply_background_effects, background_color, background_lightness, blit_params, decode_pick, encode_pick, encode_png, grid_colors,
     set_background, set_blit_params, BodyDraw, Frame, GridPlane, PreviewDraw, RenderTarget, Renderer,
     ID_FACE_BITS, ID_NONE,
 };

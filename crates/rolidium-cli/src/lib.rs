@@ -58,6 +58,7 @@ pub use scene_cmd::parse_color;
 pub mod mcp;
 pub mod mesh_cmd;
 pub mod phases;
+pub mod regions;
 pub mod soft;
 pub mod spec;
 pub mod stl_scale;
@@ -96,6 +97,10 @@ pub struct Runner {
     pub meshes: Vec<mesh_cmd::MeshBody>,
     /// The lines of the commands of the live window (camera, caption...) that were run without a window.
     pub view_log: Vec<String>,
+    /// The labels of the regions of the sketches (they stay with a region when others are used up).
+    pub region_labels: regions::RegionLabels,
+    /// The MCP server (not the scripts of the command line, whose demos count on the numbers going down): regions keep their labels.
+    pub stable_regions: bool,
 }
 
 impl Default for Runner {
@@ -197,6 +202,8 @@ impl Runner {
             file: None,
             quiet: false,
             target_body: None,
+            region_labels: regions::RegionLabels::default(),
+            stable_regions: false,
             meshes: Vec::new(),
             view_log: Vec::new(),
         }
@@ -224,6 +231,43 @@ impl Runner {
             println!("{s}");
         }
         self.log.push(s);
+    }
+
+    /// The regions of the current sketch with their stable labels.
+    fn region_list(&mut self) -> Result<Vec<regions::Listed>, String> {
+        let id = self.sketch.ok_or("there is no current sketch")?;
+        let sk = self.doc.sketch(id).ok_or("the current sketch no longer exists")?;
+        let all = sk.sketch.regions();
+        if !self.stable_regions {
+            // scripts: the label is the index
+            let mut l = regions::RegionLabels::default().sync(id, &all);
+            for (i, r) in l.iter_mut().enumerate() {
+                r.label = i;
+            }
+            return Ok(l);
+        }
+        Ok(self.region_labels.sync(id, &all))
+    }
+
+    /// The index in the sketch of the region with this label. A label that is gone (the region was used, or a shape that bordered it was changed) is answered with
+    /// the regions there are now.
+    fn region_index(&mut self, label: usize) -> Result<usize, String> {
+        if !self.stable_regions {
+            return Ok(label);
+        }
+        let list = self.region_list()?;
+        if let Some(r) = list.iter().find(|r| r.label == label) {
+            return Ok(r.index);
+        }
+        let rows = regions::describe_list(&list);
+        Err(format!(
+            "There is no region {label} in the current sketch: a region that was used (or that was cut into pieces by a new shape) is gone, and the labels of the others do not change. {}",
+            if rows.is_empty() {
+                "The sketch has no closed region now.".to_string()
+            } else {
+                format!("The regions now:\n{}", rows.join("\n"))
+            }
+        ))
     }
 
     fn first_body(&self) -> Result<BodyId, String> {
@@ -655,7 +699,7 @@ impl Runner {
                     .sketch
                     .and_then(|id| self.doc.sketches().iter().position(|s| s.id == id))
                     .map(|i| i + 1);
-                let v = describe::describe(&self.doc, self.target_body, full, current)?;
+                let v = describe::describe(&self.doc, self.target_body, full, current, &mut self.region_labels)?;
                 self.say(v.to_string());
             }
             "select" => {
@@ -876,7 +920,7 @@ impl Runner {
             }
             "sweep" => {
                 // sweep <region> (curve N | chain <sketch N> <shape N>) [auto|new|add|cut] [rounded]
-                let region = num(1)? as usize;
+                let region_label = num(1)? as usize;
                 let sk = self.sketch.ok_or("draw the profile in a sketch first")?;
                 let path = match *w.get(2).ok_or("sweep needs 'curve N' or 'chain S E'")? {
                     "curve" => {
@@ -920,6 +964,7 @@ impl Runner {
                         _ => {}
                     }
                 }
+                let region = self.region_index(region_label)?;
                 let t = std::time::Instant::now();
                 let c = self
                     .doc
@@ -1114,25 +1159,17 @@ impl Runner {
                 self.say(format!("{} added", w[0]));
             }
             "regions" => {
-                let id = self.sketch.ok_or("there is no current sketch")?;
-                let sk = self.doc.sketch(id).ok_or("the current sketch no longer exists")?;
-                let rows: Vec<String> = sk
-                    .sketch
-                    .regions()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| format!("region {i}: area {:.3} mm2, {} hole(s)", r.area(), r.holes.len()))
-                    .collect();
-                if rows.is_empty() {
+                let list = self.region_list()?;
+                if list.is_empty() {
                     self.say("no closed regions");
                 }
-                for r in rows {
+                for r in regions::describe_list(&list) {
                     self.say(r);
                 }
             }
             "pull-region" => {
                 let id = self.sketch.ok_or("there is no current sketch")?;
-                let region = num(1)? as usize;
+                let region = self.region_index(num(1)? as usize)?;
                 let d = num(2)?;
                 let t = std::time::Instant::now();
                 self.doc
@@ -1222,7 +1259,7 @@ impl Runner {
                         .parse::<f64>()
                         .map_err(|_| format!("'{}' is not a number", w[i]))
                 };
-                let region = num(1)? as usize;
+                let region = self.region_index(num(1)? as usize)?;
                 let mut next = 3;
                 let (mut axis_point, axis) = (
                     DVec3::ZERO,

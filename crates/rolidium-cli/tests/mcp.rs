@@ -451,7 +451,9 @@ fn every_row_of_the_table_is_a_tool_and_a_script_command() {
     assert_eq!(tools.len(), spec::COMMANDS.len());
     // every script word of the runner is in the table (or is an old script-only one), and every row is handled
     let src = include_str!("../src/lib.rs");
-    let run_line = &src[src.find("pub fn run_line").unwrap()..];
+    // (the formatter may break a long arm into several lines)
+    let run_line = src[src.find("pub fn run_line").unwrap()..].replace("\n            | \"", " | \"");
+    let run_line = run_line.as_str();
     let mut handled: Vec<String> = Vec::new();
     for l in run_line.lines() {
         let t = l.trim_start();

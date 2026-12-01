@@ -1161,8 +1161,13 @@ impl App {
 
     fn set_meshes(&mut self, mut meshes: Vec<MeshEntry>) {
         // the faces that have a colour of their own come from the document
+        // (in the replay of a build: from the state that is shown, not from the document)
+        let shown = if self.replay.open { self.replay.shown_state() } else { None };
         for e in meshes.iter_mut() {
-            e.face_colors = self.doc.face_colors_of(e.id);
+            e.face_colors = match &shown {
+                Some(st) => rolidium_doc::face_colors_in(st, e.id),
+                None => self.doc.face_colors_of(e.id),
+            };
         }
         self.meshes = Arc::new(meshes);
         self.meshes_changed = true;
@@ -3330,6 +3335,11 @@ impl App {
         self.diagnostics_error = None;
     }
 
+    /// The recording mode and the replay of a build draw no helper labels, fields or snap marks beside the cursor.
+    pub(super) fn helpers_hidden(&self) -> bool {
+        self.record.on || self.replay.open
+    }
+
     fn presentation(&self) -> bool {
         self.presentation_override.unwrap_or_else(presentation_env)
     }
@@ -4037,6 +4047,10 @@ impl App {
                     }
                 }
             }
+        }
+        // a video shows the model, not the helper labels and fields at the cursor
+        if self.helpers_hidden() {
+            return;
         }
         self.paint_sketch_overlay(ui, rect);
         self.box_select_paint(ui);

@@ -63,7 +63,7 @@ pub enum DocError {
     NoSuchLink,
     #[error("The group no longer exists")]
     NoSuchGroup,
-    #[error("The body '{body_name}' is made by the link '{link_name}', so editing it by hand would break the link. Remove the link first (the command 'unlink' keeps the bodies as they are), or leave the body alone")]
+    #[error("The body '{body_name}' is made by the link '{link_name}', so this edit would break the link. Adding or removing material and moving or turning the body are allowed; for any other edit remove the link first (the command 'unlink' keeps the bodies as they are), or leave the body alone")]
     Derived {
         link: LinkId,
         link_name: String,
@@ -858,6 +858,18 @@ fn check_axis(plane: &PlaneDef, reg: &Region, p: DVec3, d: DVec3) -> Result<(), 
     Ok(())
 }
 
+thread_local! {
+    /// The tools (and how they were used) that the command being computed fused into or cut out of existing bodies. A body that a link works on keeps such a
+    /// hand edit as part of the link (see `links::keep_material_edits`), so the log is read after the command was computed.
+    pub(crate) static TOOL_LOG: std::cell::RefCell<Vec<(BodyId, Solid, BooleanOp)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn log_tool(body: BodyId, tool: &Solid, op: BooleanOp) {
+    if op != BooleanOp::Common {
+        TOOL_LOG.with(|l| l.borrow_mut().push((body, tool.clone(), op)));
+    }
+}
+
 /// Fuses or cuts `tool` with body `bid`; a fuse that does not touch the body makes a new body. Without a
 /// target body the tool becomes a new body. Returns the body that changed or appeared and its history.
 fn apply_tool(
@@ -905,6 +917,7 @@ fn apply_tool(
             let b = &mut st.bodies[bpos];
             remap_features(&mut b.features, &r.history);
             b.solid = r.solid;
+            log_tool(bid, &tool, op);
             Ok((bid, Some(r.history)))
         }
     }
@@ -1002,6 +1015,7 @@ impl Job {
             }
             remap_features(&mut b.features, &r.history);
             b.solid = r.solid;
+            log_tool(b.id, tool, BooleanOp::Cut);
             first_id.get_or_insert(b.id);
         }
         let mut filled = 0;
@@ -1186,7 +1200,9 @@ impl Job {
     /// Computes the command; then the links whose sources changed are calculated again. A command that changes a body made by a link
     /// (a hand edit) is refused (see [`DocError::Derived`]) unless it is a command of the links themselves.
     fn compute(&self) -> Result<Computed, DocError> {
+        TOOL_LOG.with(|l| l.borrow_mut().clear());
         let mut c = self.compute_command()?;
+        let log: Vec<(BodyId, Solid, BooleanOp)> = TOOL_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
         // a pull of a face of a body that patterns cut from or add to: the pull is made on the body as it was before the pattern, and the pattern is made
         // again (the holes keep their distances to the edges)
         let link_command = matches!(
@@ -1199,7 +1215,40 @@ impl Job {
                 | Command::DeleteLink { .. }
         );
         if !link_command {
-            if let Some((link, link_name, body, body_name)) = links::derived_edit(&self.base, &c.state) {
+            // a body that links work on may be moved or turned (the links go with it) and may get material added or removed (the links keep it); every other
+            // edit of such a body is refused below
+            let mut allowed: std::collections::HashSet<BodyId> = std::collections::HashSet::new();
+            if let Command::Move {
+                bodies,
+                translation,
+                pivot,
+                axis,
+                angle,
+                copy: false,
+            } = &self.command
+            {
+                let mv = links::Rigid {
+                    translation: *translation,
+                    pivot: *pivot,
+                    axis: *axis,
+                    angle: *angle,
+                };
+                allowed.extend(links::follow_move(&self.base, &mut c.state, bodies, &mv));
+            }
+            if matches!(
+                self.command,
+                Command::PullRegion { .. }
+                    | Command::Combine { .. }
+                    | Command::Revolve { .. }
+                    | Command::RevolveFace { .. }
+                    | Command::Sweep { .. }
+                    | Command::Loft { .. }
+            ) {
+                allowed.extend(links::keep_material_edits(&self.base, &mut c.state, &log));
+            }
+            if let Some((link, link_name, body, body_name)) =
+                links::derived_edit(&self.base, &c.state, &allowed)
+            {
                 if let Some(c2) = self.pull_through_link()? {
                     c = c2;
                 } else {
@@ -1900,6 +1949,9 @@ impl Job {
                                 // joined several bodies: the rounds and chamfers of them cannot be followed any more
                                 st.bodies[first].features.clear();
                             }
+                            if joined.len() == 1 {
+                                log_tool(bid, &tool, BooleanOp::Fuse);
+                            }
                             st.bodies[first].solid = acc;
                             for &i in joined[1..].iter().rev() {
                                 st.bodies.remove(i);
@@ -2338,6 +2390,7 @@ impl Job {
                     }
                     remap_features(&mut features, &r.history);
                     cur = r.solid;
+                    log_tool(*target, tool, bop);
                 }
                 let consumed = |id: &BodyId| {
                     !(*keep_tools && *op != CombineOp::Merge) && tool_solids.iter().any(|(t, _)| t == id)
@@ -4213,7 +4266,13 @@ impl Document {
 
     /// The faces of a body that have a colour of their own, by the number of the face now.
     pub fn face_colors_of(&self, body: BodyId) -> Vec<(u32, [f32; 3])> {
-        let st = &self.current;
+        face_colors_in(&self.current, body)
+    }
+}
+
+/// The faces of a body of any state that have a colour of their own, by the number of the face in that state.
+pub fn face_colors_in(st: &State, body: BodyId) -> Vec<(u32, [f32; 3])> {
+    {
         let Some(b) = st.bodies.iter().find(|b| b.id == body) else {
             return Vec::new();
         };
@@ -4223,7 +4282,9 @@ impl Document {
             .filter_map(|(_, a, c)| a.find(&b.solid).map(|f| (f.0, *c)))
             .collect()
     }
+}
 
+impl Document {
     pub fn undo(&mut self) -> bool {
         match self.undo.pop() {
             Some((prev, label)) => {

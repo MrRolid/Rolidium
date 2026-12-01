@@ -24,6 +24,22 @@ pub struct ReplayUi {
     shown: Option<Arc<State>>,
     previous: Option<Arc<State>>,
     pub pace: f32,
+    /// A step whose state was sent to be drawn: its caption, outlines and counter appear when the drawing is on the screen, not before (the caption belongs to what is seen).
+    waiting: Option<Pending>,
+}
+
+struct Pending {
+    caption: super::live::Caption,
+    changed: Vec<(BodyId, Vec3, Vec3)>,
+    steps: Option<u32>,
+    pace: f32,
+}
+
+impl ReplayUi {
+    /// The state that is on the screen.
+    pub fn shown_state(&self) -> Option<Arc<State>> {
+        self.shown.clone()
+    }
 }
 
 impl Default for ReplayUi {
@@ -37,6 +53,7 @@ impl Default for ReplayUi {
             next_at: None,
             shown: None,
             previous: None,
+            waiting: None,
             pace: 1.0,
         }
     }
@@ -115,7 +132,14 @@ pub fn history_entries(events: &[HistEvent]) -> Option<BTreeMap<String, Vec<u8>>
                 json!({"id": b.id, "name": b.name, "color": b.color, "visible": b.visible, "brep": name}),
             );
         }
+        let face_colors: Vec<serde_json::Value> = e
+            .state
+            .face_colors
+            .iter()
+            .map(|(b, a, c)| json!({"body": b, "anchor": rolidium_doc::file::face_anchor_json(a), "color": c}))
+            .collect();
         list.push(json!({
+            "face_colors": face_colors,
             "kind": match e.kind { HistKind::Step => "step", HistKind::Error => "error", HistKind::Undo => "undo", HistKind::Redo => "redo" },
             "label": e.label, "message": e.message, "caption": e.caption, "secs": (e.secs * 100.0).round() / 100.0,
             "bodies": bodies,
@@ -178,6 +202,25 @@ pub fn read_history(entries: &BTreeMap<String, Vec<u8>>) -> Vec<HistEvent> {
                 material: None,
             });
         }
+        for f in e
+            .get("face_colors")
+            .and_then(|b| b.as_array())
+            .cloned()
+            .unwrap_or_default()
+        {
+            let c = f
+                .get("color")
+                .and_then(|c| c.as_array())
+                .filter(|a| a.len() == 3)
+                .map(|a| [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.7) as f32));
+            if let (Some(body), Some(c), Ok(a)) = (
+                f.get("body").and_then(|b| b.as_u64()),
+                c,
+                rolidium_doc::file::face_anchor_from_json(f.get("anchor").unwrap_or(&serde_json::Value::Null)),
+            ) {
+                state.face_colors.push((body, a, c));
+            }
+        }
         out.push(HistEvent {
             kind: match e.get("kind").and_then(|k| k.as_str()) {
                 Some("error") => HistKind::Error,
@@ -224,6 +267,7 @@ impl App {
         self.replay.at = None;
         self.replay.shown = None;
         self.replay.previous = None;
+        self.replay.waiting = None;
         self.replay.playing = false;
         self.replay.next_at = None;
         self.replay_show(Arc::new(State::default()));
@@ -236,6 +280,7 @@ impl App {
         }
         self.replay.open = false;
         self.replay.playing = false;
+        self.replay.waiting = None;
         self.replay.at = None;
         self.live.caption = None;
         self.live.error_since = None;
@@ -262,7 +307,20 @@ impl App {
 
     /// Once a frame: plays the next step when it is time.
     pub(super) fn replay_tick(&mut self, ctx: &egui::Context) {
-        if !self.replay.open || !self.replay.playing {
+        if !self.replay.open {
+            return;
+        }
+        // a step that was sent to be drawn is announced when it is on the screen: the caption of a colour step must not run while the old colours are still there
+        if self.replay.waiting.is_some() {
+            if !self.meshes_requests.is_empty() || self.busy == Busy::Meshes {
+                ctx.request_repaint_after(Duration::from_millis(30));
+                return;
+            }
+            let p = self.replay.waiting.take().unwrap();
+            self.replay_announce(p, ctx);
+            return;
+        }
+        if !self.replay.playing {
             return;
         }
         let now = Instant::now();
@@ -284,11 +342,17 @@ impl App {
         self.replay.at = Some(i);
         let ev = self.history[self.replay.plan[i]].clone();
         let mut pace = self.replay.pace;
+        let caption = |text: String, from_agent: bool, error: bool| super::live::Caption {
+            text,
+            from_agent,
+            error,
+            since: Instant::now(),
+        };
         match ev.kind {
             HistKind::Error => {
                 self.live.error_since = Some(Instant::now());
-                self.live.caption = Some(super::live::Caption {
-                    text: format!(
+                self.live.caption = Some(caption(
+                    format!(
                         "{}: {}",
                         if ev.label.is_empty() {
                             tr("Step failed")
@@ -297,56 +361,66 @@ impl App {
                         },
                         ev.message.lines().next().unwrap_or("")
                     ),
-                    from_agent: false,
-                    error: true,
-                    since: Instant::now(),
-                });
+                    false,
+                    true,
+                ));
                 // what failed is looked at a little longer
                 pace *= 1.6;
+                self.replay.next_at = Some(Instant::now() + Duration::from_secs_f32(pace.max(0.05)));
             }
             HistKind::Undo | HistKind::Redo => {
-                self.live.caption = Some(super::live::Caption {
-                    text: tr(if ev.kind == HistKind::Undo {
-                        "Undo: the step is taken back"
-                    } else {
-                        "Redo: the step is brought again"
-                    }),
-                    from_agent: false,
-                    error: false,
-                    since: Instant::now(),
+                let text = tr(if ev.kind == HistKind::Undo {
+                    "Undo: the step is taken back"
+                } else {
+                    "Redo: the step is brought again"
                 });
                 self.replay_show(ev.state.clone());
+                self.replay.waiting = Some(Pending {
+                    caption: caption(text, false, false),
+                    changed: Vec::new(),
+                    steps: None,
+                    pace,
+                });
             }
             HistKind::Step => {
                 let changed = self.replay_changed(&ev.state);
-                self.live.caption = Some(super::live::Caption {
-                    text: ev.caption.clone().unwrap_or_else(|| {
-                        if ev.label.is_empty() {
-                            tr("Step")
-                        } else {
-                            tr(&ev.label)
-                        }
-                    }),
-                    from_agent: ev.caption.is_some(),
-                    error: false,
-                    since: Instant::now(),
+                let text = ev.caption.clone().unwrap_or_else(|| {
+                    if ev.label.is_empty() {
+                        tr("Step")
+                    } else {
+                        tr(&ev.label)
+                    }
                 });
                 self.replay_show(ev.state.clone());
-                let now = Instant::now();
-                for (id, lo, hi) in &changed {
-                    self.live.flashes.push(super::live::Flash {
-                        body: *id,
-                        lo: *lo,
-                        hi: *hi,
-                        start: now,
-                    });
-                }
-                self.live.steps = (i + 1) as u32;
-                self.replay_follow(&changed);
+                self.replay.waiting = Some(Pending {
+                    caption: caption(text, ev.caption.is_some(), false),
+                    changed,
+                    steps: Some((i + 1) as u32),
+                    pace,
+                });
             }
         }
         self.replay.previous = Some(ev.state.clone());
-        self.replay.next_at = Some(Instant::now() + Duration::from_secs_f32(pace.max(0.05)));
+        ctx.request_repaint();
+    }
+
+    /// The step is on the screen: its caption, the outlines of what changed, the counter and the camera.
+    fn replay_announce(&mut self, p: Pending, ctx: &egui::Context) {
+        self.live.caption = Some(p.caption);
+        let now = Instant::now();
+        for (id, lo, hi) in &p.changed {
+            self.live.flashes.push(super::live::Flash {
+                body: *id,
+                lo: *lo,
+                hi: *hi,
+                start: now,
+            });
+        }
+        if let Some(n) = p.steps {
+            self.live.steps = n;
+        }
+        self.replay_follow(&p.changed);
+        self.replay.next_at = Some(Instant::now() + Duration::from_secs_f32(p.pace.max(0.05)));
         ctx.request_repaint();
     }
 
@@ -364,6 +438,7 @@ impl App {
                         && o.solid.shape_id() == b.solid.shape_id()
                         && o.color == b.color
                         && o.visible == b.visible
+                        && rolidium_doc::face_colors_in(p, b.id) == rolidium_doc::face_colors_in(state, b.id)
                 })
             });
             if !same {

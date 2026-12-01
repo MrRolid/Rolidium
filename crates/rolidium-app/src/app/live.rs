@@ -142,6 +142,7 @@ pub struct LiveUi {
     return_at: Option<Instant>,
     pub client_name: String,
     copied: Option<(&'static str, Instant)>,
+    saved: Option<String>,
     last_tick: Option<Instant>,
 }
 
@@ -168,6 +169,7 @@ impl Default for LiveUi {
             return_at: None,
             client_name: String::new(),
             copied: None,
+            saved: None,
             last_tick: None,
         }
     }
@@ -250,6 +252,7 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
                             o.solid.shape_id() == b.solid.shape_id()
                                 && o.color == b.color
                                 && o.visible == b.visible
+                                && before.face_colors_of(b.id) == after.face_colors_of(b.id)
                         });
                         if !same && b.visible {
                             if let Ok((lo, hi)) = b.solid.bounding_box() {
@@ -471,7 +474,26 @@ impl App {
         self.live.caption = None;
         // the panel with the commands is not needed once an agent is there (it would cover the view); the indicator and the button stay
         self.live.panel_open = false;
+        // what the person had begun by hand ends, as with Esc: no tool, no sketch mode, no fields at the cursor
+        self.live_end_manual();
         self.set_status("An agent is connected to the live MCP", false);
+    }
+
+    /// Ends the tool and the sketch mode of the person (as Esc does), so that the steps of the agent show a window in the state Select. Called when an agent connects, before each step
+    /// and after it: a step of the agent never starts, changes or leaves a tool of the person.
+    pub(super) fn live_end_manual(&mut self) {
+        if self.sk.is_some() {
+            self.leave_sketch();
+        }
+        self.cancel_quick_sketch();
+        self.plane_pick = false;
+        self.trim.on = false;
+        self.entity_sel = None;
+        self.entity_multi.clear();
+        self.cancel_pull();
+        self.clear_selection();
+        self.end_tools();
+        self.tool = Tool::Select;
     }
 
     /// Starts the next call of the queue when the window is free and the pace allows it. A call of the view (camera, caption...) is done at once.
@@ -503,6 +525,7 @@ impl App {
             let call = self.live.queue.pop_front().unwrap();
             // a finer mesh for the zoom that is being made would hold the kernel and keep the step waiting
             self.cancel_remesh();
+            self.live_end_manual();
             let base_rev = self.doc.revision();
             let job = ExecIn {
                 doc: self.doc.clone(),
@@ -590,6 +613,8 @@ impl App {
                 .collect();
             self.doc = out.after;
             self.after_history_jump("Agent step");
+            // a sketch that the step used is closed; the window stays in the state Select
+            self.live_end_manual();
             let name = self.doc.undo_label().unwrap_or("").to_string();
             if self.live.caption.as_ref().is_none_or(|c| !c.from_agent) {
                 self.live.caption = Some(Caption {
@@ -1133,8 +1158,14 @@ impl App {
                         }
                     }
                 });
-                if let Some(e) = &self.live.host_error {
-                    ui.colored_label(Color32::from_rgb(230, 120, 60), trf("The Live MCP cannot listen: {}", std::slice::from_ref(e)));
+                if let Some(e) = self.live.host_error.clone() {
+                    ui.colored_label(Color32::from_rgb(230, 120, 60), trf("The Live MCP cannot listen: {}", std::slice::from_ref(&e)));
+                    ui.label(tr("Another Rolidium window already listens for agents on this computer. Close that window, then press Try again here. Or start this window with its own channel: ROLIDIUM_LIVE_CHANNEL=<a file name> (and give the same variable to the agent's command)."));
+                    let r = ui.button(tr("Try again"));
+                    self.probe_widget("live_retry", r.rect);
+                    if r.clicked() {
+                        self.live_retry_listen(ctx);
+                    }
                 }
                 ui.separator();
                 ui.label(tr("An AI agent (Claude Code or Claude Desktop) can build a model in this window while you watch. It talks to this window through a channel on this computer only: no network, no port. Connect the agent once with the command below, then ask it to build something."));
@@ -1161,6 +1192,21 @@ impl App {
                 if self.live.copied.is_some_and(|(_, t)| t.elapsed().as_secs() < 3) {
                     ui.label(egui::RichText::new(tr("Copied")).color(Color32::from_rgb(60, 190, 90)));
                 }
+                // a backup for a computer where the clipboard does not work: the same text in a file in the home folder
+                ui.horizontal(|ui| {
+                    let r = ui.button(tr("Save to a file"));
+                    self.probe_widget("live_save_file", r.rect);
+                    if r.clicked() {
+                        self.live.saved = Some(match Self::live_save_commands(&code, &json) {
+                            Ok(p) => trf("Saved: {}", &[p]),
+                            Err(e) => trf("Could not save: {}", &[e]),
+                        });
+                    }
+                    if let Some(t) = &self.live.saved {
+                        ui.label(t.clone());
+                    }
+                });
+                ui.label(egui::RichText::new(tr("The same commands are printed by: rolidium mcp-config")).weak());
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(tr("Shortest time between steps (s)"));
@@ -1177,6 +1223,32 @@ impl App {
             });
         if !open {
             self.live.panel_open = false;
+        }
+    }
+
+    /// Writes the commands to `rolidium-live-mcp.txt` in the home folder; the path comes back.
+    fn live_save_commands(code: &str, json: &str) -> Result<String, String> {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "no home folder".to_string())?;
+        let path = home.join("rolidium-live-mcp.txt");
+        let text = format!(
+            "Claude Code (once, in a terminal):\n{code}\n\nClaude Desktop (claude_desktop_config.json):\n{json}\n"
+        );
+        std::fs::write(&path, text).map_err(|e| e.to_string())?;
+        Ok(path.display().to_string())
+    }
+
+    /// The button Try again: listen for agents in this window (the other window may have been closed meanwhile).
+    fn live_retry_listen(&mut self, ctx: &egui::Context) {
+        let c = ctx.clone();
+        match Host::start(Arc::new(move || c.request_repaint())) {
+            Ok(h) => {
+                self.live.host = Some(h);
+                self.live.host_error = None;
+            }
+            Err(e) => self.live.host_error = Some(e),
         }
     }
 

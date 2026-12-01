@@ -780,8 +780,12 @@ pub fn last_kernel_lines(log: &str, n: usize) -> Vec<String> {
     found.drain(..skip);
     let mut out: Vec<String> = found.iter().map(|i| lines[*i].to_string()).collect();
     if let Some(last) = found.last() {
-        if let Some(start) = lines[*last + 1..].iter().find(|l| l.contains("] starting: ")) {
-            out.push(format!("(the program started again after it: {start})"));
+        // a crash leaves no line that says the program ended; a proper end does, and the next start is then no restart after a crash
+        let after = &lines[*last + 1..];
+        if let Some(pos) = after.iter().position(|l| l.contains("] starting: ")) {
+            if !after[..pos].iter().any(|l| l.contains(crate::session::ENDED_NORMALLY)) {
+                out.push(format!("(the program started again after it: {})", after[pos]));
+            }
         }
     }
     out
@@ -1076,5 +1080,10 @@ mod journal_tests {
         );
         assert!(v[1].contains("started again"), "{v:?}");
         assert!(last_kernel_lines("[1] nothing\n", 5).is_empty());
+        // a program that ended properly is not reported as one that was started again after a crash
+        let log = "[1] starting: Rolidium 0.3.2\n[2] kernel round [ThreadId(1)] radius 1\n[3] session: ended normally\n[9] starting: Rolidium 0.3.2\n";
+        let v = last_kernel_lines(log, 1);
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert!(!v[0].contains("started again"));
     }
 }

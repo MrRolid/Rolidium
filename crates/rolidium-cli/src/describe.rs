@@ -209,6 +209,7 @@ pub fn describe(
     only: Option<usize>,
     full: bool,
     current_sketch: Option<usize>,
+    labels: &mut crate::regions::RegionLabels,
 ) -> Result<Value, String> {
     let mut bodies = Vec::new();
     for (i, b) in doc.bodies().iter().enumerate() {
@@ -246,12 +247,14 @@ pub fn describe(
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let regions: Vec<Value> = s
-                .sketch
-                .regions()
+            // the label of a region stays with it when others are used up; it is what pull_region, revolve_region and sweep_along_path take
+            let regions: Vec<Value> = labels
+                .sync(s.id, &s.sketch.regions())
                 .iter()
-                .enumerate()
-                .map(|(k, r)| json!({"index": k, "area_mm2": round(r.area()), "holes": r.holes.len()}))
+                .map(|r| {
+                    json!({"region": r.label, "area_mm2": round(r.area), "holes": r.holes,
+                           "centre": [round(r.centre[0]), round(r.centre[1])], "size": [round(r.size[0]), round(r.size[1])]})
+                })
                 .collect();
             json!({
                 "number": i + 1,

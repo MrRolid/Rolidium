@@ -72,7 +72,11 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 impl Host {
     /// Starts listening. `Err` when another window already listens (a second window simply has no live MCP) or the channel cannot be made. `wake` asks the window for a frame.
     pub fn start(wake: Wake) -> Result<Host, String> {
-        let name = channel_name();
+        Self::start_at(channel_name(), wake)
+    }
+
+    /// The same on a channel of the given name (the tests use their own).
+    pub fn start_at(name: String, wake: Wake) -> Result<Host, String> {
         let (tx, rx) = channel::<HostEvent>();
         listen(&name, tx, wake)?;
         Ok(Host { events: rx, name })
@@ -198,7 +202,9 @@ fn listen(name: &str, tx: Sender<HostEvent>, wake: Wake) -> Result<(), String> {
     // a socket that nobody listens on is left from a window that was killed: it is taken away; one that answers belongs to another window
     if std::path::Path::new(name).exists() {
         if UnixStream::connect(name).is_ok() {
-            return Err("another Rolidium window already listens for the live MCP".into());
+            return Err(format!(
+                "another Rolidium window already listens for the live MCP ({name})"
+            ));
         }
         let _ = std::fs::remove_file(name);
     }
@@ -283,7 +289,9 @@ fn listen(name: &str, tx: Sender<HostEvent>, wake: Wake) -> Result<(), String> {
         Some(unsafe { std::fs::File::from_raw_handle(h as _) })
     };
     let first = make(true)
-        .ok_or("another Rolidium window already listens for the live MCP, or the pipe cannot be made")?;
+        .ok_or_else(|| {
+            format!("another Rolidium window already listens for the live MCP, or the pipe cannot be made ({name})")
+        })?;
     std::thread::Builder::new()
         .name("rolidium-live-accept".into())
         .spawn(move || {
@@ -310,4 +318,43 @@ fn listen(name: &str, tx: Sender<HostEvent>, wake: Wake) -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rolidium-livehost-{tag}-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn a_socket_left_by_a_window_that_died_is_taken_over() {
+        let d = dir("stale");
+        let sock = d.join("a.sock").to_string_lossy().to_string();
+        // a listener that is dropped leaves the file behind, as a killed window does
+        drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
+        assert!(std::path::Path::new(&sock).exists());
+        let h = Host::start_at(sock.clone(), Arc::new(|| {}));
+        assert!(h.is_ok(), "{:?}", h.err());
+        // and it really listens
+        assert!(std::os::unix::net::UnixStream::connect(&sock).is_ok());
+        drop(h);
+        assert!(!std::path::Path::new(&sock).exists(), "a normal end removes the file");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_second_window_is_told_where_the_first_one_listens() {
+        let d = dir("two");
+        let sock = d.join("b.sock").to_string_lossy().to_string();
+        let first = Host::start_at(sock.clone(), Arc::new(|| {})).unwrap();
+        let second = Host::start_at(sock.clone(), Arc::new(|| {}));
+        let e = second.err().expect("the second window must not take the channel");
+        assert!(e.contains("b.sock"), "{e}");
+        drop(first);
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

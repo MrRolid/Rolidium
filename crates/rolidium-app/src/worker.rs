@@ -219,7 +219,9 @@ pub fn render_png(
         hidden_bodies: Vec::new(),
         clip: None,
     };
-    let rgba = r.render_to_rgba(&gpu.device, &gpu.queue, &frame).ok()?;
+    let mut rgba = r.render_to_rgba(&gpu.device, &gpu.queue, &frame).ok()?;
+    // the gradient and the shadow of the recording mode are in the picture too
+    rolidium_render::apply_background_effects(&mut rgba, size[0], size[1]);
     rolidium_render::encode_png(&rgba, size[0], size[1]).ok()
 }
 

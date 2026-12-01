@@ -473,7 +473,8 @@ fn link_json(l: &crate::Link) -> Value {
     Value::Object(j)
 }
 
-fn face_anchor_json(a: &crate::FaceAnchor) -> Value {
+/// A face anchor as JSON (the colours of faces of a file and of the history of a session).
+pub fn face_anchor_json(a: &crate::FaceAnchor) -> Value {
     use rolidium_kernel::FaceKind;
     json!({
         "kind": match a.kind {
@@ -491,7 +492,7 @@ fn face_anchor_json(a: &crate::FaceAnchor) -> Value {
     })
 }
 
-fn face_anchor_from_json(v: &Value) -> Result<crate::FaceAnchor, FileError> {
+pub fn face_anchor_from_json(v: &Value) -> Result<crate::FaceAnchor, FileError> {
     use rolidium_kernel::FaceKind;
     Ok(crate::FaceAnchor {
         kind: match v["kind"].as_str() {
@@ -786,6 +787,7 @@ fn link_from(
         stamp: 0,
         fill,
         produced: None,
+        after: Vec::new(),
     };
     if link.kind.works_in_place() {
         // the body in the file is what the link made
@@ -993,6 +995,17 @@ pub fn save_to_bytes(
                     let brep = b.write_brep().map_err(|e| FileError::Io(e.to_string()))?;
                     put(&mut zip, &format!("links/{}.base.brep", l.id), &brep)?;
                     entry["base"] = json!(format!("links/{}.base.brep", l.id));
+                }
+                // what was added to the body by hand (or taken out of it) after the link made it: the tools, in order
+                if !l.after.is_empty() {
+                    let mut list = Vec::new();
+                    for (k, (tool, add)) in l.after.iter().enumerate() {
+                        let brep = tool.write_brep().map_err(|e| FileError::Io(e.to_string()))?;
+                        let name = format!("links/{}.after{k}.brep", l.id);
+                        put(&mut zip, &name, &brep)?;
+                        list.push(json!({"file": name, "add": add}));
+                    }
+                    entry["after"] = Value::Array(list);
                 }
                 links.push(entry);
             }
@@ -1442,7 +1455,15 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
                 .and_then(|d| Solid::read_brep(&d).ok()),
             None => None,
         };
-        if let Some(link) = link_from(id, &j, base, &state)? {
+        if let Some(mut link) = link_from(id, &j, base, &state)? {
+            for a in l["after"].as_array().cloned().unwrap_or_default() {
+                if let Some(n) = a["file"].as_str() {
+                    if let Some(tool) = read_entry(&mut zip, n).ok().and_then(|d| Solid::read_brep(&d).ok()) {
+                        link.after.push((tool, a["add"].as_bool().unwrap_or(true)));
+                        known.push(n.to_string());
+                    }
+                }
+            }
             known.push(file.to_string());
             if let Some(n) = l["base"].as_str() {
                 known.push(n.to_string());
