@@ -47,14 +47,14 @@ fn round_primitives_colours_and_visibility_are_tools_with_steps_of_undo() {
     let (t, e) = call(
         &mut s,
         "set_face_color",
-        json!({"face": "top", "color": "yellow", "body": 1}),
+        json!({"face": "back", "color": "yellow", "body": 1}),
     );
     assert!(!e, "{t}");
     assert_eq!(s.runner.doc.face_colors_of(s.runner.doc.bodies()[0].id).len(), 1);
     let (_, e) = call(
         &mut s,
         "set_face_color",
-        json!({"face": "top", "color": "none", "body": 1}),
+        json!({"face": "back", "color": "none", "body": 1}),
     );
     assert!(!e);
     assert!(s
