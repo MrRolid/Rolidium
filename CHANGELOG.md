@@ -6,7 +6,7 @@ version numbers follow [Semantic Versioning](https://semver.org/) (before 1.0, a
 Versions 0.0.0 to 0.1.13 were internal development versions and were not published; they are summarised so that the history of the
 features is visible. 0.2.0 is the first public release.
 
-## [Unreleased] - 0.3.2
+## [0.3.2] - 2026-12-01
 
 ### Added
 - **A mesh becomes a solid with round surfaces.** The conversion recognises cylinders, cones, spheres and tori as well as planes; boundaries between faces are real lines, circles and ellipses. A hole's diameter and a round's radius can be changed on the converted solid and a wall with rounds next to it can be pulled. Tested there and back on a box with rounded edges, a plate with holes, a counterbore, a countersink and a chamfer, a boss with a cone and a round, and a container with magnet holes (faces by kind, radii, volume and deviation compared); 0.04 to 0.3 s where the flat conversion took 2 to 10 s. If the kernel refuses the result, fewer kinds of surfaces are tried, and at the last the flat conversion. D65, `docs/MESH.md`.
