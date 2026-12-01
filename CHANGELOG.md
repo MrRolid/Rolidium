@@ -6,7 +6,7 @@ version numbers follow [Semantic Versioning](https://semver.org/) (before 1.0, a
 Versions 0.0.0 to 0.1.13 were internal development versions and were not published; they are summarised so that the history of the
 features is visible. 0.2.0 is the first public release.
 
-## [Unreleased] - 0.4.0
+## [0.4.0] - 2026-12-01
 
 ### Added
 - **The live MCP** (D86): `rolidium mcp --live` hands the steps of an AI agent (Claude Code, Claude Desktop) to the Rolidium window over a local channel (a Unix socket, a named pipe on Windows; no port, no network), so that the model grows in the window. The menu **Video**, item **Live MCP**, in the View block (and `rolidium --live`) shows the state and the exact commands for Claude Code and Claude Desktop with Copy buttons; the window asks "Allow / Refuse" when it was not switched on; **AGENT CONNECTED** with **Disconnect** is always shown. Every step of the agent is a step of Undo; the view can be turned meanwhile; a step made while the person edits is made again on the new state. `docs/MCP-LIVE.md` is the guide for a beginner (what MCP is, Claude Code on Linux Mint and Windows, registration, a first test, recording, safety, troubleshooting).
