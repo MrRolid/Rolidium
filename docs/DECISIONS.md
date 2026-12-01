@@ -725,6 +725,8 @@ body is never touched; one uniform buffer of 16 numbers, `set_blit_params`); the
 (size, grid, logo, effects, the sequence of PNG pictures) show only when the pointer is in the top left corner, so they are not in the video. The pictures of the sequence are drawn offscreen (without the effects of
 the background and the caption); ffmpeg is not part of the program. See `docs/MCP-LIVE.md`.
 
+**Software drawing, measured (window test t84).** The virtual display of the tests draws with the processor (llvmpipe, 20 threads); the machine was loaded by other programs (load average about 20). At 1280 x 720, in the recording mode, with the camera orbiting and a scripted agent making 18 calls (6 bodies, their colours and captions): **11.6 frames per second**, the work of the window **1.7 ms per frame** (the rest of a frame is the time llvmpipe needs to fill the picture), and the gradient and the shadow off by themselves (the option is greyed out on software drawing). This is the only machine measured: the old computer of the person (4 cores, a passive Radeon, perhaps without Vulkan) was not available, and "gandalf" is not a machine that this one can reach; run the window test t84 there to see its number.
+
 ## D88. The history and the replay (0.4.0)
 
 The history of a session is a list of events (a step, a step that failed with its message, Undo, Redo), each with the state of the document after it (`Arc<State>`, shared with Undo). It is saved in the file as the

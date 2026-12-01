@@ -103,7 +103,11 @@ fn serve(reader: Box<dyn Read + Send>, mut writer: Box<dyn Write + Send>, tx: Se
     let (rtx, rrx) = channel::<bool>();
     let _ = tx.send(HostEvent::Hello {
         conn,
-        client: hello.get("hello").and_then(Value::as_str).unwrap_or("").to_string(),
+        client: hello
+            .get("hello")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         root: hello.get("root").and_then(Value::as_str).map(String::from),
         reply: rtx,
         closed: closed.clone(),
@@ -118,7 +122,10 @@ fn serve(reader: Box<dyn Read + Send>, mut writer: Box<dyn Write + Send>, tx: Se
             }
         }
         _ => {
-            let _ = send(&mut writer, json!({"hello": "refused", "why": "The person refused the connection in the Rolidium window (or did not answer)."}));
+            let _ = send(
+                &mut writer,
+                json!({"hello": "refused", "why": "The person refused the connection in the Rolidium window (or did not answer)."}),
+            );
             let _ = tx.send(HostEvent::Gone { conn });
             return;
         }
@@ -137,7 +144,9 @@ fn serve(reader: Box<dyn Read + Send>, mut writer: Box<dyn Write + Send>, tx: Se
             Err(_) => continue,
         };
         let id = v.get("id").cloned().unwrap_or(Value::Null);
-        let Some(tool) = v.get("tool").and_then(Value::as_str) else { continue };
+        let Some(tool) = v.get("tool").and_then(Value::as_str) else {
+            continue;
+        };
         let (atx, arx) = channel::<Answer>();
         if tx
             .send(HostEvent::Call {
@@ -164,7 +173,10 @@ fn serve(reader: Box<dyn Read + Send>, mut writer: Box<dyn Write + Send>, tx: Se
             }
         };
         let Some(a) = answer else {
-            let _ = send(&mut writer, json!({"id": id, "text": "The person disconnected the agent in the Rolidium window.", "is_error": true}));
+            let _ = send(
+                &mut writer,
+                json!({"id": id, "text": "The person disconnected the agent in the Rolidium window.", "is_error": true}),
+            );
             break;
         };
         let mut msg = json!({"id": id, "text": a.text, "is_error": a.is_error});
@@ -242,7 +254,7 @@ mod win {
 fn listen(name: &str, tx: Sender<HostEvent>, wake: Wake) -> Result<(), String> {
     use std::os::windows::io::FromRawHandle;
     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    let make = |first: bool| -> Option<std::fs::File> {
+    let make = move |first: bool| -> Option<std::fs::File> {
         // the pipe is reachable by the user that made it (the default security of the process); not from the network
         let mut mode = win::PIPE_ACCESS_DUPLEX;
         if first {
@@ -253,7 +265,10 @@ fn listen(name: &str, tx: Sender<HostEvent>, wake: Wake) -> Result<(), String> {
             win::CreateNamedPipeW(
                 wide.as_ptr(),
                 mode,
-                win::PIPE_TYPE_BYTE | win::PIPE_READMODE_BYTE | win::PIPE_WAIT | win::PIPE_REJECT_REMOTE_CLIENTS,
+                win::PIPE_TYPE_BYTE
+                    | win::PIPE_READMODE_BYTE
+                    | win::PIPE_WAIT
+                    | win::PIPE_REJECT_REMOTE_CLIENTS,
                 255,
                 65536,
                 65536,
@@ -267,7 +282,8 @@ fn listen(name: &str, tx: Sender<HostEvent>, wake: Wake) -> Result<(), String> {
         // SAFETY: the handle was just made and is owned by nobody else
         Some(unsafe { std::fs::File::from_raw_handle(h as _) })
     };
-    let first = make(true).ok_or("another Rolidium window already listens for the live MCP, or the pipe cannot be made")?;
+    let first = make(true)
+        .ok_or("another Rolidium window already listens for the live MCP, or the pipe cannot be made")?;
     std::thread::Builder::new()
         .name("rolidium-live-accept".into())
         .spawn(move || {

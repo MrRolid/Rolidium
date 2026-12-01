@@ -16,6 +16,13 @@ features is visible. 0.2.0 is the first public release.
 - **Replay the build** (D88): the history of the document (steps, failures, Undo, Redo) is played from the empty scene, with the mistakes and the corrections or only the finished build; the history is saved in the file (`docs/FILE-FORMAT.md`; 0.3.2 opens such a file and keeps the history without using it).
 - Examples `examples/live-chassis.rolidium` and `examples/live-aircraft.rolidium` with their history, and the scripts `examples/live/*.py` that build them through the live MCP (with a mistake and its correction on purpose); `scripts/mcpclient.py`, a scripted MCP client; window test t83.
 
+### Changed
+- The version of `main` is 0.4.0. In the live mode one call of a tool is **one step of Undo**, however many commands it is made of (a body and its name). `rolidium mcp-config` also prints the commands for the live window.
+
+### Known issues
+- **The named pipe of Windows** (the channel of the live MCP there) is compiled and checked by clippy but was **not run** (there was no Windows machine); the Unix socket of Linux was run by a scripted client against the window (t83).
+- The gradient background and the shadow of the recording mode are drawn by the blit of the scene, so they are not in the pictures of `snapshot_view` and of the PNG sequence; they turn themselves off on software drawing. The mesh tools (`import_stl` ...) of the MCP table are not carried to the live window. The history keeps the bodies of every step (not sketches, links or the colours of single faces), so a replay shows the model, it does not rebuild it. The frame rate on software drawing at 1280 x 720 was measured on a loaded machine only (about 12 frames per second, D87).
+
 ## [0.3.2] - 2026-12-01
 
 ### Added

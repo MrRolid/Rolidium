@@ -111,7 +111,9 @@ pub fn history_entries(events: &[HistEvent]) -> Option<BTreeMap<String, Vec<u8>>
                     n
                 }
             };
-            bodies.push(json!({"id": b.id, "name": b.name, "color": b.color, "visible": b.visible, "brep": name}));
+            bodies.push(
+                json!({"id": b.id, "name": b.name, "color": b.color, "visible": b.visible, "brep": name}),
+            );
         }
         list.push(json!({
             "kind": match e.kind { HistKind::Step => "step", HistKind::Error => "error", HistKind::Undo => "undo", HistKind::Redo => "redo" },
@@ -126,14 +128,31 @@ pub fn history_entries(events: &[HistEvent]) -> Option<BTreeMap<String, Vec<u8>>
 
 /// Reads the history out of the entries of a file (what `history_entries` wrote). Entries that are not there or do not read are left out.
 pub fn read_history(entries: &BTreeMap<String, Vec<u8>>) -> Vec<HistEvent> {
-    let Some(raw) = entries.get("history/index.json") else { return Vec::new() };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) else { return Vec::new() };
-    let mut solids: std::collections::HashMap<String, rolidium_kernel::Solid> = std::collections::HashMap::new();
+    let Some(raw) = entries.get("history/index.json") else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let mut solids: std::collections::HashMap<String, rolidium_kernel::Solid> =
+        std::collections::HashMap::new();
     let mut out = Vec::new();
-    for e in v.get("events").and_then(|e| e.as_array()).cloned().unwrap_or_default() {
+    for e in v
+        .get("events")
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
         let mut state = State::default();
-        for b in e.get("bodies").and_then(|b| b.as_array()).cloned().unwrap_or_default() {
-            let Some(path) = b.get("brep").and_then(|p| p.as_str()) else { continue };
+        for b in e
+            .get("bodies")
+            .and_then(|b| b.as_array())
+            .cloned()
+            .unwrap_or_default()
+        {
+            let Some(path) = b.get("brep").and_then(|p| p.as_str()) else {
+                continue;
+            };
             if !solids.contains_key(path) {
                 if let Some(data) = entries.get(path) {
                     if let Ok(s) = rolidium_kernel::Solid::read_brep(data) {
@@ -141,7 +160,9 @@ pub fn read_history(entries: &BTreeMap<String, Vec<u8>>) -> Vec<HistEvent> {
                     }
                 }
             }
-            let Some(solid) = solids.get(path).cloned() else { continue };
+            let Some(solid) = solids.get(path).cloned() else {
+                continue;
+            };
             let color = b
                 .get("color")
                 .and_then(|c| c.as_array())
@@ -165,7 +186,11 @@ pub fn read_history(entries: &BTreeMap<String, Vec<u8>>) -> Vec<HistEvent> {
                 _ => HistKind::Step,
             },
             label: e.get("label").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            message: e.get("message").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            message: e
+                .get("message")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
             caption: e.get("caption").and_then(|x| x.as_str()).map(String::from),
             state: Arc::new(state),
             secs: e.get("secs").and_then(|x| x.as_f64()).unwrap_or(0.0),
@@ -226,7 +251,10 @@ impl App {
             .map(|b| (b.id, b.name.clone(), b.solid.clone(), b.color))
             .collect();
         self.meshes_epoch += 1;
-        if self.worker.send(Work::Meshes { bodies, meshes: Vec::new() }) {
+        if self.worker.send(Work::Meshes {
+            bodies,
+            meshes: Vec::new(),
+        }) {
             self.meshes_requests.push_back(self.meshes_epoch);
         }
         self.replay.shown = Some(state);
@@ -260,7 +288,15 @@ impl App {
             HistKind::Error => {
                 self.live.error_since = Some(Instant::now());
                 self.live.caption = Some(super::live::Caption {
-                    text: format!("{}: {}", if ev.label.is_empty() { tr("Step failed") } else { tr(&ev.label) }, ev.message.lines().next().unwrap_or("")),
+                    text: format!(
+                        "{}: {}",
+                        if ev.label.is_empty() {
+                            tr("Step failed")
+                        } else {
+                            tr(&ev.label)
+                        },
+                        ev.message.lines().next().unwrap_or("")
+                    ),
                     from_agent: false,
                     error: true,
                     since: Instant::now(),
@@ -270,7 +306,11 @@ impl App {
             }
             HistKind::Undo | HistKind::Redo => {
                 self.live.caption = Some(super::live::Caption {
-                    text: tr(if ev.kind == HistKind::Undo { "Undo: the step is taken back" } else { "Redo: the step is brought again" }),
+                    text: tr(if ev.kind == HistKind::Undo {
+                        "Undo: the step is taken back"
+                    } else {
+                        "Redo: the step is brought again"
+                    }),
                     from_agent: false,
                     error: false,
                     since: Instant::now(),
@@ -280,7 +320,13 @@ impl App {
             HistKind::Step => {
                 let changed = self.replay_changed(&ev.state);
                 self.live.caption = Some(super::live::Caption {
-                    text: ev.caption.clone().unwrap_or_else(|| if ev.label.is_empty() { tr("Step") } else { tr(&ev.label) }),
+                    text: ev.caption.clone().unwrap_or_else(|| {
+                        if ev.label.is_empty() {
+                            tr("Step")
+                        } else {
+                            tr(&ev.label)
+                        }
+                    }),
                     from_agent: ev.caption.is_some(),
                     error: false,
                     since: Instant::now(),
@@ -288,7 +334,12 @@ impl App {
                 self.replay_show(ev.state.clone());
                 let now = Instant::now();
                 for (id, lo, hi) in &changed {
-                    self.live.flashes.push(super::live::Flash { body: *id, lo: *lo, hi: *hi, start: now });
+                    self.live.flashes.push(super::live::Flash {
+                        body: *id,
+                        lo: *lo,
+                        hi: *hi,
+                        start: now,
+                    });
                 }
                 self.live.steps = (i + 1) as u32;
                 self.replay_follow(&changed);
@@ -308,9 +359,12 @@ impl App {
                 continue;
             }
             let same = prev.as_ref().is_some_and(|p| {
-                p.bodies
-                    .iter()
-                    .any(|o| o.id == b.id && o.solid.shape_id() == b.solid.shape_id() && o.color == b.color && o.visible == b.visible)
+                p.bodies.iter().any(|o| {
+                    o.id == b.id
+                        && o.solid.shape_id() == b.solid.shape_id()
+                        && o.color == b.color
+                        && o.visible == b.visible
+                })
             });
             if !same {
                 if let Ok((lo, hi)) = b.solid.bounding_box() {
@@ -355,13 +409,21 @@ impl App {
         egui::Window::new(tr("Replay the build"))
             .collapsible(false)
             .resizable(false)
-            .anchor(egui::Align2::RIGHT_TOP, [-20.0, 60.0])
+            .anchor(egui::Align2::RIGHT_TOP, [-20.0, 115.0])
             .show(ctx, |ui| {
                 ui.label(trf("{} events in the history", &[self.history.len().to_string()]));
                 let before = self.replay.with_mistakes;
-                let r1 = ui.radio_value(&mut self.replay.with_mistakes, true, tr("With the mistakes and the corrections"));
+                let r1 = ui.radio_value(
+                    &mut self.replay.with_mistakes,
+                    true,
+                    tr("With the mistakes and the corrections"),
+                );
                 self.probe_widget("replay_with_mistakes", r1.rect);
-                let r2 = ui.radio_value(&mut self.replay.with_mistakes, false, tr("Only the finished build"));
+                let r2 = ui.radio_value(
+                    &mut self.replay.with_mistakes,
+                    false,
+                    tr("Only the finished build"),
+                );
                 self.probe_widget("replay_only_result", r2.rect);
                 if before != self.replay.with_mistakes {
                     restart = true;
@@ -371,11 +433,17 @@ impl App {
                     ui.add(egui::Slider::new(&mut self.replay.pace, 0.1..=5.0).step_by(0.1));
                 });
                 ui.horizontal(|ui| {
-                    let label = if self.replay.playing { tr("Pause") } else { tr("Play") };
+                    let label = if self.replay.playing {
+                        tr("Pause")
+                    } else {
+                        tr("Play")
+                    };
                     let r = ui.button(label);
                     self.probe_widget("replay_play", r.rect);
                     if r.clicked() {
-                        if !self.replay.playing && self.replay.at.is_some_and(|a| a + 1 >= self.replay.plan.len()) {
+                        if !self.replay.playing
+                            && self.replay.at.is_some_and(|a| a + 1 >= self.replay.plan.len())
+                        {
                             restart = true;
                         }
                         self.replay.playing = !self.replay.playing;
@@ -394,7 +462,10 @@ impl App {
                     }
                 });
                 let (i, n) = (self.replay.at.map_or(0, |a| a + 1), self.replay.plan.len());
-                ui.add(egui::ProgressBar::new(if n == 0 { 0.0 } else { i as f32 / n as f32 }).text(trf("Step {} of {}", &[i.to_string(), n.to_string()])));
+                ui.add(
+                    egui::ProgressBar::new(if n == 0 { 0.0 } else { i as f32 / n as f32 })
+                        .text(trf("Step {} of {}", &[i.to_string(), n.to_string()])),
+                );
             });
         if restart {
             let playing = self.replay.playing;
@@ -416,5 +487,80 @@ impl App {
             "with_mistakes": self.replay.with_mistakes,
             "shown_bodies": self.replay.shown.as_ref().map(|s| s.bodies.len()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(kind: HistKind) -> HistEvent {
+        HistEvent {
+            kind,
+            label: String::new(),
+            message: String::new(),
+            caption: None,
+            state: Arc::new(State::default()),
+            secs: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_plan_with_the_mistakes_is_everything_and_without_them_the_steps_that_are_left() {
+        use HistKind::*;
+        // step, step, a failure, a step that is taken back, a step, a step that is taken back and brought again
+        let events: Vec<HistEvent> = [Step, Step, Error, Step, Undo, Step, Step, Undo, Redo]
+            .into_iter()
+            .map(ev)
+            .collect();
+        assert_eq!(plan_of(&events, true), (0..9).collect::<Vec<_>>());
+        // left at the end: the steps 0 and 1, the step 5 (the step 3 was taken back, and a new step ends the way back), the step 6 (taken back and brought again)
+        assert_eq!(plan_of(&events, false), vec![0, 1, 5, 6]);
+    }
+
+    #[test]
+    fn the_history_is_written_into_a_file_and_read_back() {
+        use rolidium_kernel::{DVec3, Solid};
+        let solid = Solid::cuboid(DVec3::ZERO, DVec3::new(10.0, 10.0, 10.0)).unwrap();
+        let mut state = State::default();
+        state.bodies.push(Body {
+            id: 1,
+            name: "Plate".into(),
+            solid,
+            color: [0.1, 0.2, 0.3],
+            visible: true,
+            features: Vec::new(),
+            material: None,
+        });
+        let state = Arc::new(state);
+        let events = vec![
+            HistEvent {
+                kind: HistKind::Step,
+                label: "Box".into(),
+                message: String::new(),
+                caption: Some("A plate".into()),
+                state: state.clone(),
+                secs: 1.5,
+            },
+            HistEvent {
+                kind: HistKind::Error,
+                label: String::new(),
+                message: "no face #9".into(),
+                caption: None,
+                state,
+                secs: 2.0,
+            },
+        ];
+        let entries = history_entries(&events).unwrap();
+        // equal shapes are written once
+        assert_eq!(entries.keys().filter(|k| k.ends_with(".brep")).count(), 1);
+        let back = read_history(&entries);
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].caption.as_deref(), Some("A plate"));
+        assert_eq!(back[1].kind, HistKind::Error);
+        assert_eq!(back[1].message, "no face #9");
+        assert_eq!(back[0].state.bodies[0].name, "Plate");
+        assert!((back[0].state.bodies[0].solid.volume().unwrap() - 1000.0).abs() < 1e-6);
+        assert!(history_entries(&[]).is_none());
     }
 }

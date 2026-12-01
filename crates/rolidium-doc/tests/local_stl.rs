@@ -275,7 +275,9 @@ fn cancelled_pull_on_a_converted_private_file() {
     let Ok(path) = std::env::var("ROLIDIUM_STL") else {
         return;
     };
-    let kept = std::env::var("ROLIDIUM_CONVERTED").ok().map(std::path::PathBuf::from);
+    let kept = std::env::var("ROLIDIUM_CONVERTED")
+        .ok()
+        .map(std::path::PathBuf::from);
     if let Ok(log) = std::env::var("ROLIDIUM_JOURNAL") {
         rolidium_kernel::journal::set_file(std::path::Path::new(&log));
     }
@@ -350,7 +352,8 @@ fn cancelled_pull_on_a_converted_private_file() {
         "CANCEL: asked after {:.1} s, the pull ended {:.1} s after the request: {:?}",
         t_cancel.duration_since(t).as_secs_f64(),
         t_cancel.elapsed().as_secs_f64(),
-        r.as_ref().map(|r| r.as_ref().map_err(|e| e.chars().take(80).collect::<String>()))
+        r.as_ref()
+            .map(|r| r.as_ref().map_err(|e| e.chars().take(80).collect::<String>()))
     );
     let d = h.join().unwrap();
     rolidium_kernel::reset_cancel();
@@ -409,10 +412,14 @@ fn cancelled_conversion_of_a_private_file() {
             "CANCEL CONVERSION: asked after {:.1} s, the conversion ended {:.1} s after the request: {:?}",
             asked.duration_since(t).as_secs_f64(),
             asked.elapsed().as_secs_f64(),
-            r.as_ref().map(|r| r.as_ref().map_err(|e| e.chars().take(60).collect::<String>()))
+            r.as_ref()
+                .map(|r| r.as_ref().map_err(|e| e.chars().take(60).collect::<String>()))
         );
         let d = h.join().unwrap();
         rolidium_kernel::reset_cancel();
-        assert!(d.bodies().is_empty(), "a cancelled conversion leaves the document as it was");
+        assert!(
+            d.bodies().is_empty(),
+            "a cancelled conversion leaves the document as it was"
+        );
     }
 }

@@ -19,6 +19,8 @@ p = settle()
 live = lambda q: q["live"]
 check(live(p)["listening"], "the window listens for an agent")
 check(live(p)["status"] == "Off", f"the state is Off before the button: {live(p)['status']}")
+click(*screen(p, "video_menu"))
+p = settle(0.5)
 click(*screen(p, "live_button"))
 p = settle(0.8)
 shot("01-panel")

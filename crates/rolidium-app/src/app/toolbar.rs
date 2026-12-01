@@ -750,25 +750,71 @@ impl App {
             if r.clicked() {
                 self.fit_all();
             }
+            self.video_menu(ui);
         });
-        let on = self.live.enabled || self.live.connected();
-        let r = ui.selectable_label(on, format!("{} {}", if self.live.connected() { "●" } else { "○" }, tr("Live MCP")));
-        self.probe_widget("live_button", r.rect);
-        if r.on_hover_text(tr("Let an AI agent (Claude Code, Claude Desktop) build in this window while you watch")).clicked() {
+    }
+
+    /// The menu of the live MCP, the replay of a build and the recording mode: one small button in the View block (the left column must still fit a window of 1280 x 720
+    /// without scrolling, so there is no row of its own).
+    fn video_menu(&mut self, ui: &mut egui::Ui) {
+        let on = self.live.enabled || self.live.connected() || self.record.on || self.replay.open;
+        let mut live_clicked = false;
+        let mut replay_clicked = false;
+        let mut record_clicked = false;
+        let r = ui
+            .menu_button(
+                egui::RichText::new(format!("{} {}", if self.live.connected() { "●" } else { "○" }, tr("Video"))).strong(),
+                |ui| {
+                    let r = ui.selectable_label(
+                        self.live.enabled || self.live.connected(),
+                        format!("{} {}", if self.live.connected() { "●" } else { "○" }, tr("Live MCP")),
+                    );
+                    self.probe_widget("live_button", r.rect);
+                    if r
+                        .on_hover_text(tr(
+                            "Let an AI agent (Claude Code, Claude Desktop) build in this window while you watch",
+                        ))
+                        .clicked()
+                    {
+                        live_clicked = true;
+                        ui.close();
+                    }
+                    let r = ui.add_enabled(
+                        !self.history.is_empty(),
+                        egui::Button::new(tr("Replay the build")).selected(self.replay.open),
+                    );
+                    self.probe_widget("replay_button", r.rect);
+                    if r.on_hover_text(tr("Play the history of this document from the empty scene to the end, with the mistakes and their corrections or without them")).clicked() {
+                        replay_clicked = true;
+                        ui.close();
+                    }
+                    let r = ui.selectable_label(self.record.on, tr("Recording mode (F10)"));
+                    self.probe_widget("record_button", r.rect);
+                    if r
+                        .on_hover_text(tr(
+                            "Hide the panels and show only the view, in a picture of a fixed size, for recording a video",
+                        ))
+                        .clicked()
+                    {
+                        record_clicked = true;
+                        ui.close();
+                    }
+                },
+            )
+            .response;
+        let _ = on;
+        self.probe_widget("video_menu", r.rect);
+        if live_clicked {
             self.live_button_clicked();
         }
-        let r = ui.add_enabled(!self.history.is_empty(), egui::Button::new(tr("Replay the build")).selected(self.replay.open));
-        self.probe_widget("replay_button", r.rect);
-        if r.on_hover_text(tr("Play the history of this document from the empty scene to the end, with the mistakes and their corrections or without them")).clicked() {
+        if replay_clicked {
             if self.replay.open {
                 self.replay_close();
             } else {
                 self.replay_open();
             }
         }
-        let r = ui.selectable_label(self.record.on, tr("Recording mode (F10)"));
-        self.probe_widget("record_button", r.rect);
-        if r.on_hover_text(tr("Hide the panels and show only the view, in a picture of a fixed size, for recording a video")).clicked() {
+        if record_clicked {
             let ctx = ui.ctx().clone();
             self.record_toggle(&ctx);
         }

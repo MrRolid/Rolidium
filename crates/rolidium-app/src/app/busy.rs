@@ -176,7 +176,8 @@ impl App {
         let (dir, stem) = match &self.file_path {
             Some(p) => (
                 p.parent().map(|d| d.to_path_buf()).unwrap_or_default(),
-                p.file_stem().map_or_else(|| "document".to_string(), |s| s.to_string_lossy().to_string()),
+                p.file_stem()
+                    .map_or_else(|| "document".to_string(), |s| s.to_string_lossy().to_string()),
             ),
             None => (PathBuf::from(&self.settings.file_dir), "untitled".to_string()),
         };
@@ -212,7 +213,9 @@ impl App {
 
     #[allow(deprecated)]
     pub(super) fn crash_offer_window(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.crash_offer.clone() else { return };
+        let Some(path) = self.crash_offer.clone() else {
+            return;
+        };
         let mut save = false;
         let mut later = false;
         egui::Window::new(tr("The kernel crashed"))

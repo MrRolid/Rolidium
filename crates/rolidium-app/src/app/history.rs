@@ -38,7 +38,12 @@ impl App {
             self.history_start = Instant::now();
             // the state before the first event is the start: the replay begins with an empty scene when it was empty
         }
-        let caption = self.live.caption.as_ref().filter(|c| c.from_agent).map(|c| c.text.clone());
+        let caption = self
+            .live
+            .caption
+            .as_ref()
+            .filter(|c| c.from_agent)
+            .map(|c| c.text.clone());
         self.history.push(HistEvent {
             kind,
             label: label.to_string(),

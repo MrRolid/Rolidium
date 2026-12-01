@@ -76,9 +76,17 @@ fn mcp_config_prints_ready_made_commands_with_the_real_path() {
         "{text}"
     );
     // the JSON block is valid and names the same program
-    let start = text.find('{').unwrap();
-    let end = text.rfind('}').unwrap();
-    let v: serde_json::Value = serde_json::from_str(&text[start..=end]).unwrap();
+    // (the live window has a block of its own after it)
+    let plain = text.split("3. The live window").next().unwrap();
+    let start = plain.find('{').unwrap();
+    let end = plain.rfind('}').unwrap();
+    let v: serde_json::Value = serde_json::from_str(&plain[start..=end]).unwrap();
+    assert!(
+        text.contains(&format!(
+            "claude mcp add rolidium-live -- {exe} mcp --live --root /some/models"
+        )),
+        "{text}"
+    );
     assert_eq!(v["mcpServers"]["rolidium"]["command"], exe);
     assert_eq!(
         v["mcpServers"]["rolidium"]["args"],

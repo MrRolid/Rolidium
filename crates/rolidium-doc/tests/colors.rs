@@ -155,6 +155,11 @@ fn read_the_colours_of_a_file() {
     };
     let d = Document::from_loaded(rolidium_doc::file::load_file(std::path::Path::new(&path)).unwrap());
     for b in d.bodies() {
-        println!("COLOURS body {} colour {:?} faces {:?}", b.name, b.color, d.face_colors_of(b.id));
+        println!(
+            "COLOURS body {} colour {:?} faces {:?}",
+            b.name,
+            b.color,
+            d.face_colors_of(b.id)
+        );
     }
 }

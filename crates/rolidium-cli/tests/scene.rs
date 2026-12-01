@@ -15,9 +15,17 @@ fn call(s: &mut Server, tool: &str, args: Value) -> (String, bool) {
 #[test]
 fn round_primitives_colours_and_visibility_are_tools_with_steps_of_undo() {
     let mut s = Server::new(None, Duration::from_secs(60)).unwrap();
-    let (t, e) = call(&mut s, "add_cylinder", json!({"radius": 10, "height": 30, "at": [5, 5, 0], "axis": "y", "name": "Axle"}));
+    let (t, e) = call(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": 10, "height": 30, "at": [5, 5, 0], "axis": "y", "name": "Axle"}),
+    );
     assert!(!e, "{t}");
-    let (t, e) = call(&mut s, "add_cone", json!({"radius1": 10, "radius2": 0, "height": 20, "axis": "x"}));
+    let (t, e) = call(
+        &mut s,
+        "add_cone",
+        json!({"radius1": 10, "radius2": 0, "height": 20, "axis": "x"}),
+    );
     assert!(!e, "{t}");
     let d: Value = serde_json::from_str(&call(&mut s, "describe_model", json!({})).0).unwrap();
     let b = d["bodies"].as_array().unwrap();
@@ -25,7 +33,10 @@ fn round_primitives_colours_and_visibility_are_tools_with_steps_of_undo() {
     assert_eq!(b[0]["name"], "Axle");
     // the axis is Y: 30 mm long in Y, 20 mm across
     let size = &b[0]["size"];
-    assert!((size[1].as_f64().unwrap() - 30.0).abs() < 1e-6 && (size[0].as_f64().unwrap() - 20.0).abs() < 1e-6, "{size}");
+    assert!(
+        (size[1].as_f64().unwrap() - 30.0).abs() < 1e-6 && (size[0].as_f64().unwrap() - 20.0).abs() < 1e-6,
+        "{size}"
+    );
     // colours: a name, #rrggbb, three numbers; a face by its id or a direction; none takes it away
     for c in ["red", "#33aa55", "200,30,30"] {
         let (t, e) = call(&mut s, "set_color", json!({"color": c, "body": 1}));
@@ -33,13 +44,28 @@ fn round_primitives_colours_and_visibility_are_tools_with_steps_of_undo() {
     }
     let (t, e) = call(&mut s, "set_color", json!({"color": "chartreuse-ish"}));
     assert!(e && t.contains("unknown colour"), "{t}");
-    let (t, e) = call(&mut s, "set_face_color", json!({"face": "top", "color": "yellow", "body": 1}));
+    let (t, e) = call(
+        &mut s,
+        "set_face_color",
+        json!({"face": "top", "color": "yellow", "body": 1}),
+    );
     assert!(!e, "{t}");
     assert_eq!(s.runner.doc.face_colors_of(s.runner.doc.bodies()[0].id).len(), 1);
-    let (_, e) = call(&mut s, "set_face_color", json!({"face": "top", "color": "none", "body": 1}));
+    let (_, e) = call(
+        &mut s,
+        "set_face_color",
+        json!({"face": "top", "color": "none", "body": 1}),
+    );
     assert!(!e);
-    assert!(s.runner.doc.face_colors_of(s.runner.doc.bodies()[0].id).is_empty());
-    assert!((s.runner.doc.bodies()[0].color[0] - 200.0 / 255.0).abs() < 1e-6, "the last colour set is the body's");
+    assert!(s
+        .runner
+        .doc
+        .face_colors_of(s.runner.doc.bodies()[0].id)
+        .is_empty());
+    assert!(
+        (s.runner.doc.bodies()[0].color[0] - 200.0 / 255.0).abs() < 1e-6,
+        "the last colour set is the body's"
+    );
     // hide and show
     let (_, e) = call(&mut s, "set_visible", json!({"state": "hide", "body": 2}));
     assert!(!e && !s.runner.doc.bodies()[1].visible);
@@ -47,7 +73,7 @@ fn round_primitives_colours_and_visibility_are_tools_with_steps_of_undo() {
     assert!(!e && s.runner.doc.bodies()[1].visible);
     // every step is a step of Undo
     assert!(s.runner.doc.undo());
-    assert!(s.runner.doc.bodies()[1].visible == false);
+    assert!(!s.runner.doc.bodies()[1].visible);
     // errors tell what to do
     let (t, e) = call(&mut s, "add_cylinder", json!({"radius": -1, "height": 3}));
     assert!(e, "{t}");
@@ -81,7 +107,13 @@ fn the_tools_of_the_live_window_say_so_when_there_is_none() {
 fn the_registration_texts_have_the_real_path_and_the_live_flag() {
     let (code, json) = rolidium_cli::live::registration("/home/me/rolidium-models");
     assert!(code.starts_with("claude mcp add rolidium-live -- "), "{code}");
-    assert!(code.contains("mcp --live --root /home/me/rolidium-models"), "{code}");
+    assert!(
+        code.contains("mcp --live --root /home/me/rolidium-models"),
+        "{code}"
+    );
     let v: Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(v["mcpServers"]["rolidium-live"]["args"], json!(["mcp", "--live", "--root", "/home/me/rolidium-models"]));
+    assert_eq!(
+        v["mcpServers"]["rolidium-live"]["args"],
+        json!(["mcp", "--live", "--root", "/home/me/rolidium-models"])
+    );
 }

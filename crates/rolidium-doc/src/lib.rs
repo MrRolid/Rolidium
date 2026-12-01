@@ -4126,6 +4126,23 @@ impl Document {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    /// How many steps of Undo there are.
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// The last `n` steps of Undo become one step (the state they started from is kept, the name is the one of the last): a call of a tool of the live MCP may be several
+    /// commands (a body and its name), and Ctrl+Z should take back the whole call.
+    pub fn merge_undo_steps(&mut self, n: usize) {
+        if n >= 2 && self.undo.len() >= n {
+            let start = self.undo.len() - n;
+            let first = self.undo[start].0.clone();
+            let label = self.undo.last().map(|u| u.1.clone()).unwrap_or_default();
+            self.undo.truncate(start);
+            self.undo.push((first, label));
+        }
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

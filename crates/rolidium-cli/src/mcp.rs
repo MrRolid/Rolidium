@@ -69,7 +69,10 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
             _ => None,
         }
     };
-    let bytes: Vec<u8> = s.bytes().filter(|c| *c != b'=' && !c.is_ascii_whitespace()).collect();
+    let bytes: Vec<u8> = s
+        .bytes()
+        .filter(|c| *c != b'=' && !c.is_ascii_whitespace())
+        .collect();
     let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
     for chunk in bytes.chunks(4) {
         let mut n = 0u32;
@@ -452,7 +455,11 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
             }
         }
         let num = |k: &str| obj.get(k).and_then(Value::as_f64);
-        let (dw, dh) = if cmd.name == "snapshot" { (960.0, 540.0) } else { (800.0, 600.0) };
+        let (dw, dh) = if cmd.name == "snapshot" {
+            (960.0, 540.0)
+        } else {
+            (800.0, 600.0)
+        };
         let (w, h) = (num("width").unwrap_or(dw), num("height").unwrap_or(dh));
         if !(64.0..=2048.0).contains(&w) || !(64.0..=2048.0).contains(&h) {
             return fail("width and height must be between 64 and 2048 pixels".into());

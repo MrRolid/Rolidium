@@ -6,15 +6,17 @@
 //! made again on the new state). Every call that changes the model is one or more normal steps of Undo. What changed is shown: a new or changed body is outlined for a moment,
 //! a failed step is shown with a red frame and its message, and a caption and a counter name the step.
 
-use super::*;
+#![allow(deprecated)]
+
 use super::history::HistKind;
-use crate::livehost::{Answer, Host, HostEvent};
+use super::*;
 use crate::i18n::{tr, trf};
+use crate::livehost::{Answer, Host, HostEvent};
 use rolidium_cli::mcp::Server;
 use std::collections::VecDeque;
-use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Duration;
 
 /// What the camera does between the steps of the agent.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -51,6 +53,7 @@ pub enum LiveStatus {
 
 struct Ask {
     conn: u64,
+    #[allow(dead_code)]
     client: String,
     root: Option<String>,
     reply: Sender<bool>,
@@ -76,7 +79,6 @@ struct ExecOut {
 
 struct Conn {
     id: u64,
-    client: String,
     root: Option<String>,
     closed: Arc<AtomicBool>,
     to_exec: Sender<ExecIn>,
@@ -84,6 +86,7 @@ struct Conn {
 }
 
 struct Call {
+    #[allow(dead_code)]
     conn: u64,
     tool: String,
     args: serde_json::Value,
@@ -97,6 +100,7 @@ struct Running {
 
 /// A body that was just made or changed: outlined for a moment.
 pub struct Flash {
+    #[allow(dead_code)]
     pub body: BodyId,
     pub lo: Vec3,
     pub hi: Vec3,
@@ -109,6 +113,7 @@ pub struct Caption {
     /// It came from the agent (it stays until the agent changes it); else it is the name of the operation.
     pub from_agent: bool,
     pub error: bool,
+    #[allow(dead_code)]
     pub since: Instant,
 }
 
@@ -200,8 +205,16 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
                 .expect("a server without a root cannot fail");
             while let Ok(job) = rx_in.recv() {
                 let before = job.doc.clone();
+                let depth0 = job.doc.undo_depth();
                 server.runner.doc = job.doc;
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| server.call_tool(&job.tool, &job.args)));
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    server.call_tool(&job.tool, &job.args)
+                }));
+                // one call of a tool is one step of Undo, however many commands it was made of (a body and its name)
+                let grown = server.runner.doc.undo_depth().saturating_sub(depth0);
+                if grown >= 2 {
+                    server.runner.doc.merge_undo_steps(grown);
+                }
                 let answer = match r {
                     Ok(Ok(o)) => Answer {
                         text: o.text,
@@ -219,7 +232,11 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
                         image: None,
                     },
                 };
-                let after = if answer.is_error { before.clone() } else { server.runner.doc.clone() };
+                let after = if answer.is_error {
+                    before.clone()
+                } else {
+                    server.runner.doc.clone()
+                };
                 if answer.is_error {
                     // a failing call leaves the model as it was (the runner may have done part of a step)
                     server.runner.doc = before.clone();
@@ -230,11 +247,23 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
                     for b in after.bodies() {
                         let old = before.bodies().iter().find(|o| o.id == b.id);
                         let same = old.is_some_and(|o| {
-                            o.solid.shape_id() == b.solid.shape_id() && o.color == b.color && o.visible == b.visible
+                            o.solid.shape_id() == b.solid.shape_id()
+                                && o.color == b.color
+                                && o.visible == b.visible
                         });
                         if !same && b.visible {
                             if let Ok((lo, hi)) = b.solid.bounding_box() {
-                                changed.push((b.id, [lo.x as f32, lo.y as f32, lo.z as f32, hi.x as f32, hi.y as f32, hi.z as f32]));
+                                changed.push((
+                                    b.id,
+                                    [
+                                        lo.x as f32,
+                                        lo.y as f32,
+                                        lo.z as f32,
+                                        hi.x as f32,
+                                        hi.y as f32,
+                                        hi.z as f32,
+                                    ],
+                                ));
                             }
                         }
                     }
@@ -251,7 +280,15 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
     (tx_in, rx_out)
 }
 
-const VIEW_TOOLS: &[&str] = &["camera", "camera_mode", "set_caption", "set_pace", "set_xray", "snapshot_view", "save_document"];
+const VIEW_TOOLS: &[&str] = &[
+    "camera",
+    "camera_mode",
+    "set_caption",
+    "set_pace",
+    "set_xray",
+    "snapshot_view",
+    "save_document",
+];
 
 impl App {
     /// Starts to listen for agents (once, when the window starts). Without success (another window listens, no channel) the Live MCP simply is not there.
@@ -306,7 +343,11 @@ impl App {
     /// Once a frame: takes what the channel brought, starts the next step, finishes the one that is done, moves the camera.
     pub(super) fn live_tick(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
-        let dt = self.live.last_tick.map_or(0.0, |t| (now - t).as_secs_f32()).min(0.2);
+        let dt = self
+            .live
+            .last_tick
+            .map_or(0.0, |t| (now - t).as_secs_f32())
+            .min(0.2);
         self.live.last_tick = Some(now);
         // events of the channel
         let mut events = Vec::new();
@@ -317,8 +358,20 @@ impl App {
         }
         for e in events {
             match e {
-                HostEvent::Hello { conn, client, root, reply, closed } => {
-                    let ask = Ask { conn, client, root, reply, closed };
+                HostEvent::Hello {
+                    conn,
+                    client,
+                    root,
+                    reply,
+                    closed,
+                } => {
+                    let ask = Ask {
+                        conn,
+                        client,
+                        root,
+                        reply,
+                        closed,
+                    };
                     if self.live.enabled {
                         self.live_accept(ask);
                     } else if self.live.asking.is_some() {
@@ -327,9 +380,20 @@ impl App {
                         self.live.asking = Some(ask);
                     }
                 }
-                HostEvent::Call { conn, tool, args, reply } => {
+                HostEvent::Call {
+                    conn,
+                    tool,
+                    args,
+                    reply,
+                } => {
                     if self.live.conn.as_ref().is_some_and(|c| c.id == conn) {
-                        self.live.queue.push_back(Call { conn, tool, args, reply, retries: 0 });
+                        self.live.queue.push_back(Call {
+                            conn,
+                            tool,
+                            args,
+                            reply,
+                            retries: 0,
+                        });
                     } else {
                         let _ = reply.send(Answer {
                             text: "This connection is not (any more) allowed in the Rolidium window.".into(),
@@ -369,11 +433,20 @@ impl App {
         // the camera
         self.live_camera(ctx, dt);
         // what is shown for a moment goes
-        self.live.flashes.retain(|f| f.start.elapsed().as_secs_f32() < 2.2);
-        if self.live.error_since.is_some_and(|t| t.elapsed().as_secs_f32() > 6.0) {
+        self.live
+            .flashes
+            .retain(|f| f.start.elapsed().as_secs_f32() < 2.2);
+        if self
+            .live
+            .error_since
+            .is_some_and(|t| t.elapsed().as_secs_f32() > 6.0)
+        {
             self.live.error_since = None;
         }
-        if !self.live.flashes.is_empty() || self.live.error_since.is_some() || self.live.cam == CamMode::Orbit && self.live.conn.is_some() {
+        if !self.live.flashes.is_empty()
+            || self.live.error_since.is_some()
+            || self.live.cam == CamMode::Orbit && self.live.conn.is_some()
+        {
             ctx.request_repaint();
         }
     }
@@ -388,7 +461,6 @@ impl App {
         self.live.client_name = ask.client.clone();
         self.live.conn = Some(Conn {
             id: ask.conn,
-            client: ask.client,
             root: ask.root,
             closed: ask.closed,
             to_exec,
@@ -452,7 +524,13 @@ impl App {
             // the window is "computing" while the step of the agent runs: no stale display meshes, no finer mesh for the zoom in the way, and the Cancel button and Esc work
             self.busy = Busy::Command;
             self.live.running = Some(Running { call });
-            self.set_status(trf("Agent: {}", &[call_label(&self.live.running.as_ref().unwrap().call)]), false);
+            self.set_status(
+                trf(
+                    "Agent: {}",
+                    &[call_label(&self.live.running.as_ref().unwrap().call)],
+                ),
+                false,
+            );
             ctx.request_repaint();
             return;
         }
@@ -460,18 +538,26 @@ impl App {
 
     /// The step is done: the document of the thread replaces ours when ours was not changed meanwhile.
     fn live_finish(&mut self, out: ExecOut, ctx: &egui::Context) {
-        let Some(running) = self.live.running.take() else { return };
+        let Some(running) = self.live.running.take() else {
+            return;
+        };
         if self.busy == Busy::Command {
             self.busy = Busy::No;
         }
         let mut call = running.call;
-        crate::logging::log(&format!("live: done {} error {} modified {}", call.tool, out.answer.is_error, out.modified));
+        crate::logging::log(&format!(
+            "live: done {} error {} modified {}",
+            call.tool, out.answer.is_error, out.modified
+        ));
         if out.modified && out.base_rev != self.doc.revision() {
             // the person changed the model while the agent's step was calculated: the step is made again on the new state
             if call.retries < 3 {
                 call.retries += 1;
                 self.live.queue.push_front(call);
-                self.set_status("You changed the model while the agent worked: its step is made again on your version", false);
+                self.set_status(
+                    "You changed the model while the agent worked: its step is made again on your version",
+                    false,
+                );
                 return;
             }
             let _ = call.reply.send(Answer {
@@ -508,7 +594,11 @@ impl App {
             if self.live.caption.as_ref().is_none_or(|c| !c.from_agent) {
                 self.live.caption = Some(Caption {
                     // what the agent called, not the last small command inside it (a name given to a new body is a Rename)
-                    text: if name.is_empty() || call.tool.starts_with("add_") || call.tool == "pull_region" { label.clone() } else { tr(&name) },
+                    text: if name.is_empty() || call.tool.starts_with("add_") || call.tool == "pull_region" {
+                        label.clone()
+                    } else {
+                        tr(&name)
+                    },
                     from_agent: false,
                     error: false,
                     since: Instant::now(),
@@ -565,12 +655,18 @@ impl App {
         };
         to.distance = close.min(whole).max(whole * 0.25);
         self.animate_to(to);
-        self.live.return_at = Some(Instant::now() + Duration::from_millis(1800) + Duration::from_secs_f32(self.live.pace.min(2.0)));
+        self.live.return_at = Some(
+            Instant::now() + Duration::from_millis(1800) + Duration::from_secs_f32(self.live.pace.min(2.0)),
+        );
     }
 
     fn live_camera(&mut self, ctx: &egui::Context, dt: f32) {
         // the mouse of the person always wins
-        let touched = ctx.input(|i| i.pointer.any_pressed() || i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta != Vec2::ZERO);
+        let touched = ctx.input(|i| {
+            i.pointer.any_pressed()
+                || i.pointer.is_decidedly_dragging()
+                || i.smooth_scroll_delta != Vec2::ZERO
+        });
         if touched && self.live.conn.is_some() {
             self.live.user_cam_until = Some(Instant::now() + Duration::from_secs(8));
             self.live.return_at = None;
@@ -586,7 +682,9 @@ impl App {
         if let Some(t) = self.live.return_at {
             if Instant::now() >= t {
                 self.live.return_at = None;
-                if free && self.live.cam == CamMode::Follow && self.live.queue.is_empty() || free && self.live.cam == CamMode::Follow && self.live.running.is_none() {
+                if free && self.live.cam == CamMode::Follow && self.live.queue.is_empty()
+                    || free && self.live.cam == CamMode::Follow && self.live.running.is_none()
+                {
                     self.fit_all();
                 }
             }
@@ -609,7 +707,12 @@ impl App {
         let num = |k: &str| args.get(k).and_then(|v| v.as_f64());
         match tool {
             "set_caption" => {
-                let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let text = args
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
                 if text.chars().count() > 100 {
                     return bad("The caption is at most 100 characters.".into());
                 }
@@ -730,12 +833,22 @@ impl App {
         let rel = match args.get("path").and_then(|v| v.as_str()) {
             Some(p) => p.to_string(),
             None => match &self.file_path {
-                Some(p) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                None => return bad("save_document needs a path (for example part.rolidium): the document has no file yet.".into()),
+                Some(p) => p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+                None => return bad(
+                    "save_document needs a path (for example part.rolidium): the document has no file yet."
+                        .into(),
+                ),
             },
         };
         let rel_path = std::path::Path::new(&rel);
-        if rel_path.is_absolute() || rel_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        if rel_path.is_absolute()
+            || rel_path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
             return bad("The path must lie inside the folder of the agent (no absolute path, no ..).".into());
         }
         let mut name = rel.clone();
@@ -759,13 +872,21 @@ impl App {
         let png = self.live_snapshot(320, 240).ok();
         match rolidium_doc::file::save_to_bytes(&doc, png.as_deref(), env!("CARGO_PKG_VERSION"))
             .map_err(|e| e.to_string())
-            .and_then(|b| rolidium_doc::file::save_atomic(&full, &b).map_err(|e| e.to_string()).map(|_| b.len()))
-        {
+            .and_then(|b| {
+                rolidium_doc::file::save_atomic(&full, &b)
+                    .map_err(|e| e.to_string())
+                    .map(|_| b.len())
+            }) {
             Ok(n) => {
                 self.doc.mark_saved_state(self.doc.state().clone());
                 self.file_path = Some(full.clone());
                 Answer {
-                    text: format!("saved {} ({} bytes, with the history of {} steps)", name, n, self.history.len()),
+                    text: format!(
+                        "saved {} ({} bytes, with the history of {} steps)",
+                        name,
+                        n,
+                        self.history.len()
+                    ),
                     is_error: false,
                     image: None,
                 }
@@ -777,16 +898,24 @@ impl App {
     /// A picture of the view as the window shows it now.
     pub(super) fn live_snapshot(&mut self, w: u32, h: u32) -> Result<Vec<u8>, String> {
         let gpu = self.gpu_handle().ok_or("no graphics device")?;
-        let meshes: Vec<MeshEntry> = self.meshes.iter().filter(|m| m.id != meshops::PREVIEW_ID).cloned().collect();
+        let meshes: Vec<MeshEntry> = self
+            .meshes
+            .iter()
+            .filter(|m| m.id != meshops::PREVIEW_ID)
+            .cloned()
+            .collect();
         if meshes.is_empty() {
             return Err("There is nothing to draw yet: the document has no body.".into());
         }
         let mut cam = self.camera;
         // the window's own camera is for the shape of the viewport; the picture has the shape that was asked for
-        if self.viewport_rect.width() > 1.0 && (self.viewport_rect.width() / self.viewport_rect.height() - w as f32 / h as f32).abs() > 0.05 {
+        if self.viewport_rect.width() > 1.0
+            && (self.viewport_rect.width() / self.viewport_rect.height() - w as f32 / h as f32).abs() > 0.05
+        {
             cam.distance *= 1.0;
         }
-        crate::worker::render_png(&gpu, &meshes, Some(cam), [w, h], self.xray).ok_or_else(|| "the picture could not be drawn".to_string())
+        crate::worker::render_png(&gpu, &meshes, Some(cam), [w, h], self.xray)
+            .ok_or_else(|| "the picture could not be drawn".to_string())
     }
 
     /// What the live MCP draws over the view: the connection indicator, the outlines of what changed, the red frame of a failed step, the caption and the counter.
@@ -796,7 +925,10 @@ impl App {
         if self.live.conn.is_none() && self.live.flashes.is_empty() && self.live.caption.is_none() {
             return;
         }
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("live_overlay")));
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("live_overlay"),
+        ));
         let dark = ctx.global_style().visuals.dark_mode;
         // outlines of what was just made or changed
         for f in &self.live.flashes {
@@ -819,7 +951,20 @@ impl App {
             let pts: Vec<Option<Pos2>> = corners.iter().map(|p| self.project(*p, vr)).collect();
             let col = Color32::from_rgba_unmultiplied(255, 170, 40, (255.0 * alpha) as u8);
             let w = 2.0 + 2.0 * (1.0 - alpha);
-            for (a, b) in [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)] {
+            for (a, b) in [
+                (0, 1),
+                (1, 2),
+                (2, 3),
+                (3, 0),
+                (4, 5),
+                (5, 6),
+                (6, 7),
+                (7, 4),
+                (0, 4),
+                (1, 5),
+                (2, 6),
+                (3, 7),
+            ] {
                 if let (Some(p), Some(q)) = (pts[a], pts[b]) {
                     painter.line_segment([p, q], Stroke::new(w, col));
                 }
@@ -829,7 +974,12 @@ impl App {
         if let Some(t) = self.live.error_since {
             let a = (1.0 - t.elapsed().as_secs_f32() / 6.0).clamp(0.0, 1.0);
             let col = Color32::from_rgba_unmultiplied(230, 40, 40, (230.0 * a.sqrt()) as u8);
-            painter.rect_stroke(vr.shrink(3.0), 0.0, Stroke::new(6.0, col), egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                vr.shrink(3.0),
+                0.0,
+                Stroke::new(6.0, col),
+                egui::StrokeKind::Inside,
+            );
         }
         // the caption, bottom left, and the counter, top right
         if let Some(cap) = &self.live.caption {
@@ -859,7 +1009,11 @@ impl App {
             let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
             let size = galley.size() + Vec2::new(20.0, 10.0);
             let pos = Pos2::new(vr.max.x - 16.0 - size.x, vr.min.y + 16.0 + 30.0);
-            painter.rect_filled(Rect::from_min_size(pos, size), 8.0, Color32::from_rgba_unmultiplied(15, 18, 24, 215));
+            painter.rect_filled(
+                Rect::from_min_size(pos, size),
+                8.0,
+                Color32::from_rgba_unmultiplied(15, 18, 24, 215),
+            );
             painter.galley(pos + Vec2::new(10.0, 5.0), galley, Color32::WHITE);
         }
     }
@@ -880,7 +1034,11 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(format!("● {}", tr("AGENT CONNECTED"))).color(Color32::WHITE).strong());
+                            ui.label(
+                                egui::RichText::new(format!("● {}", tr("AGENT CONNECTED")))
+                                    .color(Color32::WHITE)
+                                    .strong(),
+                            );
                             let r = ui.button(tr("Disconnect"));
                             self.probe_widget("live_disconnect", r.rect);
                             if r.clicked() {
@@ -951,7 +1109,7 @@ impl App {
                     LiveStatus::Off => (tr("Off"), Color32::GRAY),
                     LiveStatus::Waiting => (tr("Waiting for an agent"), Color32::from_rgb(230, 170, 40)),
                     LiveStatus::Connected => (
-                        trf("Connected: {}", &[self.live.client_name.clone()]),
+                        trf("Connected: {}", std::slice::from_ref(&self.live.client_name)),
                         Color32::from_rgb(60, 190, 90),
                     ),
                     LiveStatus::Disconnected => (tr("The agent disconnected"), Color32::from_rgb(220, 90, 90)),
@@ -1024,8 +1182,13 @@ impl App {
 
     fn live_root_text(&self) -> String {
         let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-        home.map(|h| std::path::PathBuf::from(h).join("rolidium-models").display().to_string())
-            .unwrap_or_else(|| "rolidium-models".into())
+        home.map(|h| {
+            std::path::PathBuf::from(h)
+                .join("rolidium-models")
+                .display()
+                .to_string()
+        })
+        .unwrap_or_else(|| "rolidium-models".into())
     }
 
     /// For the probe of the tests: the state of the live MCP.
@@ -1047,10 +1210,8 @@ impl App {
             "enabled": self.live.enabled,
         })
     }
-
 }
 
 fn call_label(c: &Call) -> String {
     c.tool.replace('_', " ")
 }
-

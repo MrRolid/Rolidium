@@ -49,10 +49,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub mod bench;
-pub mod live;
 pub mod describe;
 pub mod entry;
 mod links_cmd;
+pub mod live;
 mod scene_cmd;
 pub use scene_cmd::parse_color;
 pub mod mcp;
@@ -1633,7 +1633,8 @@ impl Runner {
             "move-to-group" | "ungroup" | "sketch-pattern" | "sketch-mirror" => {
                 self.run_links_command(&w)?;
             }
-            "cylinder" | "cone" | "color" | "face-color" | "visible" | "camera" | "caption" | "pace" | "xray" | "snapshot" | "camera-mode" => {
+            "cylinder" | "cone" | "color" | "face-color" | "visible" | "camera" | "caption" | "pace"
+            | "xray" | "snapshot" | "camera-mode" => {
                 self.run_scene_command(&w)?;
             }
             other => return Err(format!("unknown command '{other}'")),

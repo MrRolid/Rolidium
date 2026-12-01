@@ -23,7 +23,9 @@ pub fn parse_color(words: &[&str]) -> Result<[f32; 3], String> {
     if words.len() >= 3 {
         let mut v = [0f32; 3];
         for (i, w) in words.iter().take(3).enumerate() {
-            v[i] = w.replace(',', ".").parse::<f32>().map_err(|_| format!("'{w}' is not a number (a colour is three numbers 0 to 1 or 0 to 255)"))?;
+            v[i] = w.replace(',', ".").parse::<f32>().map_err(|_| {
+                format!("'{w}' is not a number (a colour is three numbers 0 to 1 or 0 to 255)")
+            })?;
         }
         if v.iter().any(|x| *x < 0.0 || *x > 255.0) {
             return Err("the numbers of a colour must be between 0 and 255 (or 0 and 1)".into());
@@ -110,7 +112,11 @@ impl Runner {
                             axis = axis_of(w.get(i + 1).ok_or("'axis' needs x, y or z")?)?;
                             i += 2;
                         }
-                        other => return Err(format!("unexpected '{other}' (after the sizes: at X Y Z, axis x|y|z)")),
+                        other => {
+                            return Err(format!(
+                                "unexpected '{other}' (after the sizes: at X Y Z, axis x|y|z)"
+                            ))
+                        }
                     }
                 }
                 let solid = if cone {
@@ -130,16 +136,30 @@ impl Runner {
                     })
                     .map_err(err)?;
                 if cone {
-                    self.say(format!("cone radii {r1} and {r2}, height {h} along {}", w.iter().position(|t| *t == "axis").and_then(|k| w.get(k + 1)).unwrap_or(&"z")));
+                    self.say(format!(
+                        "cone radii {r1} and {r2}, height {h} along {}",
+                        w.iter()
+                            .position(|t| *t == "axis")
+                            .and_then(|k| w.get(k + 1))
+                            .unwrap_or(&"z")
+                    ));
                 } else {
-                    self.say(format!("cylinder radius {r1}, height {h} along {}", w.iter().position(|t| *t == "axis").and_then(|k| w.get(k + 1)).unwrap_or(&"z")));
+                    self.say(format!(
+                        "cylinder radius {r1}, height {h} along {}",
+                        w.iter()
+                            .position(|t| *t == "axis")
+                            .and_then(|k| w.get(k + 1))
+                            .unwrap_or(&"z")
+                    ));
                 }
                 Ok(true)
             }
             "color" => {
                 let id = self.first_body()?;
                 let c = parse_color(&w[1..])?;
-                self.doc.apply(Command::SetBodyColor { body: id, color: c }).map_err(err)?;
+                self.doc
+                    .apply(Command::SetBodyColor { body: id, color: c })
+                    .map_err(err)?;
                 self.say(format!("colour of the body {:.2} {:.2} {:.2}", c[0], c[1], c[2]));
                 Ok(true)
             }
@@ -154,9 +174,18 @@ impl Runner {
                 } else {
                     Some(parse_color(&w[2..])?)
                 };
-                self.doc.apply(Command::SetFaceColor { body: id, face, color }).map_err(err)?;
+                self.doc
+                    .apply(Command::SetFaceColor {
+                        body: id,
+                        face,
+                        color,
+                    })
+                    .map_err(err)?;
                 match color {
-                    Some(c) => self.say(format!("colour of face {} {:.2} {:.2} {:.2}", face.0, c[0], c[1], c[2])),
+                    Some(c) => self.say(format!(
+                        "colour of face {} {:.2} {:.2} {:.2}",
+                        face.0, c[0], c[1], c[2]
+                    )),
                     None => self.say(format!("colour of face {} taken away", face.0)),
                 }
                 Ok(true)
@@ -183,7 +212,8 @@ impl Runner {
                     "'{}' acts on the live window; there is none connected, so nothing was done",
                     w[0]
                 ));
-                self.view_log.push(w.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" "));
+                self.view_log
+                    .push(w.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" "));
                 Ok(true)
             }
             _ => Ok(false),

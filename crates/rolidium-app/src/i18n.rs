@@ -582,7 +582,9 @@ mod coverage {
             let at = from + i + 8;
             from = at;
             let rest = text[at..].trim_start();
-            let Some(lit) = rest.strip_prefix('"') else { continue };
+            let Some(lit) = rest.strip_prefix('"') else {
+                continue;
+            };
             let mut s = String::new();
             let mut chars = lit.chars();
             while let Some(c) = chars.next() {
@@ -597,8 +599,17 @@ mod coverage {
                 }
             }
             let s = inline_values(&s);
-            let words = s.split_whitespace().filter(|w| w.chars().any(|c| c.is_alphabetic())).count();
-            if words >= 4 && !s.contains("{:?}") && !s.contains(":?}") && !s.contains('\n') && s.chars().next().is_some_and(|c| c.is_alphabetic() || c == '{') && !NOT_MESSAGES.contains(&s.as_str()) {
+            let words = s
+                .split_whitespace()
+                .filter(|w| w.chars().any(|c| c.is_alphabetic()))
+                .count();
+            if words >= 4
+                && !s.contains("{:?}")
+                && !s.contains(":?}")
+                && !s.contains('\n')
+                && s.chars().next().is_some_and(|c| c.is_alphabetic() || c == '{')
+                && !NOT_MESSAGES.contains(&s.as_str())
+            {
                 out.push(s);
             }
         }
@@ -876,25 +887,28 @@ mod coverage {
             ("no way worked within {} s; the last one said: {}", vec!["45", "solid_from_polygons: the flat faces do not close (3 edges belong to one face only; the part has details as small as the accuracy)"]),
             ("Deviation from the original: largest {} mm, mean {} mm", vec!["0.0123", "0.00456"]),
         ];
-        for (code, _) in EMBEDDED {
-            set_language(code);
+        for (code, file) in EMBEDDED {
+            // (the catalogue itself, not the language of the program: tests run side by side)
+            let cat = Catalog::parse(file);
             for (text, vals) in &cases {
                 let vals: Vec<String> = vals.iter().map(|v| v.to_string()).collect();
                 // the message as the program makes it (English, the values in it), then shown through the translation
                 let english = trf_en(text, &vals);
-                let out = tr(&english);
+                let out = cat.translate(&english);
                 assert_ne!(out, english, "{code}: not translated: {text}");
                 assert!(!out.contains("{}"), "{code}: {out}");
                 // the reason of the kernel inside the message is translated too
                 if text.starts_with("no way") {
-                    assert!(!out.contains("flat faces do not close"), "{code}: the inner reason is English: {out}");
+                    assert!(
+                        !out.contains("flat faces do not close"),
+                        "{code}: the inner reason is English: {out}"
+                    );
                 }
                 for v in vals.iter().filter(|v| v.len() < 12) {
                     assert!(out.contains(v.as_str()), "{code}: the value {v} is lost: {out}");
                 }
             }
         }
-        set_language("en");
     }
 
     fn trf_en(text: &str, args: &[String]) -> String {

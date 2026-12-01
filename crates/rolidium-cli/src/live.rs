@@ -10,7 +10,6 @@
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// The address of the channel: the path of a Unix socket (in the runtime directory of the user, so that nobody else can reach it), or the name of the pipe.
@@ -30,12 +29,13 @@ pub fn channel_name() -> String {
     #[cfg(not(windows))]
     {
         let dir = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
+            .map(std::path::PathBuf::from)
             .filter(|p| p.is_dir())
             .unwrap_or_else(|| {
                 // no runtime directory: a directory of our own in /tmp that only the user can enter
-                let uid = std::env::var("UID").unwrap_or_else(|_| std::env::var("USER").unwrap_or_else(|_| "user".into()));
-                PathBuf::from(format!("/tmp/rolidium-{uid}"))
+                let uid = std::env::var("UID")
+                    .unwrap_or_else(|_| std::env::var("USER").unwrap_or_else(|_| "user".into()));
+                std::path::PathBuf::from(format!("/tmp/rolidium-{uid}"))
             });
         let _ = std::fs::create_dir_all(&dir);
         #[cfg(unix)]
@@ -76,7 +76,10 @@ fn open_stream() -> std::io::Result<(Reader, Writer)> {
     }
     #[cfg(windows)]
     {
-        let f = std::fs::OpenOptions::new().read(true).write(true).open(channel_name())?;
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(channel_name())?;
         let r = f.try_clone()?;
         Ok((BufReader::new(Box::new(r)), Box::new(f)))
     }
@@ -95,7 +98,9 @@ impl LiveClient {
                 Err(ConnectError::NoWindow) => {
                     if !started {
                         started = true;
-                        start_window().map_err(|e| format!("The Rolidium window is not running and could not be started: {e}"))?;
+                        start_window().map_err(|e| {
+                            format!("The Rolidium window is not running and could not be started: {e}")
+                        })?;
                     }
                 }
             }
@@ -141,7 +146,10 @@ impl LiveClient {
         let mut line = String::new();
         let n = self.reader.read_line(&mut line)?;
         if n == 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "the window closed the channel"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "the window closed the channel",
+            ));
         }
         serde_json::from_str(&line).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
@@ -208,7 +216,11 @@ pub fn registration(root: &str) -> (String, String) {
             s.to_string()
         }
     };
-    let code = format!("claude mcp add rolidium-live -- {} mcp --live --root {}", q(&exe), q(root));
+    let code = format!(
+        "claude mcp add rolidium-live -- {} mcp --live --root {}",
+        q(&exe),
+        q(root)
+    );
     let json = serde_json::to_string_pretty(&json!({
         "mcpServers": { "rolidium-live": { "command": exe, "args": ["mcp", "--live", "--root", root] } }
     }))

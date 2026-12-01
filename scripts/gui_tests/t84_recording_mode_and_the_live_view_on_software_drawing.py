@@ -17,6 +17,8 @@ time.sleep(1.0)
 focus_app_window()
 p = settle()
 check("fit_all" in p["widgets"] or "view_iso" in p["widgets"], "the panels are there before")
+click(*screen(p, "video_menu"))
+p = settle(0.5)
 click(*screen(p, "live_button"))  # the Live MCP is switched on first: the agent is let in without asking
 p = settle(0.6)
 key("F10")

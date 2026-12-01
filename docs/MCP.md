@@ -71,6 +71,8 @@ The server uses one thread per core less one for the calculations that can share
 
 ## The tools
 
+The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace, X-ray and snapshot of the live window) are new in 0.4.0; the camera tools do nothing without a live window (they say so), and in the live mode `save_document` is done by the window and keeps the history of the build. See [MCP-LIVE.md](MCP-LIVE.md).
+
 | Tool | What it does |
 | --- | --- |
 | `new_document` | Start an empty document |
@@ -145,6 +147,17 @@ The server uses one thread per core less one for the calculations that can share
 | `redo` | Redo the change that was undone |
 | `describe_model` | Describe the whole model with the numbers and ids other tools refer to: bodies (number, volume, mass, bounding box, faces with … |
 | `select_geometry` | Find faces or edges of a body by a query and return their ids and geometry, for example the highest face looking up (`kind … |
+| `add_cylinder` | Add a cylinder (a body): radius and height, standing on the XY plane at the origin unless `at` and `axis` say otherwise |
+| `add_cone` | Add a cone or a truncated cone (a body): the radius at the base, the radius at the top (0 for a point), the height, placed like add_cylinder (`at` = centre of the base, `axis` = direction) |
+| `set_color` | Colour a whole body |
+| `set_face_color` | Colour one face of a body (a different colour from the rest of the body), or take its colour away with `none` |
+| `set_visible` | Hide or show a body (it stays in the document, is not drawn and is not exported to the picture) |
+| `camera` | Move the camera of the live window (it does nothing without one): `view` a standard view (iso, top, bottom, front, back, left, right, overview = the whole model), or `azimuth` and `elevation` in degrees, and/or `focus` = the number of a body to look at closely |
+| `camera_mode` | How the live camera behaves between your commands: `follow` (it moves to what you just changed and then back to the whole model), `orbit` (it slowly circles the model) or `fixed` (it stays where it is) |
+| `set_caption` | Show a caption of the current step in the corner of the live view, for example `Rear axle` or `The cut did not work: trying a smaller radius` |
+| `set_pace` | The shortest time between two steps in the live window, so that the audience can follow (0 to 5 seconds, default 1) |
+| `set_xray` | Turn the X-ray view of the live window on or off (every body half transparent, to show what is inside) |
+| `snapshot_view` | Return a picture of the live window as the audience sees it now (the present camera, colours, X-ray), to check your work |
 | `render_view` | Draw the model to a PNG picture and return it as an image |
 
 Units are millimetres and degrees; Z is up. Bodies, sketches and curves are numbered from 1 (as `describe_model` lists them), faces and edges

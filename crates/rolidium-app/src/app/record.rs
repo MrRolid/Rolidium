@@ -5,6 +5,8 @@
 //! is optional. The window is made that size (or the biggest picture of that shape that fits on the screen) and OBS or another program records it. The sequence of pictures
 //! (PNG) is an option. The shadow and the gradient are drawn by the blit of the scene (only on the pixels of the background) and turn themselves off on software drawing.
 
+#![allow(deprecated)]
+
 use super::*;
 use std::time::Duration;
 
@@ -55,11 +57,16 @@ impl RecordUi {
 }
 
 impl App {
+    /// `ROLIDIUM_RECORD_EFFECTS=1` keeps the gradient and the shadow on software drawing too (to look at them, and for the test).
+    fn effects_forced() -> bool {
+        std::env::var_os("ROLIDIUM_RECORD_EFFECTS").is_some()
+    }
+
     pub(super) fn record_toggle(&mut self, ctx: &egui::Context) {
         self.record.on = !self.record.on;
         if self.record.on {
             // the gradient and the shadow only where the graphics can do them without a stutter
-            if self.adapter_software {
+            if self.adapter_software && !Self::effects_forced() {
                 self.record.effects = false;
             }
             self.record.hint_until = Some(Instant::now() + Duration::from_secs(4));
@@ -129,7 +136,7 @@ impl App {
                         a = a.min(*p);
                         b = b.max(*p);
                     }
-                    let c = (a + b.to_vec2().into()).to_vec2() * 0.5;
+                    let c = (a + b.to_vec2()).to_vec2() * 0.5;
                     let c = Pos2::new(c.x, c.y);
                     shadow = [
                         (c.x - vr.min.x) / vr.width(),
@@ -161,11 +168,18 @@ impl App {
             rolidium_render::set_blit_params([0.0; 16]);
         }
         // the logo and the version
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("record_logo")));
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("record_logo"),
+        ));
         if self.record.logo {
             let pos = Pos2::new(vr.max.x - 14.0, vr.max.y - 12.0);
             let text = format!("Rolidium {}", env!("CARGO_PKG_VERSION"));
-            let galley = painter.layout_no_wrap(text, egui::FontId::proportional((vr.height() * 0.022).clamp(11.0, 26.0)), Color32::from_white_alpha(190));
+            let galley = painter.layout_no_wrap(
+                text,
+                egui::FontId::proportional((vr.height() * 0.022).clamp(11.0, 26.0)),
+                Color32::from_white_alpha(190),
+            );
             let size = galley.size();
             let r = Rect::from_min_size(pos - size - Vec2::new(26.0, 0.0), size + Vec2::new(26.0, 0.0));
             // a small mark: an orange rounded square, like the icon
@@ -178,7 +192,9 @@ impl App {
             painter.galley(Pos2::new(r.min.x + m + 6.0, r.min.y), galley, Color32::WHITE);
         }
         // the hint when the mode begins, and the controls when the pointer is in the corner (they are not in the picture the rest of the time)
-        let near_corner = ctx.input(|i| i.pointer.latest_pos()).is_some_and(|p| p.x < vr.min.x + 220.0 && p.y < vr.min.y + 120.0);
+        let near_corner = ctx
+            .input(|i| i.pointer.latest_pos())
+            .is_some_and(|p| p.x < vr.min.x + 220.0 && p.y < vr.min.y + 120.0);
         let hint = self.record.hint_until.is_some_and(|t| t > Instant::now());
         if hint {
             painter.text(
@@ -214,8 +230,18 @@ impl App {
                         let r = ui.checkbox(&mut self.record.grid, tr("Grid"));
                         self.probe_widget("record_grid", r.rect);
                         ui.checkbox(&mut self.record.logo, tr("Logo"));
-                        ui.add_enabled(!self.adapter_software, egui::Checkbox::new(&mut self.record.effects, tr("Gradient and shadow")));
-                        if ui.button(if self.record.exporting { tr("Stop the pictures") } else { tr("Save pictures (PNG)") }).clicked() {
+                        ui.add_enabled(
+                            !self.adapter_software,
+                            egui::Checkbox::new(&mut self.record.effects, tr("Gradient and shadow")),
+                        );
+                        if ui
+                            .button(if self.record.exporting {
+                                tr("Stop the pictures")
+                            } else {
+                                tr("Save pictures (PNG)")
+                            })
+                            .clicked()
+                        {
                             export = true;
                         }
                         if !self.record.export_note.is_empty() {
@@ -240,7 +266,10 @@ impl App {
         }
         // the sequence of pictures: 30 a second at the size of the picture, drawn on the side (the effects of the background are not in them)
         if self.record.exporting {
-            let due = self.record.last_export.is_none_or(|t| t.elapsed() >= Duration::from_millis(33));
+            let due = self
+                .record
+                .last_export
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(33));
             if due {
                 self.record.last_export = Some(Instant::now());
                 let [w, h] = self.record.size();
@@ -260,7 +289,9 @@ impl App {
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)
             .unwrap_or_default();
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         base.join("rolidium-recordings").join(format!("take-{secs}"))
     }
 

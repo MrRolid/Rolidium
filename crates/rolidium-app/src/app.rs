@@ -58,8 +58,8 @@ mod planepick;
 mod probe;
 mod properties;
 mod quicksketch;
-mod remesh;
 mod record;
+mod remesh;
 mod replay;
 mod revolve;
 mod roundpull;
@@ -5586,13 +5586,13 @@ impl eframe::App for App {
 
         // the recording mode shows nothing but the view
         if !self.record.on {
-        egui::Panel::top("toolbar")
-            .resizable(false)
-            .exact_size(46.0)
-            .show(ui, |ui| prof!("toolbar", self.top_toolbar(ui)));
+            egui::Panel::top("toolbar")
+                .resizable(false)
+                .exact_size(46.0)
+                .show(ui, |ui| prof!("toolbar", self.top_toolbar(ui)));
 
-        // declared before the side panels, so that they end above it and nothing of them is hidden under it
-        let status = egui::Panel::bottom("status").resizable(false).show(ui, |ui| {
+            // declared before the side panels, so that they end above it and nothing of them is hidden under it
+            let status = egui::Panel::bottom("status").resizable(false).show(ui, |ui| {
             let avail = ui.available_width();
             let right_w = 600.0_f32.min(avail * 0.6);
             ui.horizontal(|ui| {
@@ -5651,34 +5651,34 @@ impl eframe::App for App {
                 });
             });
         });
-        self.status_top = status.response.rect.min.y;
+            self.status_top = status.response.rect.min.y;
 
-        egui::Panel::left("tools")
-            .resizable(false)
-            .exact_size(196.0)
-            .show(ui, |ui| {
-                // the middle part (tools, edges, views) scrolls when the window is low; the File block and the Settings / About
-                // buttons below it are always visible
-                let column_h = ui.available_height();
-                self.left_avail_h = column_h;
-                let (size, per_row) = toolbar::file_block_layout(column_h, self.left_rest_h);
-                let bottom_h = toolbar::file_block_height(size, per_row) + toolbar::LEFT_BOTTOM_H;
-                let top = ui.cursor().min.y;
-                let out = egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .max_height((column_h - bottom_h).max(60.0))
-                    .show(ui, |ui| prof!("left column", self.left_column(ui)));
-                self.left_rest_h = out.content_size.y;
-                self.left_scrolls = out.content_size.y > out.inner_rect.height() + 0.5;
-                self.left_file_rect = Rect::NOTHING;
-                ui.add_space(4.0);
-                let fb = ui.scope(|ui| self.left_file_block(ui, size, per_row));
-                self.left_file_rect = fb.response.rect;
-                let _ = top;
-                self.left_bottom(ui);
-            });
+            egui::Panel::left("tools")
+                .resizable(false)
+                .exact_size(196.0)
+                .show(ui, |ui| {
+                    // the middle part (tools, edges, views) scrolls when the window is low; the File block and the Settings / About
+                    // buttons below it are always visible
+                    let column_h = ui.available_height();
+                    self.left_avail_h = column_h;
+                    let (size, per_row) = toolbar::file_block_layout(column_h, self.left_rest_h);
+                    let bottom_h = toolbar::file_block_height(size, per_row) + toolbar::LEFT_BOTTOM_H;
+                    let top = ui.cursor().min.y;
+                    let out = egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .max_height((column_h - bottom_h).max(60.0))
+                        .show(ui, |ui| prof!("left column", self.left_column(ui)));
+                    self.left_rest_h = out.content_size.y;
+                    self.left_scrolls = out.content_size.y > out.inner_rect.height() + 0.5;
+                    self.left_file_rect = Rect::NOTHING;
+                    ui.add_space(4.0);
+                    let fb = ui.scope(|ui| self.left_file_block(ui, size, per_row));
+                    self.left_file_rect = fb.response.rect;
+                    let _ = top;
+                    self.left_bottom(ui);
+                });
 
-        egui::Panel::right("tree")
+            egui::Panel::right("tree")
             .resizable(true)
             .default_size(240.0)
             .show(ui, |ui| {

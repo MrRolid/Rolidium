@@ -140,9 +140,7 @@ pub(crate) fn body_mesh(st: &State, id: BodyId) -> Result<(TriMesh, String, usiz
 
 /// The text for the status line after a patch.
 pub fn filled_text(n: usize) -> Option<String> {
-    (n > 0).then(|| {
-        format!("{n} small hole(s) in the mesh patched before the operation")
-    })
+    (n > 0).then(|| format!("{n} small hole(s) in the mesh patched before the operation"))
 }
 
 impl Job {
