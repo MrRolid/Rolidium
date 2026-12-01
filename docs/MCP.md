@@ -1,5 +1,7 @@
 # Rolidium as an MCP server
 
+> **Watch an agent build in the window:** the live mode (`rolidium mcp --live`) and its beginner's guide are in [MCP-LIVE.md](MCP-LIVE.md).
+
 `rolidium mcp` lets an AI client (Claude Code, Claude Desktop or any other client of the Model Context Protocol) build, inspect and
 export a model **without a window**. It is part of the public core of Rolidium and is in both packages (Linux and Windows).
 

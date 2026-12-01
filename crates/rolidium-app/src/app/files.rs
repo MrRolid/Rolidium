@@ -125,7 +125,7 @@ pub fn display_name(path: &Option<PathBuf>) -> String {
 }
 
 impl App {
-    fn gpu_handle(&self) -> Option<GpuHandle> {
+    pub(super) fn gpu_handle(&self) -> Option<GpuHandle> {
         Some(GpuHandle {
             device: self.render_state.device.clone(),
             queue: self.render_state.queue.clone(),
@@ -176,6 +176,11 @@ impl App {
 
     pub(super) fn replace_document(&mut self, doc: Document, path: Option<PathBuf>) {
         self.meshes_epoch += 1;
+        // another document has another history; a replay in progress ends
+        self.history.clear();
+        self.replay.open = false;
+        self.replay.playing = false;
+        self.live.caption = None;
         self.end_tools();
         self.trim = Default::default();
         self.doc = doc;
@@ -229,6 +234,9 @@ impl App {
                 remove_autosave();
             }
         }
+        // the history of the build that the file holds (a file without one has none)
+        let doc_for_history = self.doc.clone();
+        self.take_history_from(&doc_for_history);
         self.request_meshes();
         if dropped > 0 {
             self.set_status(
@@ -272,8 +280,11 @@ impl App {
         } else {
             self.gpu_handle()
         };
+        // the history of the build goes into the file (older programs keep it and do not look at it)
+        let mut doc_to_save = self.doc.clone();
+        self.put_history_in(&mut doc_to_save);
         let w = Work::SaveFile {
-            doc: Box::new(self.doc.clone()),
+            doc: Box::new(doc_to_save),
             path: path.clone(),
             gpu,
             meshes: self.meshes.clone(),

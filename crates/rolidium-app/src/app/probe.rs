@@ -241,6 +241,9 @@ impl App {
             "stl_dialog": self.probe_dialog(),
             "dropped": self.mesh_ui.dropped,
             "extra": self.probe_extra(),
+            "live": self.live_probe(),
+            "record": self.record_probe(),
+            "replay": self.replay_probe(),
         })
     }
 

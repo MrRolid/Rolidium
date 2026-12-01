@@ -39,8 +39,10 @@ mod feedback;
 mod files;
 mod filltool;
 mod guide_ui;
+mod history;
 mod jointool;
 mod linktool;
+mod live;
 mod lofttool;
 mod measuretool;
 mod meshops;
@@ -57,6 +59,8 @@ mod probe;
 mod properties;
 mod quicksketch;
 mod remesh;
+mod record;
+mod replay;
 mod revolve;
 mod roundpull;
 mod selftest;
@@ -496,6 +500,13 @@ pub struct App {
     trim: trimtool::TrimUi,
     /// How many faults of the kernel the person has been told about.
     crashes_seen: u32,
+    /// The live MCP: an AI agent that builds in this window.
+    live: live::LiveUi,
+    record: record::RecordUi,
+    replay: replay::ReplayUi,
+    /// Everything that was tried in this session, in order (steps, failures, Undo and Redo).
+    history: Vec<history::HistEvent>,
+    history_start: Instant,
     /// After a fault inside the kernel was caught: the offer to save a copy of the document in a file of its own (the original is not touched).
     crash_offer: Option<PathBuf>,
     /// The file of the copy that is being written (the answer of the autosave thread is told from an autosave by it).
@@ -767,6 +778,11 @@ impl App {
             chain_cache: Default::default(),
             warmed: Default::default(),
             crashes_seen: 0,
+            live: live::LiveUi::default(),
+            record: record::RecordUi::default(),
+            replay: replay::ReplayUi::default(),
+            history: Vec::new(),
+            history_start: Instant::now(),
             crash_offer: None,
             recovery_save: None,
             trim: Default::default(),
@@ -1053,6 +1069,8 @@ impl App {
                                 self.layers_changed = true;
                             }
                             self.after_commit(touched);
+                            let label = self.doc.undo_label().unwrap_or("").to_string();
+                            self.history_push(history::HistKind::Step, &label, "");
                             if let Some(n) = notice {
                                 // the sentence of a repair says what was done: it is no error (not even when nothing needed doing)
                                 match meshtool::parse_repair_notice(&n) {
@@ -1095,6 +1113,7 @@ impl App {
                     self.pending = None;
                     self.busy = Busy::No;
                     if !self.was_cancelled(&msg) {
+                        self.history_push(history::HistKind::Error, "", &msg);
                         self.set_status(msg, true);
                     }
                 }
@@ -1281,6 +1300,11 @@ impl App {
     }
 
     fn after_history_jump(&mut self, what: &str) {
+        match what {
+            "Undo" => self.history_push(history::HistKind::Undo, "", ""),
+            "Redo" => self.history_push(history::HistKind::Redo, "", ""),
+            _ => {}
+        }
         self.meshes_epoch += 1;
         self.end_tools();
         self.clear_selection();
@@ -3907,7 +3931,11 @@ impl App {
                 size: size_px,
                 grid,
                 render_ids,
-                grid_levels: Some(self.grid_levels(rect)),
+                grid_levels: if self.record.on && !self.record.grid {
+                    None
+                } else {
+                    Some(self.grid_levels(rect))
+                },
                 scene_radius,
                 xray: self.xray,
                 xray_bodies: self.xray_bodies.iter().copied().collect(),
@@ -5501,6 +5529,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         crate::startup::frame_drawn();
         self.startup_notice_window(&ctx);
+        self.live_start(&ctx);
         // the ceiling of the frame rate: the next frame waits for its time (kept as a deadline, not as a pause after each frame, so that the
         // rate does not drift; the last millisecond is waited for in a loop, where the sleep of the system is not exact)
         if self.selftest.is_none() && self.bench.is_none() {
@@ -5533,6 +5562,9 @@ impl eframe::App for App {
         if ctx.input(|i| i.key_pressed(Key::F12)) {
             self.show_debug = !self.show_debug;
         }
+        if ctx.input(|i| i.key_pressed(Key::F10)) {
+            self.record_toggle(&ctx);
+        }
         // icons follow the theme, also when "follow the system" changes it while the program runs
         theme::set(!ctx.global_style().visuals.dark_mode, self.settings.brightness);
         icons::set_light(!ctx.global_style().visuals.dark_mode);
@@ -5544,12 +5576,16 @@ impl eframe::App for App {
         prof!("bench_tick", self.bench_tick(&ctx));
         prof!("edit_bench_tick", self.edit_bench_tick(&ctx));
         prof!("poll_worker", self.poll_worker());
+        self.live_tick(&ctx);
+        self.replay_tick(&ctx);
         // a result of the worker or an Undo of this frame changed the document: the curves are drawn from it, not from the frame before
         prof!("refresh_curve_cache", self.refresh_curve_cache(&ctx));
         prof!("selftest_tick", self.selftest_tick(&ctx));
         prof!("guide_tick", self.guide_tick());
         prof!("remesh_tick", self.remesh_tick(&ctx));
 
+        // the recording mode shows nothing but the view
+        if !self.record.on {
         egui::Panel::top("toolbar")
             .resizable(false)
             .exact_size(46.0)
@@ -6138,14 +6174,26 @@ impl eframe::App for App {
                     }
                 });
             });
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                prof!("viewport total", self.viewport(ui));
+                if self.record.on {
+                    // a picture of a fixed shape in the middle, black round it
+                    let full = ui.max_rect();
+                    ui.painter().rect_filled(full, 0.0, Color32::BLACK);
+                    let r = self.record_rect(full);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                        prof!("viewport total", self.viewport(ui));
+                    });
+                } else {
+                    prof!("viewport total", self.viewport(ui));
+                }
             });
 
         let vr = self.viewport_rect;
+        self.record_tick(&ctx, vr);
         self.docks.area = Some(vr);
         prof!("show_dim_panel", self.show_dim_panel(&ctx, vr));
         prof!("move_panel", self.move_panel(&ctx, vr));
@@ -6157,6 +6205,9 @@ impl eframe::App for App {
         prof!("text_panel", self.text_panel(&ctx, vr));
         prof!("busy_overlay", self.busy_overlay(&ctx, vr));
         self.crash_offer_window(&ctx);
+        self.live_overlay(&ctx, vr);
+        self.replay_panel(&ctx);
+        self.live_indicator(&ctx, vr);
         self.mesh_overlay(&ctx, vr);
         prof!("measure_panel", self.measure_panel(&ctx, vr));
         self.body_dims_ui(&ctx, vr);

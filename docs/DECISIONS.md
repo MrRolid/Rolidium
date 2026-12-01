@@ -692,3 +692,42 @@ A mesh of a turned part (a private STL file, 60 626 triangles) came out as 11 77
 | lid | 141 488 | refused: 68 102 faces | 29.2 s | refused: 38 281 faces (limit 30 000) | 28.3 s |
 
 (The columns "flat / round" are faces of the kind flat and the others together.) The pull of a flat wall by 1 mm, and the display mesh of the whole body: the turned part before 21.5 s and 6.7 s, after more than 60 s for the biggest wall, for a middle one and for a small one, and 2.1 s; the part of small details before 22.0 s and 6.1 s, after 6.4 s and 4.8 s; the case 2.6 s and 0.1 s before, 2.8 s (a middle wall 0.1 s) and 0.1 s after; the bracket 11.0 s before, 5.3 s after; the bin 13.8 s before, 16.5 s after. **Not reached, and why:** (1) the aim of tens of faces for the turned part: it has about 240 small cylinders in a ring (a grip) and a thread made of flat facets, so it has about two thousand faces whatever the accuracy; (2) conversion in seconds and a pull under a second: the kernel needs 13 to 18 s to make and sew some 2 000 faces (the edges and points carry the tolerance of the fit, up to 0.05 mm, which also makes a boolean on such a body slow: a pull of any wall of the converted turned part did not finish in a minute, where the flat body needed 21 s; to be looked at: tightening the tolerances of the edges after the sewing); (3) the finer display mesh after a zoom is already made for the faces in view only (`faces_in_view`), but after an edit the display mesh of the whole body is made again, the faces the edit did not change are not carried over; (4) the bin got worse with the new default (673 faces against 302): the accuracy of 0.02 mm recognised its rounds better, so the accuracy stays something to choose for such a mesh.
+
+## D86. The live MCP (0.4.0)
+
+**Question.** Videos in which an AI agent builds a model in the Rolidium window, with the person watching, and nothing to know about MCP beforehand.
+
+**Decision.** `rolidium mcp --live` is the usual MCP server (the same table of tools, D61) that, instead of a document of its own, hands every tool call to the window over a local channel: a Unix socket in
+`$XDG_RUNTIME_DIR` (mode 0600; else a directory of mode 0700 in `/tmp`) on Linux, a named pipe `\\.\pipe\rolidium-live-<user>` (remote clients rejected) on Windows. No TCP port, no network. The client starts the
+window (`rolidium --live`) when none runs and connects at the *first call* (so that the answer to `initialize` is immediate while the window starts). The window always listens (one window per user: the
+second finds the channel taken and has no live MCP); a client that connects while the Live MCP is not switched on is asked about ("Allow / Refuse"); when it is on, the agent is let in. One agent at a time; a new
+one replaces the old.
+
+**The calls.** The window keeps a queue; one call at a time goes to a thread of its own with a *copy* of the document (`Document` is `Arc`-shared, so the copy is cheap) and a `rolidium_cli::mcp::Server`
+(the same code as the headless server, so the tools cannot differ). The result replaces the document of the window when its revision is still the one the call started from; when the person changed the model
+meanwhile, the call is made again on the new state (up to three times). A failing call leaves the model as it was. Every command of a call is a step of Undo. The view tools (`camera`, `camera_mode`,
+`set_caption`, `set_pace`, `set_xray`, `snapshot_view`) and `save_document` are done by the window itself (the camera, the caption and the picture are the window's; the file is saved with the history and a
+preview). `snapshot_view` draws the view that the person sees (the camera, the colours, X-ray) offscreen and returns a PNG.
+
+**The view.** A new or changed body is outlined with its box (it grows from the middle in 0.35 s and fades in 2.2 s); a failed step gives a red frame round the view for 6 s and a red caption with the message;
+the caption (bottom left) is the agent's `set_caption` or the name of the operation; the counter (top right) counts the steps; the label **AGENT CONNECTED** with **Disconnect** is always there. Camera: Follow
+(it goes to what changed and returns to the whole model), Orbit, Fixed; the mouse of the person stops the automatic camera for 8 s. The pace (0 to 5 s) is the shortest time between two steps.
+
+**Limits.** The agent cannot start programs, has no network and files only under `--root` (D61). The mesh tools of the table use a mesh list of their own in the server and are not carried to the window
+(a mesh is imported by the person). The colours of single faces set by the agent are saved in the document but are not in the replay. The channel was tried on Linux with a scripted client and the window in a virtual
+display (t83); **the named pipe of Windows is compiled and checked by clippy but was not run** (no Windows machine here).
+
+## D87. The recording mode (0.4.0)
+
+F10 (or the button, or `--record`): the panels are hidden; the view is a picture of a fixed shape (1920 x 1080 or 1080 x 1920) in the middle of the window, black round it; the window is made that size, or the biggest
+that the screen holds. A clean background with a gradient and a soft shadow under the model are drawn by the blit of the scene, which changes only the pixels that have exactly the colour of the background (a
+body is never touched; one uniform buffer of 16 numbers, `set_blit_params`); they turn themselves off on software drawing. A small logo with the version is drawn in the corner; the grid is optional. The controls
+(size, grid, logo, effects, the sequence of PNG pictures) show only when the pointer is in the top left corner, so they are not in the video. The pictures of the sequence are drawn offscreen (without the effects of
+the background and the caption); ffmpeg is not part of the program. See `docs/MCP-LIVE.md`.
+
+## D88. The history and the replay (0.4.0)
+
+The history of a session is a list of events (a step, a step that failed with its message, Undo, Redo), each with the state of the document after it (`Arc<State>`, shared with Undo). It is saved in the file as the
+bodies of each event (`docs/FILE-FORMAT.md`), so a replay needs no rebuilding and works for a model built by hand as well as by an agent. *Replay the build* plays the events from the empty scene with the pace and
+the camera of the live mode, *with the mistakes and the corrections* (all events) or *only the finished build* (the steps that are left at the end, the failed and the taken back left out). The window is not
+edited while it plays; it shows the document again at the end.

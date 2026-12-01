@@ -106,6 +106,19 @@ pub fn background_lightness() -> f32 {
     f32::from_bits(BACKGROUND.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// The effects of the recording mode on the background of the model area: a gradient and a soft shadow under the model. Sent to the blit shader (which changes only the
+/// pixels that have the colour of the background, so a body is never touched). 16 numbers: [on, bg r g b], [top colour r g b, shadow strength], [bottom colour r g b, 0],
+/// [shadow centre x y (0..1 of the picture), shadow radius x y]. All zero: no effect.
+static BLIT_PARAMS: std::sync::Mutex<[f32; 16]> = std::sync::Mutex::new([0.0; 16]);
+
+pub fn set_blit_params(p: [f32; 16]) {
+    *BLIT_PARAMS.lock().unwrap_or_else(|e| e.into_inner()) = p;
+}
+
+pub fn blit_params() -> [f32; 16] {
+    *BLIT_PARAMS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The background colour for a lightness: a grey with a little blue, as the model area always had.
 pub fn background_color() -> [f32; 3] {
     let l = background_lightness();
@@ -293,6 +306,7 @@ pub struct Renderer {
     blit_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     globals_buf: wgpu::Buffer,
+    blit_params_buf: wgpu::Buffer,
     globals_bind: wgpu::BindGroup,
     edge_bind: wgpu::BindGroup,
     soft_bind: wgpu::BindGroup,
@@ -375,6 +389,10 @@ impl Renderer {
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    ..uniform_entry(wgpu::ShaderStages::FRAGMENT)
                 },
             ],
         });
@@ -637,6 +655,12 @@ impl Renderer {
             cache: None,
         });
 
+        let blit_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("blit params"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let globals_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
             size: std::mem::size_of::<Globals>() as u64,
@@ -687,6 +711,7 @@ impl Renderer {
             blit_layout,
             sampler,
             globals_buf,
+            blit_params_buf,
             globals_bind,
             edge_bind,
             soft_bind,
@@ -954,6 +979,10 @@ impl Renderer {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.blit_params_buf.as_entire_binding(),
+                },
             ],
         });
         self.target = Some(RenderTarget {
@@ -1048,6 +1077,7 @@ impl Renderer {
             ],
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&g));
+        queue.write_buffer(&self.blit_params_buf, 0, bytemuck::cast_slice(&blit_params()));
         let zlen = frame.camera.distance * 0.35;
         queue.write_buffer(
             &self.zaxis_buf,

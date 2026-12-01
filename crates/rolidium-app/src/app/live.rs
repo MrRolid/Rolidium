@@ -1,0 +1,1056 @@
+// Copyright (c) 2026 Rolid spol. s r.o.
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The live MCP in the window. An AI agent (Claude Code, Claude Desktop) starts `rolidium mcp --live`, which connects to this window through a local channel
+//! (`livehost.rs`) and hands over every tool call. The calls wait in a queue; one at a time is carried out on a thread of its own (the window stays free: the person can turn
+//! the camera), on a copy of the document as it is at that moment, and the result replaces the document when the person has not changed it meanwhile (otherwise the call is
+//! made again on the new state). Every call that changes the model is one or more normal steps of Undo. What changed is shown: a new or changed body is outlined for a moment,
+//! a failed step is shown with a red frame and its message, and a caption and a counter name the step.
+
+use super::*;
+use super::history::HistKind;
+use crate::livehost::{Answer, Host, HostEvent};
+use crate::i18n::{tr, trf};
+use rolidium_cli::mcp::Server;
+use std::collections::VecDeque;
+use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+/// What the camera does between the steps of the agent.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CamMode {
+    /// Moves to what was just changed and then back to the whole model.
+    Follow,
+    /// Slowly circles the model.
+    Orbit,
+    /// Stays where it is.
+    Fixed,
+}
+
+impl CamMode {
+    pub fn word(self) -> &'static str {
+        match self {
+            CamMode::Follow => "follow",
+            CamMode::Orbit => "orbit",
+            CamMode::Fixed => "fixed",
+        }
+    }
+}
+
+/// The state of the connection, as the window shows it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LiveStatus {
+    /// Live MCP is not switched on and nobody is connected.
+    Off,
+    /// Switched on, no agent yet.
+    Waiting,
+    Connected,
+    /// An agent was connected and is gone.
+    Disconnected,
+}
+
+struct Ask {
+    conn: u64,
+    client: String,
+    root: Option<String>,
+    reply: Sender<bool>,
+    closed: Arc<AtomicBool>,
+}
+
+struct ExecIn {
+    doc: Document,
+    tool: String,
+    args: serde_json::Value,
+    base_rev: u64,
+}
+
+struct ExecOut {
+    answer: Answer,
+    after: Document,
+    base_rev: u64,
+    /// The bodies that are new or changed, with their boxes (min and max corner).
+    changed: Vec<(BodyId, [f32; 6])>,
+    /// The document has changed (also by a step that was counted and failed halfway: it is not, a failing call leaves the model as it was).
+    modified: bool,
+}
+
+struct Conn {
+    id: u64,
+    client: String,
+    root: Option<String>,
+    closed: Arc<AtomicBool>,
+    to_exec: Sender<ExecIn>,
+    from_exec: Receiver<ExecOut>,
+}
+
+struct Call {
+    conn: u64,
+    tool: String,
+    args: serde_json::Value,
+    reply: Sender<Answer>,
+    retries: u8,
+}
+
+struct Running {
+    call: Call,
+}
+
+/// A body that was just made or changed: outlined for a moment.
+pub struct Flash {
+    pub body: BodyId,
+    pub lo: Vec3,
+    pub hi: Vec3,
+    pub start: Instant,
+}
+
+/// The caption of the step.
+pub struct Caption {
+    pub text: String,
+    /// It came from the agent (it stays until the agent changes it); else it is the name of the operation.
+    pub from_agent: bool,
+    pub error: bool,
+    pub since: Instant,
+}
+
+pub struct LiveUi {
+    host: Option<Host>,
+    pub host_error: Option<String>,
+    /// The button is on: an agent may connect without asking.
+    pub enabled: bool,
+    pub panel_open: bool,
+    conn: Option<Conn>,
+    asking: Option<Ask>,
+    queue: VecDeque<Call>,
+    running: Option<Running>,
+    last_done: Option<Instant>,
+    /// The shortest time between two steps (s).
+    pub pace: f32,
+    pub cam: CamMode,
+    pub caption: Option<Caption>,
+    pub steps: u32,
+    pub flashes: Vec<Flash>,
+    pub error_since: Option<Instant>,
+    had_conn: bool,
+    /// The person turned the camera: the automatic camera waits until then.
+    user_cam_until: Option<Instant>,
+    /// When the camera that followed a step returns to the whole model.
+    return_at: Option<Instant>,
+    pub client_name: String,
+    copied: Option<(&'static str, Instant)>,
+    last_tick: Option<Instant>,
+}
+
+impl Default for LiveUi {
+    fn default() -> Self {
+        LiveUi {
+            host: None,
+            host_error: None,
+            enabled: false,
+            panel_open: false,
+            conn: None,
+            asking: None,
+            queue: VecDeque::new(),
+            running: None,
+            last_done: None,
+            pace: 1.0,
+            cam: CamMode::Follow,
+            caption: None,
+            steps: 0,
+            flashes: Vec::new(),
+            error_since: None,
+            had_conn: false,
+            user_cam_until: None,
+            return_at: None,
+            client_name: String::new(),
+            copied: None,
+            last_tick: None,
+        }
+    }
+}
+
+impl LiveUi {
+    pub fn status(&self) -> LiveStatus {
+        if self.conn.is_some() {
+            LiveStatus::Connected
+        } else if self.enabled {
+            LiveStatus::Waiting
+        } else if self.had_conn {
+            LiveStatus::Disconnected
+        } else {
+            LiveStatus::Off
+        }
+    }
+
+    pub fn connected(&self) -> bool {
+        self.conn.is_some()
+    }
+}
+
+/// The thread that carries out the calls of one connection on its own copy of the document.
+fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
+    let (tx_in, rx_in) = channel::<ExecIn>();
+    let (tx_out, rx_out) = channel::<ExecOut>();
+    let _ = std::thread::Builder::new()
+        .name("rolidium-live-exec".into())
+        .stack_size(256 << 20)
+        .spawn(move || {
+            let root_path = root.as_deref().map(std::path::Path::new);
+            let mut server = Server::new(root_path, Duration::from_secs(120))
+                .or_else(|_| Server::new(None, Duration::from_secs(120)))
+                .expect("a server without a root cannot fail");
+            while let Ok(job) = rx_in.recv() {
+                let before = job.doc.clone();
+                server.runner.doc = job.doc;
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| server.call_tool(&job.tool, &job.args)));
+                let answer = match r {
+                    Ok(Ok(o)) => Answer {
+                        text: o.text,
+                        is_error: o.is_error,
+                        image: o.image,
+                    },
+                    Ok(Err(e)) => Answer {
+                        text: e,
+                        is_error: true,
+                        image: None,
+                    },
+                    Err(_) => Answer {
+                        text: "Internal error while carrying out the tool; the model is unchanged.".into(),
+                        is_error: true,
+                        image: None,
+                    },
+                };
+                let after = if answer.is_error { before.clone() } else { server.runner.doc.clone() };
+                if answer.is_error {
+                    // a failing call leaves the model as it was (the runner may have done part of a step)
+                    server.runner.doc = before.clone();
+                }
+                let modified = after.revision() != before.revision();
+                let mut changed = Vec::new();
+                if modified {
+                    for b in after.bodies() {
+                        let old = before.bodies().iter().find(|o| o.id == b.id);
+                        let same = old.is_some_and(|o| {
+                            o.solid.shape_id() == b.solid.shape_id() && o.color == b.color && o.visible == b.visible
+                        });
+                        if !same && b.visible {
+                            if let Ok((lo, hi)) = b.solid.bounding_box() {
+                                changed.push((b.id, [lo.x as f32, lo.y as f32, lo.z as f32, hi.x as f32, hi.y as f32, hi.z as f32]));
+                            }
+                        }
+                    }
+                }
+                let _ = tx_out.send(ExecOut {
+                    answer,
+                    after,
+                    base_rev: job.base_rev,
+                    changed,
+                    modified,
+                });
+            }
+        });
+    (tx_in, rx_out)
+}
+
+const VIEW_TOOLS: &[&str] = &["camera", "camera_mode", "set_caption", "set_pace", "set_xray", "snapshot_view", "save_document"];
+
+impl App {
+    /// Starts to listen for agents (once, when the window starts). Without success (another window listens, no channel) the Live MCP simply is not there.
+    pub(super) fn live_start(&mut self, ctx: &egui::Context) {
+        if self.live.host.is_some() || self.selftest.is_some() || self.bench.is_some() {
+            return;
+        }
+        if crate::livehost::START_RECORD.swap(false, Ordering::SeqCst) && !self.record.on {
+            self.record_toggle(ctx);
+        }
+        let c = ctx.clone();
+        match Host::start(Arc::new(move || c.request_repaint())) {
+            Ok(h) => self.live.host = Some(h),
+            Err(e) => self.live.host_error = Some(e),
+        }
+        // `rolidium --live` (started by the agent, or by hand): on from the start
+        if crate::livehost::START_LIVE.load(Ordering::SeqCst) {
+            self.live.enabled = true;
+            self.live.panel_open = true;
+        }
+    }
+
+    /// The button Live MCP in the View block: the first click switches it on and shows the panel (the window then lets an agent in without asking, and tells how to
+    /// connect one); later clicks show and hide the panel (it is switched off in the panel).
+    pub(super) fn live_button_clicked(&mut self) {
+        if !self.live.enabled && !self.live.connected() {
+            self.live.enabled = true;
+            self.live.panel_open = true;
+        } else {
+            self.live.panel_open = !self.live.panel_open;
+        }
+    }
+
+    /// Cuts the connection (the button Disconnect). What is queued is answered with an error.
+    pub(super) fn live_disconnect(&mut self) {
+        if let Some(c) = self.live.conn.take() {
+            c.closed.store(true, Ordering::SeqCst);
+        }
+        for c in self.live.queue.drain(..) {
+            let _ = c.reply.send(Answer {
+                text: "The person disconnected the agent in the Rolidium window.".into(),
+                is_error: true,
+                image: None,
+            });
+        }
+        if self.live.running.take().is_some() && self.busy == Busy::Command {
+            self.busy = Busy::No;
+        }
+        self.live.had_conn = true;
+    }
+
+    /// Once a frame: takes what the channel brought, starts the next step, finishes the one that is done, moves the camera.
+    pub(super) fn live_tick(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        let dt = self.live.last_tick.map_or(0.0, |t| (now - t).as_secs_f32()).min(0.2);
+        self.live.last_tick = Some(now);
+        // events of the channel
+        let mut events = Vec::new();
+        if let Some(h) = &self.live.host {
+            while let Ok(e) = h.events.try_recv() {
+                events.push(e);
+            }
+        }
+        for e in events {
+            match e {
+                HostEvent::Hello { conn, client, root, reply, closed } => {
+                    let ask = Ask { conn, client, root, reply, closed };
+                    if self.live.enabled {
+                        self.live_accept(ask);
+                    } else if self.live.asking.is_some() {
+                        let _ = ask.reply.send(false);
+                    } else {
+                        self.live.asking = Some(ask);
+                    }
+                }
+                HostEvent::Call { conn, tool, args, reply } => {
+                    if self.live.conn.as_ref().is_some_and(|c| c.id == conn) {
+                        self.live.queue.push_back(Call { conn, tool, args, reply, retries: 0 });
+                    } else {
+                        let _ = reply.send(Answer {
+                            text: "This connection is not (any more) allowed in the Rolidium window.".into(),
+                            is_error: true,
+                            image: None,
+                        });
+                    }
+                }
+                HostEvent::Gone { conn } => {
+                    if self.live.conn.as_ref().is_some_and(|c| c.id == conn) {
+                        self.live.conn = None;
+                        if self.live.running.take().is_some() && self.busy == Busy::Command {
+                            self.busy = Busy::No;
+                        }
+                        self.live.queue.clear();
+                        self.live.had_conn = true;
+                        self.set_status("The agent disconnected from the live MCP", false);
+                    }
+                    if self.live.asking.as_ref().is_some_and(|a| a.conn == conn) {
+                        self.live.asking = None;
+                    }
+                }
+            }
+        }
+        // the answer of the step that runs
+        let mut done = None;
+        if let (Some(_), Some(c)) = (&self.live.running, &self.live.conn) {
+            if let Ok(out) = c.from_exec.try_recv() {
+                done = Some(out);
+            }
+        }
+        if let Some(out) = done {
+            self.live_finish(out, ctx);
+        }
+        // the next call
+        self.live_next(ctx);
+        // the camera
+        self.live_camera(ctx, dt);
+        // what is shown for a moment goes
+        self.live.flashes.retain(|f| f.start.elapsed().as_secs_f32() < 2.2);
+        if self.live.error_since.is_some_and(|t| t.elapsed().as_secs_f32() > 6.0) {
+            self.live.error_since = None;
+        }
+        if !self.live.flashes.is_empty() || self.live.error_since.is_some() || self.live.cam == CamMode::Orbit && self.live.conn.is_some() {
+            ctx.request_repaint();
+        }
+    }
+
+    fn live_accept(&mut self, ask: Ask) {
+        // a new agent takes the place of the one that was there
+        if let Some(old) = self.live.conn.take() {
+            old.closed.store(true, Ordering::SeqCst);
+        }
+        let (to_exec, from_exec) = spawn_exec(ask.root.clone());
+        let _ = ask.reply.send(true);
+        self.live.client_name = ask.client.clone();
+        self.live.conn = Some(Conn {
+            id: ask.conn,
+            client: ask.client,
+            root: ask.root,
+            closed: ask.closed,
+            to_exec,
+            from_exec,
+        });
+        self.live.steps = 0;
+        self.live.had_conn = true;
+        self.live.caption = None;
+        // the panel with the commands is not needed once an agent is there (it would cover the view); the indicator and the button stay
+        self.live.panel_open = false;
+        self.set_status("An agent is connected to the live MCP", false);
+    }
+
+    /// Starts the next call of the queue when the window is free and the pace allows it. A call of the view (camera, caption...) is done at once.
+    fn live_next(&mut self, ctx: &egui::Context) {
+        if self.live.running.is_some() || self.live.conn.is_none() {
+            return;
+        }
+        while let Some(front) = self.live.queue.front() {
+            let is_view = VIEW_TOOLS.contains(&front.tool.as_str());
+            if is_view {
+                let call = self.live.queue.pop_front().unwrap();
+                crate::logging::log(&format!("live: view tool {}", call.tool));
+                let answer = self.live_view_tool(&call.tool, &call.args, ctx);
+                let _ = call.reply.send(answer);
+                continue;
+            }
+            // the document must be at rest, and the pace kept
+            if !self.idle() || self.pull.is_some() {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+            if let Some(t) = self.live.last_done {
+                let wait = Duration::from_secs_f32(self.live.pace.max(0.0));
+                if t.elapsed() < wait {
+                    ctx.request_repaint_after(wait - t.elapsed());
+                    return;
+                }
+            }
+            let call = self.live.queue.pop_front().unwrap();
+            // a finer mesh for the zoom that is being made would hold the kernel and keep the step waiting
+            self.cancel_remesh();
+            let base_rev = self.doc.revision();
+            let job = ExecIn {
+                doc: self.doc.clone(),
+                tool: call.tool.clone(),
+                args: call.args.clone(),
+                base_rev,
+            };
+            if let Some(c) = &self.live.conn {
+                if c.to_exec.send(job).is_err() {
+                    let _ = call.reply.send(Answer {
+                        text: "The thread of the live MCP has stopped; reconnect the agent.".into(),
+                        is_error: true,
+                        image: None,
+                    });
+                    return;
+                }
+            }
+            crate::logging::log(&format!("live: starts {} {}", call.tool, call.args));
+            // the window is "computing" while the step of the agent runs: no stale display meshes, no finer mesh for the zoom in the way, and the Cancel button and Esc work
+            self.busy = Busy::Command;
+            self.live.running = Some(Running { call });
+            self.set_status(trf("Agent: {}", &[call_label(&self.live.running.as_ref().unwrap().call)]), false);
+            ctx.request_repaint();
+            return;
+        }
+    }
+
+    /// The step is done: the document of the thread replaces ours when ours was not changed meanwhile.
+    fn live_finish(&mut self, out: ExecOut, ctx: &egui::Context) {
+        let Some(running) = self.live.running.take() else { return };
+        if self.busy == Busy::Command {
+            self.busy = Busy::No;
+        }
+        let mut call = running.call;
+        crate::logging::log(&format!("live: done {} error {} modified {}", call.tool, out.answer.is_error, out.modified));
+        if out.modified && out.base_rev != self.doc.revision() {
+            // the person changed the model while the agent's step was calculated: the step is made again on the new state
+            if call.retries < 3 {
+                call.retries += 1;
+                self.live.queue.push_front(call);
+                self.set_status("You changed the model while the agent worked: its step is made again on your version", false);
+                return;
+            }
+            let _ = call.reply.send(Answer {
+                text: "The model was changed in the window while this step was calculated, three times; the step was not made. Call it again.".into(),
+                is_error: true,
+                image: None,
+            });
+            return;
+        }
+        self.live.last_done = Some(Instant::now());
+        self.live.steps += 1;
+        let label = call_label(&call);
+        if out.answer.is_error {
+            // a failed step is shown, with its message, and stays visible
+            self.live.error_since = Some(Instant::now());
+            let first = out.answer.text.lines().next().unwrap_or("").to_string();
+            self.live.caption = Some(Caption {
+                text: format!("{label}: {first}"),
+                from_agent: false,
+                error: true,
+                since: Instant::now(),
+            });
+            self.set_status(format!("Agent step failed: {first}"), true);
+            self.live_record_event(true, &label, &first);
+        } else if out.modified {
+            let lo_hi: Vec<(BodyId, Vec3, Vec3)> = out
+                .changed
+                .iter()
+                .map(|(id, b)| (*id, Vec3::new(b[0], b[1], b[2]), Vec3::new(b[3], b[4], b[5])))
+                .collect();
+            self.doc = out.after;
+            self.after_history_jump("Agent step");
+            let name = self.doc.undo_label().unwrap_or("").to_string();
+            if self.live.caption.as_ref().is_none_or(|c| !c.from_agent) {
+                self.live.caption = Some(Caption {
+                    // what the agent called, not the last small command inside it (a name given to a new body is a Rename)
+                    text: if name.is_empty() || call.tool.starts_with("add_") || call.tool == "pull_region" { label.clone() } else { tr(&name) },
+                    from_agent: false,
+                    error: false,
+                    since: Instant::now(),
+                });
+            }
+            let now = Instant::now();
+            for (id, lo, hi) in &lo_hi {
+                self.live.flashes.push(Flash {
+                    body: *id,
+                    lo: *lo,
+                    hi: *hi,
+                    start: now,
+                });
+            }
+            if self.live.flashes.len() > 40 {
+                let n = self.live.flashes.len() - 40;
+                self.live.flashes.drain(..n);
+            }
+            self.live_follow(&lo_hi);
+            match call.tool.as_str() {
+                "undo" => self.history_push(HistKind::Undo, "", ""),
+                "redo" => self.history_push(HistKind::Redo, "", ""),
+                _ => self.live_record_event(false, &label, ""),
+            }
+        }
+        let _ = call.reply.send(out.answer);
+        ctx.request_repaint();
+    }
+
+    /// The camera goes to what was changed (Follow mode) and returns to the whole model after a while.
+    fn live_follow(&mut self, changed: &[(BodyId, Vec3, Vec3)]) {
+        if self.live.cam != CamMode::Follow || changed.is_empty() {
+            return;
+        }
+        if self.live.user_cam_until.is_some_and(|t| t > Instant::now()) {
+            return;
+        }
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for (_, a, b) in changed {
+            lo = lo.min(*a);
+            hi = hi.max(*b);
+        }
+        let mut to = self.camera;
+        to.target = (lo + hi) * 0.5;
+        let radius = ((hi - lo).length() * 0.5).max(5.0);
+        let close = radius / (to.fov_y * 0.5).sin() * 1.6;
+        // not closer than what shows the whole model's neighbourhood sensibly, not farther than the whole model
+        let (mut slo, mut shi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        scene_bounds(&self.meshes, &mut slo, &mut shi);
+        let whole = if slo.x <= shi.x {
+            ((shi - slo).length() * 0.5).max(1.0) / (to.fov_y * 0.5).sin() * 1.1
+        } else {
+            close
+        };
+        to.distance = close.min(whole).max(whole * 0.25);
+        self.animate_to(to);
+        self.live.return_at = Some(Instant::now() + Duration::from_millis(1800) + Duration::from_secs_f32(self.live.pace.min(2.0)));
+    }
+
+    fn live_camera(&mut self, ctx: &egui::Context, dt: f32) {
+        // the mouse of the person always wins
+        let touched = ctx.input(|i| i.pointer.any_pressed() || i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta != Vec2::ZERO);
+        if touched && self.live.conn.is_some() {
+            self.live.user_cam_until = Some(Instant::now() + Duration::from_secs(8));
+            self.live.return_at = None;
+        }
+        if self.live.conn.is_none() {
+            return;
+        }
+        let free = self.live.user_cam_until.is_none_or(|t| t <= Instant::now());
+        if self.live.cam == CamMode::Orbit && free && self.view_anim.is_none() {
+            self.camera.yaw += dt * 0.18;
+            self.layers_changed = true;
+        }
+        if let Some(t) = self.live.return_at {
+            if Instant::now() >= t {
+                self.live.return_at = None;
+                if free && self.live.cam == CamMode::Follow && self.live.queue.is_empty() || free && self.live.cam == CamMode::Follow && self.live.running.is_none() {
+                    self.fit_all();
+                }
+            }
+        }
+    }
+
+    /// The commands of the view that the agent gives: camera, caption, pace, X-ray, snapshot.
+    fn live_view_tool(&mut self, tool: &str, args: &serde_json::Value, ctx: &egui::Context) -> Answer {
+        ctx.request_repaint();
+        let ok = |t: &str| Answer {
+            text: t.to_string(),
+            is_error: false,
+            image: None,
+        };
+        let bad = |t: String| Answer {
+            text: t,
+            is_error: true,
+            image: None,
+        };
+        let num = |k: &str| args.get(k).and_then(|v| v.as_f64());
+        match tool {
+            "set_caption" => {
+                let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                if text.chars().count() > 100 {
+                    return bad("The caption is at most 100 characters.".into());
+                }
+                self.live.caption = if text.is_empty() {
+                    None
+                } else {
+                    Some(Caption {
+                        text,
+                        from_agent: true,
+                        error: false,
+                        since: Instant::now(),
+                    })
+                };
+                ok("caption set")
+            }
+            "set_pace" => {
+                let Some(s) = num("seconds").filter(|s| (0.0..=5.0).contains(s)) else {
+                    return bad("seconds must be a number between 0 and 5".into());
+                };
+                self.live.pace = s as f32;
+                ok(&format!("the shortest time between steps is {s} s"))
+            }
+            "camera_mode" => {
+                let m = match args.get("mode").and_then(|v| v.as_str()) {
+                    Some("follow") => CamMode::Follow,
+                    Some("orbit") => CamMode::Orbit,
+                    Some("fixed") => CamMode::Fixed,
+                    _ => return bad("mode must be follow, orbit or fixed".into()),
+                };
+                self.live.cam = m;
+                ok(&format!("camera mode {}", m.word()))
+            }
+            "set_xray" => {
+                let on = match args.get("state").and_then(|v| v.as_str()) {
+                    Some("on") => true,
+                    Some("off") => false,
+                    _ => return bad("state must be on or off".into()),
+                };
+                if self.xray != on {
+                    self.toggle_xray();
+                }
+                ok(if on { "X-ray on" } else { "X-ray off" })
+            }
+            "camera" => {
+                let mut to = self.camera;
+                if let Some(v) = args.get("view").and_then(|v| v.as_str()) {
+                    match v {
+                        "iso" => to.set_view(StandardView::Isometric),
+                        "top" => to.set_view(StandardView::Top),
+                        "bottom" => to.set_view(StandardView::Bottom),
+                        "front" => to.set_view(StandardView::Front),
+                        "back" => to.set_view(StandardView::Back),
+                        "left" => to.set_view(StandardView::Left),
+                        "right" => to.set_view(StandardView::Right),
+                        "overview" => {
+                            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+                            scene_bounds(&self.meshes, &mut lo, &mut hi);
+                            if lo.x <= hi.x {
+                                to.fit(lo, hi);
+                            }
+                        }
+                        other => return bad(format!("unknown view '{other}'")),
+                    }
+                }
+                if let Some(a) = num("azimuth") {
+                    to.yaw = (a as f32).to_radians();
+                }
+                if let Some(e) = num("elevation") {
+                    to.pitch = (e as f32).to_radians();
+                }
+                if let Some(n) = num("focus") {
+                    let Some(b) = self.doc.bodies().get((n as usize).wrapping_sub(1)) else {
+                        return bad(format!("there is no body {n}"));
+                    };
+                    if let Some(m) = self.meshes.iter().find(|m| m.id == b.id) {
+                        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+                        for p in &m.mesh.positions {
+                            lo = lo.min(*p);
+                            hi = hi.max(*p);
+                        }
+                        let keep = to;
+                        to.fit(lo, hi);
+                        to.yaw = keep.yaw;
+                        to.pitch = keep.pitch;
+                    }
+                }
+                self.live.return_at = None;
+                self.animate_to(to);
+                ok("camera moved")
+            }
+            "save_document" => self.live_save(args),
+            "snapshot_view" => {
+                let w = num("width").unwrap_or(960.0).clamp(64.0, 2048.0) as u32;
+                let h = num("height").unwrap_or(540.0).clamp(64.0, 2048.0) as u32;
+                match self.live_snapshot(w, h) {
+                    Ok(png) => Answer {
+                        text: format!("a picture of the live view, {w} x {h} pixels"),
+                        is_error: false,
+                        image: Some(png),
+                    },
+                    Err(e) => bad(e),
+                }
+            }
+            _ => bad(format!("unknown tool {tool}")),
+        }
+    }
+
+    /// `save_document` of the agent: the window saves its document (with the history of the build and a picture of the view) in a file under the folder of the agent.
+    fn live_save(&mut self, args: &serde_json::Value) -> Answer {
+        let bad = |t: String| Answer {
+            text: t,
+            is_error: true,
+            image: None,
+        };
+        let Some(root) = self.live.conn.as_ref().and_then(|c| c.root.clone()) else {
+            return bad("File access is disabled: start the server with --root <directory>.".into());
+        };
+        let rel = match args.get("path").and_then(|v| v.as_str()) {
+            Some(p) => p.to_string(),
+            None => match &self.file_path {
+                Some(p) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                None => return bad("save_document needs a path (for example part.rolidium): the document has no file yet.".into()),
+            },
+        };
+        let rel_path = std::path::Path::new(&rel);
+        if rel_path.is_absolute() || rel_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return bad("The path must lie inside the folder of the agent (no absolute path, no ..).".into());
+        }
+        let mut name = rel.clone();
+        if !name.to_lowercase().ends_with(".rolidium") {
+            name.push_str(".rolidium");
+        }
+        let root_dir = std::path::PathBuf::from(&root);
+        let full = root_dir.join(&name);
+        let parent = full.parent().unwrap_or(&root_dir).to_path_buf();
+        let ok_parent = std::fs::create_dir_all(&parent).is_ok()
+            && parent
+                .canonicalize()
+                .ok()
+                .zip(root_dir.canonicalize().ok())
+                .is_some_and(|(p, r)| p.starts_with(r));
+        if !ok_parent {
+            return bad("The path leaves the folder of the agent.".into());
+        }
+        let mut doc = self.doc.clone();
+        self.put_history_in(&mut doc);
+        let png = self.live_snapshot(320, 240).ok();
+        match rolidium_doc::file::save_to_bytes(&doc, png.as_deref(), env!("CARGO_PKG_VERSION"))
+            .map_err(|e| e.to_string())
+            .and_then(|b| rolidium_doc::file::save_atomic(&full, &b).map_err(|e| e.to_string()).map(|_| b.len()))
+        {
+            Ok(n) => {
+                self.doc.mark_saved_state(self.doc.state().clone());
+                self.file_path = Some(full.clone());
+                Answer {
+                    text: format!("saved {} ({} bytes, with the history of {} steps)", name, n, self.history.len()),
+                    is_error: false,
+                    image: None,
+                }
+            }
+            Err(e) => bad(format!("The file could not be written: {e}")),
+        }
+    }
+
+    /// A picture of the view as the window shows it now.
+    pub(super) fn live_snapshot(&mut self, w: u32, h: u32) -> Result<Vec<u8>, String> {
+        let gpu = self.gpu_handle().ok_or("no graphics device")?;
+        let meshes: Vec<MeshEntry> = self.meshes.iter().filter(|m| m.id != meshops::PREVIEW_ID).cloned().collect();
+        if meshes.is_empty() {
+            return Err("There is nothing to draw yet: the document has no body.".into());
+        }
+        let mut cam = self.camera;
+        // the window's own camera is for the shape of the viewport; the picture has the shape that was asked for
+        if self.viewport_rect.width() > 1.0 && (self.viewport_rect.width() / self.viewport_rect.height() - w as f32 / h as f32).abs() > 0.05 {
+            cam.distance *= 1.0;
+        }
+        crate::worker::render_png(&gpu, &meshes, Some(cam), [w, h], self.xray).ok_or_else(|| "the picture could not be drawn".to_string())
+    }
+
+    /// What the live MCP draws over the view: the connection indicator, the outlines of what changed, the red frame of a failed step, the caption and the counter.
+    pub(super) fn live_overlay(&mut self, ctx: &egui::Context, vr: Rect) {
+        self.live_panel(ctx);
+        self.live_ask_window(ctx);
+        if self.live.conn.is_none() && self.live.flashes.is_empty() && self.live.caption.is_none() {
+            return;
+        }
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("live_overlay")));
+        let dark = ctx.global_style().visuals.dark_mode;
+        // outlines of what was just made or changed
+        for f in &self.live.flashes {
+            let t = f.start.elapsed().as_secs_f32();
+            let alpha = (1.0 - (t / 2.2)).clamp(0.0, 1.0);
+            // grows from the middle during the first 0.35 s, then pulses once
+            let grow = (t / 0.35).min(1.0);
+            let c = (f.lo + f.hi) * 0.5;
+            let (lo, hi) = (c + (f.lo - c) * grow, c + (f.hi - c) * grow);
+            let corners = [
+                Vec3::new(lo.x, lo.y, lo.z),
+                Vec3::new(hi.x, lo.y, lo.z),
+                Vec3::new(hi.x, hi.y, lo.z),
+                Vec3::new(lo.x, hi.y, lo.z),
+                Vec3::new(lo.x, lo.y, hi.z),
+                Vec3::new(hi.x, lo.y, hi.z),
+                Vec3::new(hi.x, hi.y, hi.z),
+                Vec3::new(lo.x, hi.y, hi.z),
+            ];
+            let pts: Vec<Option<Pos2>> = corners.iter().map(|p| self.project(*p, vr)).collect();
+            let col = Color32::from_rgba_unmultiplied(255, 170, 40, (255.0 * alpha) as u8);
+            let w = 2.0 + 2.0 * (1.0 - alpha);
+            for (a, b) in [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)] {
+                if let (Some(p), Some(q)) = (pts[a], pts[b]) {
+                    painter.line_segment([p, q], Stroke::new(w, col));
+                }
+            }
+        }
+        // a failed step: a red frame round the view
+        if let Some(t) = self.live.error_since {
+            let a = (1.0 - t.elapsed().as_secs_f32() / 6.0).clamp(0.0, 1.0);
+            let col = Color32::from_rgba_unmultiplied(230, 40, 40, (230.0 * a.sqrt()) as u8);
+            painter.rect_stroke(vr.shrink(3.0), 0.0, Stroke::new(6.0, col), egui::StrokeKind::Inside);
+        }
+        // the caption, bottom left, and the counter, top right
+        if let Some(cap) = &self.live.caption {
+            let font = egui::FontId::proportional(20.0);
+            let galley = painter.layout(
+                cap.text.clone(),
+                font,
+                Color32::WHITE,
+                (vr.width() * 0.7).max(200.0),
+            );
+            let pad = Vec2::new(12.0, 8.0);
+            let size = galley.size() + pad * 2.0;
+            let pos = Pos2::new(vr.min.x + 16.0, vr.max.y - 16.0 - size.y);
+            let bg = if cap.error {
+                Color32::from_rgba_unmultiplied(170, 25, 25, 235)
+            } else if dark {
+                Color32::from_rgba_unmultiplied(15, 18, 24, 215)
+            } else {
+                Color32::from_rgba_unmultiplied(25, 30, 40, 215)
+            };
+            painter.rect_filled(Rect::from_min_size(pos, size), 8.0, bg);
+            painter.galley(pos + pad, galley, Color32::WHITE);
+        }
+        if self.live.conn.is_some() {
+            let text = trf("Step {}", &[self.live.steps.to_string()]);
+            let font = egui::FontId::proportional(16.0);
+            let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
+            let size = galley.size() + Vec2::new(20.0, 10.0);
+            let pos = Pos2::new(vr.max.x - 16.0 - size.x, vr.min.y + 16.0 + 30.0);
+            painter.rect_filled(Rect::from_min_size(pos, size), 8.0, Color32::from_rgba_unmultiplied(15, 18, 24, 215));
+            painter.galley(pos + Vec2::new(10.0, 5.0), galley, Color32::WHITE);
+        }
+    }
+
+    /// The prominent indicator that an agent is connected, with the button Disconnect (top of the view).
+    pub(super) fn live_indicator(&mut self, ctx: &egui::Context, vr: Rect) {
+        if self.live.conn.is_none() || self.record.on {
+            return;
+        }
+        let mut cut = false;
+        egui::Area::new(egui::Id::new("live_indicator"))
+            .fixed_pos(Pos2::new(vr.max.x - 260.0, vr.min.y + 10.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(190, 40, 40))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::symmetric(10, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(format!("● {}", tr("AGENT CONNECTED"))).color(Color32::WHITE).strong());
+                            let r = ui.button(tr("Disconnect"));
+                            self.probe_widget("live_disconnect", r.rect);
+                            if r.clicked() {
+                                cut = true;
+                            }
+                        });
+                    });
+            });
+        if cut {
+            self.live_disconnect();
+            self.set_status("The agent was disconnected", false);
+        }
+    }
+
+    fn live_ask_window(&mut self, ctx: &egui::Context) {
+        let Some(ask) = &self.live.asking else { return };
+        let client = ask.client.clone();
+        let root = ask.root.clone();
+        let (mut allow, mut refuse) = (false, false);
+        egui::Window::new(tr("An agent wants to connect"))
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 90.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(430.0);
+                ui.label(trf("An AI agent ({}) asks to work in this window: it would add and change bodies, and you would watch it. It can read and write files only in the folder {}.", &[client, root.unwrap_or_else(|| tr("(none: no files)"))]));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let r = ui.button(tr("Allow"));
+                    self.probe_widget("live_allow", r.rect);
+                    if r.clicked() {
+                        allow = true;
+                    }
+                    let r = ui.button(tr("Refuse"));
+                    self.probe_widget("live_refuse", r.rect);
+                    if r.clicked() {
+                        refuse = true;
+                    }
+                });
+            });
+        if allow {
+            if let Some(a) = self.live.asking.take() {
+                self.live_accept(a);
+            }
+        } else if refuse {
+            if let Some(a) = self.live.asking.take() {
+                let _ = a.reply.send(false);
+            }
+        }
+    }
+
+    /// The window of the Live MCP: the state, how to connect an agent (commands with Copy), the pace, the camera.
+    fn live_panel(&mut self, ctx: &egui::Context) {
+        if !self.live.panel_open || self.record.on {
+            return;
+        }
+        let mut open = true;
+        let root = self.live_root_text();
+        let (code, json) = rolidium_cli::live::registration(&root);
+        egui::Window::new(tr("Live MCP"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(520.0)
+            .anchor(egui::Align2::RIGHT_TOP, [-20.0, 60.0])
+            .show(ctx, |ui| {
+                let (text, color) = match self.live.status() {
+                    LiveStatus::Off => (tr("Off"), Color32::GRAY),
+                    LiveStatus::Waiting => (tr("Waiting for an agent"), Color32::from_rgb(230, 170, 40)),
+                    LiveStatus::Connected => (
+                        trf("Connected: {}", &[self.live.client_name.clone()]),
+                        Color32::from_rgb(60, 190, 90),
+                    ),
+                    LiveStatus::Disconnected => (tr("The agent disconnected"), Color32::from_rgb(220, 90, 90)),
+                };
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("●").color(color));
+                    ui.label(egui::RichText::new(text).strong());
+                    let mut on = self.live.enabled;
+                    let r = ui.checkbox(&mut on, tr("Switched on"));
+                    self.probe_widget("live_switch", r.rect);
+                    if r.changed() {
+                        self.live.enabled = on;
+                        if !on {
+                            self.live_disconnect();
+                        }
+                    }
+                    if self.live.conn.is_some() {
+                        let r = ui.button(tr("Disconnect"));
+                        if r.clicked() {
+                            self.live_disconnect();
+                        }
+                    }
+                });
+                if let Some(e) = &self.live.host_error {
+                    ui.colored_label(Color32::from_rgb(230, 120, 60), trf("The Live MCP cannot listen: {}", std::slice::from_ref(e)));
+                }
+                ui.separator();
+                ui.label(tr("An AI agent (Claude Code or Claude Desktop) can build a model in this window while you watch. It talks to this window through a channel on this computer only: no network, no port. Connect the agent once with the command below, then ask it to build something."));
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(tr("1. Claude Code: paste this in a terminal (once)")).strong());
+                let mut shown = code.clone();
+                ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(2).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+                let r = ui.button(tr("Copy"));
+                self.probe_widget("live_copy_code", r.rect);
+                if r.clicked() {
+                    ctx.copy_text(code.clone());
+                    self.live.copied = Some(("code", Instant::now()));
+                }
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(tr("2. Claude Desktop: add this to claude_desktop_config.json")).strong());
+                let mut shown = json.clone();
+                ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(7).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+                let r = ui.button(tr("Copy"));
+                self.probe_widget("live_copy_json", r.rect);
+                if r.clicked() {
+                    ctx.copy_text(json.clone());
+                    self.live.copied = Some(("json", Instant::now()));
+                }
+                if self.live.copied.is_some_and(|(_, t)| t.elapsed().as_secs() < 3) {
+                    ui.label(egui::RichText::new(tr("Copied")).color(Color32::from_rgb(60, 190, 90)));
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(tr("Shortest time between steps (s)"));
+                    let r = ui.add(egui::Slider::new(&mut self.live.pace, 0.0..=5.0).step_by(0.1));
+                    self.probe_widget("live_pace", r.rect);
+                });
+                ui.horizontal(|ui| {
+                    ui.label(tr("Camera"));
+                    ui.selectable_value(&mut self.live.cam, CamMode::Follow, tr("Follow the build"));
+                    ui.selectable_value(&mut self.live.cam, CamMode::Orbit, tr("Orbit"));
+                    ui.selectable_value(&mut self.live.cam, CamMode::Fixed, tr("Fixed"));
+                });
+                ui.label(egui::RichText::new(tr("Your mouse always wins: when you turn the view, the automatic camera waits.")).weak());
+            });
+        if !open {
+            self.live.panel_open = false;
+        }
+    }
+
+    fn live_root_text(&self) -> String {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+        home.map(|h| std::path::PathBuf::from(h).join("rolidium-models").display().to_string())
+            .unwrap_or_else(|| "rolidium-models".into())
+    }
+
+    /// For the probe of the tests: the state of the live MCP.
+    pub(super) fn live_probe(&self) -> serde_json::Value {
+        serde_json::json!({
+            "status": format!("{:?}", self.live.status()),
+            "listening": self.live.host.is_some(),
+            "asking": self.live.asking.is_some(),
+            "steps": self.live.steps,
+            "queued": self.live.queue.len(),
+            "running": self.live.running.is_some(),
+            "flashes": self.live.flashes.len(),
+            "caption": self.live.caption.as_ref().map(|c| c.text.clone()),
+            "caption_error": self.live.caption.as_ref().is_some_and(|c| c.error),
+            "error_frame": self.live.error_since.is_some(),
+            "cam": self.live.cam.word(),
+            "pace": self.live.pace,
+            "panel": self.live.panel_open,
+            "enabled": self.live.enabled,
+        })
+    }
+
+}
+
+fn call_label(c: &Call) -> String {
+    c.tool.replace('_', " ")
+}
+

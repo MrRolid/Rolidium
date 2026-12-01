@@ -751,6 +751,27 @@ impl App {
                 self.fit_all();
             }
         });
+        let on = self.live.enabled || self.live.connected();
+        let r = ui.selectable_label(on, format!("{} {}", if self.live.connected() { "●" } else { "○" }, tr("Live MCP")));
+        self.probe_widget("live_button", r.rect);
+        if r.on_hover_text(tr("Let an AI agent (Claude Code, Claude Desktop) build in this window while you watch")).clicked() {
+            self.live_button_clicked();
+        }
+        let r = ui.add_enabled(!self.history.is_empty(), egui::Button::new(tr("Replay the build")).selected(self.replay.open));
+        self.probe_widget("replay_button", r.rect);
+        if r.on_hover_text(tr("Play the history of this document from the empty scene to the end, with the mistakes and their corrections or without them")).clicked() {
+            if self.replay.open {
+                self.replay_close();
+            } else {
+                self.replay_open();
+            }
+        }
+        let r = ui.selectable_label(self.record.on, tr("Recording mode (F10)"));
+        self.probe_widget("record_button", r.rect);
+        if r.on_hover_text(tr("Hide the panels and show only the view, in a picture of a fixed size, for recording a video")).clicked() {
+            let ctx = ui.ctx().clone();
+            self.record_toggle(&ctx);
+        }
     }
 
     /// The File block under the scrolling part of the left column: framed, with icons of `size` px and `per_row` buttons in a row.

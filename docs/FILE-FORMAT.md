@@ -193,3 +193,25 @@ The ids are of the same series as the ids of the bodies (a group lists a mesh in
 their own. The face is found again by its anchor when the body has been edited; a face that is not found has the colour of the body (`"color"`, which was always there). The format version stays 2. A
 program that does not know the key (0.3.1 and older) ignores it, shows the colours of the bodies only, and keeps the key when it saves the file again (the unknown keys of a body are carried over).
 
+
+## History of the build (0.4.0)
+
+A document saved by Rolidium 0.4.0 may contain the history of how it was built, for **Replay the build**: `history/index.json` and `history/<hash>.brep`. The format version stays 2; the entries are zip entries
+that older programs do not know, and a program that does not know them (0.3.2 and older) ignores them and writes them back unchanged when it saves the file again. A file without them (everything saved
+before 0.4.0) opens as always and has no history; the button *Replay the build* is then off.
+
+`history/index.json`:
+
+```json
+{"version": 1, "events": [
+  {"kind": "step", "label": "Pull", "message": "", "caption": "Ladder frame: two rails", "secs": 12.4,
+   "bodies": [{"id": 1, "name": "Rail left", "color": [0.9, 0.5, 0.1], "visible": true, "brep": "history/3f2a9c01d4be7710.brep"}]},
+  {"kind": "error", "label": "", "message": "A wall of 20.00 mm does not fit this body ...", "caption": null, "secs": 14.0, "bodies": [ ... ]},
+  {"kind": "undo", ...}, {"kind": "redo", ...}
+]}
+```
+
+`kind` is `step` (a step that was made), `error` (a step that failed: the message of the program; the document is as it was), `undo` and `redo`. Every event holds the bodies of the document after it (the bodies
+that are shown: name, colour, visibility and a reference to a BREP; equal shapes are saved once, the name is a hash of the bytes). `caption` is the text that the agent gave the step (`set_caption`) and `secs` the
+time since the history began. Only the bodies are kept (not sketches, links or the colours of single faces): the replay shows the model, it does not rebuild it. A history of more than 96 MB of shapes is not saved.
+The history is taken from the session (every step, failure, Undo and Redo of the window and of the live MCP) and from the file that was opened.

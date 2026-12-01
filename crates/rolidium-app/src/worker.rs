@@ -163,6 +163,18 @@ fn meshes_of(bodies: &[BodyInput], cache: &mut MeshCache) -> Result<Vec<MeshEntr
 
 /// A small isometric picture of the model for the file (None if the GPU cannot be used).
 fn preview_png(gpu: &GpuHandle, meshes: &[MeshEntry]) -> Option<Vec<u8>> {
+    render_png(gpu, meshes, None, [320, 240], false)
+}
+
+/// A picture of the meshes as the window draws them: from `camera` (None: the isometric view of the whole model), `size` pixels, with the X-ray view when asked.
+/// Used for the picture in a file, for the snapshots that the live MCP gives to the agent, and for the sequence of pictures of the recording mode.
+pub fn render_png(
+    gpu: &GpuHandle,
+    meshes: &[MeshEntry],
+    camera: Option<rolidium_render::Camera>,
+    size: [u32; 2],
+    xray: bool,
+) -> Option<Vec<u8>> {
     use rolidium_render::{BodyDraw, Camera, Frame, Renderer, StandardView};
     if meshes.is_empty() {
         return None;
@@ -174,9 +186,12 @@ fn preview_png(gpu: &GpuHandle, meshes: &[MeshEntry]) -> Option<Vec<u8>> {
             hi = hi.max(*p);
         }
     }
-    let mut camera = Camera::default();
-    camera.set_view(StandardView::Isometric);
-    camera.fit(lo, hi);
+    let camera = camera.unwrap_or_else(|| {
+        let mut camera = Camera::default();
+        camera.set_view(StandardView::Isometric);
+        camera.fit(lo, hi);
+        camera
+    });
     let mut r = Renderer::new(&gpu.device, rolidium_render::wgpu::TextureFormat::Rgba8Unorm);
     let draws: Vec<BodyDraw> = meshes
         .iter()
@@ -194,18 +209,18 @@ fn preview_png(gpu: &GpuHandle, meshes: &[MeshEntry]) -> Option<Vec<u8>> {
         hover: rolidium_render::ID_NONE,
         selected: Vec::new(),
         body_marks: Vec::new(),
-        size: [320, 240],
+        size,
         grid: None,
         render_ids: false,
         grid_levels: None,
         scene_radius: 0.0,
-        xray: false,
+        xray,
         xray_bodies: Vec::new(),
         hidden_bodies: Vec::new(),
         clip: None,
     };
     let rgba = r.render_to_rgba(&gpu.device, &gpu.queue, &frame).ok()?;
-    rolidium_render::encode_png(&rgba, 320, 240).ok()
+    rolidium_render::encode_png(&rgba, size[0], size[1]).ok()
 }
 
 fn describe_panic(p: Box<dyn std::any::Any + Send>) -> String {

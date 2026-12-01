@@ -1,0 +1,163 @@
+# The live MCP: an AI agent builds in the Rolidium window while you watch
+
+This page is for someone who has never used MCP. You will install Claude Code, connect it to Rolidium, and watch it build a model in the Rolidium window: the bodies grow, a caption says what it is doing, and when it makes a mistake you see the mistake and the correction. It is made for recording videos, but it is also a good way to try what an agent can do.
+
+- [What MCP is, in plain words](#what-mcp-is-in-plain-words)
+- [How Claude Code and Rolidium talk to each other](#how-claude-code-and-rolidium-talk-to-each-other)
+- [Install Claude Code](#install-claude-code) (Linux Mint, Windows)
+- [Connect Rolidium to Claude Code or to Claude Desktop](#connect-rolidium)
+- [A first test](#a-first-test)
+- [What you see in the window](#what-you-see-in-the-window)
+- [Recording a video](#recording-a-video)
+- [A good request for the car chassis](#a-good-request-for-the-car-chassis)
+- [Safety: what the agent may and may not do](#safety)
+- [If it does not connect](#if-it-does-not-connect)
+
+## What MCP is, in plain words
+
+An AI assistant such as Claude can write text. To *do* something (build a model, read a file) it needs tools. **MCP** (the Model Context Protocol) is the common way to give an assistant tools: a small program, the **MCP server**, says "I can do these things: add a box, pull a face, round an edge ..." and the assistant calls them. Rolidium has such a server: `rolidium mcp`. There are about 70 tools in it, with descriptions written for the assistant (`docs/MCP.md` lists them).
+
+Without the live mode the server builds the model in its own memory and has no window; the assistant can ask for a picture. With the **live mode** (`rolidium mcp --live`) the server hands every step to the Rolidium window that is open on your screen. The assistant works in *your* document; you see every step.
+
+## How Claude Code and Rolidium talk to each other
+
+```
+ you ──ask──▶ Claude Code ──starts──▶ rolidium mcp --live ──local channel──▶ Rolidium window
+                  (the agent)         (a small helper)       (a Unix socket on Linux,      (draws, counts,
+                                                              a named pipe on Windows)      keeps Undo)
+```
+
+- Claude Code starts the helper `rolidium mcp --live` itself, when it needs it.
+- The helper connects to the Rolidium window through a **local channel**: a Unix socket file in your runtime folder (`/run/user/1000/rolidium-live.sock`, readable only by you) on Linux, a named pipe on Windows. **There is no TCP port and no network.**
+- If no window is running, the helper starts one.
+- The window asks you "An agent wants to connect: Allow / Refuse", unless you have switched the **Live MCP** on yourself (the button in the *View* block), which means "I am waiting for an agent".
+- While an agent is connected the window shows a red **AGENT CONNECTED** label with the button **Disconnect**.
+
+## Install Claude Code
+
+Claude Code is a program that runs in a terminal. You need an account with Anthropic (a Claude subscription or an API key); the first start asks you to log in in a browser.
+
+The installation commands change from time to time; the current ones are on <https://docs.claude.com/en/docs/claude-code/setup>. At the time of writing:
+
+### Linux Mint (and other Linux)
+
+1. Open a terminal (Ctrl+Alt+T).
+2. Install Claude Code with the installer of Anthropic:
+
+       curl -fsSL https://claude.ai/install.sh | bash
+
+   (If you prefer Node: `sudo apt install nodejs npm` and then `npm install -g @anthropic-ai/claude-code`.)
+3. Close the terminal and open a new one, so that the command `claude` is found. Check it: `claude --version`.
+4. Go to a folder for your work and start it: `mkdir -p ~/rolidium-models && cd ~/rolidium-models && claude`. The first time it opens a browser page to log in.
+
+### Windows 10 and 11
+
+1. Open PowerShell (Start menu, type `powershell`).
+2. Install Git for Windows if you do not have it (<https://git-scm.com/download/win>), then run:
+
+       irm https://claude.ai/install.ps1 | iex
+
+   (or with WinGet: `winget install Anthropic.ClaudeCode`).
+3. Close PowerShell and open it again. Check: `claude --version`.
+4. Make a folder and start it: `mkdir $HOME\rolidium-models; cd $HOME\rolidium-models; claude`. Log in when the browser opens.
+
+## Connect Rolidium
+
+Unpack Rolidium (the folder with the program `rolidium`, or `rolidium.exe` on Windows), or install the `.deb`. Then **let Rolidium tell you the exact commands**: in the Rolidium window press **Live MCP** in the *View* block. The window shows the state ("Waiting for an agent") and two texts with the real path of the program on your computer, each with a **Copy** button. The same texts come from `rolidium mcp-config`.
+
+### Claude Code
+
+Paste the command of the window in a terminal, once. It looks like this (the paths are yours):
+
+    claude mcp add rolidium-live -- /home/me/rolidium-0.4.0/rolidium mcp --live --root /home/me/rolidium-models
+
+`--root` is the only folder the agent may read from and write to. Check that it is registered: `claude mcp list`. Inside Claude Code the command `/mcp` shows the state of the servers.
+
+To avoid a question for every step (a video with permission questions on the screen is no fun) allow the tools of this server once: in Claude Code type `/permissions` and add the rule `mcp__rolidium-live` to *Allow*, or answer *Yes, and don't ask again* the first time.
+
+### Claude Desktop
+
+Claude Desktop (Windows and macOS) reads a file with the servers: open **Settings, Developer, Edit config**, which opens `claude_desktop_config.json` (on Windows `%APPDATA%\Claude\claude_desktop_config.json`). Put the text of the second box of the Rolidium window into it:
+
+```json
+{
+  "mcpServers": {
+    "rolidium-live": {
+      "command": "C:\\Users\\me\\rolidium-0.4.0\\rolidium.exe",
+      "args": ["mcp", "--live", "--root", "C:\\Users\\me\\rolidium-models"]
+    }
+  }
+}
+```
+
+Restart Claude Desktop. A small icon of tools appears in the message box.
+
+## A first test
+
+1. Start Rolidium and press **Live MCP** in the *View* block (the panel opens: "Waiting for an agent").
+2. In the terminal, in the folder `~/rolidium-models`, run `claude`.
+3. Type:
+
+       Use the rolidium-live tools. Add a box 60 x 40 x 10 mm, put a cylinder of radius 8 and height 30 in the middle of its top face, colour the box steel and the cylinder orange, then take a snapshot and tell me what you see.
+
+4. The window says "AGENT CONNECTED" (if you did not switch the Live MCP on first, it asks "Allow / Refuse"; choose **Allow**). The box appears, then the cylinder, each outlined for a moment, with a caption and the number of the step. The agent gets a picture back and describes it.
+5. Press **Ctrl+Z** in the Rolidium window: the last step of the agent is taken back, like any other step. You can turn the view with the mouse all the time.
+
+## What you see in the window
+
+- **Every step is a step of Undo** (Ctrl+Z / Ctrl+Y), also the ones of the agent.
+- A new or changed body is **outlined** in orange for a moment.
+- A step that **fails** shows a red frame round the view and a red caption with the message; the agent reads the same message and corrects itself, and the correction is the next step. Mistakes and corrections are part of the story: they are not hidden.
+- The **caption** (bottom left) is what the agent says it is doing (the tool `set_caption`), or the name of the operation. The **counter** (top right) counts the steps.
+- **Camera**: *Follow the build* (the camera moves to what was just changed and goes back to the whole model), *Orbit* (slowly circles the model), *Fixed*. **Your mouse always wins**: when you touch the view, the automatic camera waits for 8 seconds.
+- **Pace**: the shortest time between two steps, 0 to 5 s (default 1 s). The calls of the agent wait in a queue and none is lost.
+- If **you change the model** while the agent works, its next step is made on your version.
+- Press **Disconnect** (the red label, or the panel) to cut the agent at any time.
+
+## Recording a video
+
+Rolidium does not record; use **OBS Studio** (free, <https://obsproject.com>) or any screen recorder.
+
+1. In Rolidium press **F10** (or the button *Recording mode* in the *View* block, or start with `rolidium --record`). The panels go; only the view stays, in a picture of a fixed shape, with a clean background with a gradient, a soft shadow under the model and a small Rolidium logo with the version. Move the pointer to the top left corner for the controls: **1920 x 1080** or **1080 x 1920** (upright, for short videos), **Grid** on or off, **Logo**, **Gradient and shadow**, and **Save pictures (PNG)** (a sequence of pictures, 30 a second, in `~/rolidium-recordings/`; ffmpeg is not part of Rolidium, join them with your own program).
+2. In OBS add a **Window Capture** (Linux: *Window Capture (Xcomposite)*) of Rolidium and set the canvas to 1920 x 1080 (or 1080 x 1920).
+3. Press **F10** again to leave.
+
+On an old computer or without Vulkan the drawing is done by the processor (the status bar says "software drawing"). The gradient and the shadow are then off by themselves; the live view and the recording mode run at 1280 x 720 (see `docs/DECISIONS.md`, D87, for the measured frame rates).
+
+Tips: ask the agent to use `set_caption` for every phase and `camera_mode follow` or `orbit`; set the pace to 1.5 s for a calm video; allow the tools in advance (above).
+
+## A good request for the car chassis
+
+Paste this in Claude Code with the live window open (Live MCP on, F10 for recording):
+
+    Use the rolidium-live tools. Build the chassis of a small model car (about 360 mm long, wheelbase 260 mm, track 190 mm) step by step, and tell the audience what you are doing with set_caption before each phase:
+    1. A ladder frame: two rails 360 x 12 x 20 mm joined by three cross members, one body, colour it orange.
+    2. Front and rear axles (steel rods of 12 mm diameter), and a trailing arm at each wheel.
+    3. At each wheel a coil spring made with add_helix and sweep_along_path (wire 3 mm, 6 turns), yellow, and a shock absorber inside it (grey).
+    4. Hubs, rims (light grey) and tyres (dark; round the edges of the tyre).
+    Use mirror_body and linear_pattern for the parts that repeat. Name every body. If a step fails, read the message, say in the caption what you change, and fix it. Finish with camera orbit and a snapshot, and save the model as chassis.rolidium.
+
+`examples/live/chassis.py` and `examples/live/aircraft.py` are scripted versions of such builds (they call the same tools, with a mistake and its correction on purpose); `examples/live-chassis.rolidium` and `examples/live-aircraft.rolidium` are their results **with the history**: open one and press **Replay the build**.
+
+## Replay the build
+
+*Replay the build* (button in the *View* block) plays the history of the document from the empty scene to the end, with the pace and the camera of the live mode. *With the mistakes and the corrections* shows the failed steps (red frame and the message), and what was taken back (Undo) and brought again (Redo), as it went; *Only the finished build* leaves them out. It works for a model that you built by hand as well. The history is saved in the file (`docs/FILE-FORMAT.md`); older Rolidium files have none, and Rolidium 0.3.2 opens a file with a history and keeps it without using it.
+
+## Safety
+
+What the agent **may** do: use the tools of Rolidium (draw, pull, round, combine, pattern, colour, hide, camera, caption, snapshot, undo), read and write files **only in the folder of `--root`**, in the formats of Rolidium (`.rolidium`, STL, STEP).
+
+What it **may not** do: it has no network access through this server, it cannot run programs or commands (the server has no such tool), it cannot read or write outside the `--root` folder (`..`, absolute paths elsewhere and symbolic links that lead out are refused), it cannot see your screen, only the picture of the view that it asks for.
+
+Also: the channel is a local file that only you can open, there is no port; the window asks before the first agent connects (unless you switched the Live MCP on yourself); the red label and **Disconnect** are always there; every step can be undone with Ctrl+Z. Claude Code itself asks you before it uses a tool (unless you allowed it), which is a second safety.
+
+## If it does not connect
+
+- **"The Rolidium window did not answer"**: start Rolidium, press **Live MCP** (Waiting for an agent), then repeat the request. On Linux without a screen (ssh) the window cannot start.
+- **The command `claude` is not found**: open a new terminal after the installation.
+- **`claude mcp list` shows the server as failed**: run the command of the Live MCP panel in a terminal yourself (`/path/to/rolidium mcp --live --root ~/rolidium-models`), it should print "rolidium-mcp: no --root given" only if the root is missing and otherwise wait silently for messages (stop it with Ctrl+C). The path in the registration must be the real path of the program.
+- **The window says "another Rolidium window already listens"**: only one window is the live window; close the other one.
+- **The agent says the tools are not there**: in Claude Code check `/mcp`; after `claude mcp add` start a new Claude Code session.
+- **A step is refused with "The model was changed in the window while this step was calculated"**: you edited at the same moment three times in a row; tell the agent to repeat it.
+- **Nothing is drawn / the window is black**: see `docs/WINDOWS.md` and the setting *Graphics backend*; the live mode works with software drawing.
+- **Windows asks for permission for the pipe**: it should not; the pipe is local to your user. If an antivirus asks, allow `rolidium.exe`.

@@ -44,7 +44,7 @@ cp assets/appicon/png/* assets/appicon/rolidium.svg "$L/icons/"
 cp assets/icons-preview.html "$L/"
 cp assets/desktop/install-desktop-entry.sh assets/desktop/rolidium.desktop "$L/"
 cp LICENSE assets/legal/THIRD-PARTY-LICENSES.txt CHANGELOG.md "$L/"
-cp docs/MCP.md "$L/docs/"; cp -r docs/images "$L/docs/images"; cp -r examples "$L/examples"
+cp docs/MCP.md docs/MCP-LIVE.md "$L/docs/"; cp -r docs/images "$L/docs/images"; cp -r examples "$L/examples"
 cat > "$L/README.txt" <<EOF
 Rolidium $version ($hash), Alpha. Developed by Martin Vorel, published by Rolid spol. s r.o. (connect@rolid.com). Licence: AGPL-3.0-only (LICENSE).
 Third-party licences (Open CASCADE, libraries, fonts): THIRD-PARTY-LICENSES.txt, also reachable from About in the window.
@@ -53,19 +53,20 @@ Menu entry and icon in the panel: ./install-desktop-entry.sh   (undo with --remo
 One program, three modes: ./rolidium (window), ./rolidium cli ... (scripts; link ./rolidium-cli), ./rolidium mcp ... (MCP server for AI assistants; link ./rolidium-mcp).
 Connect the MCP server to an AI client: ./rolidium mcp-config   prints ready-made commands with the real path of this folder (docs/MCP.md).
 Examples: ./rolidium cli run examples/01-bracket.txt      Times of the main operations: ./rolidium cli times
+Live MCP (an AI agent builds in the window while you watch; also recording mode and replay of a build): the button Live MCP in the window, or ./rolidium --live; docs/MCP-LIVE.md
 Needs glibc >= 2.35, libstdc++ with GLIBCXX_3.4.30 (Linux Mint 21 or newer) and a Vulkan driver (the cli and mcp modes need none).
 Bug reports and ideas: https://github.com/MrRolid/Rolidium/issues  (About > Save diagnostics for graphics problems).
 EOF
 # ---- Windows
 cp target/x86_64-pc-windows-gnu/release/rolidium.exe "$W/"
 cp LICENSE assets/legal/THIRD-PARTY-LICENSES.txt CHANGELOG.md "$W/"
-cp docs/MCP.md "$W/docs/"; cp scripts/windows-scenario.txt "$W/"; cp -r examples "$W/examples"
+cp docs/MCP.md docs/MCP-LIVE.md "$W/docs/"; cp scripts/windows-scenario.txt "$W/"; cp -r examples "$W/examples"
 cat > "$W/README.txt" <<EOF
 Rolidium $version ($hash) for 64-bit Windows, Alpha. Developed by Martin Vorel, published by Rolid spol. s r.o. (connect@rolid.com).
 Licence: AGPL-3.0-only (LICENSE). Third-party licences: THIRD-PARTY-LICENSES.txt (also reachable from About in the window).
 rolidium.exe is one program with three modes: the window (default), "rolidium.exe cli ..." (scripts, no window) and "rolidium.exe mcp --root C:\\models"
 (MCP server for AI assistants, no window and no graphics card needed, see docs\\MCP.md). "rolidium.exe mcp-config" prints ready-made commands that connect the
-server to an AI client, with the real path of this folder.
+server to an AI client, with the real path of this folder. The button "Live MCP" in the window (or "rolidium.exe --live") lets an agent build in the window while you watch; see docs\\MCP-LIVE.md.
 No extra DLLs are needed. The window needs a GPU driver with Vulkan or DirectX 12.
 If something is not drawn: About > Save diagnostics (or "rolidium.exe --diagnose") and send the zip.
 Another graphics system: Settings > Graphics backend, or "rolidium.exe --backend vulkan" / "gl" / "dx12".

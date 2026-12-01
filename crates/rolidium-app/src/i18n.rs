@@ -721,6 +721,8 @@ mod coverage {
         "The mesh would cut through itself",
         "The mesh has holes or turned triangles: check and repair it first",
         "This wall cannot be pulled",
+        "Undo: the step is taken back",
+        "Redo: the step is brought again",
         "up",
         "down",
         "towards +X",

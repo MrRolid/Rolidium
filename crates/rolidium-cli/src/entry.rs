@@ -97,7 +97,8 @@ use std::time::Duration;
 const MCP_HELP: &str = "rolidium-mcp - Rolidium as an MCP server (Model Context Protocol over stdin/stdout)
 
 USAGE:
-    rolidium-mcp --root <directory> [--timeout <seconds>]
+    rolidium-mcp --root <directory> [--timeout <seconds>] [--live]
+    (--live: the tool calls go to the running Rolidium window, which is started when it is not running; docs/MCP-LIVE.md)
     rolidium-mcp --version
     rolidium-mcp --list-tools     the tools as rows of a Markdown table
 
@@ -123,6 +124,14 @@ pub fn mcp(mut args: Vec<String>) -> i32 {
     };
     let root = take("--root");
     let timeout = take("--timeout");
+    // `--live`: the tool calls go to the running window of Rolidium (it is started when it is not running)
+    let live = match args.iter().position(|a| a == "--live") {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
+    };
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!(
             "rolidium-mcp {} {}",
@@ -170,6 +179,7 @@ pub fn mcp(mut args: Vec<String>) -> i32 {
     if root.is_none() {
         eprintln!("rolidium-mcp: no --root given, file tools are disabled");
     }
+    server.live_wanted = live;
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     if let Err(e) = server.serve(stdin.lock(), stdout.lock()) {
@@ -235,6 +245,10 @@ pub fn mcp_config(args: Vec<String>) -> i32 {
         "mcpServers": { "rolidium": { "command": exe, "args": ["mcp", "--root", root] } }
     });
     println!("{}\n", serde_json::to_string_pretty(&json).unwrap_or_default());
+    let (live_cmd, live_json) = crate::live::registration(&root);
+    println!("3. The live window (the model grows in the Rolidium window while the agent works; see docs/MCP-LIVE.md):\n");
+    println!("   {live_cmd}\n");
+    println!("   or in a JSON configuration:\n{live_json}\n");
     println!("The server needs no network and no graphics card. Add \"--timeout\", \"60\" to the arguments to change the time limit of one operation.");
     println!("Documentation: docs/MCP.md");
     0

@@ -51,6 +51,40 @@ pub struct Server {
     pub runner: Runner,
     root: Option<PathBuf>,
     timeout: Duration,
+    /// The live window that does the work (`rolidium mcp --live`): every tool call goes there and the document is the one in the window.
+    pub live: Option<crate::live::LiveClient>,
+    /// `--live` was given: the connection is made at the first tool call (so that the client gets the answer to its first messages at once, also while the window starts).
+    pub live_wanted: bool,
+}
+
+/// The bytes of a base64 text (`None` when it is not one).
+pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a') as u32 + 26),
+            b'0'..=b'9' => Some((c - b'0') as u32 + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let bytes: Vec<u8> = s.bytes().filter(|c| *c != b'=' && !c.is_ascii_whitespace()).collect();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        let mut n = 0u32;
+        for (i, c) in chunk.iter().enumerate() {
+            n |= val(*c)? << (18 - 6 * i);
+        }
+        out.push((n >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((n >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
 }
 
 pub fn base64(data: &[u8]) -> String {
@@ -124,7 +158,21 @@ impl Server {
             runner,
             root,
             timeout,
+            live: None,
+            live_wanted: false,
         })
+    }
+
+    /// The root as text, for the hello of the live channel.
+    pub fn root_text(&self) -> Option<String> {
+        self.root.as_ref().map(|r| r.to_string_lossy().to_string())
+    }
+
+    /// Connects to the window (starting it when it is not running); from now on the window does the work.
+    pub fn connect_live(&mut self, wait: Duration) -> Result<(), String> {
+        let c = crate::live::LiveClient::connect_or_start(self.root_text().as_deref(), wait)?;
+        self.live = Some(c);
+        Ok(())
     }
 
     /// A path from a tool call, checked to lie under the root. Symbolic links are resolved first.
@@ -257,6 +305,9 @@ impl Server {
     /// Carries out one tool call.
     pub fn call_tool(&mut self, tool: &str, args: &Value) -> Result<ToolOutput, String> {
         let cmd = spec::find_by_tool(tool).ok_or_else(|| format!("Unknown tool: {tool}"))?;
+        if self.live_wanted {
+            return Ok(self.call_live(tool, args));
+        }
         if cmd.exec == Exec::Special {
             return Ok(self.render_tool(cmd, args));
         }
@@ -346,6 +397,47 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         }
     }
 
+    /// A tool call handed to the window. When the channel is gone (the window was closed, the person pressed Disconnect) the connection is made again once.
+    fn call_live(&mut self, tool: &str, args: &Value) -> ToolOutput {
+        if self.live.is_none() {
+            // the first call: the window is started when it is not running, and the person may be asked whether the agent may connect
+            if let Err(e) = self.connect_live(Duration::from_secs(90)) {
+                return ToolOutput {
+                    text: e,
+                    image: None,
+                    is_error: true,
+                };
+            }
+        }
+        for attempt in 0..2 {
+            let Some(live) = self.live.as_mut() else { break };
+            match live.call(tool, args) {
+                Ok(a) => {
+                    return ToolOutput {
+                        text: a.text,
+                        image: a.image,
+                        is_error: a.is_error,
+                    }
+                }
+                Err(e) => {
+                    self.live = None;
+                    if attempt == 1 || self.connect_live(Duration::from_secs(20)).is_err() {
+                        return ToolOutput {
+                            text: format!("{e}. The live window is gone: start Rolidium and switch the Live MCP on (the button Live MCP), then call the tool again."),
+                            image: None,
+                            is_error: true,
+                        };
+                    }
+                }
+            }
+        }
+        ToolOutput {
+            text: "The live window is not connected.".into(),
+            image: None,
+            is_error: true,
+        }
+    }
+
     fn render_tool(&mut self, cmd: &Cmd, args: &Value) -> ToolOutput {
         let fail = |m: String| ToolOutput {
             text: m,
@@ -360,7 +452,8 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
             }
         }
         let num = |k: &str| obj.get(k).and_then(Value::as_f64);
-        let (w, h) = (num("width").unwrap_or(800.0), num("height").unwrap_or(600.0));
+        let (dw, dh) = if cmd.name == "snapshot" { (960.0, 540.0) } else { (800.0, 600.0) };
+        let (w, h) = (num("width").unwrap_or(dw), num("height").unwrap_or(dh));
         if !(64.0..=2048.0).contains(&w) || !(64.0..=2048.0).contains(&h) {
             return fail("width and height must be between 64 and 2048 pixels".into());
         }

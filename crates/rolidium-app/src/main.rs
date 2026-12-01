@@ -17,6 +17,7 @@ mod filedialog;
 mod graphics;
 mod guide;
 mod i18n;
+mod livehost;
 mod icons;
 mod logging;
 mod memwatch;
@@ -130,6 +131,13 @@ fn main() -> eframe::Result {
     let valued = ["--selftest", "--backend", "--diagnose", "--window-size"];
     let bench_viewport = args.iter().any(|a| a == "--bench-viewport");
     let demo = args.iter().any(|a| a == "--demo");
+    // `--live`: the live MCP is switched on when the window starts (the agent that started the window is let in without asking)
+    if args.iter().any(|a| a == "--record") {
+        livehost::START_RECORD.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    if args.iter().any(|a| a == "--live") {
+        livehost::START_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     // a document given on the command line: the first argument that is not an option (or the value of --selftest)
     let open_path: Option<std::path::PathBuf> = args
         .iter()
@@ -156,12 +164,14 @@ fn main() -> eframe::Result {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "rolidium - direct modeling CAD (Alpha - developer version)\n\n\
-             USAGE: rolidium [file.rolidium] [--demo] [--version] [--selftest <dir>] [--measure-start] [--bench-viewport]\n\
+             USAGE: rolidium [file.rolidium] [--demo] [--live] [--record] [--version] [--selftest <dir>] [--measure-start] [--bench-viewport]\n\
              rolidium cli ...       the command-line tool (rolidium cli help)\n\
              rolidium mcp --root <dir>   the MCP server for AI assistants (docs/MCP.md)\n\
              rolidium mcp-config    prints ready-made commands that connect the MCP server to a client\n\n\
              file.rolidium      open this document at start (the program starts with an empty document otherwise)\n\
              --demo             start with a 40 x 30 x 20 mm box\n\
+             --record           start in the recording mode (the view only, 1920 x 1080; F10 leaves it)\n\
+             --live             switch the Live MCP on (an AI agent builds in this window, docs/MCP-LIVE.md)\n\
              \
              --backend <b>      graphics backend: auto, dx12, vulkan or gl (default: the setting, else auto)\n\
              --diagnose [file]  save the graphics diagnostics (adapters, log, test pictures) as a zip and exit\n\

@@ -49,9 +49,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub mod bench;
+pub mod live;
 pub mod describe;
 pub mod entry;
 mod links_cmd;
+mod scene_cmd;
+pub use scene_cmd::parse_color;
 pub mod mcp;
 pub mod mesh_cmd;
 pub mod phases;
@@ -91,6 +94,8 @@ pub struct Runner {
     target_body: Option<usize>,
     /// Triangle meshes (STL) next to the document.
     pub meshes: Vec<mesh_cmd::MeshBody>,
+    /// The lines of the commands of the live window (camera, caption...) that were run without a window.
+    pub view_log: Vec<String>,
 }
 
 impl Default for Runner {
@@ -193,6 +198,7 @@ impl Runner {
             quiet: false,
             target_body: None,
             meshes: Vec::new(),
+            view_log: Vec::new(),
         }
     }
 
@@ -1626,6 +1632,9 @@ impl Runner {
             }
             "move-to-group" | "ungroup" | "sketch-pattern" | "sketch-mirror" => {
                 self.run_links_command(&w)?;
+            }
+            "cylinder" | "cone" | "color" | "face-color" | "visible" | "camera" | "caption" | "pace" | "xray" | "snapshot" | "camera-mode" => {
+                self.run_scene_command(&w)?;
             }
             other => return Err(format!("unknown command '{other}'")),
         }

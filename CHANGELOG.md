@@ -6,6 +6,16 @@ version numbers follow [Semantic Versioning](https://semver.org/) (before 1.0, a
 Versions 0.0.0 to 0.1.13 were internal development versions and were not published; they are summarised so that the history of the
 features is visible. 0.2.0 is the first public release.
 
+## [Unreleased] - 0.4.0
+
+### Added
+- **The live MCP** (D86): `rolidium mcp --live` hands the steps of an AI agent (Claude Code, Claude Desktop) to the Rolidium window over a local channel (a Unix socket, a named pipe on Windows; no port, no network), so that the model grows in the window. The button **Live MCP** in the View block (and `rolidium --live`) shows the state and the exact commands for Claude Code and Claude Desktop with Copy buttons; the window asks "Allow / Refuse" when it was not switched on; **AGENT CONNECTED** with **Disconnect** is always shown. Every step of the agent is a step of Undo; the view can be turned meanwhile; a step made while the person edits is made again on the new state. `docs/MCP-LIVE.md` is the guide for a beginner (what MCP is, Claude Code on Linux Mint and Windows, registration, a first test, recording, safety, troubleshooting).
+- **New tools:** `add_cylinder`, `add_cone`, `set_color` (bodies), `set_face_color`, `set_visible`, and for the live window `camera`, `camera_mode` (follow, orbit, fixed), `set_caption`, `set_pace`, `set_xray`, `snapshot_view` (a picture of the live view, returned to the agent) and `save_document` (with the history). Errors say what is wrong and what to try.
+- **The live view:** a new or changed body is outlined, a failed step is shown with a red frame and its message, the correction that follows is the next step; a caption and a counter in the corners; the camera follows the build, orbits or stays; the pace (0 to 5 s) between steps.
+- **The recording mode** (F10, `--record`; D87): only the view, 1920 x 1080 or 1080 x 1920, a gradient background and a soft shadow (off on software drawing), a small logo with the version, the grid optional, a sequence of PNG pictures as an option.
+- **Replay the build** (D88): the history of the document (steps, failures, Undo, Redo) is played from the empty scene, with the mistakes and the corrections or only the finished build; the history is saved in the file (`docs/FILE-FORMAT.md`; 0.3.2 opens such a file and keeps the history without using it).
+- Examples `examples/live-chassis.rolidium` and `examples/live-aircraft.rolidium` with their history, and the scripts `examples/live/*.py` that build them through the live MCP (with a mistake and its correction on purpose); `scripts/mcpclient.py`, a scripted MCP client; window test t83.
+
 ## [0.3.2] - 2026-12-01
 
 ### Added
