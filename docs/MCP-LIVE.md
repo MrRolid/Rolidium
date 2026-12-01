@@ -30,7 +30,7 @@ Without the live mode the server builds the model in its own memory and has no w
 - Claude Code starts the helper `rolidium mcp --live` itself, when it needs it.
 - The helper connects to the Rolidium window through a **local channel**: a Unix socket file in your runtime folder (`/run/user/1000/rolidium-live.sock`, readable only by you) on Linux, a named pipe on Windows. **There is no TCP port and no network.**
 - If no window is running, the helper starts one.
-- The window asks you "An agent wants to connect: Allow / Refuse", unless you have switched the **Live MCP** on yourself (the button in the *View* block), which means "I am waiting for an agent".
+- The window asks you "An agent wants to connect: Allow / Refuse", unless you have switched the **Live MCP** on yourself (menu *Video*, item *Live MCP*, in the *View* block), which means "I am waiting for an agent".
 - While an agent is connected the window shows a red **AGENT CONNECTED** label with the button **Disconnect**.
 
 ## Install Claude Code
@@ -63,7 +63,7 @@ The installation commands change from time to time; the current ones are on <htt
 
 ## Connect Rolidium
 
-Unpack Rolidium (the folder with the program `rolidium`, or `rolidium.exe` on Windows), or install the `.deb`. Then **let Rolidium tell you the exact commands**: in the Rolidium window press **Live MCP** in the *View* block. The window shows the state ("Waiting for an agent") and two texts with the real path of the program on your computer, each with a **Copy** button. The same texts come from `rolidium mcp-config`.
+Unpack Rolidium (the folder with the program `rolidium`, or `rolidium.exe` on Windows), or install the `.deb`. Then **let Rolidium tell you the exact commands**: in the Rolidium window open the menu **Video** in the *View* block and choose **Live MCP**. The window shows the state ("Waiting for an agent") and two texts with the real path of the program on your computer, each with a **Copy** button. The same texts come from `rolidium mcp-config`.
 
 ### Claude Code
 
@@ -94,7 +94,7 @@ Restart Claude Desktop. A small icon of tools appears in the message box.
 
 ## A first test
 
-1. Start Rolidium and press **Live MCP** in the *View* block (the panel opens: "Waiting for an agent").
+1. Start Rolidium, open the menu **Video** in the *View* block and choose **Live MCP** (the panel opens: "Waiting for an agent").
 2. In the terminal, in the folder `~/rolidium-models`, run `claude`.
 3. Type:
 
@@ -118,7 +118,7 @@ Restart Claude Desktop. A small icon of tools appears in the message box.
 
 Rolidium does not record; use **OBS Studio** (free, <https://obsproject.com>) or any screen recorder.
 
-1. In Rolidium press **F10** (or the button *Recording mode* in the *View* block, or start with `rolidium --record`). The panels go; only the view stays, in a picture of a fixed shape, with a clean background with a gradient, a soft shadow under the model and a small Rolidium logo with the version. Move the pointer to the top left corner for the controls: **1920 x 1080** or **1080 x 1920** (upright, for short videos), **Grid** on or off, **Logo**, **Gradient and shadow**, and **Save pictures (PNG)** (a sequence of pictures, 30 a second, in `~/rolidium-recordings/`; ffmpeg is not part of Rolidium, join them with your own program).
+1. In Rolidium press **F10** (or *Video*, *Recording mode* in the *View* block, or start with `rolidium --record`). The panels go; only the view stays, in a picture of a fixed shape, with a clean background with a gradient, a soft shadow under the model and a small Rolidium logo with the version. Move the pointer to the top left corner for the controls: **1920 x 1080** or **1080 x 1920** (upright, for short videos), **Grid** on or off, **Logo**, **Gradient and shadow**, and **Save pictures (PNG)** (a sequence of pictures, 30 a second, in `~/rolidium-recordings/`; ffmpeg is not part of Rolidium, join them with your own program).
 2. In OBS add a **Window Capture** (Linux: *Window Capture (Xcomposite)*) of Rolidium and set the canvas to 1920 x 1080 (or 1080 x 1920).
 3. Press **F10** again to leave.
 
@@ -137,11 +137,11 @@ Paste this in Claude Code with the live window open (Live MCP on, F10 for record
     4. Hubs, rims (light grey) and tyres (dark; round the edges of the tyre).
     Use mirror_body and linear_pattern for the parts that repeat. Name every body. If a step fails, read the message, say in the caption what you change, and fix it. Finish with camera orbit and a snapshot, and save the model as chassis.rolidium.
 
-`examples/live/chassis.py` and `examples/live/aircraft.py` are scripted versions of such builds (they call the same tools, with a mistake and its correction on purpose); `examples/live-chassis.rolidium` and `examples/live-aircraft.rolidium` are their results **with the history**: open one and press **Replay the build**.
+`examples/live/chassis.py` and `examples/live/aircraft.py` are scripted versions of such builds (they call the same tools, with a mistake and its correction on purpose); `examples/live-chassis.rolidium` and `examples/live-aircraft.rolidium` are their results **with the history**: open one and choose *Video*, **Replay the build**.
 
 ## Replay the build
 
-*Replay the build* (button in the *View* block) plays the history of the document from the empty scene to the end, with the pace and the camera of the live mode. *With the mistakes and the corrections* shows the failed steps (red frame and the message), and what was taken back (Undo) and brought again (Redo), as it went; *Only the finished build* leaves them out. It works for a model that you built by hand as well. The history is saved in the file (`docs/FILE-FORMAT.md`); older Rolidium files have none, and Rolidium 0.3.2 opens a file with a history and keeps it without using it.
+*Replay the build* (menu *Video* in the *View* block) plays the history of the document from the empty scene to the end, with the pace and the camera of the live mode. *With the mistakes and the corrections* shows the failed steps (red frame and the message), and what was taken back (Undo) and brought again (Redo), as it went; *Only the finished build* leaves them out. It works for a model that you built by hand as well. The history is saved in the file (`docs/FILE-FORMAT.md`); older Rolidium files have none, and Rolidium 0.3.2 opens a file with a history and keeps it without using it.
 
 ## Safety
 
@@ -153,7 +153,7 @@ Also: the channel is a local file that only you can open, there is no port; the 
 
 ## If it does not connect
 
-- **"The Rolidium window did not answer"**: start Rolidium, press **Live MCP** (Waiting for an agent), then repeat the request. On Linux without a screen (ssh) the window cannot start.
+- **"The Rolidium window did not answer"**: start Rolidium, choose *Video*, **Live MCP** (Waiting for an agent), then repeat the request. On Linux without a screen (ssh) the window cannot start.
 - **The command `claude` is not found**: open a new terminal after the installation.
 - **`claude mcp list` shows the server as failed**: run the command of the Live MCP panel in a terminal yourself (`/path/to/rolidium mcp --live --root ~/rolidium-models`), it should print "rolidium-mcp: no --root given" only if the root is missing and otherwise wait silently for messages (stop it with Ctrl+C). The path in the registration must be the real path of the program.
 - **The window says "another Rolidium window already listens"**: only one window is the live window; close the other one.
