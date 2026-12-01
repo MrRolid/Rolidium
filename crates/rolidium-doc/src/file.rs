@@ -1458,7 +1458,10 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
         if let Some(mut link) = link_from(id, &j, base, &state)? {
             for a in l["after"].as_array().cloned().unwrap_or_default() {
                 if let Some(n) = a["file"].as_str() {
-                    if let Some(tool) = read_entry(&mut zip, n).ok().and_then(|d| Solid::read_brep(&d).ok()) {
+                    if let Some(tool) = read_entry(&mut zip, n)
+                        .ok()
+                        .and_then(|d| Solid::read_brep(&d).ok())
+                    {
                         link.after.push((tool, a["add"].as_bool().unwrap_or(true)));
                         known.push(n.to_string());
                     }

@@ -291,10 +291,11 @@ fn listen(name: &str, tx: Sender<HostEvent>, wake: Wake) -> Result<(), String> {
         // SAFETY: the handle was just made and is owned by nobody else
         Some(unsafe { std::fs::File::from_raw_handle(h as _) })
     };
-    let first = make(true)
-        .ok_or_else(|| {
-            format!("another Rolidium window already listens for the live MCP, or the pipe cannot be made ({name})")
-        })?;
+    let first = make(true).ok_or_else(|| {
+        format!(
+            "another Rolidium window already listens for the live MCP, or the pipe cannot be made ({name})"
+        )
+    })?;
     std::thread::Builder::new()
         .name("rolidium-live-accept".into())
         .spawn(move || {
@@ -345,7 +346,10 @@ mod tests {
         // and it really listens
         assert!(std::os::unix::net::UnixStream::connect(&sock).is_ok());
         drop(h);
-        assert!(!std::path::Path::new(&sock).exists(), "a normal end removes the file");
+        assert!(
+            !std::path::Path::new(&sock).exists(),
+            "a normal end removes the file"
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 

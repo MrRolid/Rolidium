@@ -741,7 +741,8 @@ fn apply(st: &mut State, link: &mut Link, out: Outcome, next: &mut u64) {
             match solid.boolean_checked(tool, op) {
                 Ok(r) => solid = r.solid,
                 Err(_) => link.warnings.push(
-                    "something that was added to the body by hand could not be done again after the change".into(),
+                    "something that was added to the body by hand could not be done again after the change"
+                        .into(),
                 ),
             }
         }
@@ -1732,7 +1733,8 @@ impl Rigid {
         }
     }
     fn solid(&self, s: &Solid) -> Result<Solid, DocError> {
-        Ok(s.moved(self.translation, self.pivot, self.axis, self.angle)?.solid)
+        Ok(s.moved(self.translation, self.pivot, self.axis, self.angle)?
+            .solid)
     }
     fn anchor(&self, a: &bodyfeat::FaceAnchor) -> bodyfeat::FaceAnchor {
         let mut a = a.clone();
@@ -1798,7 +1800,10 @@ pub(crate) fn follow_move(before: &State, after: &mut State, bodies: &[BodyId], 
             let Some(kind) = moved_kind(&l.kind, mv) else {
                 continue 'bodies;
             };
-            if l.fill.as_ref().is_some_and(|f| matches!(f.rect, RectRef::Sketch { .. })) {
+            if l.fill
+                .as_ref()
+                .is_some_and(|f| matches!(f.rect, RectRef::Sketch { .. }))
+            {
                 continue 'bodies;
             }
             // the source bodies go with it, unless they stand in another link or were moved too
@@ -1806,9 +1811,11 @@ pub(crate) fn follow_move(before: &State, after: &mut State, bodies: &[BodyId], 
                 if bodies.contains(s) {
                     continue;
                 }
-                let elsewhere = after.links.iter().enumerate().any(|(j, o)| {
-                    !mine.contains(&j) && (o.sources.contains(s) || o.results.contains(s))
-                });
+                let elsewhere = after
+                    .links
+                    .iter()
+                    .enumerate()
+                    .any(|(j, o)| !mine.contains(&j) && (o.sources.contains(s) || o.results.contains(s)));
                 if elsewhere || !after.bodies.iter().any(|b| b.id == *s) {
                     continue 'bodies;
                 }
@@ -1898,7 +1905,9 @@ pub(crate) fn keep_material_edits(
     for x in bodies {
         let was = before.bodies.iter().find(|b| b.id == x);
         let is = after.bodies.iter().find(|b| b.id == x);
-        let (Some(was), Some(is)) = (was, is) else { continue };
+        let (Some(was), Some(is)) = (was, is) else {
+            continue;
+        };
         if was.solid.shape_id() == is.solid.shape_id() {
             continue;
         }
@@ -1910,7 +1919,11 @@ pub(crate) fn keep_material_edits(
             .filter(|(_, l)| l.results.contains(&x))
             .map(|(i, _)| i)
             .collect();
-        if mine.is_empty() || mine.iter().any(|&i| after.links[i].kind.mode().target() != Some(x) || after.links[i].results != [x]) {
+        if mine.is_empty()
+            || mine
+                .iter()
+                .any(|&i| after.links[i].kind.mode().target() != Some(x) || after.links[i].results != [x])
+        {
             continue;
         }
         let last = *mine.last().unwrap();

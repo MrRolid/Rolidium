@@ -783,7 +783,10 @@ pub fn last_kernel_lines(log: &str, n: usize) -> Vec<String> {
         // a crash leaves no line that says the program ended; a proper end does, and the next start is then no restart after a crash
         let after = &lines[*last + 1..];
         if let Some(pos) = after.iter().position(|l| l.contains("] starting: ")) {
-            if !after[..pos].iter().any(|l| l.contains(crate::session::ENDED_NORMALLY)) {
+            if !after[..pos]
+                .iter()
+                .any(|l| l.contains(crate::session::ENDED_NORMALLY))
+            {
                 out.push(format!("(the program started again after it: {})", after[pos]));
             }
         }

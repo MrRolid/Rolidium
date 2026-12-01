@@ -1162,7 +1162,11 @@ impl App {
     fn set_meshes(&mut self, mut meshes: Vec<MeshEntry>) {
         // the faces that have a colour of their own come from the document
         // (in the replay of a build: from the state that is shown, not from the document)
-        let shown = if self.replay.open { self.replay.shown_state() } else { None };
+        let shown = if self.replay.open {
+            self.replay.shown_state()
+        } else {
+            None
+        };
         for e in meshes.iter_mut() {
             e.face_colors = match &shown {
                 Some(st) => rolidium_doc::face_colors_in(st, e.id),

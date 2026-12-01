@@ -4,7 +4,8 @@
 //! electronics box of the first real use of the live MCP: posts in a hollow box, and a lid with a row of holes that is lifted.
 use rolidium_doc::file::{load_from_bytes, save_to_bytes};
 use rolidium_doc::{
-    Axis, BodyId, Command, CombineOp, DocError, Document, FaceAnchor, LinearParams, LinkKind, PatternMode, ShellParams,
+    Axis, BodyId, CombineOp, Command, DocError, Document, FaceAnchor, LinearParams, LinkKind, PatternMode,
+    ShellParams,
 };
 use rolidium_kernel::{DVec3, FaceKind, Solid};
 use std::f64::consts::PI;
@@ -33,7 +34,11 @@ fn top(s: &Solid) -> FaceAnchor {
 }
 
 fn shell_box(d: &mut Document) -> (BodyId, ShellParams) {
-    let b = add(d, "box", Solid::cuboid(DVec3::ZERO, DVec3::new(40.0, 30.0, 20.0)).unwrap());
+    let b = add(
+        d,
+        "box",
+        Solid::cuboid(DVec3::ZERO, DVec3::new(40.0, 30.0, 20.0)).unwrap(),
+    );
     let mut p = ShellParams::new(b, 2.0);
     p.open = vec![top(&d.body(b).unwrap().solid)];
     d.apply(Command::AddLink {
@@ -46,7 +51,11 @@ fn shell_box(d: &mut Document) -> (BodyId, ShellParams) {
 }
 
 fn post(d: &mut Document, x: f64, y: f64) -> BodyId {
-    add(d, "post", Solid::cylinder(3.0, 11.0, DVec3::new(x, y, 1.0), DVec3::Z).unwrap())
+    add(
+        d,
+        "post",
+        Solid::cylinder(3.0, 11.0, DVec3::new(x, y, 1.0), DVec3::Z).unwrap(),
+    )
 }
 
 #[test]
@@ -65,7 +74,10 @@ fn posts_can_be_added_to_a_shell_and_stay_when_the_wall_changes() {
     assert_eq!(d.state().links.len(), 1, "the link stays");
     // the post stands from the floor (z 2) to z 12; the part below the floor was inside it already
     let with_post = vol(&d, b);
-    assert!((with_post - (shell + PI * 9.0 * 10.0)).abs() < 1.0, "{with_post} {shell}");
+    assert!(
+        (with_post - (shell + PI * 9.0 * 10.0)).abs() < 1.0,
+        "{with_post} {shell}"
+    );
     // the wall gets thicker: the shell is made again and the post is put back
     p.thickness = 3.0;
     let link = d.state().links[0].id;
@@ -105,13 +117,24 @@ fn the_edits_by_hand_are_in_the_file() {
     })
     .unwrap();
     let thick = vol(&d2, b);
-    assert!((thick - (24000.0 - 34.0 * 24.0 * 17.0 + PI * 9.0 * 9.0)).abs() < 1.5, "{thick}");
+    assert!(
+        (thick - (24000.0 - 34.0 * 24.0 * 17.0 + PI * 9.0 * 9.0)).abs() < 1.5,
+        "{thick}"
+    );
 }
 
 /// A plate (the lid) with a row of three holes made by a pattern of one cylinder.
 fn lid_with_holes(d: &mut Document) -> (BodyId, BodyId) {
-    let lid = add(d, "lid", Solid::cuboid(DVec3::ZERO, DVec3::new(60.0, 40.0, 3.0)).unwrap());
-    let cutter = add(d, "cutter", Solid::cylinder(2.0, 5.0, DVec3::new(10.0, 20.0, -1.0), DVec3::Z).unwrap());
+    let lid = add(
+        d,
+        "lid",
+        Solid::cuboid(DVec3::ZERO, DVec3::new(60.0, 40.0, 3.0)).unwrap(),
+    );
+    let cutter = add(
+        d,
+        "cutter",
+        Solid::cylinder(2.0, 5.0, DVec3::new(10.0, 20.0, -1.0), DVec3::Z).unwrap(),
+    );
     d.apply(Command::AddLink {
         kind: LinkKind::Linear(
             LinearParams {
@@ -166,8 +189,16 @@ fn a_lid_with_holes_made_by_a_pattern_can_be_lifted_and_turned() {
     })
     .unwrap();
     let p = d.body(lid).unwrap().solid.props().unwrap();
-    assert!((p.min.z - 50.0).abs() < 1e-6, "the lid stays where it was moved to: {}", p.min.z);
-    assert!((vol(&d, lid) - (7200.0 - 4.0 * PI * 4.0 * 3.0)).abs() < 0.5, "{}", vol(&d, lid));
+    assert!(
+        (p.min.z - 50.0).abs() < 1e-6,
+        "the lid stays where it was moved to: {}",
+        p.min.z
+    );
+    assert!(
+        (vol(&d, lid) - (7200.0 - 4.0 * PI * 4.0 * 3.0)).abs() < 0.5,
+        "{}",
+        vol(&d, lid)
+    );
     // turned about its centre by 90 degrees: the row of holes turns with it
     d.apply(Command::Move {
         bodies: vec![lid],
@@ -190,7 +221,11 @@ fn a_lid_with_holes_made_by_a_pattern_can_be_lifted_and_turned() {
     .unwrap();
     let p = d.body(lid).unwrap().solid.props().unwrap();
     assert!((p.max.x - p.min.x - 40.0).abs() < 1e-6 && (p.max.y - p.min.y - 60.0).abs() < 1e-6);
-    assert!((vol(&d, lid) - (7200.0 - 2.0 * PI * 4.0 * 3.0)).abs() < 0.5, "{}", vol(&d, lid));
+    assert!(
+        (vol(&d, lid) - (7200.0 - 2.0 * PI * 4.0 * 3.0)).abs() < 0.5,
+        "{}",
+        vol(&d, lid)
+    );
 }
 
 #[test]

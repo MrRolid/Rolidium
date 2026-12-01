@@ -136,7 +136,9 @@ pub fn history_entries(events: &[HistEvent]) -> Option<BTreeMap<String, Vec<u8>>
             .state
             .face_colors
             .iter()
-            .map(|(b, a, c)| json!({"body": b, "anchor": rolidium_doc::file::face_anchor_json(a), "color": c}))
+            .map(
+                |(b, a, c)| json!({"body": b, "anchor": rolidium_doc::file::face_anchor_json(a), "color": c}),
+            )
             .collect();
         list.push(json!({
             "face_colors": face_colors,
@@ -216,7 +218,9 @@ pub fn read_history(entries: &BTreeMap<String, Vec<u8>>) -> Vec<HistEvent> {
             if let (Some(body), Some(c), Ok(a)) = (
                 f.get("body").and_then(|b| b.as_u64()),
                 c,
-                rolidium_doc::file::face_anchor_from_json(f.get("anchor").unwrap_or(&serde_json::Value::Null)),
+                rolidium_doc::file::face_anchor_from_json(
+                    f.get("anchor").unwrap_or(&serde_json::Value::Null),
+                ),
             ) {
                 state.face_colors.push((body, a, c));
             }
@@ -561,6 +565,8 @@ impl App {
             "plan": self.replay.plan.len(),
             "with_mistakes": self.replay.with_mistakes,
             "shown_bodies": self.replay.shown.as_ref().map(|s| s.bodies.len()),
+            "shown_face_colors": self.replay.shown.as_ref().map(|s| s.face_colors.len()),
+            "waiting": self.replay.waiting.is_some(),
         })
     }
 }

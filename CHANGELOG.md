@@ -37,6 +37,8 @@ features is visible. 0.2.0 is the first public release.
 
 ## [0.3.2] - 2026-12-01
 
+*This version was made (tag `v0.3.2`, packages in `dist/release-0.3.2/`) but **not published**: the last published release before 0.4.0 is 0.3.1. Everything below is in 0.4.0.*
+
 ### Added
 - **A mesh becomes a solid with round surfaces.** The conversion recognises cylinders, cones, spheres and tori as well as planes; boundaries between faces are real lines, circles and ellipses. A hole's diameter and a round's radius can be changed on the converted solid and a wall with rounds next to it can be pulled. Tested there and back on a box with rounded edges, a plate with holes, a counterbore, a countersink and a chamfer, a boss with a cone and a round, and a container with magnet holes (faces by kind, radii, volume and deviation compared); 0.04 to 0.3 s where the flat conversion took 2 to 10 s. If the kernel refuses the result, fewer kinds of surfaces are tried, and at the last the flat conversion. D65, `docs/MESH.md`.
 - **Cutting and joining meshes** (Manifold, vendored and linked statically; D66): Combine for meshes and solids in any combination, a sketch pulled in Cut mode cuts through a mesh, Add and Auto join. In the background, Esc stops it, one step of Undo.

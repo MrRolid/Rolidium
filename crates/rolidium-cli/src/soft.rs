@@ -280,11 +280,7 @@ pub fn render(scene: &SoftScene, camera: &Camera, w: usize, h: usize) -> Vec<u8>
                     n = -n;
                 }
                 let diffuse = 0.30 + 0.50 * n.dot(view).max(0.0) + 0.25 * n.dot(key).max(0.0);
-                let mut col = [
-                    base[0] * diffuse,
-                    base[1] * diffuse,
-                    base[2] * diffuse,
-                ];
+                let mut col = [base[0] * diffuse, base[1] * diffuse, base[2] * diffuse];
                 if highlighted {
                     let o = [1.0, 0.72, 0.25];
                     for i in 0..3 {

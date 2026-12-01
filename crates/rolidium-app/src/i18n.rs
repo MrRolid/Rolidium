@@ -834,8 +834,27 @@ mod coverage {
             ("replay.rs", include_str!("app/replay.rs")),
             ("toolbar.rs", include_str!("app/toolbar.rs")),
         ];
-        let calls = [".label(\"", ".button(\"", ".heading(\"", "RichText::new(\"", ".checkbox(", ".selectable_value(", ".radio_value(", "Window::new(\"", ".on_hover_text(\"", ".colored_label("];
-        let allowed = ["\"mm\"", "\"●\"", "\"x\"", "\"1920 x 1080\"", "\"1080 x 1920\"", "\"s\"", "\"x\")"];
+        let calls = [
+            ".label(\"",
+            ".button(\"",
+            ".heading(\"",
+            "RichText::new(\"",
+            ".checkbox(",
+            ".selectable_value(",
+            ".radio_value(",
+            "Window::new(\"",
+            ".on_hover_text(\"",
+            ".colored_label(",
+        ];
+        let allowed = [
+            "\"mm\"",
+            "\"●\"",
+            "\"x\"",
+            "\"1920 x 1080\"",
+            "\"1080 x 1920\"",
+            "\"s\"",
+            "\"x\")",
+        ];
         let mut bad = Vec::new();
         for (name, src) in files {
             let src = src.split("#[cfg(test)]").next().unwrap_or(src);
@@ -849,7 +868,13 @@ mod coverage {
                             let lit_end = rest[q + 1..].find('"').map(|e| q + 2 + e).unwrap_or(rest.len());
                             let lit = &rest[q..lit_end];
                             let via_tr = before.contains("tr(") || before.contains("trf(");
-                            if !via_tr && !allowed.iter().any(|a| lit.starts_with(&a[..a.len().min(lit.len())]) && lit == *a) && lit.chars().any(|ch| ch.is_alphabetic()) && !before.contains("format!") {
+                            if !via_tr
+                                && !allowed
+                                    .iter()
+                                    .any(|a| lit.starts_with(&a[..a.len().min(lit.len())]) && lit == *a)
+                                && lit.chars().any(|ch| ch.is_alphabetic())
+                                && !before.contains("format!")
+                            {
                                 bad.push(format!("{name}:{}: {}", n + 1, line.trim()));
                             }
                         }
@@ -857,7 +882,11 @@ mod coverage {
                 }
             }
         }
-        assert!(bad.is_empty(), "text that skips the translation:\n{}", bad.join("\n"));
+        assert!(
+            bad.is_empty(),
+            "text that skips the translation:\n{}",
+            bad.join("\n")
+        );
     }
 
     /// The Czech file must not translate texts that no longer exist (it would silently rot).

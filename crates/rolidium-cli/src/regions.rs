@@ -4,8 +4,8 @@
 //! added, so an agent that listed the regions and then used one would find the numbers of the others changed. A label is given to a region when it is first listed
 //! and stays with it: it is found again by where it lies and how big it is. A label that was handed out is never given to another region.
 
-use rolidium_doc::SketchId;
 use rolidium_doc::rolidium_sketch::Region;
+use rolidium_doc::SketchId;
 use std::collections::HashMap;
 
 /// Where a region lies and how big it is: the centre of its area, the area and the size of its box.

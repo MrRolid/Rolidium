@@ -186,7 +186,11 @@ fn the_colour_of_a_face_goes_with_the_body_that_is_moved_turned_or_copied() {
         .unwrap();
     };
     mv(&mut d, vec![id], DVec3::new(100.0, 0.0, 50.0), 0.0, false);
-    assert_eq!(d.face_colors_of(id).len(), 1, "a move keeps the colour of the face");
+    assert_eq!(
+        d.face_colors_of(id).len(),
+        1,
+        "a move keeps the colour of the face"
+    );
     // turned by 90 degrees about Y: the top face looks along X now, and is still green
     mv(&mut d, vec![id], DVec3::ZERO, std::f64::consts::FRAC_PI_2, false);
     let colours = d.face_colors_of(id);
@@ -198,5 +202,9 @@ fn the_colour_of_a_face_goes_with_the_body_that_is_moved_turned_or_copied() {
     mv(&mut d, vec![id], DVec3::new(0.0, 80.0, 0.0), 0.0, true);
     let copy = d.bodies().last().unwrap().id;
     assert_ne!(copy, id);
-    assert_eq!(d.face_colors_of(copy).len(), 1, "a copy keeps the colour of the face");
+    assert_eq!(
+        d.face_colors_of(copy).len(),
+        1,
+        "a copy keeps the colour of the face"
+    );
 }

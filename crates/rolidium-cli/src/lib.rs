@@ -699,7 +699,13 @@ impl Runner {
                     .sketch
                     .and_then(|id| self.doc.sketches().iter().position(|s| s.id == id))
                     .map(|i| i + 1);
-                let v = describe::describe(&self.doc, self.target_body, full, current, &mut self.region_labels)?;
+                let v = describe::describe(
+                    &self.doc,
+                    self.target_body,
+                    full,
+                    current,
+                    &mut self.region_labels,
+                )?;
                 self.say(v.to_string());
             }
             "select" => {

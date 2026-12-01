@@ -136,7 +136,11 @@ pub fn apply_background_effects(rgba: &mut [u8], w: u32, h: u32) {
         let dy = (v - cy) / ry;
         for x in 0..w as usize {
             let i = (y * w as usize + x) * 4;
-            let c = [rgba[i] as f32 / 255.0, rgba[i + 1] as f32 / 255.0, rgba[i + 2] as f32 / 255.0];
+            let c = [
+                rgba[i] as f32 / 255.0,
+                rgba[i + 1] as f32 / 255.0,
+                rgba[i + 2] as f32 / 255.0,
+            ];
             if (0..3).all(|k| (c[k] - bg[k]).abs() < 0.012) {
                 let u = (x as f32 + 0.5) / w as f32;
                 let dx = (u - cx) / rx;
