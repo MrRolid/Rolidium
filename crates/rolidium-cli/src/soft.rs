@@ -16,6 +16,8 @@ pub struct SoftBody<'a> {
     pub color: [f32; 3],
     pub highlight_faces: HashSet<u32>,
     pub highlight_edges: HashSet<u32>,
+    /// Faces that have a colour of their own (by the number of the face).
+    pub face_colors: Vec<(u32, [f32; 3])>,
 }
 
 #[derive(Default)]
@@ -264,6 +266,11 @@ pub fn render(scene: &SoftScene, camera: &Camera, w: usize, h: usize) -> Vec<u8>
                 continue;
             };
             let highlighted = body.highlight_faces.contains(&m.tri_face[t]);
+            let base = body
+                .face_colors
+                .iter()
+                .find(|(f, _)| *f == m.tri_face[t])
+                .map_or(body.color, |(_, c)| *c);
             let ns = [m.normals[ids[0]], m.normals[ids[1]], m.normals[ids[2]]];
             cv.triangle([a, b, c], |bary| {
                 let p = ps[0] * bary[0] + ps[1] * bary[1] + ps[2] * bary[2];
@@ -274,9 +281,9 @@ pub fn render(scene: &SoftScene, camera: &Camera, w: usize, h: usize) -> Vec<u8>
                 }
                 let diffuse = 0.30 + 0.50 * n.dot(view).max(0.0) + 0.25 * n.dot(key).max(0.0);
                 let mut col = [
-                    body.color[0] * diffuse,
-                    body.color[1] * diffuse,
-                    body.color[2] * diffuse,
+                    base[0] * diffuse,
+                    base[1] * diffuse,
+                    base[2] * diffuse,
                 ];
                 if highlighted {
                     let o = [1.0, 0.72, 0.25];

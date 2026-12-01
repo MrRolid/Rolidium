@@ -10,6 +10,7 @@ This page is for someone who has never used MCP. You will install Claude Code, c
 - [What you see in the window](#what-you-see-in-the-window)
 - [Recording a video](#recording-a-video)
 - [A good request for the car chassis](#a-good-request-for-the-car-chassis)
+- [A good request for an electronics box](#a-good-request-for-an-electronics-box)
 - [Safety: what the agent may and may not do](#safety)
 - [If it does not connect](#if-it-does-not-connect)
 
@@ -48,6 +49,10 @@ The installation commands change from time to time; the current ones are on <htt
 
    (If you prefer Node: `sudo apt install nodejs npm` and then `npm install -g @anthropic-ai/claude-code`.)
 3. Close the terminal and open a new one, so that the command `claude` is found. Check it: `claude --version`.
+   **If the command `claude` is "not found"** after that, the installer put it in `~/.local/bin`, which is not in your `PATH`. Add it once and open a new terminal window:
+
+       echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+
 4. Go to a folder for your work and start it: `mkdir -p ~/rolidium-models && cd ~/rolidium-models && claude`. The first time it opens a browser page to log in.
 
 ### Windows 10 and 11
@@ -65,13 +70,23 @@ The installation commands change from time to time; the current ones are on <htt
 
 Unpack Rolidium (the folder with the program `rolidium`, or `rolidium.exe` on Windows), or install the `.deb`. Then **let Rolidium tell you the exact commands**: in the Rolidium window open the menu **Video** in the *View* block and choose **Live MCP**. The window shows the state ("Waiting for an agent") and two texts with the real path of the program on your computer, each with a **Copy** button. The same texts come from `rolidium mcp-config`.
 
+If a **Copy** button seems to do nothing (on some desktops the clipboard of a program is not shared with the terminal), press **Save to a file**: the commands are written to `rolidium-live-mcp.txt` in your home folder, and the window shows the path. Or print them in a terminal: `rolidium mcp-config`.
+
+**The terminal kitty** pastes from its own "selection" with Shift+Insert, not from the normal clipboard. To paste what the Copy button put in the clipboard with Shift+Insert, add this line to `~/.config/kitty/kitty.conf` and restart kitty:
+
+    map shift+insert paste_from_clipboard
+
+(Ctrl+Shift+V works in kitty without it.)
+
 ### Claude Code
 
 Paste the command of the window in a terminal, once. It looks like this (the paths are yours):
 
     claude mcp add rolidium-live -- /home/me/rolidium-0.4.0/rolidium mcp --live --root /home/me/rolidium-models
 
-`--root` is the only folder the agent may read from and write to. Check that it is registered: `claude mcp list`. Inside Claude Code the command `/mcp` shows the state of the servers.
+`--root` is the only folder the agent may read from and write to. **The folder must exist**: make it first (`mkdir -p ~/rolidium-models`), otherwise the agent cannot save anything. Check that it is registered: `claude mcp list`.
+
+The command `claude mcp add` is needed **once**. If you run it again, the answer "already exists" is fine: it is already registered, nothing is wrong (to change it, `claude mcp remove rolidium-live` first). Inside Claude Code the command `/mcp` shows the state of the servers.
 
 To avoid a question for every step (a video with permission questions on the screen is no fun) allow the tools of this server once: in Claude Code type `/permissions` and add the rule `mcp__rolidium-live` to *Allow*, or answer *Yes, and don't ask again* the first time.
 
@@ -124,6 +139,19 @@ Rolidium does not record; use **OBS Studio** (free, <https://obsproject.com>) or
 
 On an old computer or without Vulkan the drawing is done by the processor (the status bar says "software drawing"). The gradient and the shadow are then off by themselves; the live view and the recording mode run at 1280 x 720 (see `docs/DECISIONS.md`, D87, for the measured frame rates).
 
+### Before you record
+
+1. Start with an **empty scene** (*New*), so that the video begins with nothing on the screen.
+2. Set the camera to **Follow the build** (the panel of the Live MCP, or ask the agent for `camera_mode follow`), and set the **pace** (the shortest time between two steps) to 1 or 1.5 s: with 0 the model appears too fast to follow.
+3. Press **F10** (recording mode) *after* the agent is connected, and press it again when the video is finished.
+4. Ask the agent to name the phases with `set_caption`.
+
+### Recording with OBS
+
+1. In OBS add a source **Window Capture** (Linux X11: *Window Capture (Xcomposite)*) and choose the Rolidium window. **Turn off *Capture Cursor*** in the properties of the source, so that the mouse pointer is not in the video.
+2. Set the canvas (*Settings, Video*) to 1920 x 1080 (or 1080 x 1920 for upright video). Right-click the source and choose **Transform, Fit to Screen**.
+3. Record to **mkv** (*Settings, Output, Recording Format*): a file that is not damaged when the program or the computer stops during the recording. When you are done, convert it: in OBS *File, Remux Recordings*, which makes an **mp4** without losing quality (or `ffmpeg -i video.mkv -c copy video.mp4`).
+
 Tips: ask the agent to use `set_caption` for every phase and `camera_mode follow` or `orbit`; set the pace to 1.5 s for a calm video; allow the tools in advance (above).
 
 ## A good request for the car chassis
@@ -138,6 +166,14 @@ Paste this in Claude Code with the live window open (Live MCP on, F10 for record
     Use mirror_body and linear_pattern for the parts that repeat. Name every body. If a step fails, read the message, say in the caption what you change, and fix it. Finish with camera orbit and a snapshot, and save the model as chassis.rolidium.
 
 `examples/live/chassis.py` and `examples/live/aircraft.py` are scripted versions of such builds (they call the same tools, with a mistake and its correction on purpose); `examples/live-chassis.rolidium` and `examples/live-aircraft.rolidium` are their results **with the history**: open one and choose *Video*, **Replay the build**.
+
+## A good request for an electronics box
+
+The example `examples/live-maker-box.rolidium` was built by `examples/live/maker_box.py` with these calls (open it and press *Replay the build*; it has three mistakes and their corrections). A request that leads there:
+
+    Use the rolidium-live tools. Build an electronics box with a lid, step by step, and say in a caption what you are doing before each phase. Inside it is 70 x 50 x 30 mm, the walls are 2 mm, the four vertical edges are rounded R4. Four posts with holes for M3 screws, a USB-C opening (9 x 3.2 mm) and a hole for a light in the front wall. The lid is 3 mm thick with a collar that fits inside the box with a clearance of 0.2 mm, has ventilation holes in a honeycomb pattern and the words MAKER BOX engraved in it. Colours: the box dark grey, the lid orange, the letters and the screws white. At the end lift the lid above the box and let the camera circle it. Save it as maker-box.rolidium.
+
+Things the agent can rely on: a box made hollow by `shell_body` (a *link*) takes posts and cuts and a lid with holes from a pattern can be moved, without removing the links (D89); the labels of the regions of a sketch stay the same when other regions are used (D90).
 
 ## Replay the build
 
@@ -154,9 +190,12 @@ Also: the channel is a local file that only you can open, there is no port; the 
 ## If it does not connect
 
 - **"The Rolidium window did not answer"**: start Rolidium, choose *Video*, **Live MCP** (Waiting for an agent), then repeat the request. On Linux without a screen (ssh) the window cannot start.
-- **The command `claude` is not found**: open a new terminal after the installation.
+- **The command `claude` is not found**: open a new terminal after the installation; if it is still not found: `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc` and open a new terminal.
 - **`claude mcp list` shows the server as failed**: run the command of the Live MCP panel in a terminal yourself (`/path/to/rolidium mcp --live --root ~/rolidium-models`), it should print "rolidium-mcp: no --root given" only if the root is missing and otherwise wait silently for messages (stop it with Ctrl+C). The path in the registration must be the real path of the program.
-- **The window says "another Rolidium window already listens"**: only one window is the live window; close the other one.
+- **The window says "another Rolidium window already listens"** (the panel names the file of the channel): only one window is the live window; close the other one, and this one takes its place over by itself after a moment (or press **Try again**). A channel left by a window that was killed is taken over at once. To run two windows on purpose give each its own channel: start the window with `ROLIDIUM_LIVE_CHANNEL=/tmp/my-channel.sock` and put the same variable in the registration of the agent.
+- **The copy button gives nothing / Shift+Insert pastes nothing**: press **Save to a file** in the panel (the file is `rolidium-live-mcp.txt` in your home folder) or run `rolidium mcp-config`; for kitty see "Connect Rolidium" above.
+- **The agent says a body "is made by the link"**: a body of a pattern, a mirror, a shell or a text can take material (merge, cut, extrude a sketch) and can be moved or turned without any trouble; for another edit the message names the tool `unlink` and the number of the link: the agent calls it and repeats the step (the body stays as it is; Ctrl+Z brings the link back).
+- **The agent used a region that "no longer exists"**: the labels of the regions of a sketch (`list_regions`) do not change when another region is used; a used region is gone, and the message lists the regions that are left.
 - **The agent says the tools are not there**: in Claude Code check `/mcp`; after `claude mcp add` start a new Claude Code session.
 - **A step is refused with "The model was changed in the window while this step was calculated"**: you edited at the same moment three times in a row; tell the agent to repeat it.
 - **Nothing is drawn / the window is black**: see `docs/WINDOWS.md` and the setting *Graphics backend*; the live mode works with software drawing.

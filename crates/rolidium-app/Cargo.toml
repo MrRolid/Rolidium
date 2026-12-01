@@ -33,4 +33,5 @@ sys-locale = "0.3"
 
 [dev-dependencies]
 rqrr = "0.9"
+arboard = { version = "3.7", default-features = false }
 serde_json.workspace = true

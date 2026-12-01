@@ -234,6 +234,26 @@ Nothing here is done, and it is not decided which parts will be in the open core
 * Editing the G-code by hand resets the status to unverified.
 * The header of every program carries the Rolidium version and a fingerprint of the settings it was generated with.
 
+## Goals for 0.5
+
+The series 0.4.x goes on until these are met (D92). Each one is a test that can be run, not a feeling:
+
+1. **A beginner builds a part from the guide.** A person who has never used a 3D program builds a plate with holes and a hollow box with a lid from `docs/GUIDE` in 30 minutes, without asking anybody (tried with at least three people).
+2. **No stop that has no way out.** Every refusal of the program says what to do next and does it with one click (the way out of a body held by a link is an example, D89); a list of the refusals is checked by a test that
+   every message has a next step.
+3. **Reliability.** 100 scripted scenarios (the demos, the examples, the scenarios of the live MCP) run without a crash or a wrong result on Linux and on Windows, and a fault inside the kernel never loses work (also on Windows).
+4. **The live MCP on Windows** has been tried by a person on a real machine (the named pipe), and a recording made with it has been published.
+5. **Speed on an old computer.** A model of 100 bodies turns at 30 frames a second and a pull of a face takes under a second on the old computer of the person (4 cores, a passive Radeon).
+6. **Sketches that hold.** Dimensions and constraints in a sketch (equal, parallel, tangent, symmetric) so that a dimension can be changed later, and a sketch that follows the face it was drawn on.
+7. **Files.** What is saved is opened by every later 0.4.x and by 0.5; STEP round trip keeps names and colours.
+8. **Translations** are complete in all five languages for every window of the program, checked by the test, and read by a native speaker for Czech and German.
+
+## A network channel for the live MCP (possible, not planned)
+
+Not built (D91). If it is ever made, these are the rules: off by default; listen only on a chosen address, never `0.0.0.0` or `::`; a whitelist of addresses; a long random key from the window; a question *Allow / Refuse* for
+an address that is new; the header `Origin` checked; one agent at a time; everything in the log; the rules of the MCP unchanged (files only under `--root`, no commands, no network from the program); outside the home
+network only through a VPN or an SSH tunnel.
+
 ## After 0.3.2
 
 * **Meshes made of small details (body-edc.stl)** become flat faces only: the cylinders, spheres and tori are found, but the faces do not sew together (113 edges stay open at the tolerance 0.05); the case is kept for after the release.

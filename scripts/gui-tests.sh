@@ -10,6 +10,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=${ROLIDIUM_BIN:-$ROOT/target/debug/rolidium}
 SHOTS=${GUI_SHOTS:-$ROOT/target/gui-shots}
 mkdir -p "$SHOTS" "$ROOT/target/tmp"
+# the window test t88 reads the clipboard with a program of its own
+[ -x "$(dirname "$BIN")/examples/readclip" ] || (cd "$ROOT" && cargo build -q -p rolidium-app --example readclip)
 export ROLIDIUM_NO_SOUND=1
 if [ $# -gt 0 ]; then TESTS=("$@"); else TESTS=($(cd "$ROOT/scripts/gui_tests" && ls *.py | sed 's/\.py$//')); fi
 fail=0

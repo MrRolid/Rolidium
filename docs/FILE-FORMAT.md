@@ -213,5 +213,18 @@ before 0.4.0) opens as always and has no history; the button *Replay the build* 
 
 `kind` is `step` (a step that was made), `error` (a step that failed: the message of the program; the document is as it was), `undo` and `redo`. Every event holds the bodies of the document after it (the bodies
 that are shown: name, colour, visibility and a reference to a BREP; equal shapes are saved once, the name is a hash of the bytes). `caption` is the text that the agent gave the step (`set_caption`) and `secs` the
-time since the history began. Only the bodies are kept (not sketches, links or the colours of single faces): the replay shows the model, it does not rebuild it. A history of more than 96 MB of shapes is not saved.
+time since the history began. Only the bodies are kept (not sketches or links): the replay shows the model, it does not rebuild it. Each event has `"face_colors": [{"body": 1, "anchor": {...}, "color": [r, g, b]}]` (the faces that have a colour of their own, found again by the anchor of the face as in `bodies/<id>.json`; 0.4.0, events written by the first dev versions have none). A history of more than 96 MB of shapes is not saved.
 The history is taken from the session (every step, failure, Undo and Redo of the window and of the live MCP) and from the file that was opened.
+
+## Material that was added by hand to the body of a link (0.4.0, D89)
+
+A link that works on one body (a shell, a text, a pattern or a mirror that adds or cuts) may have `"after"` in its entry of `manifest.json`: the tools of the fuses and cuts that were made by hand on that body after the link
+made it, in order, which the link does again after every calculation:
+
+```json
+{"id": 4, "file": "links/4.json", "base": "links/4.base.brep",
+ "after": [{"file": "links/4.after0.brep", "add": true}, {"file": "links/4.after1.brep", "add": false}]}
+```
+
+`add: true` is a fuse with the body, `false` a cut. The entries are zip entries that an older program does not know: it ignores `"after"` and keeps the entries; the body in the file is what the link and the tools made, so it opens
+as it was saved (a later recalculation by the older program does not do the tools again).

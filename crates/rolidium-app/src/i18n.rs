@@ -639,7 +639,7 @@ mod coverage {
         "the flat faces do not close ({} edges belong to one face only; the part has details as small as the accuracy)",
         "two points of a face are the same point (edge {})", "an arc of a face could not be made (edge {}, kind {}, error {}, parameters {} {}, radius {})",
         "a flat face could not be made (face {})", "a face could not be made (face {})", "the faces could not be sewn together ({} edges stay open)",
-        "The body '{}' is made by the link '{}', so editing it by hand would break the link. Remove the link first (the command 'unlink' keeps the bodies as they are), or leave the body alone",
+        "The body '{}' is made by the link '{}', so this edit would break the link. Adding or removing material and moving or turning the body are allowed; for any other edit remove the link first (the command 'unlink' keeps the bodies as they are), or leave the body alone",
         "selected face number {} (of {})", "selected region number {}", "Open CASCADE error: {}", "unspecified failure", "unknown native error",
         "the kernel crashed with {}", "SIGSEGV (a bad memory access or a stack overflow)", "SIGBUS (a bad memory access)", "SIGFPE (an arithmetic fault)",
         "SIGILL (an illegal instruction)", "SIGABRT (the library aborted)",
@@ -822,6 +822,42 @@ mod coverage {
             "{} texts are missing in the Czech file",
             missing.len()
         );
+    }
+
+    /// The windows of the live MCP, the recording mode, the replay and the menu Video show text only through `tr`/`trf`: a literal handed straight to a label, a button, a checkbox or a
+    /// painter would be English in every language. (The marks that are no words are allowed.)
+    #[test]
+    fn the_screens_of_the_live_mcp_have_no_text_that_skips_the_translation() {
+        let files: [(&str, &str); 4] = [
+            ("live.rs", include_str!("app/live.rs")),
+            ("record.rs", include_str!("app/record.rs")),
+            ("replay.rs", include_str!("app/replay.rs")),
+            ("toolbar.rs", include_str!("app/toolbar.rs")),
+        ];
+        let calls = [".label(\"", ".button(\"", ".heading(\"", "RichText::new(\"", ".checkbox(", ".selectable_value(", ".radio_value(", "Window::new(\"", ".on_hover_text(\"", ".colored_label("];
+        let allowed = ["\"mm\"", "\"●\"", "\"x\"", "\"1920 x 1080\"", "\"1080 x 1920\"", "\"s\"", "\"x\")"];
+        let mut bad = Vec::new();
+        for (name, src) in files {
+            let src = src.split("#[cfg(test)]").next().unwrap_or(src);
+            for (n, line) in src.lines().enumerate() {
+                for c in calls {
+                    if let Some(i) = line.find(c) {
+                        let rest = &line[i + c.len() - if c.ends_with('"') { 1 } else { 0 }..];
+                        // the text argument is the first string literal after the call; it must come through tr(...)/trf(...)
+                        if let Some(q) = rest.find('"') {
+                            let before = &rest[..q];
+                            let lit_end = rest[q + 1..].find('"').map(|e| q + 2 + e).unwrap_or(rest.len());
+                            let lit = &rest[q..lit_end];
+                            let via_tr = before.contains("tr(") || before.contains("trf(");
+                            if !via_tr && !allowed.iter().any(|a| lit.starts_with(&a[..a.len().min(lit.len())]) && lit == *a) && lit.chars().any(|ch| ch.is_alphabetic()) && !before.contains("format!") {
+                                bad.push(format!("{name}:{}: {}", n + 1, line.trim()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "text that skips the translation:\n{}", bad.join("\n"));
     }
 
     /// The Czech file must not translate texts that no longer exist (it would silently rot).

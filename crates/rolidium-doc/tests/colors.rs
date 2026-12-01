@@ -163,3 +163,40 @@ fn read_the_colours_of_a_file() {
         );
     }
 }
+
+#[test]
+fn the_colour_of_a_face_goes_with_the_body_that_is_moved_turned_or_copied() {
+    let (mut d, id) = doc();
+    let f = top(&d, id);
+    d.apply(Command::SetFaceColor {
+        body: id,
+        face: f,
+        color: Some([0.1, 0.9, 0.1]),
+    })
+    .unwrap();
+    let mv = |d: &mut Document, bodies: Vec<u64>, t: DVec3, angle: f64, copy: bool| {
+        d.apply(Command::Move {
+            bodies,
+            translation: t,
+            pivot: DVec3::new(20.0, 15.0, 10.0),
+            axis: DVec3::Y,
+            angle,
+            copy,
+        })
+        .unwrap();
+    };
+    mv(&mut d, vec![id], DVec3::new(100.0, 0.0, 50.0), 0.0, false);
+    assert_eq!(d.face_colors_of(id).len(), 1, "a move keeps the colour of the face");
+    // turned by 90 degrees about Y: the top face looks along X now, and is still green
+    mv(&mut d, vec![id], DVec3::ZERO, std::f64::consts::FRAC_PI_2, false);
+    let colours = d.face_colors_of(id);
+    assert_eq!(colours.len(), 1, "a turn keeps the colour of the face");
+    let s = &d.body(id).unwrap().solid;
+    let n = s.face_info(rolidium_kernel::FaceId(colours[0].0)).unwrap().normal;
+    assert!(n.dot(DVec3::X) > 0.999 || n.dot(-DVec3::X) > 0.999, "{n:?}");
+    // a copy has the colours too
+    mv(&mut d, vec![id], DVec3::new(0.0, 80.0, 0.0), 0.0, true);
+    let copy = d.bodies().last().unwrap().id;
+    assert_ne!(copy, id);
+    assert_eq!(d.face_colors_of(copy).len(), 1, "a copy keeps the colour of the face");
+}

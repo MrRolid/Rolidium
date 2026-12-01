@@ -1722,18 +1722,18 @@ impl Runner {
             .map(|b| {
                 b.solid
                     .view_mesh(pixel_mm, cap, None)
-                    .map(|m| (b.id, m, b.color))
+                    .map(|m| (b.id, m, b.color, self.doc.face_colors_of(b.id)))
                     .map_err(|e| e.to_string())
             })
             .collect::<Result<_, _>>()?;
         let (device, queue, renderer, _) = self.gpu.as_mut().unwrap();
         let draws: Vec<BodyDraw> = meshes
             .iter()
-            .map(|(id, m, c)| BodyDraw {
+            .map(|(id, m, c, fc)| BodyDraw {
                 id: *id,
                 mesh: m,
                 stamp: 0,
-                face_colors: &[],
+                face_colors: fc,
                 color: *c,
             })
             .collect();

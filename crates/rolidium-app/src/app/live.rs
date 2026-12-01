@@ -143,6 +143,7 @@ pub struct LiveUi {
     pub client_name: String,
     copied: Option<(&'static str, Instant)>,
     saved: Option<String>,
+    next_try: Option<Instant>,
     last_tick: Option<Instant>,
 }
 
@@ -170,6 +171,7 @@ impl Default for LiveUi {
             client_name: String::new(),
             copied: None,
             saved: None,
+            next_try: None,
             last_tick: None,
         }
     }
@@ -299,16 +301,28 @@ impl App {
         if self.live.host.is_some() || self.selftest.is_some() || self.bench.is_some() {
             return;
         }
+        // another window listens: look again every two seconds (when it is closed or killed this window takes its place over)
+        if self.live.next_try.is_some_and(|t| t > Instant::now()) {
+            ctx.request_repaint_after(Duration::from_secs(2));
+            return;
+        }
         if crate::livehost::START_RECORD.swap(false, Ordering::SeqCst) && !self.record.on {
             self.record_toggle(ctx);
         }
         let c = ctx.clone();
         match Host::start(Arc::new(move || c.request_repaint())) {
-            Ok(h) => self.live.host = Some(h),
-            Err(e) => self.live.host_error = Some(e),
+            Ok(h) => {
+                self.live.host = Some(h);
+                self.live.host_error = None;
+                self.live.next_try = None;
+            }
+            Err(e) => {
+                self.live.host_error = Some(e);
+                self.live.next_try = Some(Instant::now() + Duration::from_secs(2));
+            }
         }
         // `rolidium --live` (started by the agent, or by hand): on from the start
-        if crate::livehost::START_LIVE.load(Ordering::SeqCst) {
+        if crate::livehost::START_LIVE.swap(false, Ordering::SeqCst) {
             self.live.enabled = true;
             self.live.panel_open = true;
         }
@@ -604,7 +618,8 @@ impl App {
                 since: Instant::now(),
             });
             self.set_status(format!("Agent step failed: {first}"), true);
-            self.live_record_event(true, &label, &first);
+            // (the history keeps the name of the tool: the caption is made in the language of the window when it is shown)
+            self.live_record_event(true, &call.tool, &first);
         } else if out.modified {
             let lo_hi: Vec<(BodyId, Vec3, Vec3)> = out
                 .changed
@@ -1130,7 +1145,9 @@ impl App {
             .default_width(520.0)
             .anchor(egui::Align2::RIGHT_TOP, [-20.0, 60.0])
             .show(ctx, |ui| {
-                let (text, color) = match self.live.status() {
+                let status = self.live.status();
+                let (text, color) = match status {
+                    LiveStatus::Waiting if self.live.host.is_none() => (tr("Not listening"), Color32::from_rgb(230, 120, 60)),
                     LiveStatus::Off => (tr("Off"), Color32::GRAY),
                     LiveStatus::Waiting => (tr("Waiting for an agent"), Color32::from_rgb(230, 170, 40)),
                     LiveStatus::Connected => (
@@ -1160,7 +1177,7 @@ impl App {
                 });
                 if let Some(e) = self.live.host_error.clone() {
                     ui.colored_label(Color32::from_rgb(230, 120, 60), trf("The Live MCP cannot listen: {}", std::slice::from_ref(&e)));
-                    ui.label(tr("Another Rolidium window already listens for agents on this computer. Close that window, then press Try again here. Or start this window with its own channel: ROLIDIUM_LIVE_CHANNEL=<a file name> (and give the same variable to the agent's command)."));
+                    ui.label(tr("Another Rolidium window already listens for agents on this computer. Close that window: this one takes its place over by itself after a moment (or press Try again). Or start this window with its own channel: ROLIDIUM_LIVE_CHANNEL=<a file name> (and give the same variable to the agent's command)."));
                     let r = ui.button(tr("Try again"));
                     self.probe_widget("live_retry", r.rect);
                     if r.clicked() {
@@ -1247,6 +1264,7 @@ impl App {
             Ok(h) => {
                 self.live.host = Some(h);
                 self.live.host_error = None;
+                self.live.next_try = None;
             }
             Err(e) => self.live.host_error = Some(e),
         }
@@ -1268,6 +1286,7 @@ impl App {
         serde_json::json!({
             "status": format!("{:?}", self.live.status()),
             "listening": self.live.host.is_some(),
+            "host_error": self.live.host_error,
             "asking": self.live.asking.is_some(),
             "steps": self.live.steps,
             "queued": self.live.queue.len(),
@@ -1284,6 +1303,51 @@ impl App {
     }
 }
 
+/// The name of a step for the caption, the status line and the history: what the agent called, in the language of the window.
 fn call_label(c: &Call) -> String {
-    c.tool.replace('_', " ")
+    step_title(&c.tool)
+}
+
+/// A title for the tools an agent uses most; the others show the name of the tool with spaces.
+pub(super) fn step_title(tool: &str) -> String {
+    match tool {
+        "add_box" => tr("Add box"),
+        "add_cylinder" => tr("Add cylinder"),
+        "add_cone" => tr("Add cone"),
+        "add_helix" => tr("Add helix"),
+        "add_text" => tr("Add text"),
+        "rename_body" => tr("Rename body"),
+        "start_sketch" => tr("Start sketch"),
+        "sketch_line" => tr("Sketch line"),
+        "sketch_rectangle" => tr("Sketch rectangle"),
+        "sketch_circle" => tr("Sketch circle"),
+        "sketch_arc" => tr("Sketch arc"),
+        "sketch_axis" => tr("Sketch axis"),
+        "pull_region" => tr("Pull region"),
+        "pull_face" => tr("Pull face"),
+        "round_edges" => tr("Round edges"),
+        "chamfer_edges" => tr("Chamfer edges"),
+        "combine_bodies" => tr("Combine bodies"),
+        "move_body" => tr("Move body"),
+        "rotate_body" => tr("Rotate body"),
+        "delete_item" => tr("Delete item"),
+        "sweep_along_path" => tr("Sweep along a path"),
+        "loft_profiles" => tr("Loft profiles"),
+        "revolve_region" => tr("Revolve region"),
+        "linear_pattern" => tr("Linear pattern"),
+        "circular_pattern" => tr("Circular pattern"),
+        "mirror_body" => tr("Mirror body"),
+        "shell_body" => tr("Shell body"),
+        "set_color" => tr("Set colour"),
+        "set_face_color" => tr("Set face colour"),
+        "set_visible" => tr("Show or hide"),
+        "edit_link" => tr("Edit link"),
+        "unlink" => tr("Remove link"),
+        "delete_link" => tr("Delete link"),
+        "group_bodies" => tr("Group bodies"),
+        "set_material" => tr("Set material"),
+        "undo" => tr("Undo"),
+        "redo" => tr("Redo"),
+        other => other.replace('_', " "),
+    }
 }

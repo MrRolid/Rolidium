@@ -733,3 +733,69 @@ The history of a session is a list of events (a step, a step that failed with it
 bodies of each event (`docs/FILE-FORMAT.md`), so a replay needs no rebuilding and works for a model built by hand as well as by an agent. *Replay the build* plays the events from the empty scene with the pace and
 the camera of the live mode, *with the mistakes and the corrections* (all events) or *only the finished build* (the steps that are left at the end, the failed and the taken back left out). The window is not
 edited while it plays; it shows the document again at the end.
+
+## D89. Links keep material added by hand and go with a body that is moved (0.4.0)
+
+**The problem.** In the first real use of the live MCP an agent built an electronics box: a box made hollow by a Shell link, then four posts to be added; and a lid with holes from a pattern (a Cut link), then to be lifted above the
+box. Both were refused as hand edits of a derived body (D44), and the agent had to remove the links and the helper bodies. A person would have been stopped in the same way and would not have known what to do.
+
+**Decision.** A body that links work on (the *target* of a Shell, a Text, a pattern or a mirror that adds or cuts, a loft or a sweep that joins) accepts these without removing anything:
+
+* **Adding or taking away material** (`Combine` merge or cut, `PullRegion` of a sketch, `Revolve`, `RevolveFace`, `Sweep`, `Loft` into the body). The document records the *tools* of the operation (the solids that were fused in or cut out)
+  while the command is computed (`TOOL_LOG`, a list of the thread that computes it). The link keeps them in `Link::after` (tool, add or cut) and does them again **after every calculation of the link**: a post put into a
+  hollow box stays when the wall gets thicker, a collar on a lid stays when the row of holes gets longer. They are saved in the file (`links/<id>.after<k>.brep`, `docs/FILE-FORMAT.md`); a program that does not know them keeps the
+  entries and the body as it is.
+* **Moving or turning the body** (`Move`, `Rotate`, not a copy). Each link that made the body is carried along: its solid before the link (`base`), the tools of the hand edits, the places and the axes of the pattern or the
+  mirror, the anchors of a shell and the plane of a text, the rule that follows a rectangle, and the *source bodies* (the tools of a row of holes), unless a source stands in another link too. The links keep their
+  numbers and need no calculation (everything they stand on moved together). A body that cannot follow (a copy made by a pattern or a mirror, a loft or a sweep, a pattern along a curve, a rule that follows a sketch) is refused as before.
+
+**Everything else** (a pull of a wall, a round, a hole by hand...) is still refused, with the way out stated: in the window the question *The body is made by a link* has the button **Remove the link and continue** with what is
+lost (the link no longer follows its numbers; the bodies stay as they are; Ctrl+Z brings the link back); in the MCP the error says *call the tool `unlink` with link=N, then repeat this step* and which tools work without it.
+
+**Limits.** A hand edit that is not made of a fuse or a cut (a round, a pull of a face) cannot be kept by this and still asks for the link to be removed. When a recalculation cannot do a tool again, the link keeps its
+result and says so (a remark). Tests: `crates/rolidium-doc/tests/links_keep_edits.rs`, `crates/rolidium-cli/tests/box_edits.rs`, the window test t89.
+
+## D90. Stable labels of the regions of a sketch in the MCP (0.4.0)
+
+The index of a region in a sketch changes when another region is used up (its shapes go) or a shape is drawn, so an agent that listed the regions and used one found the numbers of the others changed (twice in the first real
+use; the second time the answer was *nothing to remove* for a hole). In the MCP server (not in the scripts of the command line, whose demos count on the numbers going down) `list_regions` gives each region a **label** when
+it first sees it, and the label stays with the region: the region is found again by its centre, its size and its area. A label is never given to another region; a new region gets the next free number (from 0). `pull_region`,
+`revolve_region`, `sweep_along_path` and `describe_model` take and give labels. A label that no longer exists is answered with an error that lists the regions there are now, with their centre and size.
+
+## D91. No TCP port for the live MCP; the transport is kept apart (0.4.0)
+
+The live MCP talks over a local channel only (a Unix socket in the runtime folder of the user, mode 0600; a named pipe on Windows). A request to use it from another computer (an agent on a laptop, the window on a
+workstation) was considered and **not built**: a program that lets another program on the network draw in the window is a door that needs its own security design. The idea is kept for later with these rules, and no
+code that listens on a network is in the program:
+
+* off by default, with a switch in the window; listen only on the address that is chosen; `0.0.0.0` and `::` are not allowed;
+* a list of allowed addresses (a whitelist);
+* a long random key made by the window, shown there, and required by every connection;
+* a question *Allow / Refuse* when a connection comes from an address that is new;
+* the header `Origin` is checked (a web page in a browser must not be able to talk to it);
+* one agent at a time; every connection and every refusal goes to the log;
+* the rules of the MCP stay as they are: files only under `--root`, no commands, no network from the program;
+* outside the home network only through a VPN or an SSH tunnel, never through an open port of the router.
+
+The code is prepared for it only in one way: the transport is one function on each side (`livehost::listen`, `rolidium_cli::live::open_stream`); the rest (`serve`, the messages) works on a reader and a writer.
+
+## D92. Numbering of the versions: 0.4.x stays for a long time (0.4.0)
+
+The series 0.4.x stays for a long time. After 0.4.0 the program goes on as 0.4.1~dev.N, and the next releases are 0.4.1, 0.4.2 and so on. The step to **0.5** is made only when the goals of usability in
+`docs/ROADMAP.md` ("Goals for 0.5") are met. The version 0.3.2 was not published (the last published release is 0.3.1); its changes are in 0.4.0, and the tag v0.3.2 and `dist/release-0.3.2/` stay as they were made.
+
+## D93. The first real use of the live MCP (0.4.0): what was found and what was done
+
+The person tried the live MCP on a second computer (Linux Mint 22.3, X11, a Radeon HD 6450 on OpenGL, Claude Code 2.1); an agent built a table and an electronics box (75 steps). What was found:
+
+* **The buttons Copy gave nothing.** *Cause:* `eframe` is used with `default-features = false`, and the feature `clipboard` (the library `arboard`, with `smithay-clipboard` for Wayland) was not on, so `copy_text` and the
+  paste into a field did nothing at all, on X11 and on Wayland (the library was not even in the build). *Fix:* the feature is on. On X11 the clipboard belongs to the program that set it and its content is served by
+  the program while it lives (the window keeps its clipboard object for as long as it runs); on Wayland `smithay-clipboard` does the same. Every place that copies (the Live MCP panel, the properties, the values of a
+  measurement, the address in About) uses the same call. A button *Save to a file* (the home folder) is the backup, and the panel names `rolidium mcp-config`. Test: t88 reads the clipboard with another program.
+* **The window stayed in a sketch with the tool Circle.** The tool of the person ends when an agent connects and before and after each step; the recording mode and the replay draw no helper labels and fields at the cursor
+  (test t87).
+* **Bodies held by links** (D89) and **regions that change their numbers** (D90).
+* **The replay** showed a caption before the step was on the screen: the picture of a step is made on a thread of its own, and the caption, the outlines and the counter now wait until it is there. The colours of single faces are in
+  the history (saved with it) and in the replay; the gradient and the shadow are in the snapshots and in the pictures of the sequence (the same formula on the processor).
+* **The channel**: a second window says which file the first one listens on; a socket left by a killed window is taken over, and a window that could not listen looks again every two seconds (test t90).
+* **The log** has a line when the program ends properly; the report of a problem does not call the next start a restart after a crash when the line is there.

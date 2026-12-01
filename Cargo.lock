@@ -2483,6 +2483,7 @@ dependencies = [
 name = "rolidium-app"
 version = "0.4.0"
 dependencies = [
+ "arboard",
  "eframe",
  "egui_extras",
  "glam",

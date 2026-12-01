@@ -223,6 +223,7 @@ impl App {
             "points": points,
             "widgets": self.probe_widgets.borrow().iter().map(|(n, r)| (n.clone(), json!([(r.center().x * ppp).round(), (r.center().y * ppp).round()]))).collect::<serde_json::Map<String, Value>>(),
             "derived_ask": self.derived_ask.is_some(),
+            "helpers_hidden": self.helpers_hidden(),
             "circles": self.probe_circles(),
             "shapes": self.probe_shapes(),
             "drawing": self.sk.as_ref().is_some_and(|m| m.drawing.is_some()),

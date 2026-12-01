@@ -491,7 +491,7 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         let mut meshes = Vec::new();
         for b in doc.bodies().iter().filter(|b| b.visible) {
             match b.solid.display_mesh() {
-                Ok(m) => meshes.push((m, b.color)),
+                Ok(m) => meshes.push((m, b.color, doc.face_colors_of(b.id))),
                 Err(e) => return fail(format!("cannot draw body '{}': {e}", b.name)),
             }
         }
@@ -505,7 +505,7 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         let mut scene = soft::SoftScene::default();
         let mut lo = Vec3::splat(f32::MAX);
         let mut hi = Vec3::splat(f32::MIN);
-        for (m, _) in &meshes {
+        for (m, ..) in &meshes {
             for p in &m.positions {
                 lo = lo.min(*p);
                 hi = hi.max(*p);
@@ -580,11 +580,12 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         }
         let mut meshes_iter = meshes.iter();
         for n in &visible_numbers {
-            let (m, color) = meshes_iter.next().unwrap();
+            let (m, color, face_colors) = meshes_iter.next().unwrap();
             let on = *n == body_n;
             scene.bodies.push(soft::SoftBody {
                 mesh: m,
                 color: *color,
+                face_colors: face_colors.clone(),
                 highlight_faces: if on {
                     hf.iter().copied().collect()
                 } else {

@@ -2751,11 +2751,31 @@ impl Job {
                             features,
                             material: st.bodies[pos].material.clone(),
                         });
+                        // the faces that have a colour of their own keep it on the copy
+                        let carried: Vec<_> = st
+                            .face_colors
+                            .iter()
+                            .filter(|(b, _, _)| b == bid)
+                            .map(|(_, a, c)| {
+                                let mut a = a.clone();
+                                a.origin = point(a.origin);
+                                a.normal = vector(a.normal);
+                                (id, a, *c)
+                            })
+                            .collect();
+                        st.face_colors.extend(carried);
                     } else {
                         first.get_or_insert(*bid);
                         let b = &mut st.bodies[pos];
                         remap_features(&mut b.features, &r.history);
                         b.solid = r.solid;
+                        // the colours of single faces are found again by where the face is: they move with it
+                        for (fb, a, _) in st.face_colors.iter_mut() {
+                            if fb == bid {
+                                a.origin = point(a.origin);
+                                a.normal = vector(a.normal);
+                            }
+                        }
                         // sketches drawn on this body travel with it
                         for sk in st.sketches.iter_mut().filter(|s| s.target == Some(*bid)) {
                             sk.plane = PlaneDef {

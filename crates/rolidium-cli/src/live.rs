@@ -4,6 +4,8 @@
 //! tool call to the running window of Rolidium over a local channel (a Unix socket on Linux, a named pipe on Windows: no TCP port, no network), so that the person sees
 //! the model grow. This file has the client side and the names both sides share; the window side is `rolidium-app/src/live`.
 //!
+//! The transport is kept apart on purpose (D91): `open_stream` is the only function that knows what carries the bytes (a Unix socket or a named pipe); everything else works on a reader and a writer.
+//!
 //! The messages are one JSON object per line.
 //!   client to window: `{"hello":"rolidium-mcp","root":"/path or null","version":"0.4.0"}` first, then `{"id":7,"tool":"add_box","args":{...}}`
 //!   window to client: `{"hello":"ok"}` or `{"hello":"refused","why":"..."}`, then `{"id":7,"text":"...","is_error":false,"image":"<base64 png>"}` (image only for snapshots)

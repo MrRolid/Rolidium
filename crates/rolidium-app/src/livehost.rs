@@ -3,6 +3,9 @@
 //! The window side of the channel of the live MCP (the client side is `rolidium_cli::live`): a Unix socket on Linux, a named pipe on Windows; no TCP port and no
 //! network. One thread accepts connections, one thread per connection reads the lines and hands them to the window through a channel; the window answers through the
 //! channel that comes with every message. The window decides what is done with a call; nothing here knows about the document.
+//!
+//! The transport is kept apart on purpose (D91): `listen` (below, one function per system) is the only place that knows what carries the bytes; `serve` works on any pair of a reader and a
+//! writer. A network transport (see the rules in docs/ROADMAP.md) would be one more `listen` that hands its streams to `serve`; there is none, and no code here listens on a network.
 #![allow(unsafe_code)]
 
 use serde_json::{json, Value};

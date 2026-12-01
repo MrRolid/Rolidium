@@ -357,7 +357,7 @@ impl App {
                         if ev.label.is_empty() {
                             tr("Step failed")
                         } else {
-                            tr(&ev.label)
+                            super::live::step_title(&ev.label)
                         },
                         ev.message.lines().next().unwrap_or("")
                     ),
