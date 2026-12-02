@@ -427,7 +427,7 @@ def drop_files(*paths):
     os.rename(tmp, target)
 
 
-def steady(name, timeout=20.0):
+def steady(name, timeout=60.0):
     """The screen place of a named point once the view has stopped moving (a turn of the view to a sketch takes a while on a slow machine)."""
     last, same, t0 = None, 0, time.time()
     while time.time() - t0 < timeout:
