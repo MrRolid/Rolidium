@@ -73,7 +73,11 @@ fn three_boxes(s: &mut Server) {
 fn move_body_answers_with_the_box_of_the_body_that_moved_not_of_the_last_one() {
     let mut s = server();
     three_boxes(&mut s);
-    let t = ok(&mut s, "move_body", json!({"dx": 100, "dy": 0, "dz": 0, "body": 1}));
+    let t = ok(
+        &mut s,
+        "move_body",
+        json!({"dx": 100, "dy": 0, "dz": 0, "body": 1}),
+    );
     // body 1 now spans x 100..110; the last body of the document (3) spans 40..50
     assert!(t.contains("body 1") && t.contains("100.000"), "{t}");
     assert!(!t.contains("40.000 0.000 0.000 .. 50"), "{t}");
@@ -96,7 +100,10 @@ fn an_answer_tells_only_what_changed() {
     ok(&mut s, "rename_body", json!({"name": "Gamma", "body": 3}));
     let t = ok(&mut s, "move_body", json!({"dx": 5, "dy": 0, "dz": 0, "body": 2}));
     assert!(t.contains("body 2"), "{t}");
-    assert!(!t.contains("Alpha") && !t.contains("Gamma"), "unchanged bodies are not listed: {t}");
+    assert!(
+        !t.contains("Alpha") && !t.contains("Gamma"),
+        "unchanged bodies are not listed: {t}"
+    );
     assert!(t.contains("Now 3 bodies"), "{t}");
 }
 
@@ -113,7 +120,10 @@ fn the_numbers_of_the_bodies_stay_when_another_body_is_deleted() {
     assert_eq!(numbers(&mut s), vec![2, 3, 4]);
     // a number that is gone is answered with the bodies there are
     let e = fails(&mut s, "move_body", json!({"dx": 1, "dy": 0, "dz": 0, "body": 1}));
-    assert!(e.contains("there is no body 1") && e.contains("2 '") && e.contains("4 '"), "{e}");
+    assert!(
+        e.contains("there is no body 1") && e.contains("2 '") && e.contains("4 '"),
+        "{e}"
+    );
     // undo brings the body back with its old number
     ok(&mut s, "undo", json!({}));
     ok(&mut s, "undo", json!({}));
@@ -133,7 +143,11 @@ fn a_call_that_fails_does_not_use_up_numbers() {
 fn bulk_move_colour_hide_rename_and_delete_work_on_a_list() {
     let mut s = server();
     three_boxes(&mut s);
-    ok(&mut s, "move_body", json!({"dx": 0, "dy": 30, "dz": 0, "bodies": [1, 3]}));
+    ok(
+        &mut s,
+        "move_body",
+        json!({"dx": 0, "dy": 30, "dz": 0, "bodies": [1, 3]}),
+    );
     let d: Value = serde_json::from_str(&ok(&mut s, "describe_model", json!({"body": 3}))).unwrap();
     assert!((d["bodies"][0]["bbox"]["min"][1].as_f64().unwrap() - 30.0).abs() < 1e-6);
     let d: Value = serde_json::from_str(&ok(&mut s, "describe_model", json!({"body": 2}))).unwrap();
@@ -167,9 +181,17 @@ fn bulk_move_colour_hide_rename_and_delete_work_on_a_list() {
 fn many_faces_are_coloured_in_one_call() {
     let mut s = server();
     ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
-    let t = ok(&mut s, "set_face_color", json!({"faces": [0, 1, 2], "color": "orange"}));
+    let t = ok(
+        &mut s,
+        "set_face_color",
+        json!({"faces": [0, 1, 2], "color": "orange"}),
+    );
     assert!(t.contains("recoloured"), "{t}");
-    let e = fails(&mut s, "set_face_color", json!({"faces": [0, 99], "color": "orange"}));
+    let e = fails(
+        &mut s,
+        "set_face_color",
+        json!({"faces": [0, 99], "color": "orange"}),
+    );
     assert!(e.contains("no face 99"), "{e}");
 }
 
@@ -179,12 +201,8 @@ fn describe_is_short_by_default_and_full_in_parts() {
     ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
     let short = ok(&mut s, "describe_model", json!({}));
     assert!(!short.contains("\"faces\""), "{short}");
-    let part: Value = serde_json::from_str(&ok(
-        &mut s,
-        "describe_model",
-        json!({"body": 1, "limit": 4}),
-    ))
-    .unwrap();
+    let part: Value =
+        serde_json::from_str(&ok(&mut s, "describe_model", json!({"body": 1, "limit": 4}))).unwrap();
     assert_eq!(part["bodies"][0]["faces"].as_array().unwrap().len(), 4);
     assert!(part["bodies"][0]["note"].as_str().unwrap().contains("offset 4"));
     let rest: Value = serde_json::from_str(&ok(
@@ -206,14 +224,22 @@ fn a_loft_uses_only_the_sketches_that_are_named() {
     ok(&mut s, "sketch_circle", json!({"cx": 50, "cy": 0, "diameter": 8}));
     ok(&mut s, "start_sketch", json!({"on": "xy", "offset": 40}));
     ok(&mut s, "sketch_circle", json!({"cx": 0, "cy": 0, "diameter": 10}));
-    let t = ok(&mut s, "loft_profiles", json!({"kind": "smooth", "sketches": [1, 3]}));
+    let t = ok(
+        &mut s,
+        "loft_profiles",
+        json!({"kind": "smooth", "sketches": [1, 3]}),
+    );
     assert!(t.contains("new"), "{t}");
     let d = describe(&mut s);
     assert_eq!(d["bodies"].as_array().unwrap().len(), 1);
     let v = d["bodies"][0]["volume_mm3"].as_f64().unwrap();
     // a truncated cone of height 40 between radii 10 and 5 is 7 330 mm3; the circle of sketch 2 (r 4, at x 50) is not part of it
     assert!((v - 7330.0).abs() < 400.0, "{v}");
-    let e = fails(&mut s, "loft_profiles", json!({"kind": "smooth", "sketches": [1, 9]}));
+    let e = fails(
+        &mut s,
+        "loft_profiles",
+        json!({"kind": "smooth", "sketches": [1, 9]}),
+    );
     assert!(e.contains("there is no sketch 9"), "{e}");
 }
 
@@ -222,13 +248,24 @@ fn many_circles_of_one_sketch_are_cut_in_one_call() {
     let mut s = server();
     ok(&mut s, "add_box", json!({"x": 100, "y": 60, "z": 10}));
     ok(&mut s, "start_sketch", json!({"on": "top", "body": 1}));
-    let centres = [(10.0, 10.0), (30.0, 22.0), (55.0, 14.0), (80.0, 40.0), (20.0, 45.0), (65.0, 48.0)];
+    let centres = [
+        (10.0, 10.0),
+        (30.0, 22.0),
+        (55.0, 14.0),
+        (80.0, 40.0),
+        (20.0, 45.0),
+        (65.0, 48.0),
+    ];
     for (x, y) in centres {
         ok(&mut s, "sketch_circle", json!({"cx": x, "cy": y, "diameter": 6}));
     }
     let list = ok(&mut s, "list_regions", json!({}));
     assert!(list.contains("region"), "{list}");
-    let t = ok(&mut s, "pull_region", json!({"regions": [0, 1, 2, 3, 4, 5], "distance": -10, "mode": "cut"}));
+    let t = ok(
+        &mut s,
+        "pull_region",
+        json!({"regions": [0, 1, 2, 3, 4, 5], "distance": -10, "mode": "cut"}),
+    );
     assert!(t.contains("6 regions"), "{t}");
     let d = describe(&mut s);
     let v = d["bodies"][0]["volume_mm3"].as_f64().unwrap();
@@ -244,14 +281,31 @@ fn many_circles_of_one_sketch_are_cut_in_one_call() {
 fn several_faces_are_pulled_in_one_call() {
     let mut s = server();
     ok(&mut s, "add_box", json!({"x": 20, "y": 20, "z": 20}));
-    let d: Value = serde_json::from_str(&ok(&mut s, "select_geometry", json!({"kind": "face", "normal": "+x"}))).unwrap();
+    let d: Value = serde_json::from_str(&ok(
+        &mut s,
+        "select_geometry",
+        json!({"kind": "face", "normal": "+x"}),
+    ))
+    .unwrap();
     let fx = d["faces"][0]["id"].as_u64().unwrap();
-    let d: Value = serde_json::from_str(&ok(&mut s, "select_geometry", json!({"kind": "face", "normal": "+z"}))).unwrap();
+    let d: Value = serde_json::from_str(&ok(
+        &mut s,
+        "select_geometry",
+        json!({"kind": "face", "normal": "+z"}),
+    ))
+    .unwrap();
     let fz = d["faces"][0]["id"].as_u64().unwrap();
-    ok(&mut s, "pull_face", json!({"faces": [fx, fz], "distance": 5, "mode": "add"}));
+    ok(
+        &mut s,
+        "pull_face",
+        json!({"faces": [fx, fz], "distance": 5, "mode": "add"}),
+    );
     let d = describe(&mut s);
     // 25 x 20 x 25 = 12 500 (the box grew 5 mm along x and along z)
-    assert!((d["bodies"][0]["volume_mm3"].as_f64().unwrap() - 12500.0).abs() < 1e-3, "{d}");
+    assert!(
+        (d["bodies"][0]["volume_mm3"].as_f64().unwrap() - 12500.0).abs() < 1e-3,
+        "{d}"
+    );
 }
 
 #[test]
@@ -260,8 +314,16 @@ fn a_pattern_cuts_several_bodies_at_once_and_leaves_no_link_and_no_tool() {
     // two plates one above the other and a cylinder that goes through both
     ok(&mut s, "add_box", json!({"x": 100, "y": 30, "z": 5}));
     ok(&mut s, "add_box", json!({"x": 100, "y": 30, "z": 5}));
-    ok(&mut s, "move_body", json!({"dx": 0, "dy": 0, "dz": 10, "body": 2}));
-    ok(&mut s, "add_cylinder", json!({"radius": 3, "height": 30, "at": [10, 15, -5]}));
+    ok(
+        &mut s,
+        "move_body",
+        json!({"dx": 0, "dy": 0, "dz": 10, "body": 2}),
+    );
+    ok(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": 3, "height": 30, "at": [10, 15, -5]}),
+    );
     let t = ok(
         &mut s,
         "linear_pattern",
@@ -278,11 +340,57 @@ fn a_pattern_cuts_several_bodies_at_once_and_leaves_no_link_and_no_tool() {
         assert!((v - (15000.0 - 4.0 * hole)).abs() < 1.0, "{v}");
     }
     // without `free` the links stay (one for each target)
-    ok(&mut s, "add_cylinder", json!({"radius": 2, "height": 30, "at": [10, 5, -5]}));
+    ok(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": 2, "height": 30, "at": [10, 5, -5]}),
+    );
     let t = ok(
         &mut s,
         "linear_pattern",
         json!({"count": 2, "spacing": 30, "dx": 1, "dy": 0, "dz": 0, "from": [4], "cut": [1, 2]}),
     );
     assert!(t.contains("2 links"), "{t}");
+}
+
+#[test]
+fn default_names_say_what_the_body_is() {
+    let mut s = server();
+    ok(&mut s, "add_box", json!({"x": 100, "y": 60, "z": 5}));
+    ok(&mut s, "add_box", json!({"x": 30, "y": 30, "z": 30}));
+    ok(&mut s, "add_cylinder", json!({"radius": 10, "height": 40}));
+    ok(&mut s, "start_sketch", json!({"on": "xy"}));
+    ok(
+        &mut s,
+        "sketch_circle",
+        json!({"cx": 200, "cy": 0, "diameter": 20}),
+    );
+    ok(
+        &mut s,
+        "pull_region",
+        json!({"region": 0, "distance": 30, "mode": "new"}),
+    );
+    ok(&mut s, "start_sketch", json!({"on": "xy"}));
+    ok(
+        &mut s,
+        "sketch_rectangle",
+        json!({"x1": 300, "y1": 0, "x2": 340, "y2": 20}),
+    );
+    ok(
+        &mut s,
+        "pull_region",
+        json!({"region": 0, "distance": 25, "mode": "new"}),
+    );
+    let d = describe(&mut s);
+    let names: Vec<&str> = d["bodies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["Plate", "Box", "Cylinder", "Cylinder 2", "Box 2"],
+        "{names:?}"
+    );
 }

@@ -1455,9 +1455,16 @@ pub fn to_line(
                 }
             }
             Kind::Nums => {
-                let arr = v
-                    .as_array()
-                    .ok_or_else(|| format!("'{}' must be a list of numbers", p.name))?;
+                // a single number stands for a list of one (so that `cut: 2` of the time before the lists still works)
+                let single;
+                let arr: &Vec<Value> = match v {
+                    Value::Array(a) => a,
+                    Value::Number(_) => {
+                        single = vec![v.clone()];
+                        &single
+                    }
+                    _ => return Err(format!("'{}' must be a list of numbers", p.name)),
+                };
                 if let Some((lo, hi)) = p.items {
                     if arr.len() < lo || arr.len() > hi {
                         return Err(format!(

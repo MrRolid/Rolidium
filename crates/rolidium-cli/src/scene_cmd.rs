@@ -132,7 +132,7 @@ impl Runner {
                 };
                 self.doc
                     .apply(Command::AddNamedSolids {
-                        solids: vec![(solid, if cone { "Cone".into() } else { "Cylinder".into() })],
+                        solids: vec![(solid, String::new())],
                     })
                     .map_err(err)?;
                 if cone {
@@ -175,7 +175,9 @@ impl Runner {
                 // face-color <#N|top|...> <colour...>|none      or      face-color faces N M K ... <colour...>|none   (ids of faces of the body)
                 let id = self.first_body()?;
                 let solid = self.doc.body(id).ok_or("the body is gone")?.solid.clone();
-                let (faces, rest): (Vec<rolidium_kernel::FaceId>, &[&str]) = if let Some(fp) = w.iter().position(|t| *t == "faces") {
+                let (faces, rest): (Vec<rolidium_kernel::FaceId>, &[&str]) = if let Some(fp) =
+                    w.iter().position(|t| *t == "faces")
+                {
                     let mut i = fp + 1;
                     let mut v = Vec::new();
                     while let Some(n) = w.get(i).and_then(|t| t.parse::<u32>().ok()) {
@@ -211,7 +213,11 @@ impl Runner {
                         })
                         .map_err(err)?;
                 }
-                let ids = faces.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(" ");
+                let ids = faces
+                    .iter()
+                    .map(|f| f.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 match color {
                     Some(c) => self.say(format!(
                         "colour of face(s) {ids} {:.2} {:.2} {:.2}",

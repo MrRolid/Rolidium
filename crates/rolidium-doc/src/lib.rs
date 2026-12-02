@@ -830,6 +830,53 @@ fn remap_features(features: &mut Vec<Feature>, history: &History) {
     features.retain(|f| !f.faces.is_empty());
 }
 
+/// The name of a body that has none given: what the shape is (a box, a plate, a cylinder, a tube, a cone, a sphere, a torus) or else what made it (`tool`), and a number
+/// only where the name is already taken ("Cylinder", "Cylinder 2").
+pub(crate) fn auto_name(st: &State, solid: &Solid, tool: &str) -> String {
+    let base = shape_name(solid).unwrap_or(tool);
+    let taken = |n: &str| st.bodies.iter().any(|b| b.name == n);
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..)
+        .map(|k| format!("{base} {k}"))
+        .find(|n| !taken(n))
+        .unwrap_or_else(|| base.to_string())
+}
+
+fn shape_name(solid: &Solid) -> Option<&'static str> {
+    use rolidium_kernel::FaceKind;
+    if solid.face_count() > 8 {
+        return None;
+    }
+    let (mut plane, mut cyl, mut cone, mut sphere, mut torus, mut other) = (0, 0, 0, 0, 0, 0);
+    for f in solid.faces() {
+        match solid.face_info(f).ok()?.kind {
+            FaceKind::Plane => plane += 1,
+            FaceKind::Cylinder => cyl += 1,
+            FaceKind::Cone => cone += 1,
+            FaceKind::Sphere => sphere += 1,
+            FaceKind::Torus => torus += 1,
+            FaceKind::Other => other += 1,
+        }
+    }
+    if other > 0 {
+        return None;
+    }
+    let (lo, hi) = solid.bounding_box().ok()?;
+    let mut d = [(hi.x - lo.x).abs(), (hi.y - lo.y).abs(), (hi.z - lo.z).abs()];
+    d.sort_by(|a, b| a.total_cmp(b));
+    match (plane, cyl, cone, sphere, torus) {
+        (6, 0, 0, 0, 0) => Some(if d[0] <= 0.2 * d[2] { "Plate" } else { "Box" }),
+        (2, 1, 0, 0, 0) => Some(if d[0] <= 0.2 * d[2] { "Disc" } else { "Cylinder" }),
+        (2, 2, 0, 0, 0) => Some(if d[0] <= 0.2 * d[2] { "Ring" } else { "Tube" }),
+        (1..=2, 0, 1, 0, 0) => Some("Cone"),
+        (0, 0, 0, 1, 0) => Some("Sphere"),
+        (0, 0, 0, 0, 1) => Some("Torus"),
+        _ => None,
+    }
+}
+
 /// The faces with a colour of their own of the body `from` (found on `from_solid`), as the colours of the faces of `to_solid` that descend from them by `history` (operand `operand`),
 /// for the body `to`. The caller adds them (and takes away the old colours of `to` when `to_solid` replaces a solid whose colours are stale).
 pub(crate) fn carried_face_colors(
@@ -906,9 +953,10 @@ fn apply_tool(
 ) -> Result<(BodyId, Option<History>), DocError> {
     let new_body = |st: &mut State, solid: Solid| {
         st.body_counter += 1;
+        let name = auto_name(st, &solid, "Body");
         st.bodies.push(Body {
             id: next_id,
-            name: format!("Body {}", st.body_counter),
+            name,
             solid,
             color: [0.72, 0.76, 0.82],
             visible: true,
@@ -1417,7 +1465,7 @@ impl Job {
                 let solid = Solid::cuboid(*min, *max)?;
                 st.body_counter += 1;
                 let name = if name.is_empty() {
-                    format!("Body {}", st.body_counter)
+                    auto_name(&st, &solid, "Box")
                 } else {
                     name.clone()
                 };
@@ -1887,9 +1935,10 @@ impl Job {
                         // a body of its own, whatever it touches
                         let id = self.next_id;
                         st.body_counter += 1;
+                        let auto = auto_name(&st, &tool, "Extrusion");
                         st.bodies.push(Body {
                             id,
-                            name: format!("Body {}", st.body_counter),
+                            name: auto,
                             solid: tool,
                             color: [0.72, 0.76, 0.82],
                             visible: true,
@@ -2006,9 +2055,10 @@ impl Job {
                             }
                             let id = self.next_id;
                             st.body_counter += 1;
+                            let auto = auto_name(&st, &tool, "Extrusion");
                             st.bodies.push(Body {
                                 id,
-                                name: format!("Body {}", st.body_counter),
+                                name: auto,
                                 solid: tool,
                                 color: [0.72, 0.76, 0.82],
                                 visible: true,
@@ -2037,9 +2087,10 @@ impl Job {
                                 // a volume that only touches the mesh is a body of its own
                                 let id = self.next_id;
                                 st.body_counter += 1;
+                                let auto = auto_name(&st, &tool, "Extrusion");
                                 st.bodies.push(Body {
                                     id,
-                                    name: format!("Body {}", st.body_counter),
+                                    name: auto,
                                     solid: tool,
                                     color: [0.72, 0.76, 0.82],
                                     visible: true,
@@ -2071,9 +2122,10 @@ impl Job {
                                 );
                                 let id = self.next_id;
                                 st.body_counter += 1;
+                                let auto = auto_name(&st, &tool, "Extrusion");
                                 st.bodies.push(Body {
                                     id,
-                                    name: format!("Body {}", st.body_counter),
+                                    name: auto,
                                     solid: tool,
                                     color: [0.72, 0.76, 0.82],
                                     visible: true,
@@ -3169,7 +3221,7 @@ impl Job {
                     st.bodies.push(Body {
                         id,
                         name: if name.is_empty() {
-                            format!("Body {}", st.body_counter)
+                            auto_name(&st, solid, "Body")
                         } else {
                             name.to_string()
                         },

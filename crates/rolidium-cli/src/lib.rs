@@ -56,8 +56,8 @@ mod links_cmd;
 pub mod live;
 mod scene_cmd;
 pub use scene_cmd::parse_color;
-pub mod mcp;
 pub mod check_cmd;
+pub mod mcp;
 pub mod mesh_cmd;
 pub mod numbers;
 pub mod phases;
@@ -293,7 +293,11 @@ impl Runner {
                 return n;
             }
         }
-        self.doc.bodies().iter().position(|b| b.id == id).map_or(0, |i| i + 1)
+        self.doc
+            .bodies()
+            .iter()
+            .position(|b| b.id == id)
+            .map_or(0, |i| i + 1)
     }
 
     /// The number a body had (also when it is gone from the document), if it had one.
@@ -312,7 +316,12 @@ impl Runner {
                 return n;
             }
         }
-        self.doc.state().links.iter().position(|l| l.id == id).map_or(0, |i| i + 1)
+        self.doc
+            .state()
+            .links
+            .iter()
+            .position(|l| l.id == id)
+            .map_or(0, |i| i + 1)
     }
 
     /// The bodies as a short list for an error: `1 'Box', 4 'Lid'`.
@@ -534,9 +543,7 @@ impl Runner {
                         let n: usize = w[i]
                             .parse()
                             .map_err(|_| format!("'{}' is not a body number", w[i]))?;
-                        let name = w
-                            .get(i + 1)
-                            .ok_or_else(|| format!("the body {n} has no name"))?;
+                        let name = w.get(i + 1).ok_or_else(|| format!("the body {n} has no name"))?;
                         pairs.push((n, (*name).to_string()));
                         i += 2;
                     }
@@ -575,52 +582,53 @@ impl Runner {
                 let (x, y, z) = (num(1)?, num(2)?, num(3)?);
                 self.doc
                     .apply(Command::AddBox {
-                        name: "Box".into(),
+                        name: String::new(),
                         min: DVec3::ZERO,
                         max: DVec3::new(x, y, z),
                     })
                     .map_err(|e| e.to_string())?;
                 self.say(format!("box {x} x {y} x {z}"));
             }
-            "pull" if w.contains(&"faces") => {
-                // pull <distance> [mode] faces <id> <id> ...: several faces of one body by the same distance, one step
-                let d = num(1)?;
-                let m = match w.get(2) {
-                    Some(&"faces") | None => PullMode::Auto,
-                    Some(_) => mode(2)?,
-                };
-                let id = self.first_body()?;
-                let fp = w.iter().position(|t| *t == "faces").unwrap();
-                let solid = self.doc.body(id).unwrap().solid.clone();
-                let mut items = Vec::new();
-                for t in &w[fp + 1..] {
-                    let n: u32 = t
-                        .trim_start_matches('#')
-                        .parse()
-                        .map_err(|_| format!("'{t}' is not a face id"))?;
-                    let face = FaceId(n);
-                    if !solid.faces().any(|f| f == face) {
-                        return Err(format!(
-                            "the body has no face {n}; its faces are 0 to {}",
-                            solid.face_count().saturating_sub(1)
-                        ));
-                    }
-                    items.push(rolidium_doc::PullItem::Face { body: id, face });
-                }
-                if items.is_empty() {
-                    return Err("'faces' needs the ids of the faces".into());
-                }
-                let n = items.len();
-                self.doc
-                    .apply(Command::PullMany {
-                        items,
-                        distance: d,
-                        mode: m,
-                    })
-                    .map_err(|e| e.to_string())?;
-                self.say(format!("pull: {n} faces by {d} mm in one step"));
-            }
             "pull" => {
+                if w.contains(&"faces") {
+                    // pull <distance> [mode] faces <id> <id> ...: several faces of one body by the same distance, one step
+                    let d = num(1)?;
+                    let m = match w.get(2) {
+                        Some(&"faces") | None => PullMode::Auto,
+                        Some(_) => mode(2)?,
+                    };
+                    let id = self.first_body()?;
+                    let fp = w.iter().position(|t| *t == "faces").unwrap();
+                    let solid = self.doc.body(id).unwrap().solid.clone();
+                    let mut items = Vec::new();
+                    for t in &w[fp + 1..] {
+                        let n: u32 = t
+                            .trim_start_matches('#')
+                            .parse()
+                            .map_err(|_| format!("'{t}' is not a face id"))?;
+                        let face = FaceId(n);
+                        if !solid.faces().any(|f| f == face) {
+                            return Err(format!(
+                                "the body has no face {n}; its faces are 0 to {}",
+                                solid.face_count().saturating_sub(1)
+                            ));
+                        }
+                        items.push(rolidium_doc::PullItem::Face { body: id, face });
+                    }
+                    if items.is_empty() {
+                        return Err("'faces' needs the ids of the faces".into());
+                    }
+                    let n = items.len();
+                    self.doc
+                        .apply(Command::PullMany {
+                            items,
+                            distance: d,
+                            mode: m,
+                        })
+                        .map_err(|e| e.to_string())?;
+                    self.say(format!("pull: {n} faces by {d} mm in one step"));
+                    return Ok(());
+                }
                 let sel = w.get(1).ok_or("pull needs a face selector and a distance")?;
                 let d = num(2)?;
                 let id = self.first_body()?;
@@ -1002,7 +1010,9 @@ impl Runner {
                     o => return Err(format!("unknown loft type '{o}'")),
                 };
                 let mode = match w.get(2).copied() {
-                    None | Some("new") | Some("sketches") | Some("regions") => rolidium_doc::LoftMode::NewBody,
+                    None | Some("new") | Some("sketches") | Some("regions") => {
+                        rolidium_doc::LoftMode::NewBody
+                    }
                     Some("add") => rolidium_doc::LoftMode::Add,
                     Some("cut") => rolidium_doc::LoftMode::Cut,
                     Some(o) => return Err(format!("unknown mode '{o}'")),
@@ -1041,7 +1051,10 @@ impl Runner {
                         let mut out = Vec::new();
                         for (k, n) in list.iter().enumerate() {
                             let sk = self.doc.sketches().get(n.wrapping_sub(1)).ok_or_else(|| {
-                                format!("there is no sketch {n}; the document has {} sketch(es)", self.doc.sketches().len())
+                                format!(
+                                    "there is no sketch {n}; the document has {} sketch(es)",
+                                    self.doc.sketches().len()
+                                )
                             })?;
                             let (sid, all) = (sk.id, sk.sketch.regions());
                             let region = match &region_labels {
@@ -1465,36 +1478,37 @@ impl Runner {
                     self.say(r);
                 }
             }
-            "pull-region" if w.contains(&"regions") => {
-                // pull-region <distance> [mode] regions <label> <label> ...: several regions of the current sketch by the same distance, one step
-                // (N circles of a sketch are N holes cut at once)
-                let id = self.sketch.ok_or("there is no current sketch")?;
-                let d = num(1)?;
-                let m = match w.get(2) {
-                    Some(&"regions") | None => PullMode::Auto,
-                    Some(_) => mode(2)?,
-                };
-                let rp = w.iter().position(|t| *t == "regions").unwrap();
-                let mut items = Vec::new();
-                for t in &w[rp + 1..] {
-                    let label: usize = t.parse().map_err(|_| format!("'{t}' is not a region label"))?;
-                    let region = self.region_index(label)?;
-                    items.push(rolidium_doc::PullItem::Region { sketch: id, region });
-                }
-                if items.is_empty() {
-                    return Err("'regions' needs the labels of the regions".into());
-                }
-                let n = items.len();
-                self.doc
-                    .apply(Command::PullMany {
-                        items,
-                        distance: d,
-                        mode: m,
-                    })
-                    .map_err(|e| e.to_string())?;
-                self.say(format!("pull-region: {n} regions by {d} mm in one step"));
-            }
             "pull-region" => {
+                if w.contains(&"regions") {
+                    // pull-region <distance> [mode] regions <label> <label> ...: several regions of the current sketch by the same distance, one step
+                    // (N circles of a sketch are N holes cut at once)
+                    let id = self.sketch.ok_or("there is no current sketch")?;
+                    let d = num(1)?;
+                    let m = match w.get(2) {
+                        Some(&"regions") | None => PullMode::Auto,
+                        Some(_) => mode(2)?,
+                    };
+                    let rp = w.iter().position(|t| *t == "regions").unwrap();
+                    let mut items = Vec::new();
+                    for t in &w[rp + 1..] {
+                        let label: usize = t.parse().map_err(|_| format!("'{t}' is not a region label"))?;
+                        let region = self.region_index(label)?;
+                        items.push(rolidium_doc::PullItem::Region { sketch: id, region });
+                    }
+                    if items.is_empty() {
+                        return Err("'regions' needs the labels of the regions".into());
+                    }
+                    let n = items.len();
+                    self.doc
+                        .apply(Command::PullMany {
+                            items,
+                            distance: d,
+                            mode: m,
+                        })
+                        .map_err(|e| e.to_string())?;
+                    self.say(format!("pull-region: {n} regions by {d} mm in one step"));
+                    return Ok(());
+                }
                 let id = self.sketch.ok_or("there is no current sketch")?;
                 let region = self.region_index(num(1)? as usize)?;
                 let d = num(2)?;

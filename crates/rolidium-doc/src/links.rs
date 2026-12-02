@@ -777,9 +777,10 @@ fn apply(st: &mut State, link: &mut Link, out: Outcome, next: &mut u64) {
                 let id = *next;
                 *next += 1;
                 st.body_counter += 1;
+                let auto = crate::auto_name(&*st, &solid, "Body");
                 st.bodies.push(Body {
                     id,
-                    name: format!("Body {}", st.body_counter),
+                    name: auto,
                     solid,
                     color: [0.72, 0.76, 0.82],
                     visible: true,

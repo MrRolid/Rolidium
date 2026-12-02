@@ -20,7 +20,10 @@ fn a_mesh_with_a_missing_triangle_is_open_and_a_solid_mesh_is_closed() {
     let mut m = solid.mesh(0.05, 10f64.to_radians()).unwrap();
     m.indices.truncate(m.indices.len() - 3);
     m.tri_face.truncate(m.tri_face.len() - 1);
-    assert!(m.open_edges() >= 3, "a missing triangle leaves its three edges open");
+    assert!(
+        m.open_edges() >= 3,
+        "a missing triangle leaves its three edges open"
+    );
 }
 
 #[test]
@@ -35,7 +38,11 @@ fn export_stl_writes_a_closed_mesh_at_a_fine_deviation() {
     };
     call(&mut s, "add_cylinder", json!({"radius": 20, "height": 10}));
     call(&mut s, "add_box", json!({"x": 30, "y": 30, "z": 10}));
-    let t = call(&mut s, "export_stl", json!({"path": "fine.stl", "deviation": 0.001}));
+    let t = call(
+        &mut s,
+        "export_stl",
+        json!({"path": "fine.stl", "deviation": 0.001}),
+    );
     assert!(!t.contains("holes"), "a closed mesh needs no remark: {t}");
     let bytes = std::fs::read(d.join("fine.stl")).unwrap();
     let mesh = rolidium_mesh::stl::parse(&bytes).unwrap();

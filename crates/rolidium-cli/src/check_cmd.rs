@@ -15,7 +15,9 @@ fn round(x: f64) -> f64 {
 
 /// A word or three numbers for a direction: `x`, `+y`, `-z` or `dx dy dz`.
 fn direction_of(w: &[&str]) -> Result<DVec3, String> {
-    let first = *w.first().ok_or("a direction is missing: x, y, z (also +x, -x ...) or three numbers")?;
+    let first = *w
+        .first()
+        .ok_or("a direction is missing: x, y, z (also +x, -x ...) or three numbers")?;
     if let Ok(x) = first.replace(',', ".").parse::<f64>() {
         let n = |i: usize| -> Result<f64, String> {
             w.get(i)
@@ -74,7 +76,9 @@ impl Runner {
                         if boxes[j].1.x > boxes[i].2.x + gap {
                             break;
                         }
-                        if (1..3).all(|k| boxes[i].1[k] <= boxes[j].2[k] + gap && boxes[j].1[k] <= boxes[i].2[k] + gap) {
+                        if (1..3).all(|k| {
+                            boxes[i].1[k] <= boxes[j].2[k] + gap && boxes[j].1[k] <= boxes[i].2[k] + gap
+                        }) {
                             candidates.push((i, j));
                         }
                     }
@@ -101,7 +105,12 @@ impl Runner {
                         pairs.push(json!({"a": na, "b": nb, "kind": "near", "distance_mm": round(d)}));
                         continue;
                     }
-                    let scale = a.solid.volume().unwrap_or(0.0).min(b.solid.volume().unwrap_or(0.0)).max(1e-9);
+                    let scale = a
+                        .solid
+                        .volume()
+                        .unwrap_or(0.0)
+                        .min(b.solid.volume().unwrap_or(0.0))
+                        .max(1e-9);
                     let shared = a
                         .solid
                         .boolean(&b.solid, BooleanOp::Common)
@@ -110,14 +119,29 @@ impl Runner {
                         .unwrap_or(0.0);
                     if shared > 1e-7 * scale {
                         overlaps += 1;
-                        pairs.push(json!({"a": na, "b": nb, "kind": "overlap", "overlap_mm3": round(shared)}));
+                        pairs
+                            .push(json!({"a": na, "b": nb, "kind": "overlap", "overlap_mm3": round(shared)}));
                     } else {
                         touches += 1;
                         pairs.push(json!({"a": na, "b": nb, "kind": "touch", "distance_mm": 0}));
                     }
                 }
                 pairs.sort_by(|x, y| {
-                    let key = |v: &Value| (v["kind"].as_str().map(|k| if k == "overlap" { 0 } else if k == "touch" { 1 } else { 2 }), v["a"].as_u64(), v["b"].as_u64());
+                    let key = |v: &Value| {
+                        (
+                            v["kind"].as_str().map(|k| {
+                                if k == "overlap" {
+                                    0
+                                } else if k == "touch" {
+                                    1
+                                } else {
+                                    2
+                                }
+                            }),
+                            v["a"].as_u64(),
+                            v["b"].as_u64(),
+                        )
+                    };
                     key(x).cmp(&key(y))
                 });
                 let truncated = pairs.len() > limit;
@@ -166,7 +190,12 @@ impl Runner {
                 self.sync_numbers();
                 let dir = direction_of(&w[1..])?;
                 let ids: Vec<BodyId> = if self.target_bodies.is_empty() && self.target_body.is_none() {
-                    self.doc.bodies().iter().filter(|b| b.visible).map(|b| b.id).collect()
+                    self.doc
+                        .bodies()
+                        .iter()
+                        .filter(|b| b.visible)
+                        .map(|b| b.id)
+                        .collect()
                 } else {
                     self.scope_bodies()?
                 };
@@ -198,7 +227,8 @@ impl Runner {
                     .and_then(|i| w.get(i + 1))
                     .and_then(|t| t.parse::<usize>().ok())
                     .unwrap_or(4000);
-                let (area, size) = all.projected_area(Vec3::new(dir.x as f32, dir.y as f32, dir.z as f32), rows);
+                let (area, size) =
+                    all.projected_area(Vec3::new(dir.x as f32, dir.y as f32, dir.z as f32), rows);
                 let v = json!({
                     "direction": [round(dir.x), round(dir.y), round(dir.z)],
                     "bodies": ids.iter().map(|i| self.body_label(*i)).collect::<Vec<_>>(),

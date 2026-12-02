@@ -357,7 +357,10 @@ impl Server {
         let total = rows.len();
         if total > MAX_CHANGE_ROWS {
             rows.truncate(MAX_CHANGE_ROWS);
-            rows.push(format!("and {} more (describe_model lists them)", total - MAX_CHANGE_ROWS));
+            rows.push(format!(
+                "and {} more (describe_model lists them)",
+                total - MAX_CHANGE_ROWS
+            ));
         }
         let mut out = String::new();
         if rows.is_empty() && gone.is_empty() {

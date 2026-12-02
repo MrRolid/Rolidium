@@ -37,8 +37,16 @@ fn colours(s: &Server, n: usize) -> ([f32; 3], usize) {
 fn steel_box(s: &mut Server) {
     ok(s, "add_box", json!({"x": 40, "y": 30, "z": 20}));
     ok(s, "set_color", json!({"color": "#336699", "body": 1}));
-    ok(s, "set_face_color", json!({"face": "top", "color": "red", "body": 1}));
-    ok(s, "set_face_color", json!({"face": "front", "color": "green", "body": 1}));
+    ok(
+        s,
+        "set_face_color",
+        json!({"face": "top", "color": "red", "body": 1}),
+    );
+    ok(
+        s,
+        "set_face_color",
+        json!({"face": "front", "color": "green", "body": 1}),
+    );
 }
 
 const BLUE: [f32; 3] = [0.2, 0.4, 0.6];
@@ -53,7 +61,10 @@ fn colours_survive_a_shell() {
     steel_box(&mut s);
     ok(&mut s, "shell_body", json!({"thickness": 2, "open": "z+"}));
     let (c, faces) = colours(&s, 1);
-    println!("shell: body colour {c:?}, coloured faces {faces}, bodies {}", s.runner.doc.bodies().len());
+    println!(
+        "shell: body colour {c:?}, coloured faces {faces}, bodies {}",
+        s.runner.doc.bodies().len()
+    );
     for b in s.runner.doc.bodies() {
         println!("  body {} colour {:?}", s.runner.body_label(b.id), b.color);
     }
@@ -67,37 +78,73 @@ fn colours_survive_boolean_operations_and_pulls() {
     steel_box(&mut s);
     // a hole from a sketch on the top face
     ok(&mut s, "start_sketch", json!({"on": "top", "body": 1}));
-    ok(&mut s, "sketch_circle", json!({"cx": 20, "cy": 15, "diameter": 10}));
-    ok(&mut s, "pull_region", json!({"region": 0, "distance": -20, "mode": "cut"}));
+    ok(
+        &mut s,
+        "sketch_circle",
+        json!({"cx": 20, "cy": 15, "diameter": 10}),
+    );
+    ok(
+        &mut s,
+        "pull_region",
+        json!({"region": 0, "distance": -20, "mode": "cut"}),
+    );
     let (c, faces) = colours(&s, 1);
     println!("pull cut: {c:?} {faces}");
     assert!(close(c, BLUE));
     assert!(faces >= 1, "faces after a pocket: {faces}");
     // a cylinder cut with combine
-    ok(&mut s, "add_cylinder", json!({"radius": 3, "height": 40, "at": [8, 8, -5]}));
-    ok(&mut s, "combine_bodies", json!({"op": "cut", "target": 1, "tools": [2]}));
+    ok(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": 3, "height": 40, "at": [8, 8, -5]}),
+    );
+    ok(
+        &mut s,
+        "combine_bodies",
+        json!({"op": "cut", "target": 1, "tools": [2]}),
+    );
     let (c, faces) = colours(&s, 1);
     println!("combine cut: {c:?} {faces}");
     assert!(close(c, BLUE));
     assert!(faces >= 1, "faces after combine cut: {faces}");
     // merge another box
     ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
-    ok(&mut s, "move_body", json!({"dx": 35, "dy": 10, "dz": 5, "body": 3}));
-    ok(&mut s, "combine_bodies", json!({"op": "merge", "target": 1, "tools": [3]}));
+    ok(
+        &mut s,
+        "move_body",
+        json!({"dx": 35, "dy": 10, "dz": 5, "body": 3}),
+    );
+    ok(
+        &mut s,
+        "combine_bodies",
+        json!({"op": "merge", "target": 1, "tools": [3]}),
+    );
     let (c, faces) = colours(&s, 1);
     println!("combine merge: {c:?} {faces}");
     assert!(close(c, BLUE));
     assert!(faces >= 1, "faces after combine merge: {faces}");
     // rounds
-    ok(&mut s, "select_geometry", json!({"kind": "edge", "of_face": 0, "limit": 1}));
+    ok(
+        &mut s,
+        "select_geometry",
+        json!({"kind": "edge", "of_face": 0, "limit": 1}),
+    );
 }
 
 #[test]
 fn colours_survive_patterns_and_mirrors() {
     let mut s = server();
     steel_box(&mut s);
-    ok(&mut s, "add_cylinder", json!({"radius": 2, "height": 40, "at": [5, 5, -5]}));
-    ok(&mut s, "linear_pattern", json!({"count": 3, "spacing": 10, "dx": 1, "dy": 0, "dz": 0, "cut": 1, "from": [2]}));
+    ok(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": 2, "height": 40, "at": [5, 5, -5]}),
+    );
+    ok(
+        &mut s,
+        "linear_pattern",
+        json!({"count": 3, "spacing": 10, "dx": 1, "dy": 0, "dz": 0, "cut": 1, "from": [2]}),
+    );
     let (c, faces) = colours(&s, 1);
     println!("pattern cut: {c:?} {faces}");
     assert!(close(c, BLUE));
@@ -109,9 +156,21 @@ fn the_colours_of_the_faces_of_a_tool_body_come_with_it_into_a_merge() {
     let mut s = server();
     steel_box(&mut s);
     ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
-    ok(&mut s, "move_body", json!({"dx": 40, "dy": 10, "dz": 5, "body": 2}));
-    ok(&mut s, "set_face_color", json!({"face": "top", "color": "yellow", "body": 2}));
-    ok(&mut s, "combine_bodies", json!({"op": "merge", "target": 1, "tools": [2]}));
+    ok(
+        &mut s,
+        "move_body",
+        json!({"dx": 40, "dy": 10, "dz": 5, "body": 2}),
+    );
+    ok(
+        &mut s,
+        "set_face_color",
+        json!({"face": "top", "color": "yellow", "body": 2}),
+    );
+    ok(
+        &mut s,
+        "combine_bodies",
+        json!({"op": "merge", "target": 1, "tools": [2]}),
+    );
     let (_, faces) = colours(&s, 1);
     println!("merge with coloured tool: {faces}");
     assert_eq!(faces, 3, "the two faces of the target and the one of the tool");
@@ -121,7 +180,11 @@ fn the_colours_of_the_faces_of_a_tool_body_come_with_it_into_a_merge() {
 fn the_colours_of_faces_come_with_a_mirror_and_a_pattern_copy() {
     let mut s = server();
     steel_box(&mut s);
-    ok(&mut s, "mirror_body", json!({"plane": "x", "at": -10, "keep": true, "name": "Twin"}));
+    ok(
+        &mut s,
+        "mirror_body",
+        json!({"plane": "x", "at": -10, "keep": true, "name": "Twin"}),
+    );
     let n = s.runner.doc.bodies().len();
     assert_eq!(n, 2);
     let (c, faces) = colours(&s, 2);
@@ -129,7 +192,11 @@ fn the_colours_of_faces_come_with_a_mirror_and_a_pattern_copy() {
     assert!(close(c, BLUE));
     assert_eq!(faces, 2, "the mirror image has the coloured faces too");
     assert_eq!(s.runner.doc.bodies()[1].name, "Twin");
-    ok(&mut s, "linear_pattern", json!({"count": 3, "spacing": 60, "dx": 0, "dy": 1, "dz": 0, "from": [1]}));
+    ok(
+        &mut s,
+        "linear_pattern",
+        json!({"count": 3, "spacing": 60, "dx": 0, "dy": 1, "dz": 0, "from": [1]}),
+    );
     let last = s.runner.doc.bodies().len();
     let (c, faces) = colours(&s, last);
     println!("pattern copy: {c:?} {faces}");
@@ -141,7 +208,10 @@ fn the_colours_of_faces_come_with_a_mirror_and_a_pattern_copy() {
 fn colours_survive_shells_of_all_kinds() {
     for (label, args) in [
         ("closed", json!({"thickness": 2})),
-        ("outwards", json!({"thickness": 2, "open": "z+", "outwards": true})),
+        (
+            "outwards",
+            json!({"thickness": 2, "open": "z+", "outwards": true}),
+        ),
         ("both", json!({"thickness": 2, "open": "z+", "both": true})),
         ("round", json!({"thickness": 2, "open": "z+", "round": true})),
         ("two openings", json!({"thickness": 2, "open": "z+ z-"})),
@@ -150,7 +220,11 @@ fn colours_survive_shells_of_all_kinds() {
         steel_box(&mut s);
         // a second body first, so that the shelled body is not the first of the document
         ok(&mut s, "add_box", json!({"x": 5, "y": 5, "z": 5}));
-        ok(&mut s, "move_body", json!({"dx": 100, "dy": 0, "dz": 0, "body": 2}));
+        ok(
+            &mut s,
+            "move_body",
+            json!({"dx": 100, "dy": 0, "dz": 0, "body": 2}),
+        );
         let mut a = args.clone();
         a["from"] = json!([1]);
         ok(&mut s, "shell_body", a);

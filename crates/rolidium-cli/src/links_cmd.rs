@@ -113,7 +113,11 @@ impl Runner {
                 for n in ns {
                     let id = self.body_number(number(n)?)?;
                     if !out.iter().any(|m: &PatternMode| m.target() == Some(id)) {
-                        out.push(if add { PatternMode::Add(id) } else { PatternMode::Cut(id) });
+                        out.push(if add {
+                            PatternMode::Add(id)
+                        } else {
+                            PatternMode::Cut(id)
+                        });
                     }
                 }
                 return Ok(out);
@@ -161,13 +165,20 @@ impl Runner {
             self.say(format!(
                 "{what}: pieces of {} body(ies) {} {} body(ies); no link kept, the tool body is deleted",
                 sources.len(),
-                if matches!(modes[0], PatternMode::Cut(_)) { "cut out of" } else { "added to" },
+                if matches!(modes[0], PatternMode::Cut(_)) {
+                    "cut out of"
+                } else {
+                    "added to"
+                },
                 modes.len()
             ));
         } else if modes.len() > 1 {
             self.sync_numbers();
             let n = self.doc.state().links.len() - before_links;
-            self.say(format!("{what}: {n} links made, one for each of the {} target bodies", modes.len()));
+            self.say(format!(
+                "{what}: {n} links made, one for each of the {} target bodies",
+                modes.len()
+            ));
         } else {
             self.report_link(what);
         }
@@ -595,7 +606,11 @@ impl Runner {
                             .filter(|id| !before.contains(id))
                             .collect();
                         for (k, id) in made.iter().enumerate() {
-                            let name = if made.len() > 1 { format!("{given} {}", k + 1) } else { given.clone() };
+                            let name = if made.len() > 1 {
+                                format!("{given} {}", k + 1)
+                            } else {
+                                given.clone()
+                            };
                             self.doc
                                 .apply(Command::Rename {
                                     target: rolidium_doc::ItemId::Body(*id),
@@ -643,12 +658,20 @@ impl Runner {
                     self.sync_numbers();
                     let rows: Vec<String> = made
                         .iter()
-                        .filter_map(|id| self.doc.body(*id).map(|b| format!("body {} '{}'", self.body_label(*id), b.name)))
+                        .filter_map(|id| {
+                            self.doc
+                                .body(*id)
+                                .map(|b| format!("body {} '{}'", self.body_label(*id), b.name))
+                        })
                         .collect();
                     self.say(format!(
                         "mirror: {} body(ies){}",
                         self.doc.bodies().len(),
-                        if rows.is_empty() { String::new() } else { format!("; new: {}", rows.join(", ")) }
+                        if rows.is_empty() {
+                            String::new()
+                        } else {
+                            format!("; new: {}", rows.join(", "))
+                        }
                     ));
                 }
             }
