@@ -1786,32 +1786,46 @@ impl Runner {
                 self.say(line);
             }
             "material" => {
-                // material <steel|aluminium|brass|copper|PLA|PETG|ABS|density g/cm3>
-                let id = self.first_body()?;
+                // material <name|density g/cm3> [document]: a name of the list (the same list as the strength analysis: steel S235, aluminium 6061-T6, PLA ...; `steel` and `aluminium` too)
+                // for the body (or the bodies), or for the whole document with `document`
                 let what = w.get(1).ok_or("material needs a name or a density (g/cm3)")?;
-                let material = match rolidium_doc::MATERIALS
-                    .iter()
-                    .position(|(n, _)| n.eq_ignore_ascii_case(what))
-                {
-                    Some(i) => rolidium_doc::Material::preset(i),
+                let material = match rolidium_doc::Material::named(what) {
+                    Some(m) => m,
                     None => {
-                        let d: f64 = what
-                            .replace(',', ".")
-                            .parse()
-                            .map_err(|_| format!("unknown material '{what}'"))?;
+                        let d: f64 = what.replace(',', ".").parse().map_err(|_| {
+                            format!(
+                                "unknown material '{what}'; the materials are: {}, or a density in g/cm3",
+                                rolidium_materials::all().iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")
+                            )
+                        })?;
                         rolidium_doc::Material {
                             name: "custom".into(),
                             density: d,
                         }
                     }
                 };
-                self.doc
-                    .apply(Command::SetMaterial {
-                        body: id,
-                        material: Some(material),
-                    })
-                    .map_err(|e| e.to_string())?;
-                self.say(format!("material {what}"));
+                if w.contains(&"document") {
+                    self.doc
+                        .apply(Command::SetDocumentMaterial {
+                            material: Some(material.clone()),
+                        })
+                        .map_err(|e| e.to_string())?;
+                    self.say(format!(
+                        "material of the document {} ({} g/cm3): every body and every new body",
+                        material.name, material.density
+                    ));
+                } else {
+                    let ids = self.scope_bodies()?;
+                    for id in &ids {
+                        self.doc
+                            .apply(Command::SetMaterial {
+                                body: *id,
+                                material: Some(material.clone()),
+                            })
+                            .map_err(|e| e.to_string())?;
+                    }
+                    self.say(format!("material {} for {} body(ies)", material.name, ids.len()));
+                }
             }
             "mass" => {
                 let rows: Vec<String> = self

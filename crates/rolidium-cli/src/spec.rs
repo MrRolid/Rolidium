@@ -736,8 +736,14 @@ The axis must not pass through the region. Instead of x, y or z write `axis-of S
     c(
         "material",
         "set_material",
-        "Set the material of a body, which decides its mass: steel, aluminium, brass, copper, PLA, PETG, ABS, or a density in g/cm3.",
-        &[p("material", Kind::Text, "A material name or a density in g/cm3"), BODY],
+        "Set the material, which decides the mass (and later the strength analysis): a name of the list (steel S235, steel S355, stainless 304, aluminium 6061-T6, aluminium 7075-T6, brass, copper, titanium Ti-6Al-4V, PLA, PETG, ABS, nylon PA12, TPU; `steel` and `aluminium` for the first of their kind) \
+or a density in g/cm3. For one body (`body`), several (`bodies`), or with `document` for the whole document at once: every body and every body made later has it (the default of a new document is steel).",
+        &[
+            p("material", Kind::Name, "A material name from the list (for example PLA, brass, steel S235) or a density in g/cm3"),
+            p("document", Kind::Flag, "For the whole document: every body and every new body").opt().word("document"),
+            BODY,
+            BODIES,
+        ],
         true,
         "",
     ),

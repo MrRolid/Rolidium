@@ -162,6 +162,14 @@ pub const MATERIALS: [(&str, f64); 7] = [
 ];
 
 impl Material {
+    /// A material of the common list (the one of the strength analysis, with the names of the old presets as well), its density in g/cm³.
+    pub fn named(name: &str) -> Option<Material> {
+        rolidium_materials::by_any_name(name).map(|m| Material {
+            density: (m.density_g_cm3() * 1000.0).round() / 1000.0,
+            name: m.name,
+        })
+    }
+
     pub fn preset(i: usize) -> Material {
         Material {
             name: MATERIALS[i].0.into(),
@@ -217,6 +225,8 @@ pub struct State {
     pub curve_counter: u32,
     pub link_counter: u32,
     pub group_counter: u32,
+    /// The material of the whole document (the bodies that are made get it; `None`: steel).
+    pub material: Option<Material>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -478,9 +488,14 @@ pub enum Command {
         sketch: SketchId,
         entities: Vec<rolidium_sketch::EntityId>,
     },
-    /// Sets the material of a body (`None`: back to the default).
+    /// Sets the material of a body (`None`: back to the default of the document).
     SetMaterial {
         body: BodyId,
+        material: Option<Material>,
+    },
+    /// Sets the material of the whole document, in one step: every body gets it, and so does every body that is made later (`None`: back to steel, and the bodies
+    /// are as they were made: the ones with no material of their own of the document become steel again).
+    SetDocumentMaterial {
         material: Option<Material>,
     },
     DeleteBody {
@@ -1359,6 +1374,12 @@ impl Job {
         anchor::refresh(&mut c.state);
         let notes = links::refresh(&mut c.state, &mut next);
         refresh_features(&mut c.state);
+        // the bodies that were made by this step have the material of the document
+        if let Some(m) = c.state.material.clone() {
+            for b in c.state.bodies.iter_mut().filter(|b| b.material.is_none()) {
+                b.material = Some(m.clone());
+            }
+        }
         if !notes.is_empty() {
             let text = notes.join("; ");
             c.notice = Some(match c.notice.take() {
@@ -3286,6 +3307,18 @@ impl Job {
                     .ok_or(DocError::NoSuchBody)?
                     .material = material.clone();
                 Ok(self.done(st, "Material"))
+            }
+            Command::SetDocumentMaterial { material } => {
+                if let Some(m) = material {
+                    if !(m.density.is_finite() && m.density > 0.0 && m.density < 100.0) {
+                        return Err(KernelError::Invalid("the density must be a positive number (g/cm³)".into()).into());
+                    }
+                }
+                for b in st.bodies.iter_mut() {
+                    b.material = material.clone();
+                }
+                st.material = material.clone();
+                Ok(self.done(st, "Material of the document"))
             }
             Command::AddFeatureLink {
                 body,

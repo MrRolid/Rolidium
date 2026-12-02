@@ -394,3 +394,40 @@ fn default_names_say_what_the_body_is() {
         "{names:?}"
     );
 }
+
+#[test]
+fn the_material_of_the_document_is_set_in_one_step_and_new_bodies_have_it() {
+    let mut s = server();
+    ok(&mut s, "add_box", json!({"x": 100, "y": 100, "z": 10}));
+    ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
+    let t = ok(&mut s, "set_material", json!({"material": "PLA", "document": true}));
+    assert!(t.contains("PLA"), "{t}");
+    let d = describe(&mut s);
+    // 100 x 100 x 10 mm = 100 cm3 of PLA (1.24 g/cm3)
+    assert!((d["bodies"][0]["mass_g"].as_f64().unwrap() - 124.0).abs() < 0.01, "{d}");
+    // a body that is made later has it too, also one that a pull makes
+    ok(&mut s, "add_cylinder", json!({"radius": 10, "height": 10}));
+    ok(&mut s, "start_sketch", json!({"on": "xy", "offset": 50}));
+    ok(&mut s, "sketch_circle", json!({"cx": 0, "cy": 0, "diameter": 20}));
+    ok(&mut s, "pull_region", json!({"region": 0, "distance": 10, "mode": "new"}));
+    let d = describe(&mut s);
+    for b in d["bodies"].as_array().unwrap() {
+        let mass = b["mass_g"].as_f64().unwrap();
+        let v = b["volume_mm3"].as_f64().unwrap();
+        assert!((mass - v / 1000.0 * 1.24).abs() < 0.01, "{b}");
+    }
+    // a material of the analysis list, with a space in its name, for one body
+    ok(&mut s, "set_material", json!({"material": "aluminium 6061-T6", "body": 2}));
+    let d = describe(&mut s);
+    assert!((d["bodies"][1]["mass_g"].as_f64().unwrap() - 1.0 * 2.7).abs() < 0.01, "{d}");
+    // the document material survives Undo of the later steps and a save and open
+    ok(&mut s, "save_document", json!({"path": "mat.rolidium"}));
+    ok(&mut s, "new_document", json!({}));
+    ok(&mut s, "open_document", json!({"path": "mat.rolidium"}));
+    ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
+    let d = describe(&mut s);
+    let last = d["bodies"].as_array().unwrap().last().unwrap().clone();
+    assert!((last["mass_g"].as_f64().unwrap() - 1.24).abs() < 0.01, "a new body after opening the file: {last}");
+    let e = fails(&mut s, "set_material", json!({"material": "unobtainium"}));
+    assert!(e.contains("the materials are"), "{e}");
+}

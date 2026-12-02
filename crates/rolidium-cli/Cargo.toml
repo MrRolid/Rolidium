@@ -20,6 +20,7 @@ path = "src/mcp_main.rs"
 [dependencies]
 rolidium-kernel = { path = "../rolidium-kernel" }
 rolidium-fea = { path = "../rolidium-fea" }
+rolidium-materials = { path = "../rolidium-materials" }
 rolidium-mesh = { path = "../rolidium-mesh" }
 rolidium-doc = { path = "../rolidium-doc" }
 rolidium-render = { path = "../rolidium-render" }

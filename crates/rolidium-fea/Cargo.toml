@@ -11,3 +11,4 @@ description = "Strength analysis: a volume mesh of tetrahedra from the surface o
 [dependencies]
 faer = { version = "0.24", features = ["sparse-linalg"] }
 thiserror.workspace = true
+rolidium-materials = { path = "../rolidium-materials" }

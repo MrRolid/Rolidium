@@ -838,6 +838,14 @@ pub fn save_to_bytes(
         manifest.insert("curve_counter".into(), json!(st.curve_counter));
         manifest.insert("link_counter".into(), json!(st.link_counter));
         manifest.insert("group_counter".into(), json!(st.group_counter));
+        match &st.material {
+            Some(m) => {
+                manifest.insert("document_material".into(), json!({"name": m.name, "density": m.density}));
+            }
+            None => {
+                manifest.remove("document_material");
+            }
+        }
         let mut bodies = Vec::new();
         for b in &st.bodies {
             let brep = b.solid.write_brep().map_err(|e| FileError::Io(e.to_string()))?;
@@ -1093,6 +1101,12 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
         curve_counter: manifest.get("curve_counter").and_then(Value::as_u64).unwrap_or(0) as u32,
         link_counter: manifest.get("link_counter").and_then(Value::as_u64).unwrap_or(0) as u32,
         group_counter: manifest.get("group_counter").and_then(Value::as_u64).unwrap_or(0) as u32,
+        material: manifest.get("document_material").and_then(|m| {
+            Some(crate::Material {
+                name: m.get("name")?.as_str()?.to_string(),
+                density: m.get("density")?.as_f64()?,
+            })
+        }),
         ..Default::default()
     };
     let mut max_id = 0u64;
@@ -1537,6 +1551,7 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
             "curve_counter",
             "link_counter",
             "group_counter",
+            "document_material",
             "bodies",
             "meshes",
             "sketches",
