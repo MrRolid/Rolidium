@@ -205,6 +205,9 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             )));
         }
     }
+    // a few threads for the factorisation: with all the threads of a big processor (twenty here) the library spent most of the time waiting for the others on a computer that
+    // had other work to do, and the solution took ten times longer than on one thread (measured: 14 s against 0.9 s for 20 000 unknowns)
+    faer::set_global_parallelism(faer::Par::rayon(4));
     let t0 = Instant::now();
     let mesh = mesh_body(surface, setup.size, stop)?;
     let mesh_s = t0.elapsed().as_secs_f64();

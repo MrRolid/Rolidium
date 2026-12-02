@@ -869,6 +869,6 @@ The analysis needs a mesh of tetrahedra from a body of the kernel (with holes an
 
 The interface for now is the command line only (`rolidium analyze <setup>`; D95). For the window: a panel *Analysis* (the material, the faces to hold and to load by clicking them, the size of the elements, Run with progress and
 Cancel on a thread of its own like the other long operations), the map on the part in the view with a bar of colours and the largest values, the deformation with a scale, a section through the part; the setup saved in the file
-(the format of the file stays 2, new optional entries); the list of the refusals with a next step; a mesher that is robust (D96); the time under a minute for 50 000 elements (the solution of the present prototype takes 15 s
-for 62 000 unknowns on a loaded machine, so a factor of a few is needed: threads in the assembly, the elements of the first order for a quick preview); the translations; a tool of the MCP. Not before 0.5: contacts, loads
+(the format of the file stays 2, new optional entries); the list of the refusals with a next step; a mesher that is robust (D96); the time under a minute for 50 000 elements (the solution of the present prototype takes 5 s
+for 62 000 unknowns and 15 s for 142 000 on a loaded machine: the goal is near; the ways: the elements of the first order for a quick preview, a better order of the unknowns, threads in the assembly); the translations; a tool of the MCP. Not before 0.5: contacts, loads
 by weight and by acceleration, the temperature, the nonlinear material and large movements.

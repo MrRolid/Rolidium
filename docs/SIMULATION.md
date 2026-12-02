@@ -69,9 +69,9 @@ upper bounds. All the cases are in steel S235.
 
 | size of elements | nodes | deflection found | error | stress found | error |
 |---|---|---|---|---|---|
-| 5 mm | 1 025 | 0.18983 | -1.11 % | 30.343 | +1.14 % |
-| 2.5 mm | 6 561 | 0.19041 | -0.81 % | 30.086 | +0.29 % |
-| 2 mm | 12 221 | 0.19049 | -0.77 % | 30.055 | +0.18 % |
+| 5 mm | 1 025 | 0.18993 | -1.06 % | 30.415 | +1.38 % |
+| 2.5 mm | 6 561 | 0.19046 | -0.78 % | 30.096 | +0.32 % |
+| 2 mm | 12 221 | 0.19053 | -0.75 % | 30.059 | +0.20 % |
 
 **A plate with a hole in tension**, a quarter of the plate and half of its thickness (planes of symmetry), width 60, hole of 10 mm, 100 MPa far away. Theory (Peterson: `Kt = 3.00 - 3.13 d/H + 3.66 (d/H)^2 - 1.53 (d/H)^3`
 on the stress of the net section): the largest stress is 3.0875 times the stress far away.
@@ -96,17 +96,20 @@ coarse mesh is ten per cent (the plate): see "What it does not know".
 
 ### Time and size
 
-The times of the prototype on a loaded machine (the debug build of the project, with the dependencies optimised; the numbers in the table of section 6 are from the same kind of run):
+The times of the release build (the packaged program) on a machine of 20 threads that was loaded by other work all the time (a load of 25 to 30), so they are upper bounds:
 
 | body | elements | unknowns | time (mesh / matrix / solution / stress) |
 |---|---|---|---|
-| beam 100 x 10 x 10, 2.5 mm | 3 840 | 19 683 | 7.7 s (0.07 / 0.28 / 7.3 / 0.07) |
-| L-bracket of `examples/01-bracket.txt`, 2 mm | 11 567 | 61 968 | 18.6 s (2.4 / 1.3 / 14.8 / 0.1) |
-| the same, 1.5 mm | 28 541 | 142 119 | 71 s (3.6 / 1.2 / 66 / 0.3), the machine was loaded by about 80 |
-| the same, 1 mm | 110 231 | 500 526 | 500 s (8.7 / 15 / 474 / 1.2), the machine was loaded by about 80 |
+| beam 100 x 10 x 10, 2.5 mm | 3 840 | 19 683 | 1.8 s (0.02 / 0.05 / 1.68 / 0.02) |
+| L-bracket of `examples/01-bracket.txt`, 2 mm | 11 567 | 61 968 | 5.6 s (0.3 / 0.2 / 5.1 / 0.04) |
+| the same, 1.5 mm | 28 541 | 142 119 | 16.5 s (0.8 / 0.6 / 14.9 / 0.1) |
+| the same, 1 mm | 110 231 | 500 526 | 135 s (1.7 / 1.8 / 131 / 0.4) |
 
-The solution (the factorisation) is most of the time. For the window the goal is 50 000 elements in under a minute on the computer of the person; the way: the factorisation on several threads (it is a library that can), the
-assembly on threads, a quick preview with the elements of the first order.
+(The first version of the prototype let the library use all the threads of the processor for the factorisation, and on a machine with other work it took ten times longer: 14 s against 0.9 s on one thread for the beam. It uses four
+threads now, `faer::set_global_parallelism`.) The times of the checks of the plate (7 163 nodes: 1.6 s; 14 103 nodes: 3.0 s) and of the pipe (3 505 nodes: 1.0 s) are of the same kind of run.
+
+The solution (the factorisation) is most of the time. For the window the goal is 50 000 elements (about 250 000 unknowns) in under a minute on the computer of the person: 110 000 elements took 135 s here, 28 000 took 16 s, so the goal is
+within reach for a part of that size and not yet for 50 000 elements on a loaded computer; the ways: a quick preview with the elements of the first order, a better order of the unknowns, the assembly on threads.
 
 ### What it does not know
 
@@ -179,8 +182,8 @@ image stress.png iso 1280 720     # the map of the von Mises stress on the defor
 `face near x y z` names the face of the body that is closest to the point (the faces have the numbers of `describe_model`). The output is the summary (the mesh, the time, the largest movement and stress and where, the smallest
 safety factor, the check of the forces, warnings) and the picture.
 
-Example of the L-bracket of `examples/01-bracket.txt`, held by the bottom of the plate, 200 N sideways on the top of the wall, aluminium 6061-T6, elements of 2 mm: 20 656 nodes, 11 567 elements, 61 968 unknowns, 18.6 s on a loaded
-machine; the largest movement 0.223 mm at the top of the wall. **The largest stress of this part is not to be trusted:** it is a peak at the edge of a hole and depends on the mesh (241 MPa at 2 mm, 192 MPa at 1.5 mm,
+Example of the L-bracket of `examples/01-bracket.txt`, held by the bottom of the plate, 200 N sideways on the top of the wall, aluminium 6061-T6, elements of 2 mm: 20 656 nodes, 11 567 elements, 61 968 unknowns, 5.6 s on a loaded
+machine (5.6 s in the release build); the largest movement 0.223 mm at the top of the wall. **The largest stress of this part is not to be trusted:** it is a peak at the edge of a hole and depends on the mesh (241 MPa at 2 mm, 192 MPa at 1.5 mm,
 115 MPa at 1 mm, somewhere else each time), while the movement is steady (0.223, 0.239 and 0.228 mm). The calculation also says that 17 to 19 % of the elements on the boundary were left out (the walls of 5 mm and the holes of
 6 and 8 mm are of two to four elements). This is the state of the mesher (D96): for a part like this the map shows where the stress is high, and the number at the peak is an upper estimate.
 
