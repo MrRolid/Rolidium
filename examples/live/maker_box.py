@@ -12,7 +12,7 @@ the Live MCP on (or started by the first call):
 The model is saved as maker-box.rolidium in the folder, with the history of the build (open it and press "Replay the build"). All the geometry is general: no make or model of a product is meant."""
 import json, math, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcpclient import Mcp
+from mcpclient import Mcp, stats
 
 binary, root = sys.argv[1], sys.argv[2]
 pace = float(sys.argv[3]) if len(sys.argv) > 3 else 0.6
@@ -37,28 +37,14 @@ def snap(name):
         a.ok("camera_mode", mode="follow")
 
 
-_QUIET = {"describe_model", "set_caption", "set_pace", "camera", "camera_mode", "snapshot_view", "save_document", "set_xray", "list_regions", "list_links"}
-_cache = [None, None]
-
-
-def bodies():
-    """The bodies of the document (describe_model, asked again only after a call that changed something)."""
-    changes = sum(1 for t in a.log if t[0] not in _QUIET and not t[3])
-    if _cache[0] != changes:
-        _cache[1] = json.loads(a.ok("describe_model"))["bodies"]
-        _cache[0] = changes
-    return _cache[1]
-
-
 def n(name, last=False):
-    found = [b["number"] for b in bodies() if b["name"] == name]
-    if not found:
-        raise RuntimeError(f"no body named {name}: {[b['name'] for b in bodies()]}")
-    return found[-1] if last else found[0]
+    """The number of the body with this name, from what the answers of the calls told (no describe_model)."""
+    return a.number(name, last)
 
 
 def body(name):
-    return [b for b in bodies() if b["name"] == name][0]
+    """The number of a body, for the calls that need one (vertical_edges asks for its edges)."""
+    return {"number": n(name)}
 
 
 def color(name, c):
@@ -66,7 +52,8 @@ def color(name, c):
 
 
 def vertical_edges(b):
-    """The edges of a body that run along Z."""
+    """The edges of a body that run along Z (the faces and edges of a body are asked for with its number: describe_model is short without it)."""
+    b = json.loads(a.ok("describe_model", body=b["number"], limit=200))["bodies"][0]
     return [
         e["id"]
         for e in b["edges"]
@@ -100,10 +87,10 @@ snap("02-shell")
 # ---- 2. posts and holes for M3 screws: a grid of four, added to the box; a grid of four holes
 say("Four posts for M3 screws: a cylinder and a grid of 2 x 2 added to the box")
 a.ok("add_cylinder", radius=3.5, height=30, at=[POSTS[0][0], POSTS[0][1], 1], name="Post")
-a.ok("linear_pattern", count=2, spacing=66 - 8, dx=1, dy=0, dz=0, second="2 38 0 1 0", add=n("Box"), **{"from": [n("Post")]})
+a.ok("linear_pattern", count=2, spacing=66 - 8, dx=1, dy=0, dz=0, second="2 38 0 1 0", add=n("Box"), free=True, **{"from": [n("Post")]})
 say("A hole of 2.6 mm in each post, 12 mm deep from the top, for a self-tapping M3 screw")
 a.ok("add_cylinder", radius=1.3, height=13, at=[POSTS[0][0], POSTS[0][1], 20], name="M3 hole")
-a.ok("linear_pattern", count=2, spacing=58, dx=1, dy=0, dz=0, second="2 38 0 1 0", cut=n("Box"), **{"from": [n("M3 hole")]})
+a.ok("linear_pattern", count=2, spacing=58, dx=1, dy=0, dz=0, second="2 38 0 1 0", cut=n("Box"), free=True, **{"from": [n("M3 hole")]})
 snap("03-posts")
 
 # ---- 3. the front wall: a USB-C opening and two holes for lights, from one sketch of three shapes
@@ -142,9 +129,8 @@ a.ok("combine_bodies", op="merge", target=n("Lid"), tools=[n("Collar")])
 snap("05-lid")
 
 # ---- 5. holes for the screws, the honeycomb, the words
-say("Four holes of 3.4 mm for the screws above the posts: a cylinder, a grid of 2 x 2, cut from the lid")
-a.ok("add_cylinder", radius=1.7, height=6, at=[POSTS[0][0], POSTS[0][1], LID_Z - 1], name="Screw hole")
-a.ok("linear_pattern", count=2, spacing=58, dx=1, dy=0, dz=0, second="2 38 0 1 0", cut=n("Lid"), **{"from": [n("Screw hole")]})
+say("Four holes for M3 screws above the posts: one add_hole, through the lid")
+a.ok("add_hole", points=[c for (x, y) in POSTS for c in (x, y, LID_Z + 3)], thread="M3", through=True, face="top", body=n("Lid"))
 say("Ventilation: a hexagon of 7 mm in a sketch on the lid")
 HX, HY, R = 46.0, 17.0, 3.5
 a.ok("start_sketch", on="xy", offset=LID_Z - 1)
@@ -154,10 +140,9 @@ for (x1, y1), (x2, y2) in zip(pts[:-1], pts[1:]):
 a.ok("pull_region", region=0, distance=5, mode="new", name="Vent A")
 say("Honeycomb: the hexagon in a grid of 2 x 3 and a second grid shifted by half a step")
 PX, PY = 13.1, 7.56
-a.ok("linear_pattern", count=2, spacing=PX, dx=1, dy=0, dz=0, second=f"3 {PY} 0 1 0", cut=n("Lid"), **{"from": [n("Vent A")]})
-a.ok("move_body", dx=PX / 2, dy=PY / 2, dz=0, copy=True, body=n("Vent A"))
-a.ok("rename_body", name="Vent B", body=len(bodies()))
-a.ok("linear_pattern", count=2, spacing=PX, dx=1, dy=0, dz=0, second=f"3 {PY} 0 1 0", cut=n("Lid"), **{"from": [n("Vent B")]})
+a.ok("move_body", dx=PX / 2, dy=PY / 2, dz=0, copy=True, name="Vent B", body=n("Vent A"))
+a.ok("linear_pattern", count=2, spacing=PX, dx=1, dy=0, dz=0, second=f"3 {PY} 0 1 0", cut=n("Lid"), free=True, **{"from": [n("Vent A")]})
+a.ok("linear_pattern", count=2, spacing=PX, dx=1, dy=0, dz=0, second=f"3 {PY} 0 1 0", cut=n("Lid"), free=True, **{"from": [n("Vent B")]})
 snap("06-vents")
 say("The words MAKER BOX, engraved 0.8 mm deep into the top of the lid")
 a.ok("add_text", text="MAKER BOX", at=[6, 25, LID_Z + 3], normal=[0, 0, 1], height=4, depth=0.8, engrave=True, font="sans", bold=True, **{"from": [n("Lid")]})
@@ -170,8 +155,7 @@ found = json.loads(a.ok("select_geometry", kind="face", normal="+z", limit=200, 
 faces = found["faces"] if isinstance(found, dict) and "faces" in found else found
 letters = [f for f in faces if abs(f["center"][2] - floor_z) < 1e-3]
 assert letters, f"no letter faces found: {str(found)[:300]}"
-for f in letters:
-    a.ok("set_face_color", face=f"#{f['id']}", color="white", body=n("Lid"))
+a.ok("set_face_color", faces=[f["id"] for f in letters], color="white", body=n("Lid"))
 say("Four screws M3 x 10: a shank and a head, joined, and a grid of 2 x 2 above the lid")
 a.ok("add_cylinder", radius=1.4, height=10, at=[POSTS[0][0], POSTS[0][1], LID_Z + 3 + 6], name="Screw")
 a.ok("add_cylinder", radius=2.8, height=2, at=[POSTS[0][0], POSTS[0][1], LID_Z + 3 + 16], name="Screw head")
@@ -182,12 +166,12 @@ snap("08-assembled")
 
 # ---- 7. the lid is lifted off the box
 say("The lid goes up 40 mm, the screws with it: the box is open")
-a.ok("move_body", dx=0, dy=0, dz=40, body=n("Lid"))
-a.ok("move_body", dx=0, dy=0, dz=40, body=n("Screw"))
+a.ok("move_body", dx=0, dy=0, dz=40, bodies=[n("Lid"), n("Screw")])
 a.ok("camera", view="iso")
 say("The box with its lid lifted: the camera circles it")
 a.ok("camera_mode", mode="orbit")
 snap("09-done")
-print("bodies:", len(bodies()), [b["name"] for b in bodies()])
+print("bodies:", len(a.bodies_named()), sorted(a.bodies_named().values()))
 print(a.ok("save_document", path="maker-box.rolidium"))
+print("STATS", json.dumps(stats(a)))
 a.close()

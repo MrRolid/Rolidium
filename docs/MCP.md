@@ -146,6 +146,9 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `check_collisions` | Find the bodies that collide, without changing anything: pairs with `overlap` (volume shared), `touch` or `near` (gap below a clearance); a quick test of boxes first, so hundreds of bodies are checked in a moment |
 | `check_topology` | The shape of a body: closed, parts, cavities, holes that go right through it (the genus) |
 | `projected_area` | The area of the shadow of bodies on a plane square to a direction (frontal area, plan area) |
+| `add_hole` | Holes in a flat face in one step, at many points: a diameter or a screw size M2 to M10 (tap drill, clearance hole or counterbore for the head), a depth or through, a teardrop point for a printed horizontal hole |
+| `sketch_spline` | A smooth curve through points in the current sketch (open or closed, with the tangents at the ends): a chain of arcs that meet with one tangent at every point |
+| `set_section` | Cut the picture of the live window with a plane (the model is not changed) |
 | `undo` | Undo the last change of the model |
 | `redo` | Redo the change that was undone |
 | `describe_model` | Describe the whole model with the numbers and ids other tools refer to: bodies (number, volume, mass, bounding box, faces with … |
@@ -163,7 +166,7 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `snapshot_view` | Return a picture of the live window as the audience sees it now (the present camera, colours, X-ray), to check your work |
 | `render_view` | Draw the model to a PNG picture and return it as an image |
 
-Units are millimetres and degrees; Z is up. Bodies, sketches and curves are numbered from 1 (as `describe_model` lists them), faces and edges
+Units are millimetres and degrees; Z is up. Bodies and links are numbered from 1 and keep their numbers (D99); sketches and curves are numbered from 1 by their place (as `describe_model` lists them), faces and edges
 by the ids `describe_model` and `select_geometry` return. A circle is given by its **diameter**.
 
 Sketch coordinates: on `xy` the sketch x is X and y is Y; on `xz` x is X and y is Z (the plane looks along -Y, so material is pulled
@@ -196,6 +199,12 @@ many tools in one call, whatever the order of the list, as long as each of them 
 the body that moved (not of the last body of the document). `mirror_body` takes `name` too.
 
 **Looking without changing.** `check_collisions` (pairs of bodies with `overlap`, `touch` or `near`), `check_topology` (closed, parts, cavities, holes through), `projected_area` (the shadow of the bodies in a direction).
+
+**Holes and curves.** `add_hole` makes the tools and cuts them in one step: `points` (x y z for each hole, projected onto the flat `face`, default the top), `diameter` or `thread` (M2, M2.5, M3, M4, M5, M6, M8, M10) with `fit` (`tap`: the tap drill of the coarse thread, `clearance`: the clearance hole of the medium series,
+`counterbore`: the clearance hole and a recess for the head of a socket screw), `depth` or `through`, `teardrop` (a point at the top of a hole whose axis is horizontal, so that it prints without support). The sizes (mm): M2 tap 1.6, clearance 2.4, head 3.8 x 2; M2.5 2.05, 2.9, 4.5 x 2.5; M3 2.5, 3.4, 5.5 x 3; M4 3.3, 4.5, 7 x 4; M5 4.2, 5.5, 8.5 x 5;
+M6 5.0, 6.6, 10 x 6; M8 6.8, 9.0, 13 x 8; M10 8.5, 11.0, 16 x 10 (ISO 261/262 coarse thread, ISO 273 medium, ISO 4762 heads; the counterbore is the head and 0.5 mm more). No thread is modelled. To change a hole later: `pull_face` on its wall (the diameter), on
+its bottom (the depth), `move_feature` (the place). `sketch_spline` draws a smooth curve in the current sketch (D104): `points` (x y for each), `closed`, `start_tangent` and `end_tangent` for an open curve; a closed one is a region (`pull_region`, `revolve_region`, a profile of `loft_profiles` and `sweep_along_path`).
+`set_xray` takes `bodies` (the X-ray of single bodies) and `set_section` cuts the picture of the live window with a plane.
 
 **Files.** `export_stl` never writes a mesh with holes: the mesh of each body is checked (no edge that only one triangle has); when it has holes it is made again with a coarser deviation
 (twice, four times, eight times, at most 0.5 mm), which the answer tells, and when that does not help the call fails with the number of open edges. (Rolidium does not write 3MF files; it only reads them.)

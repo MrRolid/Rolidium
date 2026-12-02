@@ -19,7 +19,19 @@ features is visible. 0.2.0 is the first public release.
   under pressure (+4 % and +3 %); the tables and the limits are in `docs/SIMULATION.md`. Examples in `examples/analysis/`. **Not in the window yet.**
 - `docs/ROADMAP.md`: the goals for 0.5 with the strength analysis first, and the plan of the simulations (strength, a virtual wind tunnel, an exchange of files with OpenFOAM); decisions D94 to D98.
 
+- **The live MCP, from the evaluation of three real builds (1 796 calls, a third of them overhead)** (D99 to D106, `docs/MCP.md`, `docs/MCP-LIVE.md`):
+  - *Stable numbers* of bodies and links (they do not change when another is deleted; Undo brings a number back); `mass` and `info` print the same numbers.
+  - *Short answers*: a call answers with the bodies that are new, changed or gone and the totals, not the whole list; `describe_model` is short by default and gives the faces and edges of one body in parts (`limit`, `offset`). The three examples of `examples/live/` needed 3.2 million characters of answers and need 48 thousand now.
+  - *Many at once*: `bodies` for move, rotate, colour and visibility, `renames`, `numbers` for delete, `faces` for the colour of faces and for a pull, `regions` for a pull (N circles cut by one call), `sketches` for a loft, patterns that cut several bodies (`cut N M`) and leave no link and no tool (`free`), a merge of many bodies in one call.
+  - *Looking without changing*: `check_collisions` (overlap, touch, near; a quick test with the boxes first), `check_topology` (closed, parts, cavities, holes through), `projected_area` (the shadow in a direction); in the window the header *Check* in the document column with a list of the pairs and outlines, and in the Selection panel the shape and the shadow of a body.
+  - *View tools*: `set_xray` for single bodies, `set_section` (a plane across the picture).
+  - *Material of the whole document* in one step (window and MCP), the same list of 13 materials as the strength analysis (new crate `rolidium-materials`); *default names* that say what a body is (Box, Plate, Cylinder, Tube ...).
+  - *Holes* as one operation (`add_hole`: diameter or M2 to M10 with tap, clearance or counterbore, depth or through, teardrop for a printed horizontal hole, many points) and *smooth curves* in a sketch (`sketch_spline`: a chain of arcs with one tangent at every point, open or closed, with the tangents at the ends).
+  - *Links*: a round or a chamfer on a body that a pattern cut holes into keeps the link; `edit_link` changes the second direction of a grid; a body made by a shell (or a copy) is deleted without `unlink`; a mirror takes `name`.
+  - *Messages*: a combine that fails says why (not a valid solid, apart by N mm, only touching, overlapping with an unreliable result) and what to try; a merge of many touching bodies takes them in the order in which they touch.
+
 ### Fixed
+- `move_body` (and a copy) answered with the box of the last body of the document, not of the one that moved; `name` was ignored by `mirror_body` and by a copy; `export_stl` could write a mesh with holes (the mesh is checked now, made again coarser, or the export fails with the number of open edges); the colours of the faces of a merged tool, of a mirror image and of pattern copies were lost; `loft_profiles` used all the sketches of the document (`sketches` names them); `render_view` ended with "Cancelled" (a cancel flag that the window left up); the floating panel Move covered the arrows (it keeps clear of them now); a deleted link renumbered the others.
 - **The conversion of a mesh to a solid gave a different result in different runs of the program** for the same file: the patches of one round surface were merged in the order of a hash set (D94). The order is fixed, the
   merged patch is fitted again to all its triangles, and a test converts the same meshes ten times.
 - **The round "the largest that fits"** tried the kernel about fifty times and took minutes on a body of many faces; it now limits the radius by how deep the faces are, tries a few times, shows how far it is, can be cancelled,
@@ -28,6 +40,7 @@ features is visible. 0.2.0 is the first public release.
   the window was on the screen) are fixed; the window code was not changed.
 
 ### Changed
+- **MCP, incompatible with 0.4.1:** `describe_model` is short by default (a script that read `faces` or `edges` from it asks for `body=N`), and a call answers with what it changed instead of the list of bodies; the numbers of bodies and links no longer move down after a delete. A single number still stands for a list of one.
 - `deny.toml` ignores the advisory RUSTSEC-2024-0436 (the macro crate `paste`, used by `gemm` of `faer`, is no longer maintained); `pin-project-lite` is updated because the version in the lock file was yanked.
 
 ## [0.4.1] - 2026-12-02

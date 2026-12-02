@@ -74,9 +74,49 @@ class Mcp:
             raise RuntimeError(f"{tool} {args}: {text}")
         return text
 
+    def bodies_named(self):
+        """The bodies (number -> name) as the answers of the calls so far tell them, without asking describe_model: a call that changes the model answers with `body N 'Name' new` for what
+        it made and `Deleted: body N 'Name'` for what it took away (the numbers do not change when another body is deleted). Learned from the log, so the cost is nothing."""
+        import re
+        done = getattr(self, "_learned", 0)
+        names = getattr(self, "_names", {})
+        for tool, args, text, err in self.log[done:]:
+            if err:
+                continue
+            if tool == "new_document" or tool == "open_document":
+                names.clear()
+            m = re.search(r"Changed: (.*?)(?:\. Deleted:|\. Now |$)", text, re.S)
+            if m:
+                for num, name in re.findall(r"body (\d+) '([^']*)' ", m.group(1)):
+                    names[int(num)] = name
+            m = re.search(r"Deleted: (.*?)\. Now ", text, re.S)
+            if m:
+                for num in re.findall(r"(\d+) '", m.group(1)):
+                    names.pop(int(num), None)
+        self._learned = len(self.log)
+        self._names = names
+        return names
+
+    def number(self, name, last=False):
+        """The number of the body with this name (the first, or the last one made)."""
+        found = sorted(n for n, nm in self.bodies_named().items() if nm == name)
+        if not found:
+            raise RuntimeError(f"no body named {name}: {sorted(self.bodies_named().values())}")
+        return found[-1] if last else found[0]
+
     def close(self):
         try:
             self.p.stdin.close()
             self.p.wait(timeout=5)
         except Exception:
             self.p.kill()
+
+
+def stats(a):
+    """What a build cost an agent: the number of calls, the characters of all the answers (what fills the context of the agent) and the number of failed calls."""
+    return {
+        "calls": len(a.log),
+        "chars": sum(len(t[2]) for t in a.log),
+        "errors": sum(1 for t in a.log if t[3]),
+        "largest": max((len(t[2]) for t in a.log), default=0),
+    }

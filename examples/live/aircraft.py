@@ -11,7 +11,7 @@ The model is saved as aircraft.rolidium in the folder, with the history of the b
 aircraft is meant."""
 import json, math, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcpclient import Mcp
+from mcpclient import Mcp, stats
 
 binary, root = sys.argv[1], sys.argv[2]
 pace = float(sys.argv[3]) if len(sys.argv) > 3 else 0.6
@@ -36,24 +36,9 @@ def snap(name):
         a.ok("camera_mode", mode="follow")
 
 
-_QUIET = {"describe_model", "set_caption", "set_pace", "camera", "camera_mode", "snapshot_view", "save_document", "set_xray"}
-_cache = [None, None]
-
-
-def bodies():
-    """The bodies of the document (describe_model, asked again only after a call that changed something)."""
-    changes = sum(1 for t in a.log if t[0] not in _QUIET and not t[3])
-    if _cache[0] != changes:
-        _cache[1] = json.loads(a.ok("describe_model"))["bodies"]
-        _cache[0] = changes
-    return _cache[1]
-
-
 def n(name, last=False):
-    found = [b["number"] for b in bodies() if b["name"] == name]
-    if not found:
-        raise RuntimeError(f"no body named {name}: {[b['name'] for b in bodies()]}")
-    return found[-1] if last else found[0]
+    """The number of the body with this name, from what the answers of the calls told (no describe_model)."""
+    return a.number(name, last)
 
 
 def color(name, c, last=False):
@@ -65,16 +50,15 @@ a.ok("camera_mode", mode="follow")
 CHORD, SPAN, T = 160.0, 300.0, 0.12
 
 
-def airfoil(k=14):
-    """The outline of a symmetric aerofoil (NACA 00xx): the upper side from the leading edge to the trailing edge, then the lower side back."""
+def airfoil(k=10):
+    """The outline of a symmetric aerofoil (NACA 00xx) as two sides: the upper side from the leading edge to the trailing edge, and the lower side from the leading edge to the trailing edge."""
     xs = [0.5 * (1 - math.cos(math.pi * i / k)) for i in range(k + 1)]
     yt = lambda x: 5 * T * (0.2969 * math.sqrt(x) - 0.1260 * x - 0.3516 * x ** 2 + 0.2843 * x ** 3 - 0.1036 * x ** 4)
-    up = [(x * CHORD, yt(x) * CHORD) for x in xs]
-    # the trailing edge is closed with a straight line of 3 mm (a sharper edge would not leave room for a wall), the lower side comes back
+    up = [(round(x * CHORD, 3), round(yt(x) * CHORD, 3)) for x in xs]
+    # the trailing edge is closed with a straight line of 3 mm (a sharper edge would not leave room for a wall)
     up[-1] = (CHORD, 1.5)
-    lo = [(x * CHORD, -yt(x) * CHORD) for x in reversed(xs)]
-    lo[0] = (CHORD, -1.5)
-    return up + lo
+    lo = [(x, -y) for (x, y) in up]
+    return up, lo
 
 
 def largest_in(text):
@@ -82,11 +66,14 @@ def largest_in(text):
 
 
 def draw_airfoil(offset):
-    pts = airfoil()
+    """Three calls: the upper side and the lower side, each a smooth curve from the leading edge (it leaves straight up, and straight down) to the trailing edge, and the line that closes the edge."""
+    up, lo = airfoil()
+    flat = lambda pts: [c for p in pts for c in p]
+    slope = lambda pts: [pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]]
     a.ok("start_sketch", on="xz", offset=offset)
-    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
-        if abs(x1 - x2) + abs(y1 - y2) > 1e-6:
-            a.ok("sketch_line", x1=round(x1, 3), y1=round(y1, 3), x2=round(x2, 3), y2=round(y2, 3))
+    a.ok("sketch_spline", points=flat(up), start_tangent=[0, 1], end_tangent=slope(up))
+    a.ok("sketch_spline", points=flat(lo), start_tangent=[0, -1], end_tangent=slope(lo))
+    a.ok("sketch_line", x1=CHORD, y1=1.5, x2=CHORD, y2=-1.5)
 
 
 # ---- the wing
@@ -95,7 +82,7 @@ draw_airfoil(0)
 a.ok("pull_region", region=0, distance=SPAN, mode="new", name="Wing skin")
 color("Wing skin", "white")
 snap("01-wing")
-bb = bodies()[0]["bbox"]
+bb = json.loads(a.ok("describe_model", body=n("Wing skin"), limit=1))["bodies"][0]["bbox"]
 y0, y1 = bb["min"][1], bb["max"][1]
 print("wing y from", y0, "to", y1)
 
@@ -133,11 +120,9 @@ snap("05-shell")
 say("The nacelle: a profile of a streamlined body, revolved about the X axis")
 profile = [(0, 0), (4, 6), (14, 10.5), (40, 13.5), (90, 14), (125, 12), (145, 6), (150, 0)]
 a.ok("start_sketch", on="xy")
-for (x1, y1), (x2, y2) in zip(profile, profile[1:] + profile[:1]):
-    a.ok("sketch_line", x1=x1, y1=y1, x2=x2, y2=y2)
-a.ok("revolve_region", region=0, axis="x", angle=360)
-nac = bodies()[-1]["number"]
-a.ok("rename_body", name="Nacelle", body=nac)
+a.ok("sketch_spline", points=[c for p in profile for c in p], start_tangent=[0, 1], end_tangent=[0, -1])
+a.ok("sketch_line", x1=150, y1=0, x2=0, y2=0)
+a.ok("revolve_region", region=0, axis="x", angle=360, name="Nacelle")
 a.ok("move_body", dx=-122, dy=y0 + 85, dz=-3, body=n("Nacelle"))
 color("Nacelle", "red")
 snap("06-nacelle")
@@ -158,4 +143,5 @@ a.ok("set_xray", state="on")
 a.ok("camera_mode", mode="orbit")
 snap("08-done")
 print(a.ok("save_document", path="aircraft.rolidium"))
+print("STATS", json.dumps(stats(a)))
 a.close()

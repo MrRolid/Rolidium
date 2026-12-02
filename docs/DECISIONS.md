@@ -872,3 +872,62 @@ Cancel on a thread of its own like the other long operations), the map on the pa
 (the format of the file stays 2, new optional entries); the list of the refusals with a next step; a mesher that is robust (D96); the time under a minute for 50 000 elements (the solution of the present prototype takes 5 s
 for 62 000 unknowns and 15 s for 142 000 on a loaded machine: the goal is near; the ways: the elements of the first order for a quick preview, a better order of the unknowns, threads in the assembly); the translations; a tool of the MCP. Not before 0.5: contacts, loads
 by weight and by acceleration, the temperature, the nonlinear material and large movements.
+
+## D99. Stable numbers of bodies and links (0.4.2)
+
+An agent that had listed the bodies and then deleted one used the wrong numbers afterwards ("there is no link 9" after an `unlink`; the numbers of a whole list moved down by one). **A number is given to a body and a link when it is first seen
+and stays with it until the document is closed; a number that was handed out is never given to another body.** The numbers live in the runner of the MCP server (`rolidium-cli/src/numbers.rs`), bound to the identity of the document
+(`Document::lineage`, a new number for a new or an opened document, kept by Undo and Redo), not saved in the file (a file that is opened again is numbered 1, 2, 3 ... in its order). Scripts of the command line keep the place in the
+document (`stable_regions` is off there), as before, because the demos count on it. A call that fails takes its numbers back with it. The window asks for the numbers the last step of the agent left (`camera focus`, X-ray of bodies).
+**Compatibility:** a document that was just made or opened is numbered as before; what changes is that after a delete the later numbers no longer move down (the answer to a wrong number lists the bodies there are). Sketches and curves are
+still numbered by their place. Mass and info print the same numbers (`mass` printed the internal ids before). The examples of `examples/live/` find a body by its name through the answers of the calls.
+
+## D100. What a call answers (0.4.2)
+
+A third of the calls of a real build were overhead and every answer carried the whole list of bodies (more than 2 000 characters for 17 bodies; `describe_model` of a whole model was 629 000 characters). **A call that changes the model
+answers with the bodies that are new, changed (also renamed, recoloured, hidden) or gone, with the volume, the number of faces and the box of the new and changed ones, and the totals** (`Server::change_summary`, a comparison of the
+shapes before and after: the cost is that of the bodies that changed). `describe_model` is short by default (number, name, volume, mass, box, size, counts); `body=N` lists the faces and edges of one body, in parts (`limit`, `offset`; the answer
+says how to get the next part); `detail` summary and full list the faces of small or of all bodies. The three examples of `examples/live/` needed 3.2 million characters of answers and need 48 thousand now. **Compatibility:**
+a script that read `faces` or `edges` from `describe_model` without a body number has to ask for the body (`describe_model body=N`).
+
+## D101. Many at once, and what a pattern leaves behind (0.4.2)
+
+`bodies` (a list) instead of `body` for move, rotate, colour and visibility; `renames` for names; `numbers` for delete; `faces` for the colour of faces and for a pull; `regions` for a pull of regions of one sketch (N circles are cut as an irregular grid
+of holes by one call: `PullMany`, one step of Undo); `sketches` and `regions` for a loft (only those sketches are used up). A pattern that cuts takes `cut N M ...` (a link for each target body) and `free`: no link is kept and the tool body is deleted, so that
+there is nothing to unlink or delete afterwards. Deleting a body that a link made (a shelled body, a copy) takes the link away. A single number stands for a list of one, so the calls of 0.4.1 work. **Not done: a body of several parts.** The kernel
+(and the checks of the document) keep one body for one solid; a compound fails in `moved` and in the boolean checks (`SplitResult`). Bodies that do not touch are kept apart (and `group_bodies` makes them move together); a merge of many
+touching bodies takes them in the order in which each touches the target or one before it.
+
+## D102. The materials of the document and of the analysis are one list (0.4.2)
+
+The table of materials moved from `rolidium-fea` to its own crate `rolidium-materials` (the analysis re-exports it, nothing changed there); the mass of a body uses the same list (13 materials with a source for every row; `steel` and `aluminium`
+are the names of the older presets). `SetDocumentMaterial` sets the material of every body in one step and of every body made later (the document keeps it: the manifest key `document_material`, ignored by an older program); a body can
+have its own after that. The window offers the list in the Selection panel, and a button "Use for all bodies".
+
+## D103. Colours of faces follow the faces; messages of a combine say why (0.4.2)
+
+The colour of a face was found again by where the face lies (a face anchor) and was lost where a body was built from others: the colours of the faces of a merged tool, of a mirror image and of the copies of a pattern are now carried
+by the history of the operation (the faces of the result that descend from the coloured faces). A combine that fails explains the cause (`explain_combine`): the body is not valid, the bodies are apart (by how many millimetres), they only touch
+and share no volume, they overlap but the result is not reliable (numerical tolerance), each with what to try. **A shell that dropped the colour of the body could not be reproduced**: the colour of the body and of the faces that stay
+survive a shell of every kind that I tried (a test says so). **A merge of bodies that touch with a face** (a box on a plate, two boxes side by side, a cylinder in a hole that fits) works in the cases that I could make; the failures of the
+real build could not be reproduced and are reported as the explained message.
+
+## D104. A smooth curve in a sketch is a chain of arcs (0.4.2)
+
+The sketch, its regions and the operations that use them know lines, circles and arcs. A spline entity would have changed the regions, the file and the profile of the kernel in many places. **`sketch_spline` makes a chain of circular arcs that
+meet with the same tangent at every point** (the interpolation by biarcs of the textbooks on curves, the equal-length choice, a quadratic): the curve is smooth (G1) where the points are, a closed section is a region, and the loft, the sweep and
+the revolve work with it as with any other region; a cross-section through 8 to 16 points is smooth and convex where the points are. The curvature jumps at the joints of the arcs (G1, not G2). **Not done:** the points of the curve are not kept (moving a point
+means drawing again) and there is no tool in the window yet.
+
+## D105. A hole is one operation, not a feature that can be edited (0.4.2)
+
+`add_hole` makes the tools (a cylinder, a counterbore, a teardrop prism) and cuts them in one step, at many points: the diameter or a screw size M2 to M10 (tap drill of the coarse thread, the clearance hole of the medium series, the counterbore for the head of a
+socket screw: ISO 261, 262, 273, 4762), a depth or through, the teardrop for a horizontal hole. **A hole is not kept as a feature with parameters:** to change it, `pull_face` on its wall changes the diameter, on its bottom the depth, and
+`move_feature` the place (these exist). A feature that remembers its parameters needs a record of the hole in the body (like the rounds) that is followed through all the operations; it goes to a later version. No thread is modelled.
+
+## D106. Export never writes a mesh with holes; a panel keeps off the handles (0.4.2)
+
+The mesh of each body is checked before an STL is written (no edge that only one triangle has, after the vertices that lie at one place are joined); when it has holes it is made again with a coarser deviation (twice, four times, eight times,
+at most 0.5 mm), and when that does not help the export fails with the number of open edges; nothing is written. (Rolidium does not write 3MF; it reads it.) The floating panel of a tool does not cover the arrows and rings of
+the tool: the tool tells the dock the box of its handles and the panel that the person did not move goes to the nearest corner that is free. `render_view` ended with "Cancelled" because the window stops a finer mesh with the cancel flag
+of the kernel and the flag stays up until a job clears it; the mesh is made again after the flag is cleared.

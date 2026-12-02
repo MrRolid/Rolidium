@@ -200,3 +200,14 @@ Also: the channel is a local file that only you can open, there is no port; the 
 - **A step is refused with "The model was changed in the window while this step was calculated"**: you edited at the same moment three times in a row; tell the agent to repeat it.
 - **Nothing is drawn / the window is black**: see `docs/WINDOWS.md` and the setting *Graphics backend*; the live mode works with software drawing.
 - **Windows asks for permission for the pipe**: it should not; the pipe is local to your user. If an antivirus asks, allow `rolidium.exe`.
+
+## What changed in 0.4.2 (for agents and for old scripts)
+
+- **Numbers.** A body keeps its number when another is deleted, and a deleted number is not given again (`there is no body 1; the bodies are: 2 'Plate', 3 'Lid'`). A script that deleted body 1 and then used "body 1" for the next one fails now with that list.
+  The same for links. A new or an opened document is numbered 1, 2, 3 ... in its order. In the window, `camera focus`, `set_xray bodies` use these numbers.
+- **Answers.** A call that changes the model answers with `Changed: body 4 'Cylinder' new (volume ..., N faces, box ...); body 2 'Plate' changed (...). Deleted: body 3 'X'. Now 5 bodies, 1 sketches, 0 curves.` A script can learn the numbers from this
+  (`examples/live/mcpclient.py`: `a.number("Lid")`) and needs no `describe_model` after each step.
+- **`describe_model`** is short by default; `body=N` gives the faces and edges of one body (in parts: `limit`, `offset`), `detail` summary or full lists more. A script that read `faces` or `edges` from the description of the whole model asks for `describe_model body=N`.
+- **Many at once** (see `docs/MCP.md`): `bodies`, `renames`, `numbers`, `faces`, `regions`, `sketches`, `cut N M` with `free`. The examples `maker_box.py`, `chassis.py` and `aircraft.py` use them.
+- **New tools**: `check_collisions`, `check_topology`, `projected_area`, `add_hole`, `sketch_spline`, `set_section`; `set_xray` takes `bodies`. The window shows the collisions in the document column, header *Check* (click a row: the two bodies are marked and outlined).
+- **The cost of the three examples** (calls and characters of all the answers, before and after; `LIVE=0` runs them without a window): maker_box 123 calls and 967 738 characters, then 84 and 26 955; aircraft 120 and 1 267 966, then 48 and 7 810; chassis 101 and 936 058, then 68 and 13 494.

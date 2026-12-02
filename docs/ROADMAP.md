@@ -254,6 +254,14 @@ brings it to the window. Each goal is a test that can be run, not a feeling:
 8. **Files.** What is saved is opened by every later 0.4.x and by 0.5; STEP round trip keeps names and colours.
 9. **Translations** are complete in all five languages for every window of the program, checked by the test, and read by a native speaker for Czech and German.
 
+## Machines and shapes (from the evaluation of the live MCP)
+
+- **Joints with a move of the axes**: a model of a machine whose axes move (the travel of a gantry, a slide, a hinge), so that the travel can be checked in the model against the collisions (`check_collisions`) and the limits. A joint is a link of two bodies with
+  an axis and a range; moving it moves the bodies after it. Needs the stable numbers (D99) and a record of the axes in the file.
+- **A sweep along a path with a profile that changes** (a duct, a channel with a cross-section that changes along its length): today a loft through many sections (a smooth loft of `sketch_spline` sections is the way); a sweep with a profile given at several
+  places of the path and the rule between them.
+- A spline in a sketch that keeps its points (D104), the tool in the window with the tangents at the ends and the move of the points; a hole as a feature that keeps its parameters (D105), with the panel in the window; bodies of several parts (D101).
+
 ## Simulation
 
 Simulation is the main direction of the project (D95). The order is the order of the work; the design, the method, the checks and the limits are in [SIMULATION.md](SIMULATION.md).

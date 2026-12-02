@@ -12,7 +12,7 @@ The model is saved as chassis.rolidium in the folder, with the history of the bu
 All the geometry is general: a ladder frame, round parts and a spring; no make or model of a vehicle is meant."""
 import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcpclient import Mcp
+from mcpclient import Mcp, stats
 
 binary, root = sys.argv[1], sys.argv[2]
 pace = float(sys.argv[3]) if len(sys.argv) > 3 else 0.6
@@ -37,30 +37,14 @@ def snap(name):
         a.ok("camera_mode", mode="follow")
 
 
-_QUIET = {"describe_model", "set_caption", "set_pace", "camera", "camera_mode", "snapshot_view", "save_document", "set_xray"}
-_cache = [None, None]
-
-
-def bodies():
-    """The bodies of the document (describe_model; asked again only after a call that changed something: the description of a spring takes a second)."""
-    changes = sum(1 for t in a.log if t[0] not in _QUIET and not t[3])
-    if _cache[0] != changes:
-        _cache[1] = json.loads(a.ok("describe_model"))["bodies"]
-        _cache[0] = changes
-    return _cache[1]
-
-
 def n(name, last=False):
-    """The number of the (first, or last) body with this name."""
-    found = [b["number"] for b in bodies() if b["name"] == name]
-    if not found:
-        raise RuntimeError(f"no body named {name}: {[b['name'] for b in bodies()]}")
-    return found[-1] if last else found[0]
+    """The number of the (first, or last) body with this name, from what the answers of the calls told (no describe_model: the description of a spring takes a second)."""
+    return a.number(name, last)
 
 
 def named(*prefixes):
     """The numbers of the bodies whose name begins with one of the words (a mirror image is called 'Hub mirror')."""
-    return [b["number"] for b in bodies() if b["name"].startswith(prefixes)]
+    return sorted(num for num, name in a.bodies_named().items() if name.startswith(prefixes))
 
 
 def color(name, c, last=False):
@@ -99,7 +83,7 @@ snap("02-frame")
 say("Front and rear axles, steel rods of 12 mm")
 for nm, x in (("Front axle", FX), ("Rear axle", FX + WB)):
     a.ok("add_cylinder", radius=6, height=TRACK, at=[x, -TRACK / 2, ZC], axis="y", name=nm)
-    color(nm, "steel")
+a.ok("set_color", color="steel", bodies=[n("Front axle"), n("Rear axle")])
 snap("03-axles")
 
 # ---- 3. trailing arms: an arm and the post that carries it to the frame, joined
@@ -138,8 +122,7 @@ say("The same at the other three wheels: mirror, then copies moved back by the w
 parts = [n("Spring"), n("Shock absorber"), n("Shock rod")]
 a.ok("mirror_body", plane="y", keep=True, **{"from": parts})
 # a pattern of a spring would be a link that checks the pieces against each other; plain copies of the six parts, moved back by the wheelbase, are what is needed
-for b in named("Spring", "Shock absorber", "Shock rod"):
-    a.ok("move_body", dx=WB, dy=0, dz=0, copy=True, body=b)
+a.ok("move_body", dx=WB, dy=0, dz=0, copy=True, bodies=named("Spring", "Shock absorber", "Shock rod"))
 snap("05-springs")
 
 # ---- 5. wheels
@@ -151,7 +134,7 @@ a.ok("add_cylinder", radius=28, height=34, at=[FX, WY - 12, ZC], axis="y", name=
 color("Rim", "lightgrey")
 a.ok("add_cylinder", radius=40, height=30, at=[FX, WY - 10, ZC], axis="y", name="Tyre")
 color("Tyre", "rubber")
-tyre = [b for b in bodies() if b["name"] == "Tyre"][0]
+tyre = json.loads(a.ok("describe_model", body=n("Tyre")))["bodies"][0]
 circle_edges = [e["id"] for e in tyre["edges"] if e["kind"] == "circle"]
 say("Round the edges of the tyre with a radius of 20 mm")
 text, err, _ = a.call("round_edges", size=20, edges=circle_edges, body=n("Tyre"))
@@ -169,6 +152,7 @@ snap("07-wheels")
 say("The chassis is done: the camera circles it")
 a.ok("camera_mode", mode="orbit")
 snap("08-done")
-print(a.ok("describe_model")[:0] or "bodies:", len(bodies()))
+print("bodies:", len(a.bodies_named()))
 print(a.ok("save_document", path="chassis.rolidium"))
+print("STATS", json.dumps(stats(a)))
 a.close()
