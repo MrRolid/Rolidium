@@ -249,6 +249,23 @@ impl App {
     }
 
     /// Where the arrows of the Move tool are on the screen (physical pixels): the centre and the tip of each axis.
+    fn probe_checks(&self) -> Value {
+        use rolidium_cli::check_cmd::CollisionKind;
+        json!({
+            "running": self.checks.running(),
+            "error": self.checks.error,
+            "report": self.checks.report.as_ref().map(|(r, rev)| json!({
+                "overlap": r.count(CollisionKind::Overlap), "touch": r.count(CollisionKind::Touch), "near": r.count(CollisionKind::Near),
+                "pairs": r.pairs.iter().map(|p| json!({"a": p.a, "b": p.b, "kind": format!("{:?}", p.kind), "value": round3(p.value)})).collect::<Vec<_>>(),
+                "fresh": *rev == self.doc.revision(),
+            })),
+            "shape": self.body_sel.and_then(|id| self.checks.cached_shape(id)).map(|i| json!({
+                "closed": i.topology.closed, "parts": i.topology.parts, "cavities": i.topology.cavities, "through_holes": i.topology.through_holes,
+                "shadow": [round3(i.shadow[0]), round3(i.shadow[1]), round3(i.shadow[2])],
+            })),
+        })
+    }
+
     fn probe_move_arrows(&self) -> Value {
         if self.tool != Tool::Move {
             return Value::Null;
@@ -316,6 +333,7 @@ impl App {
             "tilt": self.mesh_ui.tilt,
             "conversion": self.body_sel.and_then(rolidium_doc::meshes::conversion_report).map(|r| json!({"kinds": r.kinds, "single": r.single, "single_share": round3(r.single_share), "deviation": round3(r.max_deviation), "volume_solid": round3(r.volume_solid), "volume_mesh": round3(r.volume_mesh), "seconds": round3(r.seconds), "kept": r.kept})),
             "move_arrows": self.probe_move_arrows(),
+            "checks": self.probe_checks(),
             "move_panel": self.docks.rect("move").map(|r| json!([round3(r.min.x as f64), round3(r.min.y as f64), round3(r.max.x as f64), round3(r.max.y as f64)])),
             "mesh_check": self.mesh_ui.report.as_ref().map(|(_, a)| super::meshtool::findings_text(a)),
             "preview_thick": self.preview.as_ref().map(|p| p.thick.len()),

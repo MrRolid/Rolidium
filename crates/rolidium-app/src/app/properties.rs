@@ -188,29 +188,34 @@ impl App {
         let Some(body) = self.doc.body(id) else { return };
         let current = body.material_or_default();
         let mut choice: Option<Option<rolidium_doc::Material>> = None;
+        let mut choice_all: Option<rolidium_doc::Material> = None;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(format!("{}:", tr("Material"))).weak());
             let shown = if current.name == "custom" {
                 tr("Custom")
+            } else if current.name == "steel" {
+                "steel S235".to_string()
             } else {
-                tr(&current.name)
+                current.name.clone()
             };
             egui::ComboBox::from_id_salt("material")
                 .selected_text(format!("{shown} ({} g/cm³)", num(current.density)))
                 .show_ui(ui, |ui| {
-                    for (i, (name, d)) in rolidium_doc::MATERIALS.iter().enumerate() {
+                    // the list of the strength analysis (the same names and densities); the first, steel S235, is the default (stored as "never chosen")
+                    for (i, m) in rolidium_materials::all().iter().enumerate() {
+                        let d = (m.density_g_cm3() * 1000.0).round() / 1000.0;
+                        let same = current.name == m.name || (i == 0 && current.name == "steel");
                         if ui
-                            .selectable_label(
-                                current.name == *name,
-                                format!("{} ({} g/cm³)", tr(name), num(*d)),
-                            )
+                            .selectable_label(same, format!("{} ({} g/cm³)", m.name, num(d)))
                             .clicked()
                         {
-                            // the default material is stored as "never chosen", so such a file stays as it was
                             choice = Some(if i == 0 {
                                 None
                             } else {
-                                Some(rolidium_doc::Material::preset(i))
+                                Some(rolidium_doc::Material {
+                                    name: m.name.clone(),
+                                    density: d,
+                                })
                             });
                         }
                     }
@@ -226,6 +231,14 @@ impl App {
                     }
                 });
         });
+        // one step for the whole document: every body and every body made later has this material (the mass and the strength analysis count with it)
+        if ui
+            .small_button(tr("Use for all bodies"))
+            .on_hover_text(tr("Sets this material for every body of the document and for the bodies you make later"))
+            .clicked()
+        {
+            choice_all = Some(current.clone());
+        }
         if current.name == "custom" {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(format!("{}:", tr("Density"))).weak());
@@ -249,7 +262,14 @@ impl App {
         } else {
             self.density_text.remove(&id);
         }
-        if let Some(material) = choice {
+        if let Some(material) = choice_all {
+            self.run_doc_command(
+                Command::SetDocumentMaterial {
+                    material: Some(material),
+                },
+                "Material of the document changed",
+            );
+        } else if let Some(material) = choice {
             self.run_doc_command(Command::SetMaterial { body: id, material }, "Material changed");
         }
     }
@@ -257,6 +277,10 @@ impl App {
     /// The property rows; a click on a value copies it.
     pub(super) fn properties_ui(&mut self, ui: &mut egui::Ui) {
         let mass_label = tr("Mass");
+        // the shape of a selected body (closed, holes through it, its shadow)
+        if let (Some(id), true) = (self.body_sel, self.selection.is_empty()) {
+            self.shape_rows(ui, id);
+        }
         for p in self.selection_properties() {
             // the material sits right above the mass it gives
             if p.label == mass_label {

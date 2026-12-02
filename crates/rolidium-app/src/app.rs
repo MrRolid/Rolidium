@@ -29,6 +29,7 @@ mod bench;
 mod bodydims;
 mod boxselect;
 mod busy;
+mod checks;
 mod combinetool;
 mod curvetools;
 mod dock;
@@ -384,6 +385,7 @@ pub struct App {
     entity_sel: Option<(SketchId, EntityId)>,
     edge_sel: Vec<(BodyId, u32)>,
     body_sel: Option<BodyId>,
+    checks: checks::CheckUi,
     /// The body whose row the list on the right was last scrolled to.
     tree_seen: Option<BodyId>,
     update: updates::UpdateState,
@@ -693,6 +695,7 @@ impl App {
             entity_sel: None,
             edge_sel: Vec::new(),
             body_sel: None,
+            checks: Default::default(),
             tree_seen: None,
             update: Default::default(),
             feedback: Default::default(),
@@ -5595,6 +5598,7 @@ impl eframe::App for App {
         prof!("edit_bench_tick", self.edit_bench_tick(&ctx));
         prof!("poll_worker", self.poll_worker());
         self.live_tick(&ctx);
+        self.checks_tick();
         self.replay_tick(&ctx);
         // a result of the worker or an Undo of this frame changed the document: the curves are drawn from it, not from the frame before
         prof!("refresh_curve_cache", self.refresh_curve_cache(&ctx));
@@ -6039,6 +6043,7 @@ impl eframe::App for App {
                                             ui.weak(tr("(none)"));
                                         }
                                     });
+                                self.checks_ui(ui);
                                 if let Some((cmd, text)) = tree_cmd {
                                     self.run_doc_command(cmd, text);
                                 }

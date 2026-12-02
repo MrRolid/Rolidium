@@ -35,12 +35,121 @@ fn direction_of(w: &[&str]) -> Result<DVec3, String> {
     crate::describe::direction(first)
 }
 
+/// How two bodies meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CollisionKind {
+    /// They share volume.
+    Overlap,
+    /// They meet with faces or edges and share no volume.
+    Touch,
+    /// They do not meet but are closer than the clearance.
+    Near,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CollisionPair {
+    pub a: BodyId,
+    pub b: BodyId,
+    pub kind: CollisionKind,
+    /// The volume shared (mm3) for an overlap, the distance (mm) for `Near`, 0 for a touch.
+    pub value: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CollisionReport {
+    pub pairs: Vec<CollisionPair>,
+    /// The pairs whose boxes meet (the only ones measured exactly).
+    pub candidates: usize,
+    pub millis: u64,
+}
+
+impl CollisionReport {
+    pub fn count(&self, kind: CollisionKind) -> usize {
+        self.pairs.iter().filter(|p| p.kind == kind).count()
+    }
+}
+
+/// The collisions among the bodies `ids` of a document, without changing anything: a quick test with the boxes first (sorted along X, so a few hundred bodies take a moment), then the exact
+/// distance for the pairs whose boxes meet, and for those that touch or overlap the volume they share. `clearance` also reports the pairs that are closer than this (mm).
+pub fn find_collisions(doc: &rolidium_doc::Document, ids: &[BodyId], clearance: f64) -> Result<CollisionReport, String> {
+    let t0 = std::time::Instant::now();
+    let clearance = clearance.max(0.0);
+    let mut boxes: Vec<(BodyId, DVec3, DVec3)> = Vec::new();
+    for id in ids {
+        let b = doc.body(*id).ok_or("a body is gone")?;
+        let (lo, hi) = b.solid.bounding_box().map_err(|e| e.to_string())?;
+        boxes.push((*id, lo, hi));
+    }
+    boxes.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    let gap = clearance + 1e-6;
+    let mut candidates: Vec<(usize, usize)> = Vec::new();
+    for i in 0..boxes.len() {
+        for j in i + 1..boxes.len() {
+            if boxes[j].1.x > boxes[i].2.x + gap {
+                break;
+            }
+            if (1..3).all(|k| boxes[i].1[k] <= boxes[j].2[k] + gap && boxes[j].1[k] <= boxes[i].2[k] + gap) {
+                candidates.push((i, j));
+            }
+        }
+    }
+    let mut report = CollisionReport {
+        candidates: candidates.len(),
+        ..Default::default()
+    };
+    for (i, j) in &candidates {
+        let (a, b) = (
+            doc.body(boxes[*i].0).ok_or("a body is gone")?,
+            doc.body(boxes[*j].0).ok_or("a body is gone")?,
+        );
+        if rolidium_kernel::cancel_requested() {
+            return Err("cancelled".into());
+        }
+        let d = a.solid.distance_to(&b.solid).map_err(|e| e.to_string())?;
+        if d > clearance.max(1e-6) {
+            continue;
+        }
+        if d > 1e-6 {
+            report.pairs.push(CollisionPair {
+                a: a.id,
+                b: b.id,
+                kind: CollisionKind::Near,
+                value: d,
+            });
+            continue;
+        }
+        let scale = a.solid.volume().unwrap_or(0.0).min(b.solid.volume().unwrap_or(0.0)).max(1e-9);
+        let shared = a
+            .solid
+            .boolean(&b.solid, BooleanOp::Common)
+            .ok()
+            .and_then(|r| r.solid.volume().ok())
+            .unwrap_or(0.0);
+        if shared > 1e-7 * scale {
+            report.pairs.push(CollisionPair {
+                a: a.id,
+                b: b.id,
+                kind: CollisionKind::Overlap,
+                value: shared,
+            });
+        } else {
+            report.pairs.push(CollisionPair {
+                a: a.id,
+                b: b.id,
+                kind: CollisionKind::Touch,
+                value: 0.0,
+            });
+        }
+    }
+    report.millis = t0.elapsed().as_millis() as u64;
+    Ok(report)
+}
+
 impl Runner {
     /// Runs the commands of this module. `Ok(false)`: the word is not one of them.
     pub(crate) fn run_check_command(&mut self, w: &[&str]) -> Result<bool, String> {
         match w[0] {
             "collisions" => {
-                let t0 = std::time::Instant::now();
                 let after = |word: &str| -> Result<Option<f64>, String> {
                     match w.iter().position(|t| *t == word) {
                         Some(i) => Ok(Some(
@@ -61,83 +170,21 @@ impl Runner {
                 } else {
                     self.scope_bodies()?
                 };
-                // the broad phase: the boxes (a little larger by the clearance and the tolerance of the kernel), sorted along X
-                let mut boxes: Vec<(BodyId, DVec3, DVec3)> = Vec::new();
-                for id in &ids {
-                    let b = self.doc.body(*id).ok_or("a body is gone")?;
-                    let (lo, hi) = b.solid.bounding_box().map_err(|e| e.to_string())?;
-                    boxes.push((*id, lo, hi));
-                }
-                boxes.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
-                let gap = clearance + 1e-6;
-                let mut candidates: Vec<(usize, usize)> = Vec::new();
-                for i in 0..boxes.len() {
-                    for j in i + 1..boxes.len() {
-                        if boxes[j].1.x > boxes[i].2.x + gap {
-                            break;
-                        }
-                        if (1..3).all(|k| {
-                            boxes[i].1[k] <= boxes[j].2[k] + gap && boxes[j].1[k] <= boxes[i].2[k] + gap
-                        }) {
-                            candidates.push((i, j));
-                        }
-                    }
-                }
-                // the exact phase: the distance, and for the pairs that touch the volume they share
+                let r = find_collisions(&self.doc, &ids, clearance)?;
                 let mut pairs: Vec<Value> = Vec::new();
-                let (mut overlaps, mut touches, mut near) = (0usize, 0usize, 0usize);
-                for (i, j) in &candidates {
-                    let (a, b) = (
-                        self.doc.body(boxes[*i].0).ok_or("a body is gone")?,
-                        self.doc.body(boxes[*j].0).ok_or("a body is gone")?,
-                    );
-                    if rolidium_kernel::cancel_requested() {
-                        return Err("cancelled".into());
-                    }
-                    let d = a.solid.distance_to(&b.solid).map_err(|e| e.to_string())?;
-                    if d > clearance.max(1e-6) {
-                        continue;
-                    }
-                    let (na, nb) = (self.body_label(a.id), self.body_label(b.id));
+                for p in &r.pairs {
+                    let (na, nb) = (self.body_label(p.a), self.body_label(p.b));
                     let (na, nb) = (na.min(nb), na.max(nb));
-                    if d > 1e-6 {
-                        near += 1;
-                        pairs.push(json!({"a": na, "b": nb, "kind": "near", "distance_mm": round(d)}));
-                        continue;
-                    }
-                    let scale = a
-                        .solid
-                        .volume()
-                        .unwrap_or(0.0)
-                        .min(b.solid.volume().unwrap_or(0.0))
-                        .max(1e-9);
-                    let shared = a
-                        .solid
-                        .boolean(&b.solid, BooleanOp::Common)
-                        .ok()
-                        .and_then(|r| r.solid.volume().ok())
-                        .unwrap_or(0.0);
-                    if shared > 1e-7 * scale {
-                        overlaps += 1;
-                        pairs
-                            .push(json!({"a": na, "b": nb, "kind": "overlap", "overlap_mm3": round(shared)}));
-                    } else {
-                        touches += 1;
-                        pairs.push(json!({"a": na, "b": nb, "kind": "touch", "distance_mm": 0}));
-                    }
+                    pairs.push(match p.kind {
+                        CollisionKind::Overlap => json!({"a": na, "b": nb, "kind": "overlap", "overlap_mm3": round(p.value)}),
+                        CollisionKind::Touch => json!({"a": na, "b": nb, "kind": "touch", "distance_mm": 0}),
+                        CollisionKind::Near => json!({"a": na, "b": nb, "kind": "near", "distance_mm": round(p.value)}),
+                    });
                 }
                 pairs.sort_by(|x, y| {
                     let key = |v: &Value| {
                         (
-                            v["kind"].as_str().map(|k| {
-                                if k == "overlap" {
-                                    0
-                                } else if k == "touch" {
-                                    1
-                                } else {
-                                    2
-                                }
-                            }),
+                            v["kind"].as_str().map(|k| if k == "overlap" { 0 } else if k == "touch" { 1 } else { 2 }),
                             v["a"].as_u64(),
                             v["b"].as_u64(),
                         )
@@ -148,13 +195,13 @@ impl Runner {
                 pairs.truncate(limit);
                 let v = json!({
                     "bodies": ids.len(),
-                    "candidate_pairs": candidates.len(),
-                    "overlapping": overlaps,
-                    "touching": touches,
-                    "near": near,
+                    "candidate_pairs": r.candidates,
+                    "overlapping": r.count(CollisionKind::Overlap),
+                    "touching": r.count(CollisionKind::Touch),
+                    "near": r.count(CollisionKind::Near),
                     "pairs": pairs,
                     "truncated": truncated,
-                    "time_ms": t0.elapsed().as_millis() as u64,
+                    "time_ms": r.millis,
                     "note": "kind overlap: they share volume (overlap_mm3); touch: they meet with faces or edges and share none; near (only when clearance > 0): the gap is distance_mm. Pairs whose boxes are apart are not listed.",
                 });
                 self.say(v.to_string());

@@ -3278,6 +3278,7 @@ dependencies = [
  "rolidium-cli",
  "rolidium-doc",
  "rolidium-kernel",
+ "rolidium-materials",
  "rolidium-mesh",
  "rolidium-net",
  "rolidium-render",
