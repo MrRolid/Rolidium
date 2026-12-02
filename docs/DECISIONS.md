@@ -782,7 +782,7 @@ The code is prepared for it only in one way: the transport is one function on ea
 ## D92. Numbering of the versions: 0.4.x stays for a long time (0.4.0)
 
 The series 0.4.x stays for a long time. After 0.4.0 the program goes on as 0.4.1~dev.N, and the next releases are 0.4.1, 0.4.2 and so on. The step to **0.5** is made only when the goals of usability in
-`docs/ROADMAP.md` ("Goals for 0.5") are met. The version 0.3.2 was not published (the last published release is 0.3.1); its changes are in 0.4.0, and the tag v0.3.2 and `dist/release-0.3.2/` stay as they were made.
+`docs/ROADMAP.md` ("Goals for 0.5") are met. The version 0.3.2 was not published (the last published release is 0.3.1); its changes are in 0.4.0, and the tag v0.3.2 and `dist/release-0.3.2/` stay as they were made. The version 0.4.0 was not published either (tested as the development packages 0.4.1-dev.260 on two Linux computers and on Windows, then released as **0.4.1** on 2026-12-02 from the same code); the tag v0.4.0 and `dist/release-0.4.0/` stay as they were made, and `main` went on as 0.4.2~dev.N.
 
 ## D93. The first real use of the live MCP (0.4.0): what was found and what was done
 

@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "rolidium-app"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "arboard",
  "eframe",
@@ -2505,7 +2505,7 @@ dependencies = [
 
 [[package]]
 name = "rolidium-cam"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "rolidium-kernel",
  "rolidium-path2d",
@@ -2513,7 +2513,7 @@ dependencies = [
 
 [[package]]
 name = "rolidium-cli"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "glam",
  "png 0.18.1",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "rolidium-doc"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "glam",
  "rolidium-kernel",
@@ -2542,7 +2542,7 @@ dependencies = [
 
 [[package]]
 name = "rolidium-kernel"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "cxx",
  "cxx-build",
@@ -2555,14 +2555,14 @@ dependencies = [
 
 [[package]]
 name = "rolidium-manifold"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "rolidium-mesh"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "flate2",
  "roxmltree",
@@ -2572,7 +2572,7 @@ dependencies = [
 
 [[package]]
 name = "rolidium-net"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "rolidium-net",
  "serde_json",
@@ -2581,14 +2581,14 @@ dependencies = [
 
 [[package]]
 name = "rolidium-path2d"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "glam",
 ]
 
 [[package]]
 name = "rolidium-render"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "bytemuck",
  "glam",
@@ -2602,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "rolidium-sketch"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "earcutr",
  "glam",
@@ -2612,14 +2612,14 @@ dependencies = [
 
 [[package]]
 name = "rolidium-svg2png"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "resvg",
 ]
 
 [[package]]
 name = "rolidium-text"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "glam",
  "skrifa",
