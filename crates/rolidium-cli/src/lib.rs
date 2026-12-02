@@ -57,6 +57,7 @@ pub mod live;
 mod scene_cmd;
 pub use scene_cmd::parse_color;
 pub mod mcp;
+pub mod check_cmd;
 pub mod mesh_cmd;
 pub mod numbers;
 pub mod phases;
@@ -963,20 +964,65 @@ impl Runner {
                     o => return Err(format!("unknown loft type '{o}'")),
                 };
                 let mode = match w.get(2).copied() {
-                    None | Some("new") => rolidium_doc::LoftMode::NewBody,
+                    None | Some("new") | Some("sketches") | Some("regions") => rolidium_doc::LoftMode::NewBody,
                     Some("add") => rolidium_doc::LoftMode::Add,
                     Some("cut") => rolidium_doc::LoftMode::Cut,
                     Some(o) => return Err(format!("unknown mode '{o}'")),
                 };
-                let profiles: Vec<rolidium_doc::LoftRef> = self
-                    .doc
-                    .sketches()
-                    .iter()
-                    .map(|s| rolidium_doc::LoftRef::Region {
-                        sketch: s.id,
-                        region: 0,
-                    })
-                    .collect();
+                // `sketches N M ...` (numbers from 1, in the order of the profiles) names the sketches that are joined, `regions` the region (its label) of each;
+                // without them every sketch of the document is a profile, the first region of each
+                let ints_after = |word: &str| -> Option<Vec<usize>> {
+                    let i = w.iter().position(|t| *t == word)?;
+                    let mut v = Vec::new();
+                    let mut j = i + 1;
+                    while let Some(n) = w.get(j).and_then(|t| t.parse::<usize>().ok()) {
+                        v.push(n);
+                        j += 1;
+                    }
+                    Some(v)
+                };
+                let chosen = ints_after("sketches");
+                let region_labels = ints_after("regions");
+                let profiles: Vec<rolidium_doc::LoftRef> = match chosen {
+                    None => self
+                        .doc
+                        .sketches()
+                        .iter()
+                        .map(|s| rolidium_doc::LoftRef::Region {
+                            sketch: s.id,
+                            region: 0,
+                        })
+                        .collect(),
+                    Some(list) => {
+                        if list.len() < 2 {
+                            return Err("a loft needs at least two sketches".into());
+                        }
+                        if region_labels.as_ref().is_some_and(|r| r.len() != list.len()) {
+                            return Err("'regions' needs one region for each of the sketches".into());
+                        }
+                        let mut out = Vec::new();
+                        for (k, n) in list.iter().enumerate() {
+                            let sk = self.doc.sketches().get(n.wrapping_sub(1)).ok_or_else(|| {
+                                format!("there is no sketch {n}; the document has {} sketch(es)", self.doc.sketches().len())
+                            })?;
+                            let (sid, all) = (sk.id, sk.sketch.regions());
+                            let region = match &region_labels {
+                                None => 0,
+                                Some(r) if self.stable_regions => {
+                                    let listed = self.region_labels.sync(sid, &all);
+                                    listed
+                                        .iter()
+                                        .find(|x| x.label == r[k])
+                                        .map(|x| x.index)
+                                        .ok_or_else(|| format!("sketch {n} has no region {}", r[k]))?
+                                }
+                                Some(r) => r[k],
+                            };
+                            out.push(rolidium_doc::LoftRef::Region { sketch: sid, region });
+                        }
+                        out
+                    }
+                };
                 self.doc
                     .apply(Command::Loft {
                         profiles,
@@ -1936,6 +1982,9 @@ Try a deviation of 0.02 to 0.1 mm, or a larger angle, or check the body (describ
             "cylinder" | "cone" | "color" | "face-color" | "visible" | "camera" | "caption" | "pace"
             | "xray" | "snapshot" | "camera-mode" => {
                 self.run_scene_command(&w)?;
+            }
+            "collisions" | "topology" | "projected-area" => {
+                self.run_check_command(&w)?;
             }
             other => return Err(format!("unknown command '{other}'")),
         }

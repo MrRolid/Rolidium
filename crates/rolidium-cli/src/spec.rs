@@ -690,10 +690,13 @@ Fails with an explanation when the swept body would cut through itself (profile 
     c(
         "loft",
         "loft_profiles",
-        "Join the first closed region of every sketch, in the order the sketches were made, into one body (ruled = straight between profiles, smooth = a smooth surface).",
+        "Join closed regions of sketches into one body (ruled = straight between profiles, smooth = a smooth surface). `sketches` names the sketches that are the profiles, in order (numbers from 1 as in describe_model), \
+and `regions` which region of each (default the first); only those sketches are used up. Without `sketches` every sketch of the document is a profile, in the order they were made.",
         &[
             p("kind", Kind::Enum(&["ruled", "smooth"]), "ruled or smooth"),
             p("mode", Kind::Enum(&["new", "add", "cut"]), "new, add or cut").opt(),
+            p("sketches", Kind::Nums, "The sketches to join, in order (at least two)").opt().word("sketches").items(2, 200),
+            p("regions", Kind::Nums, "The region (label from list_regions) of each of the sketches; default 0 for each").opt().word("regions").items(2, 200),
             NAME,
         ],
         true,
@@ -964,6 +967,39 @@ Without a flag the body itself is mirrored. `keep` leaves the original and adds 
         ],
         true,
         "sketch xy\ncircle 10 0 4\nsketch-mirror 0 0 0 1 keep",
+    ),
+    c(
+        "collisions",
+        "check_collisions",
+        "Find the bodies that collide, without changing anything. Returns the pairs (by body number) with kind `overlap` (they share volume: overlap_mm3), `touch` (they meet with faces or edges and share none) and, with `clearance`, `near` (the gap is closer than the clearance: distance_mm). \
+A quick test with the boxes of the bodies comes first, so an assembly of hundreds of bodies is checked in a moment; only the pairs whose boxes meet are measured exactly. Without `bodies` all the bodies are checked against each other; with `bodies` only those.",
+        &[
+            p("clearance", Kind::Num, "Also report the pairs that are closer than this (default 0: only overlaps and touching)").unit("mm").opt().word("clearance").range(0.0, 1.0e4),
+            p("limit", Kind::Int, "Most pairs listed (default 100, overlaps first)").opt().word("limit").range(1.0, 5000.0),
+            BODIES,
+        ],
+        false,
+        "box 10 10 10\nbox 10 10 10\nmove 5 0 0 body 2",
+    ),
+    c(
+        "topology",
+        "check_topology",
+        "The shape of a body from its surface: closed or not, how many parts and cavities (empty spaces inside), and how many holes go right through it (the genus). Use it to check that a channel is open from end to end (through_holes) or that a body is one piece.",
+        &[BODY, BODIES],
+        false,
+        "box 10 10 10",
+    ),
+    c(
+        "projected-area",
+        "projected_area",
+        "The area of the shadow of bodies on a plane square to a direction (the frontal area of a model in a wind tunnel, the plan area with z): looking along `direction` (x, y, z, +x, -x ... or three numbers dx dy dz). A hole that you can see through does not count. Without `bodies` all visible bodies are projected together.",
+        &[
+            p("direction", Kind::Words, "x, y, z (also +x -x +y -y +z -z) or dx dy dz"),
+            p("rows", Kind::Int, "Scan lines (default 4000; the error is about the size of the shadow divided by this)").opt().word("rows").range(50.0, 20000.0),
+            BODIES,
+        ],
+        false,
+        "box 10 20 30\nprojected-area x",
     ),
     c("undo", "undo", "Undo the last change of the model.", &[], true, ""),
     c("redo", "redo", "Redo the change that was undone.", &[], true, ""),

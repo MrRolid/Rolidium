@@ -56,7 +56,7 @@ const BASE_THIN_RATIO: f64 = 0.3;
 
 pub use looptool::{LoopEdge, LoopError, PlanarLoop};
 pub use measure::{measure, Angle, Elem, Measurement};
-pub use mesh::{EdgePolyline, Mesh};
+pub use mesh::{EdgePolyline, Mesh, Topology};
 pub use ops::{
     BlendCombo, BlendGroup, BlendInput, ConeInfo, CylinderInfo, EdgeSpec, FaceSpec, LoftInput, Profile,
     ProfileSegment, SectionCurve, SurfaceSpec,

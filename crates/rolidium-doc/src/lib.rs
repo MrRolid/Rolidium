@@ -2350,6 +2350,22 @@ impl Job {
                     CombineOp::Cut => BooleanOp::Cut,
                     CombineOp::Intersect => BooleanOp::Common,
                 };
+                // a merge of several tools: the order is the one in which each tool touches the target or a tool that is already in (a chain of bodies is merged whatever the order of the list)
+                if bop == BooleanOp::Fuse && tool_solids.len() > 1 {
+                    let mut joined: Vec<Solid> = vec![st.bodies[tpos].solid.clone()];
+                    let mut rest = std::mem::take(&mut tool_solids);
+                    let mut ordered = Vec::new();
+                    while !rest.is_empty() {
+                        let k = rest
+                            .iter()
+                            .position(|(_, t)| joined.iter().any(|j| j.distance_to(t).map(|d| d <= 1e-6).unwrap_or(true)))
+                            .unwrap_or(0);
+                        let item = rest.remove(k);
+                        joined.push(item.1.clone());
+                        ordered.push(item);
+                    }
+                    tool_solids = ordered;
+                }
                 let mut features = st.bodies[tpos].features.clone();
                 let mut cur = st.bodies[tpos].solid.clone();
                 let mut pieces: Vec<Solid> = Vec::new();
@@ -2360,20 +2376,19 @@ impl Job {
                     let tool_volume = tool.volume()?;
                     // "do not touch" is said only when the bodies really are apart
                     let apart = || cur.distance_to(tool).map(|d| d > 1e-6).unwrap_or(false);
+                    let name_of = |id: BodyId| st.bodies.iter().find(|b| b.id == id).map(|b| b.name.clone()).unwrap_or_default();
+                    let explain = || explain_combine(&cur, tool, &name_of(*target), &name_of(*tool_id), *op);
                     let r = match cur.boolean_checked(tool, bop) {
                         Ok(r) => r,
                         Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))
                             if bop != BooleanOp::Cut && apart() =>
                         {
-                            if bop == BooleanOp::Fuse {
-                                return Err(KernelError::Invalid("There is nothing to merge: the bodies do not touch or overlap".into()).into());
-                            }
-                            return Err(KernelError::Invalid("The bodies do not overlap, so there is no common part".into()).into());
+                            return Err(KernelError::Invalid(explain()).into());
                         }
                         Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))
                             if bop != BooleanOp::Cut =>
                         {
-                            return Err(KernelError::Invalid(CALC_FAILED.into()).into())
+                            return Err(KernelError::Invalid(explain()).into())
                         }
                         Err(KernelError::SplitResult) if bop == BooleanOp::Cut && i + 1 == tool_solids.len() => {
                             pieces = cur.boolean_pieces(tool, bop)?;
@@ -2383,35 +2398,21 @@ impl Job {
                             return Err(KernelError::Invalid("The body would fall into pieces before the last tool; cut with the tools one after another".into()).into())
                         }
                         Err(KernelError::InvalidResult) => {
-                            return Err(KernelError::Invalid(CALC_FAILED.into()).into())
+                            return Err(KernelError::Invalid(explain()).into())
                         }
                         Err(e) => return Err(e.into()),
                     };
                     let after = r.solid.volume()?;
                     if !combine_volume_ok(bop, before, tool_volume, after) {
-                        return Err(KernelError::Invalid(CALC_FAILED.into()).into());
+                        return Err(KernelError::Invalid(explain()).into());
                     }
                     match bop {
                         BooleanOp::Cut if (after - before).abs() < 1e-9 => {
-                            // "do not overlap" only when they really are apart; otherwise the kernel lost the cut
-                            let overlap = !apart()
-                                && cur
-                                    .boolean(tool, BooleanOp::Common)
-                                    .ok()
-                                    .and_then(|c| c.solid.volume().ok())
-                                    .is_some_and(|v| v > 1e-6 * (before + tool_volume).max(1e-3));
-                            let m = if !overlap {
-                                "There is nothing to cut: the bodies do not overlap"
-                            } else {
-                                CALC_FAILED
-                            };
-                            return Err(KernelError::Invalid(m.into()).into());
+                            // nothing was cut: the bodies are apart or only touch, or the kernel lost the cut (the text says which)
+                            return Err(KernelError::Invalid(explain()).into());
                         }
                         BooleanOp::Common if after < 1e-9 => {
-                            return Err(KernelError::Invalid(
-                                "The bodies do not overlap, so there is no common part".into(),
-                            )
-                            .into())
+                            return Err(KernelError::Invalid(explain()).into())
                         }
                         _ => {}
                     }
@@ -4381,8 +4382,61 @@ impl Document {
     }
 }
 
-/// What Combine says when the kernel gave a result that cannot be right (or none, although the bodies overlap).
-const CALC_FAILED: &str = "The result of the operation does not add up (its volume is impossible for these bodies), so nothing was changed. Try moving one body by a hundredth of a millimetre, or combine the bodies in another order";
+/// Why a combine did not work, in words that say what to do (0.4.2): the input is not a valid solid, the bodies are apart (how far), they only touch (share no volume), they
+/// overlap but the result is not reliable (numerical tolerance). `a` is the target as it is now, `b` the tool.
+pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: CombineOp) -> String {
+    let verb = match op {
+        CombineOp::Merge => "merged",
+        CombineOp::Cut => "cut",
+        CombineOp::Intersect => "intersected",
+    };
+    for (s, n) in [(a, name_a), (b, name_b)] {
+        if !s.is_valid() {
+            return format!(
+                "The body '{n}' is not a valid solid (describe_model shows valid=false for it), so the bodies cannot be {verb}. Rebuild that body (for example from its sketch), or remove the feature that broke it with undo."
+            );
+        }
+    }
+    let d = a.distance_to(b).unwrap_or(0.0);
+    if d > 1e-6 {
+        return match op {
+            CombineOp::Merge => format!(
+                "The bodies '{name_a}' and '{name_b}' are apart: the nearest points are {d:.3} mm from each other, so they do not touch or overlap and cannot be merged into one solid. Move one of them with move_body so that they touch or overlap, or keep them as two bodies (group_bodies makes them move together)."
+            ),
+            CombineOp::Cut => format!(
+                "There is nothing to cut: the bodies '{name_a}' and '{name_b}' are apart (the nearest points are {d:.3} mm from each other). Move the tool into the target first."
+            ),
+            CombineOp::Intersect => format!(
+                "There is no common part: the bodies '{name_a}' and '{name_b}' are apart (the nearest points are {d:.3} mm from each other)."
+            ),
+        };
+    }
+    // they touch or overlap: how much do they share?
+    let shared = a
+        .boolean_pieces(b, BooleanOp::Common)
+        .ok()
+        .map(|v| v.iter().filter_map(|s| s.volume().ok()).sum::<f64>());
+    let scale = a.volume().unwrap_or(0.0).min(b.volume().unwrap_or(0.0)).max(1e-9);
+    match shared {
+        Some(v) if v <= 1e-7 * scale => match op {
+            CombineOp::Merge => format!(
+                "The bodies '{name_a}' and '{name_b}' touch with a face or an edge and share no volume, and the calculation of the merge did not give a closed solid. Move one of them by 0.01 mm into the other so that they overlap a little, then merge."
+            ),
+            CombineOp::Cut => format!(
+                "There is nothing to cut: the bodies '{name_a}' and '{name_b}' only touch (a face on a face) and share no volume. Move the tool 0.01 mm into the target, or make it slightly larger."
+            ),
+            CombineOp::Intersect => format!(
+                "There is no common part: the bodies '{name_a}' and '{name_b}' only touch and share no volume."
+            ),
+        },
+        Some(v) => format!(
+            "The bodies '{name_a}' and '{name_b}' really overlap (by about {v:.2} mm3), but the result of the operation is not reliable: faces of the two bodies lie almost on each other (numerical tolerance), so nothing was changed. Move one body by 0.01 mm, make the tool 0.01 mm larger or smaller, or combine the bodies in another order."
+        ),
+        None => format!(
+            "The calculation with the bodies '{name_a}' and '{name_b}' failed in the kernel (their faces lie on each other or very near), so nothing was changed. Move one body by 0.01 mm, or combine the bodies in another order."
+        ),
+    }
+}
 
 /// Safety net for Combine: the volume of the result must be possible for the volumes of the inputs.
 /// A merge is at least the larger input and at most the sum; a cut is at most the target (and positive);

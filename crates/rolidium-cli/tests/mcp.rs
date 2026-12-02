@@ -426,7 +426,7 @@ fn failures_are_explained_and_leave_the_model_unchanged() {
         json!({"op": "merge", "target": 1, "tools": [2]}),
     );
     assert_eq!(res["isError"], true);
-    assert!(text(&res).contains("do not touch or overlap"), "{}", text(&res));
+    assert!(text(&res).contains("are apart"), "{}", text(&res));
     // wrong arguments name what is wrong
     let res = call(&mut s, "add_box", json!({"x": -1, "y": 2, "z": 3}));
     assert_eq!(res["isError"], true);

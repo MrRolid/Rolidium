@@ -266,6 +266,7 @@ pub fn describe(
             "volume_mm3": round(props.volume),
             "mass_g": b.mass_g().map(round),
             "bbox": {"min": r3(props.min), "max": r3(props.max)},
+            "size": r3(props.max - props.min),
             "face_count": b.solid.face_count(),
             "edge_count": b.solid.edge_count(),
         });
@@ -278,7 +279,6 @@ pub fn describe(
         if ask.only.is_some() || ask.detail != Detail::Short {
             o["area_mm2"] = json!(round(props.area));
             o["material"] = json!({"name": mat.name, "density_g_cm3": mat.density});
-            o["size"] = r3(props.max - props.min);
             o["centroid"] = r3(props.centroid);
         }
         if listed {

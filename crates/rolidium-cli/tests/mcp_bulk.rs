@@ -195,3 +195,24 @@ fn describe_is_short_by_default_and_full_in_parts() {
     .unwrap();
     assert_eq!(rest["bodies"][0]["faces"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn a_loft_uses_only_the_sketches_that_are_named() {
+    let mut s = server();
+    // three circles on three planes; the loft joins sketches 1 and 3 and leaves sketch 2 alone
+    ok(&mut s, "start_sketch", json!({"on": "xy"}));
+    ok(&mut s, "sketch_circle", json!({"cx": 0, "cy": 0, "diameter": 20}));
+    ok(&mut s, "start_sketch", json!({"on": "xy", "offset": 20}));
+    ok(&mut s, "sketch_circle", json!({"cx": 50, "cy": 0, "diameter": 8}));
+    ok(&mut s, "start_sketch", json!({"on": "xy", "offset": 40}));
+    ok(&mut s, "sketch_circle", json!({"cx": 0, "cy": 0, "diameter": 10}));
+    let t = ok(&mut s, "loft_profiles", json!({"kind": "smooth", "sketches": [1, 3]}));
+    assert!(t.contains("new"), "{t}");
+    let d = describe(&mut s);
+    assert_eq!(d["bodies"].as_array().unwrap().len(), 1);
+    let v = d["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    // a truncated cone of height 40 between radii 10 and 5 is 7 330 mm3; the circle of sketch 2 (r 4, at x 50) is not part of it
+    assert!((v - 7330.0).abs() < 400.0, "{v}");
+    let e = fails(&mut s, "loft_profiles", json!({"kind": "smooth", "sketches": [1, 9]}));
+    assert!(e.contains("there is no sketch 9"), "{e}");
+}

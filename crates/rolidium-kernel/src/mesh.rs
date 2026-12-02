@@ -4,6 +4,22 @@ use crate::nat::MeshData;
 use glam::Vec3;
 use std::io::Write;
 
+/// What the mesh of a body says about its shape (see [`Mesh::topology`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Topology {
+    /// No edge belongs to one triangle only.
+    pub closed: bool,
+    pub open_edges: usize,
+    /// Separate pieces of the surface.
+    pub pieces: usize,
+    /// Pieces that enclose material.
+    pub parts: usize,
+    /// Pieces that enclose an empty space inside the body.
+    pub cavities: usize,
+    /// Holes that go right through the body (the genus of its surface).
+    pub through_holes: usize,
+}
+
 /// One topological edge as a polyline.
 #[derive(Debug, Clone)]
 pub struct EdgePolyline {
@@ -228,6 +244,159 @@ impl Mesh {
             writeln!(w, "  endfacet")?;
         }
         writeln!(w, "endsolid rolidium")
+    }
+
+    /// What the mesh says about the shape of the body: whether it is closed, how many separate pieces it has (a part is a piece that encloses material, a cavity a piece that
+    /// encloses an empty space inside the body), and how many holes go through it (the genus of the surface, from the Euler characteristic V - E + F = 2 (pieces - holes)).
+    pub fn topology(&self) -> Topology {
+        use std::collections::HashMap;
+        let n = self.positions.len();
+        if n == 0 || self.indices.is_empty() {
+            return Topology::default();
+        }
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for p in &self.positions {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let cell = ((hi - lo).max_element() * 1e-6).max(1e-3);
+        let mut ids: HashMap<(i64, i64, i64), u32> = HashMap::new();
+        let mut weld: Vec<u32> = Vec::with_capacity(n);
+        for p in &self.positions {
+            let key = ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
+            let k = ids.len() as u32;
+            weld.push(*ids.entry(key).or_insert(k));
+        }
+        let nv = ids.len();
+        let mut parent: Vec<u32> = (0..nv as u32).collect();
+        fn find(p: &mut [u32], mut x: u32) -> u32 {
+            while p[x as usize] != x {
+                p[x as usize] = p[p[x as usize] as usize];
+                x = p[x as usize];
+            }
+            x
+        }
+        let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut tris: Vec<[u32; 3]> = Vec::new();
+        for t in self.indices.as_chunks::<3>().0 {
+            let v = [weld[t[0] as usize], weld[t[1] as usize], weld[t[2] as usize]];
+            if v[0] == v[1] || v[1] == v[2] || v[0] == v[2] {
+                continue;
+            }
+            tris.push(v);
+            for k in 0..3 {
+                let (a, b) = (v[k], v[(k + 1) % 3]);
+                *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+                let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+                if ra != rb {
+                    parent[ra as usize] = rb;
+                }
+            }
+        }
+        let open = edges.values().filter(|c| **c % 2 == 1).count();
+        // the pieces: the vertices and the signed volume of each
+        let mut volume: HashMap<u32, f64> = HashMap::new();
+        let mut used = std::collections::HashSet::new();
+        let mut first_pos: HashMap<u32, Vec3> = HashMap::new();
+        for (i, w) in weld.iter().enumerate() {
+            first_pos.entry(*w).or_insert(self.positions[i]);
+        }
+        for t in &tris {
+            let root = find(&mut parent, t[0]);
+            used.insert(root);
+            let (a, b, c) = (first_pos[&t[0]], first_pos[&t[1]], first_pos[&t[2]]);
+            *volume.entry(root).or_insert(0.0) += (a.dot(b.cross(c)) / 6.0) as f64;
+        }
+        let used_vertices: std::collections::HashSet<u32> = tris.iter().flatten().copied().collect();
+        let v = used_vertices.len() as i64;
+        let e = edges.len() as i64;
+        let f = tris.len() as i64;
+        let pieces = used.len() as i64;
+        let euler = v - e + f;
+        let holes = ((2 * pieces - euler) / 2).max(0) as usize;
+        let cavities = volume.values().filter(|x| **x < 0.0).count();
+        Topology {
+            closed: open == 0,
+            open_edges: open,
+            pieces: pieces as usize,
+            parts: pieces as usize - cavities.min(pieces as usize),
+            cavities,
+            through_holes: holes,
+        }
+    }
+
+    /// The area of the shadow of the mesh on a plane square to `dir` (the union of all the triangles seen along `dir`), and the size of the shadow in the plane (width, height) along the two axes
+    /// that go with `dir`. Exact across each scan line and sampled along them (`rows` lines; the error is of the order of the size divided by `rows`).
+    pub fn projected_area(&self, dir: Vec3, rows: usize) -> (f64, [f64; 2]) {
+        let d = dir.normalize_or_zero();
+        if d == Vec3::ZERO || self.indices.is_empty() {
+            return (0.0, [0.0, 0.0]);
+        }
+        let helper = if d.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+        let u = d.cross(helper).normalize();
+        let v = d.cross(u);
+        let pts: Vec<[f64; 2]> = self
+            .positions
+            .iter()
+            .map(|p| [p.dot(u) as f64, p.dot(v) as f64])
+            .collect();
+        let (mut ylo, mut yhi, mut xlo, mut xhi) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        for p in &pts {
+            ylo = ylo.min(p[1]);
+            yhi = yhi.max(p[1]);
+            xlo = xlo.min(p[0]);
+            xhi = xhi.max(p[0]);
+        }
+        let rows = rows.clamp(50, 20000);
+        let dy = (yhi - ylo) / rows as f64;
+        if dy <= 0.0 {
+            return (0.0, [xhi - xlo, yhi - ylo]);
+        }
+        let mut lines: Vec<Vec<(f64, f64)>> = vec![Vec::new(); rows];
+        for t in self.indices.as_chunks::<3>().0 {
+            let q = [pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]];
+            let (tlo, thi) = (
+                q[0][1].min(q[1][1]).min(q[2][1]),
+                q[0][1].max(q[1][1]).max(q[2][1]),
+            );
+            if thi - tlo < 1e-12 {
+                continue;
+            }
+            let r0 = (((tlo - ylo) / dy).floor().max(0.0)) as usize;
+            let r1 = ((((thi - ylo) / dy).ceil()) as usize).min(rows);
+            for (r, line) in lines.iter_mut().enumerate().take(r1).skip(r0) {
+                let y = ylo + (r as f64 + 0.5) * dy;
+                if y < tlo || y > thi {
+                    continue;
+                }
+                let mut xs: Vec<f64> = Vec::with_capacity(2);
+                for k in 0..3 {
+                    let (a, b) = (q[k], q[(k + 1) % 3]);
+                    if (a[1] <= y && b[1] > y) || (b[1] <= y && a[1] > y) {
+                        let s = (y - a[1]) / (b[1] - a[1]);
+                        xs.push(a[0] + s * (b[0] - a[0]));
+                    }
+                }
+                if xs.len() == 2 {
+                    line.push((xs[0].min(xs[1]), xs[0].max(xs[1])));
+                }
+            }
+        }
+        let mut area = 0.0;
+        for mut line in lines {
+            line.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut end = f64::MIN;
+            let mut len = 0.0;
+            for (a, b) in line {
+                let a = a.max(end);
+                if b > a {
+                    len += b - a;
+                    end = b;
+                }
+            }
+            area += len * dy;
+        }
+        (area, [xhi - xlo, yhi - ylo])
     }
 
     /// Signed volume of the triangle mesh (positive for a correctly oriented closed mesh).

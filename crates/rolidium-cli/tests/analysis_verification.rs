@@ -152,7 +152,7 @@ fn pipe_quarter(ro: f64, ri: f64, half: f64) -> rolidium_kernel::Solid {
     ok(
         &mut s,
         "combine_bodies",
-        json!({"op": "intersect", "target": 1, "tools": [2]}),
+        json!({"op": "intersect", "target": 1, "tools": [3]}),
     );
     solid_of(&s)
 }

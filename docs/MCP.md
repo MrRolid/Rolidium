@@ -143,6 +143,9 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `ungroup` | Dissolve a group: its bodies and groups go one level up |
 | `sketch_pattern` | Repeat the shapes of the current sketch along a line or round a point (the new shapes make regions that can be pulled together) |
 | `sketch_mirror` | Mirror the shapes of the current sketch in a line |
+| `check_collisions` | Find the bodies that collide, without changing anything: pairs with `overlap` (volume shared), `touch` or `near` (gap below a clearance); a quick test of boxes first, so hundreds of bodies are checked in a moment |
+| `check_topology` | The shape of a body: closed, parts, cavities, holes that go right through it (the genus) |
+| `projected_area` | The area of the shadow of bodies on a plane square to a direction (frontal area, plan area) |
 | `undo` | Undo the last change of the model |
 | `redo` | Redo the change that was undone |
 | `describe_model` | Describe the whole model with the numbers and ids other tools refer to: bodies (number, volume, mass, bounding box, faces with … |
@@ -173,12 +176,36 @@ highest face looking up (`kind face`, `normal +z`, `extreme +z`), the edges of a
 `render_view` draws a PNG with the built-in software renderer (so it works on a machine without a graphics card): standard or custom
 view, size, and optionally highlighted faces and edges labelled with their ids (F12, E5).
 
+## New in 0.4.2: numbers, short answers, many at once
+
+These changes come from the evaluation of three large builds made through the live MCP (1 796 calls, a third of them overhead).
+
+**Stable numbers (D99).** A body (and a link) keeps its number until the document is closed: deleting body 3 does not change the numbers of the bodies after it, a number that
+was given is never given again, and Undo brings a body back with its old number. A new or an opened document is numbered 1, 2, 3 ... in its order, so a script that counts from 1 works
+as before; what changed is only that the numbers of the later bodies no longer move down after a delete (a script that deleted body 1 and then used "body 1" for the next one now gets
+an error that lists the bodies there are: `there is no body 1; the bodies are: 2 'Plate', 3 'Lid'`). Sketches and curves are still numbered by their place. `mass`, `describe_model`, `list_links` and every
+answer use the same numbers.
+
+**Short answers.** A call that changes the model answers with what it changed, not with the whole list: `Changed: body 4 'Cylinder' new (volume ..., faces, box ...); body 2 'Plate' changed (...). Deleted: body 3. Now 5 bodies, 1 sketches, 0 curves.`
+`describe_model` is short by default (number, name, volume, mass, box, size, counts); `body=N` gives the faces and edges of one body, in parts (`limit`, `offset`), `detail=summary` the faces of small
+bodies and `detail=full` those of all bodies, in parts.
+
+**Many at once.** `move_body`, `rotate_body`, `set_color`, `set_visible` take `bodies` (a list of numbers) instead of `body`; `rename_body` takes `renames` (a list of `{body, name}`);
+`delete_item` takes `numbers`; `set_face_color` takes `faces` (a list of face ids of the body); `loft_profiles` takes `sketches` (and `regions`): only those sketches are used up. `combine_bodies` merges
+many tools in one call, whatever the order of the list, as long as each of them touches the target or a tool before it. `move_body` with `copy` and `name` names the copy, and the answer gives the box of
+the body that moved (not of the last body of the document). `mirror_body` takes `name` too.
+
+**Looking without changing.** `check_collisions` (pairs of bodies with `overlap`, `touch` or `near`), `check_topology` (closed, parts, cavities, holes through), `projected_area` (the shadow of the bodies in a direction).
+
+**Files.** `export_stl` never writes a mesh with holes: the mesh of each body is checked (no edge that only one triangle has); when it has holes it is made again with a coarser deviation
+(twice, four times, eight times, at most 0.5 mm), which the answer tells, and when that does not help the call fails with the number of open edges. (Rolidium does not write 3MF files; it only reads them.)
+
 ## Errors
 
 Every failure leaves the model unchanged and says what to try, for example: *"The radius of 50 mm does not fit these edges … What to try: A radius or chamfer of
 this size does not fit those edges. Try a smaller value (for example half of it)."* Combine checks its own result: the volume of a merge must be at
 least the larger input and at most the sum, of a cut at most the target, of an intersection at most the smaller body, and the result is compared with
-an independent calculation (see `docs/DECISIONS.md` D30). The message "the bodies do not touch or overlap" is given only when they really are apart.
+an independent calculation (see `docs/DECISIONS.md` D30). A failing combine says why: the body is not a valid solid, the bodies are apart (how many millimetres), they only touch and share no volume, or they overlap but the result is not reliable (a numerical tolerance), each with what to try. A face on a face is not a failure: two boxes side by side, a box on a plate or a cylinder that fits a hole exactly are merged.
 
 ## A sample session
 

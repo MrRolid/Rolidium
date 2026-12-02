@@ -1,0 +1,215 @@
+// Copyright (c) 2026 Rolid spol. s r.o.
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The commands that look at the model and change nothing: the check of collisions between bodies, the topology of a body (closed, parts, cavities, holes through it) and the
+//! projected area (the shadow) of bodies in a direction.
+
+use super::Runner;
+use glam::{DVec3, Vec3};
+use rolidium_doc::BodyId;
+use rolidium_kernel::BooleanOp;
+use serde_json::{json, Value};
+
+fn round(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0 + 0.0
+}
+
+/// A word or three numbers for a direction: `x`, `+y`, `-z` or `dx dy dz`.
+fn direction_of(w: &[&str]) -> Result<DVec3, String> {
+    let first = *w.first().ok_or("a direction is missing: x, y, z (also +x, -x ...) or three numbers")?;
+    if let Ok(x) = first.replace(',', ".").parse::<f64>() {
+        let n = |i: usize| -> Result<f64, String> {
+            w.get(i)
+                .ok_or("a direction needs three numbers")?
+                .replace(',', ".")
+                .parse::<f64>()
+                .map_err(|_| "a direction needs three numbers".to_string())
+        };
+        let v = DVec3::new(x, n(1)?, n(2)?);
+        if v.length() < 1e-9 {
+            return Err("the direction must not be zero".into());
+        }
+        return Ok(v.normalize());
+    }
+    crate::describe::direction(first)
+}
+
+impl Runner {
+    /// Runs the commands of this module. `Ok(false)`: the word is not one of them.
+    pub(crate) fn run_check_command(&mut self, w: &[&str]) -> Result<bool, String> {
+        match w[0] {
+            "collisions" => {
+                let t0 = std::time::Instant::now();
+                let after = |word: &str| -> Result<Option<f64>, String> {
+                    match w.iter().position(|t| *t == word) {
+                        Some(i) => Ok(Some(
+                            w.get(i + 1)
+                                .ok_or_else(|| format!("'{word}' needs a number"))?
+                                .replace(',', ".")
+                                .parse::<f64>()
+                                .map_err(|_| format!("'{word}' needs a number"))?,
+                        )),
+                        None => Ok(None),
+                    }
+                };
+                let clearance = after("clearance")?.unwrap_or(0.0).max(0.0);
+                let limit = after("limit")?.unwrap_or(100.0).clamp(1.0, 5000.0) as usize;
+                self.sync_numbers();
+                let ids: Vec<BodyId> = if self.target_bodies.is_empty() && self.target_body.is_none() {
+                    self.doc.bodies().iter().map(|b| b.id).collect()
+                } else {
+                    self.scope_bodies()?
+                };
+                // the broad phase: the boxes (a little larger by the clearance and the tolerance of the kernel), sorted along X
+                let mut boxes: Vec<(BodyId, DVec3, DVec3)> = Vec::new();
+                for id in &ids {
+                    let b = self.doc.body(*id).ok_or("a body is gone")?;
+                    let (lo, hi) = b.solid.bounding_box().map_err(|e| e.to_string())?;
+                    boxes.push((*id, lo, hi));
+                }
+                boxes.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+                let gap = clearance + 1e-6;
+                let mut candidates: Vec<(usize, usize)> = Vec::new();
+                for i in 0..boxes.len() {
+                    for j in i + 1..boxes.len() {
+                        if boxes[j].1.x > boxes[i].2.x + gap {
+                            break;
+                        }
+                        if (1..3).all(|k| boxes[i].1[k] <= boxes[j].2[k] + gap && boxes[j].1[k] <= boxes[i].2[k] + gap) {
+                            candidates.push((i, j));
+                        }
+                    }
+                }
+                // the exact phase: the distance, and for the pairs that touch the volume they share
+                let mut pairs: Vec<Value> = Vec::new();
+                let (mut overlaps, mut touches, mut near) = (0usize, 0usize, 0usize);
+                for (i, j) in &candidates {
+                    let (a, b) = (
+                        self.doc.body(boxes[*i].0).ok_or("a body is gone")?,
+                        self.doc.body(boxes[*j].0).ok_or("a body is gone")?,
+                    );
+                    if rolidium_kernel::cancel_requested() {
+                        return Err("cancelled".into());
+                    }
+                    let d = a.solid.distance_to(&b.solid).map_err(|e| e.to_string())?;
+                    if d > clearance.max(1e-6) {
+                        continue;
+                    }
+                    let (na, nb) = (self.body_label(a.id), self.body_label(b.id));
+                    let (na, nb) = (na.min(nb), na.max(nb));
+                    if d > 1e-6 {
+                        near += 1;
+                        pairs.push(json!({"a": na, "b": nb, "kind": "near", "distance_mm": round(d)}));
+                        continue;
+                    }
+                    let scale = a.solid.volume().unwrap_or(0.0).min(b.solid.volume().unwrap_or(0.0)).max(1e-9);
+                    let shared = a
+                        .solid
+                        .boolean(&b.solid, BooleanOp::Common)
+                        .ok()
+                        .and_then(|r| r.solid.volume().ok())
+                        .unwrap_or(0.0);
+                    if shared > 1e-7 * scale {
+                        overlaps += 1;
+                        pairs.push(json!({"a": na, "b": nb, "kind": "overlap", "overlap_mm3": round(shared)}));
+                    } else {
+                        touches += 1;
+                        pairs.push(json!({"a": na, "b": nb, "kind": "touch", "distance_mm": 0}));
+                    }
+                }
+                pairs.sort_by(|x, y| {
+                    let key = |v: &Value| (v["kind"].as_str().map(|k| if k == "overlap" { 0 } else if k == "touch" { 1 } else { 2 }), v["a"].as_u64(), v["b"].as_u64());
+                    key(x).cmp(&key(y))
+                });
+                let truncated = pairs.len() > limit;
+                pairs.truncate(limit);
+                let v = json!({
+                    "bodies": ids.len(),
+                    "candidate_pairs": candidates.len(),
+                    "overlapping": overlaps,
+                    "touching": touches,
+                    "near": near,
+                    "pairs": pairs,
+                    "truncated": truncated,
+                    "time_ms": t0.elapsed().as_millis() as u64,
+                    "note": "kind overlap: they share volume (overlap_mm3); touch: they meet with faces or edges and share none; near (only when clearance > 0): the gap is distance_mm. Pairs whose boxes are apart are not listed.",
+                });
+                self.say(v.to_string());
+                Ok(true)
+            }
+            "topology" => {
+                self.sync_numbers();
+                let ids = self.scope_bodies()?;
+                let mut rows = Vec::new();
+                for id in ids {
+                    let b = self.doc.body(id).ok_or("the body is gone")?;
+                    let (lo, hi) = b.solid.bounding_box().map_err(|e| e.to_string())?;
+                    // a mesh fine enough to keep the holes (the size of the body divided by a hundred)
+                    let dev = ((hi - lo).length() * 0.005).max(0.01);
+                    let m = b.solid.mesh(dev, 0.5).map_err(|e| e.to_string())?;
+                    let t = m.topology();
+                    rows.push(json!({
+                        "number": self.body_label(id),
+                        "name": b.name,
+                        "valid_solid": b.solid.is_valid(),
+                        "closed": t.closed,
+                        "open_edges": t.open_edges,
+                        "parts": t.parts,
+                        "cavities": t.cavities,
+                        "through_holes": t.through_holes,
+                        "faces": b.solid.face_count(),
+                    }));
+                }
+                self.say(json!({"bodies": rows, "note": "through_holes counts the holes that go right through (the genus of the surface); a blind hole is not counted. cavities are empty spaces closed inside the body."}).to_string());
+                Ok(true)
+            }
+            "projected-area" => {
+                self.sync_numbers();
+                let dir = direction_of(&w[1..])?;
+                let ids: Vec<BodyId> = if self.target_bodies.is_empty() && self.target_body.is_none() {
+                    self.doc.bodies().iter().filter(|b| b.visible).map(|b| b.id).collect()
+                } else {
+                    self.scope_bodies()?
+                };
+                if ids.is_empty() {
+                    return Err("there is no body to project".into());
+                }
+                let mut all = rolidium_kernel::Mesh::default();
+                let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+                for id in &ids {
+                    let b = self.doc.body(*id).ok_or("the body is gone")?;
+                    let (l, h) = b.solid.bounding_box().map_err(|e| e.to_string())?;
+                    lo = lo.min(l);
+                    hi = hi.max(h);
+                }
+                let dev = ((hi - lo).length() * 0.001).max(0.005);
+                for id in &ids {
+                    let m = self
+                        .doc
+                        .body(*id)
+                        .ok_or("the body is gone")?
+                        .solid
+                        .mesh(dev, 0.3)
+                        .map_err(|e| e.to_string())?;
+                    all.append(&m);
+                }
+                let rows = w
+                    .iter()
+                    .position(|t| *t == "rows")
+                    .and_then(|i| w.get(i + 1))
+                    .and_then(|t| t.parse::<usize>().ok())
+                    .unwrap_or(4000);
+                let (area, size) = all.projected_area(Vec3::new(dir.x as f32, dir.y as f32, dir.z as f32), rows);
+                let v = json!({
+                    "direction": [round(dir.x), round(dir.y), round(dir.z)],
+                    "bodies": ids.iter().map(|i| self.body_label(*i)).collect::<Vec<_>>(),
+                    "projected_area_mm2": round(area),
+                    "shadow_size_mm": [round(size[0]), round(size[1])],
+                    "note": "the area of the shadow of the bodies on a plane square to the direction (looking along it); a hole that you can see through is not counted. For the front area use the direction x, y or z; for the plan area z.",
+                });
+                self.say(v.to_string());
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
