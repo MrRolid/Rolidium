@@ -66,30 +66,11 @@ impl<'a, 'b> Cursor<'a, 'b> {
 
 impl Runner {
     fn body_number(&self, n: f64) -> Result<BodyId, String> {
-        self.doc
-            .bodies()
-            .get((n as usize).wrapping_sub(1))
-            .map(|b| b.id)
-            .ok_or_else(|| {
-                format!(
-                    "there is no body {n}; the document has {} body(ies)",
-                    self.doc.bodies().len()
-                )
-            })
+        self.body_by_number(n as usize)
     }
 
     fn link_number(&self, n: f64) -> Result<rolidium_doc::LinkId, String> {
-        self.doc
-            .state()
-            .links
-            .get((n as usize).wrapping_sub(1))
-            .map(|l| l.id)
-            .ok_or_else(|| {
-                format!(
-                    "there is no link {n}; the document has {} link(s)",
-                    self.doc.state().links.len()
-                )
-            })
+        self.link_by_number(n as usize)
     }
 
     fn group_number(&self, n: f64) -> Result<rolidium_doc::GroupId, String> {
@@ -147,12 +128,14 @@ impl Runner {
     }
 
     fn report_link(&mut self, what: &str) {
+        self.sync_numbers();
         let st = self.doc.state().clone();
         if let Some(l) = st.links.last() {
+            let link_no = self.link_label(l.id);
             let bodies = l.results.len();
             self.say(format!(
                 "{what}: link {} '{}' ({} body(ies) made, {} in the document){}",
-                st.links.len(),
+                link_no,
                 l.name,
                 bodies,
                 st.bodies.len(),
@@ -681,11 +664,11 @@ impl Runner {
                 if st.links.is_empty() {
                     self.say("no links");
                 }
-                for (i, l) in st.links.iter().enumerate() {
+                for l in st.links.iter() {
                     let nums = |ids: &[BodyId]| -> String {
                         ids.iter()
-                            .filter_map(|id| st.bodies.iter().position(|b| b.id == *id))
-                            .map(|p| (p + 1).to_string())
+                            .filter(|id| st.bodies.iter().any(|b| b.id == **id))
+                            .map(|id| self.body_label(*id).to_string())
                             .collect::<Vec<_>>()
                             .join(" ")
                     };
@@ -740,7 +723,7 @@ impl Runner {
                     };
                     self.say(format!(
                         "link {}: '{}' {what}; from body {}; made body {}{}{}",
-                        i + 1,
+                        self.link_label(l.id),
                         l.name,
                         nums(&l.sources),
                         nums(&l.results),
@@ -928,8 +911,8 @@ impl Runner {
                     let nums: Vec<String> = g
                         .bodies
                         .iter()
-                        .filter_map(|id| st.bodies.iter().position(|b| b.id == *id))
-                        .map(|p| (p + 1).to_string())
+                        .filter(|id| st.bodies.iter().any(|b| b.id == **id))
+                        .map(|id| self.body_label(*id).to_string())
                         .collect();
                     let parent = g
                         .parent

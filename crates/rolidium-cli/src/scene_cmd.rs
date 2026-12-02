@@ -155,55 +155,92 @@ impl Runner {
                 Ok(true)
             }
             "color" => {
-                let id = self.first_body()?;
+                let ids = self.scope_bodies()?;
                 let c = parse_color(&w[1..])?;
-                self.doc
-                    .apply(Command::SetBodyColor { body: id, color: c })
-                    .map_err(err)?;
-                self.say(format!("colour of the body {:.2} {:.2} {:.2}", c[0], c[1], c[2]));
+                for id in &ids {
+                    self.doc
+                        .apply(Command::SetBodyColor { body: *id, color: c })
+                        .map_err(err)?;
+                }
+                self.say(format!(
+                    "colour of {} body(ies) {:.2} {:.2} {:.2}",
+                    ids.len(),
+                    c[0],
+                    c[1],
+                    c[2]
+                ));
                 Ok(true)
             }
             "face-color" => {
-                // face-color <#N|top|...> <colour...>|none
-                let sel = *w.get(1).ok_or("face-color needs a face (#N or top, bottom, front, back, left, right) and a colour (or none)")?;
+                // face-color <#N|top|...> <colour...>|none      or      face-color faces N M K ... <colour...>|none   (ids of faces of the body)
                 let id = self.first_body()?;
                 let solid = self.doc.body(id).ok_or("the body is gone")?.solid.clone();
-                let face = select_face(&solid, sel)?;
-                let color = if w.get(2).copied() == Some("none") {
+                let (faces, rest): (Vec<rolidium_kernel::FaceId>, &[&str]) = if let Some(fp) = w.iter().position(|t| *t == "faces") {
+                    let mut i = fp + 1;
+                    let mut v = Vec::new();
+                    while let Some(n) = w.get(i).and_then(|t| t.parse::<u32>().ok()) {
+                        let f = rolidium_kernel::FaceId(n);
+                        if !solid.faces().any(|x| x == f) {
+                            return Err(format!(
+                                "the body has no face {n}; its faces are 0 to {}",
+                                solid.face_count().saturating_sub(1)
+                            ));
+                        }
+                        v.push(f);
+                        i += 1;
+                    }
+                    if v.is_empty() {
+                        return Err("'faces' needs the ids of the faces".into());
+                    }
+                    (v, &w[1..fp])
+                } else {
+                    let sel = *w.get(1).ok_or("face-color needs a face (#N or top, bottom, front, back, left, right) and a colour (or none)")?;
+                    (vec![select_face(&solid, sel)?], &w[2..])
+                };
+                let color = if rest.first().copied() == Some("none") {
                     None
                 } else {
-                    Some(parse_color(&w[2..])?)
+                    Some(parse_color(rest)?)
                 };
-                self.doc
-                    .apply(Command::SetFaceColor {
-                        body: id,
-                        face,
-                        color,
-                    })
-                    .map_err(err)?;
+                for face in &faces {
+                    self.doc
+                        .apply(Command::SetFaceColor {
+                            body: id,
+                            face: *face,
+                            color,
+                        })
+                        .map_err(err)?;
+                }
+                let ids = faces.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(" ");
                 match color {
                     Some(c) => self.say(format!(
-                        "colour of face {} {:.2} {:.2} {:.2}",
-                        face.0, c[0], c[1], c[2]
+                        "colour of face(s) {ids} {:.2} {:.2} {:.2}",
+                        c[0], c[1], c[2]
                     )),
-                    None => self.say(format!("colour of face {} taken away", face.0)),
+                    None => self.say(format!("colour of face(s) {ids} taken away")),
                 }
                 Ok(true)
             }
             "visible" => {
-                let id = self.first_body()?;
+                let ids = self.scope_bodies()?;
                 let show = match w.get(1).copied() {
                     Some("show") | Some("on") | Some("true") => true,
                     Some("hide") | Some("off") | Some("false") => false,
                     _ => return Err("visible needs show or hide".into()),
                 };
-                self.doc
-                    .apply(Command::SetVisible {
-                        target: ItemId::Body(id),
-                        visible: show,
-                    })
-                    .map_err(err)?;
-                self.say(if show { "body shown" } else { "body hidden" });
+                for id in &ids {
+                    self.doc
+                        .apply(Command::SetVisible {
+                            target: ItemId::Body(*id),
+                            visible: show,
+                        })
+                        .map_err(err)?;
+                }
+                self.say(format!(
+                    "{} body(ies) {}",
+                    ids.len(),
+                    if show { "shown" } else { "hidden" }
+                ));
                 Ok(true)
             }
             "camera" | "caption" | "pace" | "xray" | "snapshot" | "camera-mode" => {

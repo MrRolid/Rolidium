@@ -4095,6 +4095,8 @@ pub struct Document {
     saved: Option<Arc<State>>,
     /// File content this program does not know; written back unchanged on save.
     pub extras: file::Extras,
+    /// Which document this is (a new one, an opened file): Undo and Redo keep it. The numbers of the bodies and links of the MCP are bound to it.
+    lineage: u64,
 }
 
 /// A helix of a face may not be higher than the face.
@@ -4111,12 +4113,19 @@ fn check_face_limit(height: f64, limit: f64) -> Result<(), DocError> {
 
 impl Document {
     pub fn new() -> Self {
+        static LINEAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut d = Document {
             next_id: 1,
+            lineage: LINEAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             ..Default::default()
         };
         d.saved = Some(d.current.clone());
         d
+    }
+
+    /// Which document this is; it changes with `new` and with opening a file, not with Undo or Redo.
+    pub fn lineage(&self) -> u64 {
+        self.lineage
     }
 
     /// True if the model differs from what was last saved or opened.

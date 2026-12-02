@@ -203,67 +203,139 @@ fn edge_json(e: &EdgeRow) -> Value {
     o
 }
 
-/// The description of the document. `only`: the 1-based number of one body to describe in full.
+/// How much of the model `describe` tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail {
+    /// Names, boxes, volumes and counts only (the default: a few hundred characters for a model of 20 bodies).
+    Short,
+    /// Short, and the faces and edges of the bodies that have at most [`SMALL_BODY_FACES`] faces.
+    Summary,
+    /// The faces and edges of all the bodies, in parts of `limit` items (`offset` says where the part begins).
+    Full,
+}
+
+/// What `describe` is asked for.
+#[derive(Debug, Clone, Copy)]
+pub struct Ask {
+    /// The stable number of one body to describe with its faces and edges.
+    pub only: Option<u64>,
+    pub detail: Detail,
+    /// For the list of faces and of edges: where the part begins and how many items it has at most.
+    pub offset: usize,
+    pub limit: usize,
+}
+
+impl Default for Ask {
+    fn default() -> Self {
+        Ask {
+            only: None,
+            detail: Detail::Short,
+            offset: 0,
+            limit: 100,
+        }
+    }
+}
+
+/// A part of a list with the note of what is left.
+fn part(rows: Vec<Value>, offset: usize, limit: usize) -> (Value, Option<usize>) {
+    let n = rows.len();
+    let end = (offset + limit).min(n);
+    let slice: Vec<Value> = rows.into_iter().skip(offset).take(limit).collect();
+    (Value::Array(slice), if end < n { Some(end) } else { None })
+}
+
+/// The description of the document. `label` gives the stable number of a body.
 pub fn describe(
     doc: &Document,
-    only: Option<usize>,
-    full: bool,
+    ask: Ask,
+    label: &dyn Fn(u64) -> usize,
     current_sketch: Option<usize>,
     labels: &mut crate::regions::RegionLabels,
 ) -> Result<Value, String> {
     let mut bodies = Vec::new();
-    for (i, b) in doc.bodies().iter().enumerate() {
-        if only.is_some_and(|n| n != i + 1) {
+    for b in doc.bodies().iter() {
+        if ask.only.is_some_and(|id| id != b.id) {
             continue;
         }
         let props = b.solid.props().map_err(|e| e.to_string())?;
         let mat = b.material_or_default();
         let mut o = json!({
-            "number": i + 1,
+            "number": label(b.id),
             "name": b.name,
             "visible": b.visible,
             "volume_mm3": round(props.volume),
-            "area_mm2": round(props.area),
             "mass_g": b.mass_g().map(round),
-            "material": {"name": mat.name, "density_g_cm3": mat.density},
             "bbox": {"min": r3(props.min), "max": r3(props.max)},
-            "size": r3(props.max - props.min),
-            "centroid": r3(props.centroid),
             "face_count": b.solid.face_count(),
             "edge_count": b.solid.edge_count(),
-            "valid": b.solid.is_valid(),
         });
-        if full || only.is_some() || b.solid.face_count() <= SMALL_BODY_FACES {
+        if !b.solid.is_valid() {
+            o["valid"] = json!(false);
+        }
+        let listed = ask.only.is_some()
+            || ask.detail == Detail::Full
+            || (ask.detail == Detail::Summary && b.solid.face_count() <= SMALL_BODY_FACES);
+        if ask.only.is_some() || ask.detail != Detail::Short {
+            o["area_mm2"] = json!(round(props.area));
+            o["material"] = json!({"name": mat.name, "density_g_cm3": mat.density});
+            o["size"] = r3(props.max - props.min);
+            o["centroid"] = r3(props.centroid);
+        }
+        if listed {
             let g = geometry(&b.solid)?;
-            o["faces"] = Value::Array(g.faces.iter().map(face_json).collect());
-            o["edges"] = Value::Array(g.edges.iter().map(edge_json).collect());
-        } else {
+            let (faces, more_f) = part(g.faces.iter().map(face_json).collect(), ask.offset, ask.limit);
+            let (edges, more_e) = part(g.edges.iter().map(edge_json).collect(), ask.offset, ask.limit);
+            o["faces"] = faces;
+            o["edges"] = edges;
+            if more_f.is_some() || more_e.is_some() || ask.offset > 0 {
+                let next = more_f.into_iter().chain(more_e).min().unwrap_or(0);
+                o["note"] = json!(format!(
+                    "faces and edges {}..: this is a part of the lists ({} faces, {} edges in all); call again with offset {next} for the next part, or use select_geometry to find what you need",
+                    ask.offset,
+                    g.faces.len(),
+                    g.edges.len()
+                ));
+            }
+        } else if ask.detail == Detail::Summary {
             o["note"] = json!("large body: faces and edges are not listed; ask for this body by number or use select_geometry");
         }
         bodies.push(o);
     }
+    if let Some(id) = ask.only {
+        if bodies.is_empty() {
+            return Err(format!("there is no body with the id {id}"));
+        }
+    }
+    let short = ask.detail == Detail::Short && ask.only.is_none();
     let sketches: Vec<Value> = doc
         .sketches()
         .iter()
         .enumerate()
         .map(|(i, s)| {
+            let current = current_sketch == Some(i + 1);
             // the label of a region stays with it when others are used up; it is what pull_region, revolve_region and sweep_along_path take
-            let regions: Vec<Value> = labels
-                .sync(s.id, &s.sketch.regions())
-                .iter()
-                .map(|r| {
-                    json!({"region": r.label, "area_mm2": round(r.area), "holes": r.holes,
-                           "centre": [round(r.centre[0]), round(r.centre[1])], "size": [round(r.size[0]), round(r.size[1])]})
-                })
-                .collect();
-            json!({
+            let regions = labels.sync(s.id, &s.sketch.regions());
+            let mut o = json!({
                 "number": i + 1,
                 "name": s.name,
-                "current": current_sketch == Some(i + 1),
-                "plane": {"origin": r3(s.plane.origin), "normal": r3(s.plane.normal), "x_dir": r3(s.plane.x_dir)},
+                "current": current,
                 "shapes": s.sketch.entities().len(),
-                "regions": regions,
-            })
+            });
+            if short && !current {
+                o["regions"] = json!(regions.len());
+                return o;
+            }
+            o["plane"] = json!({"origin": r3(s.plane.origin), "normal": r3(s.plane.normal), "x_dir": r3(s.plane.x_dir)});
+            o["regions"] = Value::Array(
+                regions
+                    .iter()
+                    .map(|r| {
+                        json!({"region": r.label, "area_mm2": round(r.area), "holes": r.holes,
+                               "centre": [round(r.centre[0]), round(r.centre[1])], "size": [round(r.size[0]), round(r.size[1])]})
+                    })
+                    .collect(),
+            );
+            o
         })
         .collect();
     let curves: Vec<Value> = doc
@@ -272,13 +344,18 @@ pub fn describe(
         .enumerate()
         .map(|(i, c)| json!({"number": i + 1, "name": c.name, "length_mm": round(c.def.path().map_or(0.0, |p| p.length))}))
         .collect();
-    Ok(json!({
+    let mut out = json!({
         "units": "mm, degrees, g",
-        "axes": "Z is up; sketch on xy: x=X y=Y; on xz: x=X y=Z; on yz: x=Y y=Z",
         "bodies": bodies,
         "sketches": sketches,
         "curves": curves,
-    }))
+    });
+    if ask.detail != Detail::Short || ask.only.is_some() {
+        out["axes"] = json!("Z is up; sketch on xy: x=X y=Y; on xz: x=X y=Z; on yz: x=Y y=Z");
+    } else {
+        out["note"] = json!("short description; describe_model with body=N gives the faces and edges of one body, detail=full lists them all in parts");
+    }
+    Ok(out)
 }
 
 /// A direction word: +x -x +y -y +z -z.

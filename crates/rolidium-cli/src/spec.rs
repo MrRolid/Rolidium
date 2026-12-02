@@ -29,6 +29,8 @@ pub enum Kind {
     Nums,
     /// Several words copied into the line as they are (for example `point 1 2 3`).
     Words,
+    /// A list of pairs {body, name}.
+    Pairs,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -130,6 +132,16 @@ const BODY: Param = p(
 .opt()
 .word("body")
 .range(1.0, 100000.0);
+
+/// A list of bodies for the commands that work on several at once (`bodies 1 2 3`); it replaces `body`.
+const BODIES: Param = p(
+    "bodies",
+    Kind::Nums,
+    "Numbers of several bodies to work on at once (instead of body). The numbers are stable: they do not change when another body is deleted.",
+)
+.opt()
+.word("bodies")
+.items(1, 500);
 
 const fn c(
     name: &'static str,
@@ -378,8 +390,13 @@ pub static COMMANDS: &[Cmd] = &[
     c(
         "rename",
         "rename_body",
-        "Change the name of a body (free text, may repeat). The name is saved in the file and written to STEP files.",
-        &[p("name", Kind::Name, "The new name"), BODY],
+        "Change the name of a body (free text, may repeat). The name is saved in the file and written to STEP files. `renames` renames many bodies in one step: a list of {body, name}; bodies keep their number.",
+        &[
+            p("name", Kind::Name, "The new name (or use renames)").opt(),
+            BODY,
+            BODIES,
+            p("renames", Kind::Pairs, "A list of {body: number, name: text} (instead of name)").opt().word("pairs"),
+        ],
         true,
         "",
     ),
@@ -581,13 +598,15 @@ Bodies are numbered from 1 as in describe_model. Refused with an explanation whe
     c(
         "move",
         "move_body",
-        "Move a body by a vector (mm), or move a copy of it.",
+        "Move a body by a vector (mm), or move a copy of it (the copy is named with `name`). With `bodies` (a list) all of them move together by the same vector, in one step. The answer gives the box of each body that moved.",
         &[
             p("dx", Kind::Num, "Shift along X").unit("mm").range(COORD.0, COORD.1),
             p("dy", Kind::Num, "Shift along Y").unit("mm").range(COORD.0, COORD.1),
             p("dz", Kind::Num, "Shift along Z").unit("mm").range(COORD.0, COORD.1),
             p("copy", Kind::Flag, "Leave the original and move a copy").opt().word("copy"),
             BODY,
+            BODIES,
+            NAME,
         ],
         true,
         "",
@@ -602,6 +621,8 @@ Bodies are numbered from 1 as in describe_model. Refused with an explanation whe
             p("pivot", Kind::Nums, "Pivot point x y z (default: the centre of the body)").opt().word("pivot").items(3, 3),
             p("copy", Kind::Flag, "Leave the original and rotate a copy").opt().word("copy"),
             BODY,
+            BODIES,
+            NAME,
         ],
         true,
         "",
@@ -609,10 +630,11 @@ Bodies are numbered from 1 as in describe_model. Refused with an explanation whe
     c(
         "delete",
         "delete_item",
-        "Delete a body, a sketch or a curve by its number (as listed by describe_model). Undo brings it back.",
+        "Delete a body, a sketch or a curve by its number (as listed by describe_model), or several at once with `numbers`. The numbers of bodies do not change when another body is deleted. Undo brings them back.",
         &[
             p("what", Kind::Enum(&["body", "sketch", "curve"]), "body, sketch or curve"),
-            p("number", Kind::Int, "Its number, from 1").range(1.0, 100000.0),
+            p("number", Kind::Int, "Its number, from 1 (or use numbers)").opt().range(1.0, 100000.0),
+            p("numbers", Kind::Nums, "Several numbers to delete in one step (instead of number)").opt().items(1, 1000),
         ],
         true,
         "",
@@ -948,11 +970,14 @@ Without a flag the body itself is mirrored. `keep` leaves the original and adds 
     c(
         "describe",
         "describe_model",
-        "Describe the whole model with the numbers and ids other tools refer to: bodies (number, volume, mass, bounding box, faces with id, kind, area, centre, normal or axis; edges with id, kind, length, ends, the faces they join), \
-sketches (plane, regions) and curves. Call it after each change that you want to build on. With a body number only that body is described in full; without it large bodies are summarised.",
+        "Describe the model with the numbers other tools refer to. The default is SHORT: every body with its number, name, volume, mass, box and the counts of faces and edges (about 150 characters a body), the sketches (the regions of the current one) and the curves. \
+With `body` that one body is described in full: faces (id, kind, area, centre, normal or axis) and edges (id, kind, length, ends, the faces they join), in parts of `limit` items (`offset` says where a part begins; the answer says how to get the next). \
+`detail` summary also lists the faces of small bodies, full those of all bodies (in parts). Every other tool already answers with what it changed, so call this only when you need numbers, not after each step. Body numbers do not change when another body is deleted.",
         &[
             BODY,
-            p("detail", Kind::Enum(&["summary", "full"]), "summary lists faces and edges only for small bodies; full always").opt(),
+            p("detail", Kind::Enum(&["short", "summary", "full"]), "short (default): no faces; summary: faces of small bodies; full: faces and edges of all bodies").opt(),
+            p("offset", Kind::Int, "Where the part of the lists of faces and edges begins (0)").opt().word("offset").range(0.0, 1.0e7),
+            p("limit", Kind::Int, "How many faces and edges at most in a part (default 100)").opt().word("limit").range(1.0, 2000.0),
         ],
         false,
         "describe",
@@ -1011,18 +1036,20 @@ or the edges of a face (`kind edge`, `of_face 3`) or all cylindrical faces (`kin
         "color",
         "set_color",
         "Colour a whole body. A name (red, green, blue, yellow, orange, grey, lightgrey, steel, darksteel, aluminium, brass, copper, black, rubber, white, purple, brown, pink, cyan), `#rrggbb`, or three numbers `200,30,30` (0 to 255, or 0 to 1). The colour is saved in the file and shown in the window. A face with a colour of its own (set_face_color) keeps it.",
-        &[p("color", Kind::Text, "A colour name, #rrggbb or r,g,b"), BODY],
+        &[p("color", Kind::Text, "A colour name, #rrggbb or r,g,b"), BODY, BODIES],
         true,
         "",
     ),
     c(
         "face-color",
         "set_face_color",
-        "Colour one face of a body (a different colour from the rest of the body), or take its colour away with `none`. The face is given as #N (the id of describe_model) or top, bottom, front, back, left, right (the highest planar face looking that way).",
+        "Colour one face of a body (a different colour from the rest of the body), or take its colour away with `none`. The face is given as #N (the id of describe_model) or top, bottom, front, back, left, right (the highest planar face looking that way). \
+`faces` colours many faces of the body in one step (a list of face ids). The colours of faces stay when the body is shelled, cut, merged or patterned.",
         &[
-            p("face", Kind::Text, "#N or top, bottom, front, back, left, right"),
+            p("face", Kind::Text, "#N or top, bottom, front, back, left, right (or use faces)").opt(),
             p("color", Kind::Text, "A colour name, #rrggbb, r,g,b or none"),
             BODY,
+            p("faces", Kind::Nums, "Ids of several faces (instead of face)").opt().word("faces").items(1, 2000),
         ],
         true,
         "",
@@ -1031,7 +1058,7 @@ or the edges of a face (`kind edge`, `of_face 3`) or all cylindrical faces (`kin
         "visible",
         "set_visible",
         "Hide or show a body (it stays in the document, is not drawn and is not exported to the picture). Hide the helper bodies of cuts, show them again later.",
-        &[p("state", Kind::Enum(&["show", "hide"]), "show or hide"), BODY],
+        &[p("state", Kind::Enum(&["show", "hide"]), "show or hide"), BODY, BODIES],
         true,
         "",
     ),
@@ -1154,6 +1181,16 @@ fn kind_schema(p: &Param) -> Value {
             o.insert("type".into(), json!("string"));
             o.insert("enum".into(), json!(values));
         }
+        Kind::Pairs => {
+            o.insert("type".into(), json!("array"));
+            o.insert(
+                "items".into(),
+                json!({"type": "object", "properties": {"body": {"type": "integer", "minimum": 1}, "name": {"type": "string"}},
+                       "required": ["body", "name"], "additionalProperties": false}),
+            );
+            o.insert("minItems".into(), json!(1));
+            o.insert("maxItems".into(), json!(500));
+        }
         Kind::Nums => {
             o.insert("type".into(), json!("array"));
             o.insert("items".into(), json!({"type": "number"}));
@@ -1192,7 +1229,7 @@ pub fn usage(cmd: &Cmd) -> String {
     for p in cmd.params {
         let body = match p.kind {
             Kind::Flag => p.word.unwrap_or(p.name).to_string(),
-            Kind::Nums => format!(
+            Kind::Nums | Kind::Pairs => format!(
                 "{}<{}...>",
                 p.word.map(|w| format!("{w} ")).unwrap_or_default(),
                 p.name
@@ -1343,6 +1380,36 @@ pub fn to_line(
                 }
                 words.extend(p.word.map(String::from));
                 words.push(s.to_string());
+            }
+            Kind::Pairs => {
+                let arr = v
+                    .as_array()
+                    .ok_or_else(|| format!("'{}' must be a list of {{body, name}}", p.name))?;
+                if arr.is_empty() || arr.len() > 500 {
+                    return Err(format!("'{}' needs 1 to 500 items", p.name));
+                }
+                words.extend(p.word.map(String::from));
+                for x in arr {
+                    let n = x
+                        .get("body")
+                        .and_then(Value::as_u64)
+                        .ok_or_else(|| format!("every item of '{}' needs a whole number 'body'", p.name))?;
+                    let name = x
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| format!("every item of '{}' needs a text 'name'", p.name))?;
+                    if name.trim().is_empty()
+                        || name.chars().count() > 100
+                        || name.chars().any(|c| c.is_control() || c == '"')
+                    {
+                        return Err(format!(
+                            "a name in '{}' must be a text of 1 to 100 characters without quotes",
+                            p.name
+                        ));
+                    }
+                    words.push(n.to_string());
+                    words.push(format!("\"{name}\""));
+                }
             }
             Kind::Nums => {
                 let arr = v

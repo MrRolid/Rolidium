@@ -47,6 +47,23 @@ pub struct ToolOutput {
     pub is_error: bool,
 }
 
+/// How many changed bodies an answer lists at most.
+const MAX_CHANGE_ROWS: usize = 12;
+
+/// The bodies of the document at one moment, to tell afterwards what a call changed.
+pub struct Snapshot {
+    bodies: Vec<SnapBody>,
+}
+
+struct SnapBody {
+    id: u64,
+    name: String,
+    color: [f32; 3],
+    visible: bool,
+    solid: rolidium_kernel::Solid,
+    faces: Vec<(u32, [f32; 3])>,
+}
+
 pub struct Server {
     pub runner: Runner,
     root: Option<PathBuf>,
@@ -256,26 +273,113 @@ impl Server {
         }
     }
 
-    /// Short state of the document, added to the answer of a call that changes it.
-    pub fn summary(&self) -> String {
+    /// What the document is now, to compare with after a call.
+    pub fn snapshot(&self) -> Snapshot {
         let d = &self.runner.doc;
-        let mut parts = Vec::new();
-        for (i, b) in d.bodies().iter().enumerate() {
-            parts.push(format!(
-                "body {} '{}' volume {:.2} mm3, {} faces",
-                i + 1,
-                b.name,
-                b.solid.volume().unwrap_or(f64::NAN),
-                b.solid.face_count()
-            ));
+        Snapshot {
+            bodies: d
+                .bodies()
+                .iter()
+                .map(|b| SnapBody {
+                    id: b.id,
+                    name: b.name.clone(),
+                    color: b.color,
+                    visible: b.visible,
+                    solid: b.solid.clone(),
+                    faces: d.face_colors_of(b.id),
+                })
+                .collect(),
         }
-        format!(
-            "Model: {} bodies ({}); {} sketches; {} curves.",
+    }
+
+    /// The answer to a call that changed the model (D100): only the bodies that are new, changed or gone (with their stable numbers) and the totals, not the whole list.
+    pub fn change_summary(&self, before: &Snapshot) -> String {
+        let d = &self.runner.doc;
+        let mut rows: Vec<String> = Vec::new();
+        let describe = |b: &rolidium_doc::Body, what: &str, geometry: bool| -> String {
+            let n = self.runner.body_label(b.id);
+            if !geometry {
+                return format!("body {n} '{}' {what}", b.name);
+            }
+            match b.solid.props() {
+                Ok(p) => format!(
+                    "body {n} '{}' {what} (volume {:.2} mm3, {} faces, box {:.2} {:.2} {:.2} .. {:.2} {:.2} {:.2})",
+                    b.name,
+                    p.volume,
+                    b.solid.face_count(),
+                    p.min.x,
+                    p.min.y,
+                    p.min.z,
+                    p.max.x,
+                    p.max.y,
+                    p.max.z
+                ),
+                Err(_) => format!("body {n} '{}' {what} (invalid)", b.name),
+            }
+        };
+        for b in d.bodies() {
+            match before.bodies.iter().find(|o| o.id == b.id) {
+                None => rows.push(describe(b, "new", true)),
+                Some(o) => {
+                    let geometry = o.solid.shape_id() != b.solid.shape_id();
+                    let mut what: Vec<&str> = Vec::new();
+                    if geometry {
+                        what.push("changed");
+                    }
+                    if o.name != b.name {
+                        what.push("renamed");
+                    }
+                    if o.color != b.color || o.faces != d.face_colors_of(b.id) {
+                        what.push("recoloured");
+                    }
+                    if o.visible != b.visible {
+                        what.push(if b.visible { "shown" } else { "hidden" });
+                    }
+                    if !what.is_empty() {
+                        rows.push(describe(b, &what.join(", "), geometry));
+                    }
+                }
+            }
+        }
+        let gone: Vec<String> = before
+            .bodies
+            .iter()
+            .filter(|o| !d.bodies().iter().any(|b| b.id == o.id))
+            .map(|o| {
+                format!(
+                    "{}",
+                    self.runner
+                        .numbers_label_or(o.id)
+                        .map_or(format!("'{}'", o.name), |n| format!("{n} '{}'", o.name))
+                )
+            })
+            .collect();
+        let total = rows.len();
+        if total > MAX_CHANGE_ROWS {
+            rows.truncate(MAX_CHANGE_ROWS);
+            rows.push(format!("and {} more (describe_model lists them)", total - MAX_CHANGE_ROWS));
+        }
+        let mut out = String::new();
+        if rows.is_empty() && gone.is_empty() {
+            out.push_str("No body changed.");
+        } else {
+            if !rows.is_empty() {
+                out.push_str(&format!("Changed: {}.", rows.join("; ")));
+            }
+            if !gone.is_empty() {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(&format!("Deleted: body {}.", gone.join(", ")));
+            }
+        }
+        out.push_str(&format!(
+            " Now {} bodies, {} sketches, {} curves.",
             d.bodies().len(),
-            parts.join("; "),
             d.sketches().len(),
             d.curves().len()
-        )
+        ));
+        out
     }
 
     /// Runs `f` with a time limit: after it, the calculation is cancelled through the kernel (the model stays unchanged).
@@ -378,6 +482,7 @@ impl Server {
             }
         }
         let before = self.runner.log.len();
+        let snap = self.snapshot();
         let (result, timed_out) = self.with_limit(|r| r.run_line(&line));
         let new_lines: Vec<String> = self.runner.log[before.min(self.runner.log.len())..].to_vec();
         match result {
@@ -387,7 +492,7 @@ impl Server {
                     if !text.is_empty() {
                         text.push('\n');
                     }
-                    text.push_str(&self.summary());
+                    text.push_str(&self.change_summary(&snap));
                 }
                 Ok(ToolOutput {
                     text,

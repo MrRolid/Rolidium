@@ -503,6 +503,9 @@ fn the_describe_tool_lists_ids_that_other_tools_accept() {
     let (mut s, _r) = server("describe");
     ok(&mut s, "add_box", json!({"x": 20, "y": 30, "z": 40}));
     let d: Value = serde_json::from_str(&ok(&mut s, "describe_model", json!({}))).unwrap();
+    // the default description is short: no faces and edges
+    assert!(d["bodies"][0].get("faces").is_none());
+    let d: Value = serde_json::from_str(&ok(&mut s, "describe_model", json!({"body": 1}))).unwrap();
     let b = &d["bodies"][0];
     assert_eq!(b["number"], 1);
     assert_eq!(b["face_count"], 6);

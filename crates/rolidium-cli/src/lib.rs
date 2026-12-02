@@ -58,6 +58,7 @@ mod scene_cmd;
 pub use scene_cmd::parse_color;
 pub mod mcp;
 pub mod mesh_cmd;
+pub mod numbers;
 pub mod phases;
 pub mod regions;
 pub mod soft;
@@ -94,6 +95,8 @@ pub struct Runner {
     pub quiet: bool,
     /// `body N` of the line being run: the body (1-based) the command works on instead of the first one.
     target_body: Option<usize>,
+    /// `bodies N M ...` of the line being run: the bodies a bulk command works on (the first of them is `target_body`).
+    target_bodies: Vec<usize>,
     /// Triangle meshes (STL) next to the document.
     pub meshes: Vec<mesh_cmd::MeshBody>,
     /// The lines of the commands of the live window (camera, caption...) that were run without a window.
@@ -102,6 +105,8 @@ pub struct Runner {
     pub region_labels: regions::RegionLabels,
     /// The MCP server (not the scripts of the command line, whose demos count on the numbers going down): regions keep their labels.
     pub stable_regions: bool,
+    /// The stable numbers of the bodies and links (only used when `stable_regions` is on, D99).
+    pub numbers: numbers::Numbers,
 }
 
 impl Default for Runner {
@@ -203,8 +208,10 @@ impl Runner {
             file: None,
             quiet: false,
             target_body: None,
+            target_bodies: Vec::new(),
             region_labels: regions::RegionLabels::default(),
             stable_regions: false,
+            numbers: numbers::Numbers::default(),
             meshes: Vec::new(),
             view_log: Vec::new(),
         }
@@ -271,19 +278,114 @@ impl Runner {
         ))
     }
 
+    /// Gives numbers to the bodies and links that have none (MCP server only).
+    pub fn sync_numbers(&mut self) {
+        if self.stable_regions {
+            self.numbers.sync(&self.doc);
+        }
+    }
+
+    /// The number of a body as the tools show it: stable in the MCP server, the place in the document in scripts.
+    pub fn body_label(&self, id: BodyId) -> usize {
+        if self.stable_regions {
+            if let Some(n) = self.numbers.body_number(id) {
+                return n;
+            }
+        }
+        self.doc.bodies().iter().position(|b| b.id == id).map_or(0, |i| i + 1)
+    }
+
+    /// The number a body had (also when it is gone from the document), if it had one.
+    pub fn numbers_label_or(&self, id: BodyId) -> Option<usize> {
+        if self.stable_regions {
+            self.numbers.body_number(id)
+        } else {
+            None
+        }
+    }
+
+    /// The number of a link as the tools show it.
+    pub fn link_label(&self, id: rolidium_doc::LinkId) -> usize {
+        if self.stable_regions {
+            if let Some(n) = self.numbers.link_number(id) {
+                return n;
+            }
+        }
+        self.doc.state().links.iter().position(|l| l.id == id).map_or(0, |i| i + 1)
+    }
+
+    /// The bodies as a short list for an error: `1 'Box', 4 'Lid'`.
+    pub fn bodies_listing(&self) -> String {
+        let rows: Vec<String> = self
+            .doc
+            .bodies()
+            .iter()
+            .map(|b| format!("{} '{}'", self.body_label(b.id), b.name))
+            .collect();
+        if rows.len() > 30 {
+            format!("{} ... {} bodies in all", rows[..30].join(", "), rows.len())
+        } else if rows.is_empty() {
+            "the document has no body".to_string()
+        } else {
+            rows.join(", ")
+        }
+    }
+
+    /// The body with this number (a whole number from 1).
+    pub fn body_by_number(&self, n: usize) -> Result<BodyId, String> {
+        let found = if self.stable_regions {
+            self.numbers.body_id(&self.doc, n)
+        } else {
+            self.doc.bodies().get(n.wrapping_sub(1)).map(|b| b.id)
+        };
+        found.ok_or_else(|| {
+            format!(
+                "there is no body {n}; the bodies are: {}. (Numbers do not change when another body is deleted, and a deleted body's number is not given again.)",
+                self.bodies_listing()
+            )
+        })
+    }
+
+    /// The link with this number.
+    pub fn link_by_number(&self, n: usize) -> Result<rolidium_doc::LinkId, String> {
+        let found = if self.stable_regions {
+            self.numbers.link_id(&self.doc, n)
+        } else {
+            self.doc.state().links.get(n.wrapping_sub(1)).map(|l| l.id)
+        };
+        found.ok_or_else(|| {
+            let rows: Vec<String> = self
+                .doc
+                .state()
+                .links
+                .iter()
+                .map(|l| format!("{} '{}'", self.link_label(l.id), l.name))
+                .collect();
+            format!(
+                "there is no link {n}; the links are: {}. (Link numbers do not change when another link is removed.)",
+                if rows.is_empty() { "none".to_string() } else { rows.join(", ") }
+            )
+        })
+    }
+
+    /// The bodies a bulk command works on: the list `bodies N M ...`, else the one of `body N`, else the first.
+    pub(crate) fn scope_bodies(&self) -> Result<Vec<BodyId>, String> {
+        if self.target_bodies.is_empty() {
+            return Ok(vec![self.first_body()?]);
+        }
+        let mut out = Vec::new();
+        for n in &self.target_bodies {
+            let id = self.body_by_number(*n)?;
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
     fn first_body(&self) -> Result<BodyId, String> {
         if let Some(n) = self.target_body {
-            return self
-                .doc
-                .bodies()
-                .get(n.wrapping_sub(1))
-                .map(|b| b.id)
-                .ok_or_else(|| {
-                    format!(
-                        "there is no body {n}; the document has {} body(ies)",
-                        self.doc.bodies().len()
-                    )
-                });
+            return self.body_by_number(n);
         }
         self.doc
             .bodies()
@@ -305,6 +407,21 @@ impl Runner {
     }
 
     pub fn run_line(&mut self, line: &str) -> Result<(), String> {
+        if !self.stable_regions {
+            return self.run_line_inner(line);
+        }
+        // the numbers of a step that failed are taken back with it (the document is restored by the caller)
+        self.sync_numbers();
+        let saved = self.numbers.clone();
+        let r = self.run_line_inner(line);
+        match &r {
+            Ok(()) => self.sync_numbers(),
+            Err(_) => self.numbers = saved,
+        }
+        r
+    }
+
+    fn run_line_inner(&mut self, line: &str) -> Result<(), String> {
         let mut tokens = split_words(line)?;
         if tokens.is_empty() {
             return Ok(());
@@ -363,12 +480,27 @@ impl Runner {
     fn run_line_tokens(&mut self, mut tokens: Vec<String>) -> Result<(), String> {
         // `body N` anywhere in the line chooses the body the command works on
         self.target_body = None;
+        self.target_bodies.clear();
         if tokens[0] != "delete" {
             if let Some(i) = tokens.iter().position(|t| t == "body") {
                 if let Some(n) = tokens.get(i + 1).and_then(|t| t.parse::<usize>().ok()) {
                     self.target_body = Some(n);
                     tokens.drain(i..=i + 1);
                 }
+            } else if let Some(i) = tokens.iter().position(|t| t == "bodies") {
+                // a list: all the whole numbers that follow
+                let mut j = i + 1;
+                let mut list = Vec::new();
+                while let Some(n) = tokens.get(j).and_then(|t| t.parse::<usize>().ok()) {
+                    list.push(n);
+                    j += 1;
+                }
+                if list.is_empty() {
+                    return Err("'bodies' needs the numbers of the bodies".into());
+                }
+                self.target_body = Some(list[0]);
+                self.target_bodies = list;
+                tokens.drain(i..j);
             }
         }
         if tokens.is_empty() {
@@ -393,18 +525,50 @@ impl Runner {
         };
         match w[0] {
             "rename" => {
-                let name = w.get(1).ok_or("rename needs a name")?;
-                if name.trim().is_empty() || name.chars().count() > 100 {
-                    return Err("a name must have 1 to 100 characters".into());
+                // `rename "Name"` (one body, `body N`) or `rename pairs N "Name" M "Name"` (many)
+                let mut pairs: Vec<(usize, String)> = Vec::new();
+                if w.get(1) == Some(&"pairs") {
+                    let mut i = 2;
+                    while i < w.len() {
+                        let n: usize = w[i]
+                            .parse()
+                            .map_err(|_| format!("'{}' is not a body number", w[i]))?;
+                        let name = w
+                            .get(i + 1)
+                            .ok_or_else(|| format!("the body {n} has no name"))?;
+                        pairs.push((n, (*name).to_string()));
+                        i += 2;
+                    }
+                    if pairs.is_empty() {
+                        return Err("rename needs a name, or pairs of a body number and a name".into());
+                    }
+                } else {
+                    let name = w.get(1).ok_or("rename needs a name")?;
+                    let ids = self.scope_bodies()?;
+                    for id in ids {
+                        pairs.push((self.body_label(id), (*name).to_string()));
+                    }
                 }
-                let id = self.first_body()?;
-                self.doc
-                    .apply(Command::Rename {
-                        target: rolidium_doc::ItemId::Body(id),
-                        name: (*name).to_string(),
-                    })
-                    .map_err(|e| e.to_string())?;
-                self.say(format!("renamed to \"{name}\""));
+                let mut resolved = Vec::new();
+                for (n, name) in &pairs {
+                    if name.trim().is_empty() || name.chars().count() > 100 {
+                        return Err("a name must have 1 to 100 characters".into());
+                    }
+                    resolved.push((self.body_by_number(*n)?, name.clone()));
+                }
+                for (id, name) in &resolved {
+                    self.doc
+                        .apply(Command::Rename {
+                            target: rolidium_doc::ItemId::Body(*id),
+                            name: name.clone(),
+                        })
+                        .map_err(|e| e.to_string())?;
+                }
+                if let [(_, name)] = resolved.as_slice() {
+                    self.say(format!("renamed to \"{name}\""));
+                } else {
+                    self.say(format!("renamed {} bodies", resolved.len()));
+                }
             }
             "box" => {
                 let (x, y, z) = (num(1)?, num(2)?, num(3)?);
@@ -656,54 +820,103 @@ impl Runner {
                 self.say("new document");
             }
             "delete" => {
+                // `delete body 3` or a list `delete body 3 5 7` (the numbers are resolved first: the step is all or nothing)
                 let what = *w
                     .get(1)
                     .ok_or("delete needs body, sketch or curve and a number")?;
-                let n = num(2)? as usize;
-                let cmd = match what {
-                    "body" => Command::DeleteBody {
-                        body: self
-                            .doc
-                            .bodies()
-                            .get(n.wrapping_sub(1))
-                            .map(|b| b.id)
-                            .ok_or(format!("there is no body {n}"))?,
-                    },
-                    "sketch" => {
-                        let id = self
-                            .doc
-                            .sketches()
-                            .get(n.wrapping_sub(1))
-                            .map(|s| s.id)
-                            .ok_or(format!("there is no sketch {n}"))?;
-                        if self.sketch == Some(id) {
-                            self.sketch = None;
+                let mut ns: Vec<usize> = Vec::new();
+                for t in &w[2..] {
+                    ns.push(
+                        t.replace(',', ".")
+                            .parse::<f64>()
+                            .map_err(|_| format!("'{t}' is not a number"))? as usize,
+                    );
+                }
+                if ns.is_empty() {
+                    return Err("delete needs the number (or numbers) of what to delete".into());
+                }
+                let mut cmds = Vec::new();
+                for n in &ns {
+                    let n = *n;
+                    let cmd = match what {
+                        "body" => Command::DeleteBody {
+                            body: self.body_by_number(n)?,
+                        },
+                        "sketch" => {
+                            let id = self
+                                .doc
+                                .sketches()
+                                .get(n.wrapping_sub(1))
+                                .map(|s| s.id)
+                                .ok_or(format!("there is no sketch {n}"))?;
+                            if self.sketch == Some(id) {
+                                self.sketch = None;
+                            }
+                            Command::DeleteSketch { sketch: id }
                         }
-                        Command::DeleteSketch { sketch: id }
-                    }
-                    "curve" => Command::DeleteCurve {
-                        curve: self
-                            .doc
-                            .curves()
-                            .get(n.wrapping_sub(1))
-                            .map(|c| c.id)
-                            .ok_or(format!("there is no curve {n}"))?,
-                    },
-                    o => return Err(format!("cannot delete '{o}' (body, sketch or curve)")),
-                };
-                self.doc.apply(cmd).map_err(|e| e.to_string())?;
-                self.say(format!("deleted {what} {n}"));
+                        "curve" => Command::DeleteCurve {
+                            curve: self
+                                .doc
+                                .curves()
+                                .get(n.wrapping_sub(1))
+                                .map(|c| c.id)
+                                .ok_or(format!("there is no curve {n}"))?,
+                        },
+                        o => return Err(format!("cannot delete '{o}' (body, sketch or curve)")),
+                    };
+                    cmds.push(cmd);
+                }
+                for cmd in cmds {
+                    self.doc.apply(cmd).map_err(|e| e.to_string())?;
+                }
+                if ns.len() == 1 {
+                    self.say(format!("deleted {what} {}", ns[0]));
+                } else {
+                    self.say(format!(
+                        "deleted {} {what}s: {}",
+                        ns.len(),
+                        ns.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")
+                    ));
+                }
             }
             "describe" => {
-                let full = w.contains(&"full");
+                let detail = if w.contains(&"full") {
+                    describe::Detail::Full
+                } else if w.contains(&"summary") {
+                    describe::Detail::Summary
+                } else {
+                    describe::Detail::Short
+                };
+                let after = |word: &str| -> Result<Option<usize>, String> {
+                    match w.iter().position(|t| *t == word) {
+                        Some(i) => Ok(Some(num(i + 1)? as usize)),
+                        None => Ok(None),
+                    }
+                };
+                let ask = describe::Ask {
+                    only: match self.target_body {
+                        Some(n) => Some(self.body_by_number(n)?),
+                        None => None,
+                    },
+                    detail,
+                    offset: after("offset")?.unwrap_or(0),
+                    limit: after("limit")?.unwrap_or(100).clamp(1, 2000),
+                };
                 let current = self
                     .sketch
                     .and_then(|id| self.doc.sketches().iter().position(|s| s.id == id))
                     .map(|i| i + 1);
+                self.sync_numbers();
+                let labels: std::collections::HashMap<u64, usize> = self
+                    .doc
+                    .bodies()
+                    .iter()
+                    .map(|b| (b.id, self.body_label(b.id)))
+                    .collect();
                 let v = describe::describe(
                     &self.doc,
-                    self.target_body,
-                    full,
+                    ask,
+                    &|id| labels.get(&id).copied().unwrap_or(0),
                     current,
                     &mut self.region_labels,
                 )?;
@@ -1009,13 +1222,7 @@ impl Runner {
                 if nums.len() < 2 {
                     return Err("combine needs a target and at least one tool (body numbers from 1)".into());
                 }
-                let id_of = |n: usize| {
-                    self.doc
-                        .bodies()
-                        .get(n.wrapping_sub(1))
-                        .map(|b| b.id)
-                        .ok_or(format!("there is no body {n}"))
-                };
+                let id_of = |n: usize| self.body_by_number(n);
                 let target = id_of(nums[0])?;
                 let tools: Vec<_> = nums[1..].iter().map(|n| id_of(*n)).collect::<Result<_, _>>()?;
                 self.doc
@@ -1200,8 +1407,13 @@ impl Runner {
                 ));
             }
             "move" | "rotate" => {
-                let id = self.first_body()?;
+                let ids = self.scope_bodies()?;
+                let before: Vec<BodyId> = self.doc.bodies().iter().map(|b| b.id).collect();
                 let copy = w.last() == Some(&"copy");
+                let mut pivot_given: Option<DVec3> = None;
+                if let Some(i) = w.iter().position(|t| *t == "pivot") {
+                    pivot_given = Some(DVec3::new(num(i + 1)?, num(i + 2)?, num(i + 3)?));
+                }
                 let (translation, axis, angle) = if w[0] == "move" {
                     (DVec3::new(num(1)?, num(2)?, num(3)?), DVec3::Z, 0.0)
                 } else {
@@ -1213,17 +1425,23 @@ impl Runner {
                     };
                     (DVec3::ZERO, axis, num(2)?.to_radians())
                 };
-                let pivot = self
-                    .doc
-                    .body(id)
-                    .unwrap()
-                    .solid
-                    .props()
-                    .map_err(|e| e.to_string())?;
-                let pivot = (pivot.min + pivot.max) * 0.5;
+                // the centre of the box of all the bodies moved (of the one body: its own centre)
+                let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+                for id in &ids {
+                    let p = self
+                        .doc
+                        .body(*id)
+                        .ok_or("the body is gone")?
+                        .solid
+                        .props()
+                        .map_err(|e| e.to_string())?;
+                    lo = lo.min(p.min);
+                    hi = hi.max(p.max);
+                }
+                let pivot = pivot_given.unwrap_or((lo + hi) * 0.5);
                 self.doc
                     .apply(Command::Move {
-                        bodies: vec![id],
+                        bodies: ids.clone(),
                         translation,
                         pivot,
                         axis,
@@ -1231,24 +1449,45 @@ impl Runner {
                         copy,
                     })
                     .map_err(|e| e.to_string())?;
-                let p = self
-                    .doc
-                    .bodies()
-                    .last()
-                    .unwrap()
-                    .solid
-                    .props()
-                    .map_err(|e| e.to_string())?;
+                self.sync_numbers();
+                // the bodies that were moved (or the copies that were made), with their boxes: what the person asked for, not the last body of the document
+                let result: Vec<BodyId> = if copy {
+                    self.doc
+                        .bodies()
+                        .iter()
+                        .map(|b| b.id)
+                        .filter(|id| !before.contains(id))
+                        .collect()
+                } else {
+                    ids
+                };
+                let mut rows = Vec::new();
+                for id in result.iter().take(6) {
+                    let b = self.doc.body(*id).ok_or("the body is gone")?;
+                    let p = b.solid.props().map_err(|e| e.to_string())?;
+                    rows.push(format!(
+                        "body {} '{}' box {:.3} {:.3} {:.3} .. {:.3} {:.3} {:.3}",
+                        self.body_label(*id),
+                        b.name,
+                        p.min.x,
+                        p.min.y,
+                        p.min.z,
+                        p.max.x,
+                        p.max.y,
+                        p.max.z
+                    ));
+                }
+                let more = if result.len() > 6 {
+                    format!("; and {} more", result.len() - 6)
+                } else {
+                    String::new()
+                };
                 self.say(format!(
-                    "{}: {} body(ies), box {:.3} {:.3} {:.3} .. {:.3} {:.3} {:.3}",
+                    "{}{}: {} body(ies): {}{more}",
                     w[0],
-                    self.doc.bodies().len(),
-                    p.min.x,
-                    p.min.y,
-                    p.min.z,
-                    p.max.x,
-                    p.max.y,
-                    p.max.z
+                    if copy { " copy" } else { "" },
+                    result.len(),
+                    rows.join("; ")
                 ));
             }
             "revolve" => {

@@ -1,0 +1,197 @@
+//! The MCP tools of 0.4.2: stable numbers, answers that tell only what changed, and the operations on many bodies or faces at once.
+
+use rolidium_cli::mcp::Server;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+fn server() -> Server {
+    let d = std::env::temp_dir().join(format!("rolidium-mcp-bulk-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&d);
+    Server::new(Some(&d), Duration::from_secs(120)).unwrap()
+}
+
+fn call(s: &mut Server, tool: &str, args: Value) -> Value {
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
+    let ans: Value = serde_json::from_str(&s.handle(&req.to_string()).expect("an answer")).unwrap();
+    assert!(ans.get("error").is_none(), "{tool}: {ans}");
+    ans["result"].clone()
+}
+
+fn text(r: &Value) -> String {
+    r["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["type"] == "text")
+        .map(|c| c["text"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn ok(s: &mut Server, tool: &str, args: Value) -> String {
+    let r = call(s, tool, args.clone());
+    assert!(r["isError"].is_null(), "{tool} {args} failed: {}", text(&r));
+    text(&r)
+}
+
+fn fails(s: &mut Server, tool: &str, args: Value) -> String {
+    let r = call(s, tool, args.clone());
+    assert_eq!(r["isError"], true, "{tool} {args} should fail: {}", text(&r));
+    text(&r)
+}
+
+fn describe(s: &mut Server) -> Value {
+    serde_json::from_str(&ok(s, "describe_model", json!({}))).unwrap()
+}
+
+fn numbers(s: &mut Server) -> Vec<u64> {
+    describe(s)["bodies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["number"].as_u64().unwrap())
+        .collect()
+}
+
+fn bbox_min_x(s: &mut Server, n: u64) -> f64 {
+    let d: Value = serde_json::from_str(&ok(s, "describe_model", json!({"body": n}))).unwrap();
+    d["bodies"][0]["bbox"]["min"][0].as_f64().unwrap()
+}
+
+fn three_boxes(s: &mut Server) {
+    for i in 0..3 {
+        ok(s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
+        if i > 0 {
+            // the new body is the last one: put it aside
+        }
+    }
+    ok(s, "move_body", json!({"dx": 20, "dy": 0, "dz": 0, "body": 2}));
+    ok(s, "move_body", json!({"dx": 40, "dy": 0, "dz": 0, "body": 3}));
+}
+
+#[test]
+fn move_body_answers_with_the_box_of_the_body_that_moved_not_of_the_last_one() {
+    let mut s = server();
+    three_boxes(&mut s);
+    let t = ok(&mut s, "move_body", json!({"dx": 100, "dy": 0, "dz": 0, "body": 1}));
+    // body 1 now spans x 100..110; the last body of the document (3) spans 40..50
+    assert!(t.contains("body 1") && t.contains("100.000"), "{t}");
+    assert!(!t.contains("40.000 0.000 0.000 .. 50"), "{t}");
+    // a copy: the answer is about the copy, with the name that was asked for
+    let t = ok(
+        &mut s,
+        "move_body",
+        json!({"dx": 0, "dy": 50, "dz": 0, "body": 2, "copy": true, "name": "Spare"}),
+    );
+    assert!(t.contains("'Spare'") && t.contains("body 4"), "{t}");
+    let d = describe(&mut s);
+    assert_eq!(d["bodies"][3]["name"], "Spare");
+}
+
+#[test]
+fn an_answer_tells_only_what_changed() {
+    let mut s = server();
+    three_boxes(&mut s);
+    ok(&mut s, "rename_body", json!({"name": "Alpha", "body": 1}));
+    ok(&mut s, "rename_body", json!({"name": "Gamma", "body": 3}));
+    let t = ok(&mut s, "move_body", json!({"dx": 5, "dy": 0, "dz": 0, "body": 2}));
+    assert!(t.contains("body 2"), "{t}");
+    assert!(!t.contains("Alpha") && !t.contains("Gamma"), "unchanged bodies are not listed: {t}");
+    assert!(t.contains("Now 3 bodies"), "{t}");
+}
+
+#[test]
+fn the_numbers_of_the_bodies_stay_when_another_body_is_deleted() {
+    let mut s = server();
+    three_boxes(&mut s);
+    ok(&mut s, "delete_item", json!({"what": "body", "number": 1}));
+    assert_eq!(numbers(&mut s), vec![2, 3]);
+    // body 3 is still body 3
+    assert!((bbox_min_x(&mut s, 3) - 40.0).abs() < 1e-6);
+    // a new body gets a new number, not the one of the deleted body
+    ok(&mut s, "add_box", json!({"x": 1, "y": 1, "z": 1}));
+    assert_eq!(numbers(&mut s), vec![2, 3, 4]);
+    // a number that is gone is answered with the bodies there are
+    let e = fails(&mut s, "move_body", json!({"dx": 1, "dy": 0, "dz": 0, "body": 1}));
+    assert!(e.contains("there is no body 1") && e.contains("2 '") && e.contains("4 '"), "{e}");
+    // undo brings the body back with its old number
+    ok(&mut s, "undo", json!({}));
+    ok(&mut s, "undo", json!({}));
+    assert_eq!(numbers(&mut s), vec![1, 2, 3]);
+}
+
+#[test]
+fn a_call_that_fails_does_not_use_up_numbers() {
+    let mut s = server();
+    ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
+    fails(&mut s, "round_edges", json!({"size": 500, "edges": [0]}));
+    ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
+    assert_eq!(numbers(&mut s), vec![1, 2]);
+}
+
+#[test]
+fn bulk_move_colour_hide_rename_and_delete_work_on_a_list() {
+    let mut s = server();
+    three_boxes(&mut s);
+    ok(&mut s, "move_body", json!({"dx": 0, "dy": 30, "dz": 0, "bodies": [1, 3]}));
+    let d: Value = serde_json::from_str(&ok(&mut s, "describe_model", json!({"body": 3}))).unwrap();
+    assert!((d["bodies"][0]["bbox"]["min"][1].as_f64().unwrap() - 30.0).abs() < 1e-6);
+    let d: Value = serde_json::from_str(&ok(&mut s, "describe_model", json!({"body": 2}))).unwrap();
+    assert!(d["bodies"][0]["bbox"]["min"][1].as_f64().unwrap().abs() < 1e-6);
+
+    ok(&mut s, "set_color", json!({"color": "red", "bodies": [1, 2]}));
+    ok(&mut s, "set_visible", json!({"state": "hide", "bodies": [2, 3]}));
+    let d = describe(&mut s);
+    assert_eq!(d["bodies"][0]["visible"], true);
+    assert_eq!(d["bodies"][1]["visible"], false);
+    assert_eq!(d["bodies"][2]["visible"], false);
+
+    ok(
+        &mut s,
+        "rename_body",
+        json!({"renames": [{"body": 1, "name": "Left"}, {"body": 3, "name": "Right"}]}),
+    );
+    let d = describe(&mut s);
+    assert_eq!(d["bodies"][0]["name"], "Left");
+    assert_eq!(d["bodies"][2]["name"], "Right");
+
+    // all or nothing: a number that does not exist leaves everything as it was
+    let e = fails(&mut s, "delete_item", json!({"what": "body", "numbers": [1, 9]}));
+    assert!(e.contains("there is no body 9"), "{e}");
+    assert_eq!(numbers(&mut s), vec![1, 2, 3]);
+    ok(&mut s, "delete_item", json!({"what": "body", "numbers": [1, 3]}));
+    assert_eq!(numbers(&mut s), vec![2]);
+}
+
+#[test]
+fn many_faces_are_coloured_in_one_call() {
+    let mut s = server();
+    ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
+    let t = ok(&mut s, "set_face_color", json!({"faces": [0, 1, 2], "color": "orange"}));
+    assert!(t.contains("recoloured"), "{t}");
+    let e = fails(&mut s, "set_face_color", json!({"faces": [0, 99], "color": "orange"}));
+    assert!(e.contains("no face 99"), "{e}");
+}
+
+#[test]
+fn describe_is_short_by_default_and_full_in_parts() {
+    let mut s = server();
+    ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
+    let short = ok(&mut s, "describe_model", json!({}));
+    assert!(!short.contains("\"faces\""), "{short}");
+    let part: Value = serde_json::from_str(&ok(
+        &mut s,
+        "describe_model",
+        json!({"body": 1, "limit": 4}),
+    ))
+    .unwrap();
+    assert_eq!(part["bodies"][0]["faces"].as_array().unwrap().len(), 4);
+    assert!(part["bodies"][0]["note"].as_str().unwrap().contains("offset 4"));
+    let rest: Value = serde_json::from_str(&ok(
+        &mut s,
+        "describe_model",
+        json!({"body": 1, "limit": 4, "offset": 4}),
+    ))
+    .unwrap();
+    assert_eq!(rest["bodies"][0]["faces"].as_array().unwrap().len(), 2);
+}
