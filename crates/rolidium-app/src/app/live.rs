@@ -75,6 +75,8 @@ struct ExecOut {
     changed: Vec<(BodyId, [f32; 6])>,
     /// The document has changed (also by a step that was counted and failed halfway: it is not, a failing call leaves the model as it was).
     modified: bool,
+    /// The stable numbers of the bodies after the step (the camera tool `focus` and the X-ray of single bodies use them).
+    numbers: rolidium_cli::numbers::Numbers,
 }
 
 struct Conn {
@@ -145,6 +147,8 @@ pub struct LiveUi {
     saved: Option<String>,
     next_try: Option<Instant>,
     last_tick: Option<Instant>,
+    /// The stable numbers of the bodies as the last step of the agent left them.
+    numbers: rolidium_cli::numbers::Numbers,
 }
 
 impl Default for LiveUi {
@@ -173,6 +177,7 @@ impl Default for LiveUi {
             saved: None,
             next_try: None,
             last_tick: None,
+            numbers: Default::default(),
         }
     }
 }
@@ -279,6 +284,7 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
                     base_rev: job.base_rev,
                     changed,
                     modified,
+                    numbers: server.runner.numbers.clone(),
                 });
             }
         });
@@ -291,11 +297,17 @@ const VIEW_TOOLS: &[&str] = &[
     "set_caption",
     "set_pace",
     "set_xray",
+    "set_section",
     "snapshot_view",
     "save_document",
 ];
 
 impl App {
+    /// The body with this stable number (as the agent's last step numbered them).
+    fn live_body(&self, n: usize) -> Option<BodyId> {
+        self.live.numbers.body_id(&self.doc, n)
+    }
+
     /// Starts to listen for agents (once, when the window starts). Without success (another window listens, no channel) the Live MCP simply is not there.
     pub(super) fn live_start(&mut self, ctx: &egui::Context) {
         if self.live.host.is_some() || self.selftest.is_some() || self.bench.is_some() {
@@ -582,6 +594,7 @@ impl App {
             self.busy = Busy::No;
         }
         let mut call = running.call;
+        self.live.numbers = out.numbers.clone();
         crate::logging::log(&format!(
             "live: done {} error {} modified {}",
             call.tool, out.answer.is_error, out.modified
@@ -791,10 +804,75 @@ impl App {
                     Some("off") => false,
                     _ => return bad("state must be on or off".into()),
                 };
+                // `bodies`: only these bodies are half transparent (the others stay solid); without it the whole view
+                if let Some(list) = args.get("bodies").and_then(|v| v.as_array()) {
+                    let mut ids = Vec::new();
+                    for n in list.iter().filter_map(|v| v.as_u64()) {
+                        match self.live_body(n as usize) {
+                            Some(id) => ids.push(id),
+                            None => return bad(format!("there is no body {n}")),
+                        }
+                    }
+                    for id in &ids {
+                        if on {
+                            self.xray_bodies.insert(*id);
+                        } else {
+                            self.xray_bodies.remove(id);
+                        }
+                    }
+                    self.layers_changed = true;
+                    return ok(&format!(
+                        "X-ray {} for {} body(ies)",
+                        if on { "on" } else { "off" },
+                        ids.len()
+                    ));
+                }
                 if self.xray != on {
                     self.toggle_xray();
                 }
+                if !on {
+                    self.xray_bodies.clear();
+                    self.layers_changed = true;
+                }
                 ok(if on { "X-ray on" } else { "X-ray off" })
+            }
+            "set_section" => {
+                // a section of the picture: a plane across the model, the cut is coloured (the model is not changed)
+                match args.get("state").and_then(|v| v.as_str()) {
+                    Some("off") => {
+                        if self.section.on {
+                            self.toggle_section();
+                        }
+                        return ok("section off");
+                    }
+                    Some("on") => {}
+                    _ => return bad("state must be on or off".into()),
+                }
+                let axis = match args.get("axis").and_then(|v| v.as_str()) {
+                    Some("x") => 0,
+                    Some("y") => 1,
+                    Some("z") => 2,
+                    _ => return bad("axis must be x, y or z".into()),
+                };
+                if !self.section.on {
+                    self.toggle_section();
+                }
+                self.section.axis = axis;
+                self.section_range_pub();
+                self.section.pos = match num("position") {
+                    Some(p) => p,
+                    None => (self.section.lo + self.section.hi) / 2.0,
+                };
+                self.section.flip = args.get("flip").and_then(|v| v.as_bool()).unwrap_or(false);
+                self.pick_dirty = true;
+                self.layers_changed = true;
+                ok(&format!(
+                    "section across {} at {:.3} mm (the model spans {:.3} to {:.3} along it)",
+                    ["x", "y", "z"][axis],
+                    self.section.pos,
+                    self.section.lo,
+                    self.section.hi
+                ))
             }
             "camera" => {
                 let mut to = self.camera;
@@ -824,7 +902,10 @@ impl App {
                     to.pitch = (e as f32).to_radians();
                 }
                 if let Some(n) = num("focus") {
-                    let Some(b) = self.doc.bodies().get((n as usize).wrapping_sub(1)) else {
+                    let Some(b) = self
+                        .live_body(n as usize)
+                        .and_then(|id| self.doc.bodies().iter().find(|b| b.id == id))
+                    else {
                         return bad(format!("there is no body {n}"));
                     };
                     if let Some(m) = self.meshes.iter().find(|m| m.id == b.id) {

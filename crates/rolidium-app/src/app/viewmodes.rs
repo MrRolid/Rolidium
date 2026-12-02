@@ -76,6 +76,11 @@ impl App {
         (lo.x <= hi.x).then(|| (lo.as_dvec3(), hi.as_dvec3()))
     }
 
+    /// The range of the position along the axis (for the tool `set_section` of the live MCP).
+    pub(super) fn section_range_pub(&mut self) {
+        self.section_range();
+    }
+
     /// The range of the position along the axis, and the middle of it as the start.
     fn section_range(&mut self) {
         if let Some((lo, hi)) = self.model_box() {

@@ -598,7 +598,21 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         let doc = &self.runner.doc;
         let mut meshes = Vec::new();
         for b in doc.bodies().iter().filter(|b| b.visible) {
-            match b.solid.display_mesh() {
+            // The window stops a finer mesh that it is making for the zoom with the cancel flag of the kernel before it hands a step to this thread, and the flag stays up until a job
+            // clears it: the first native call of this picture then ended with "Cancelled" (the "Cancelled" of render_view in 0.4.1). The flag is cleared and the mesh is made again;
+            // a cancel that is real (the time limit, the person) is not asked for again by anything here, so it is not met twice.
+            let mut tries = 0;
+            let made = loop {
+                match b.solid.display_mesh() {
+                    Err(rolidium_kernel::KernelError::Cancelled) if tries < 3 => {
+                        tries += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        rolidium_kernel::reset_cancel();
+                    }
+                    other => break other,
+                }
+            };
+            match made {
                 Ok(m) => meshes.push((m, b.color, doc.face_colors_of(b.id))),
                 Err(e) => return fail(format!("cannot draw body '{}': {e}", b.name)),
             }

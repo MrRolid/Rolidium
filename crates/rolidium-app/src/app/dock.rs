@@ -19,6 +19,10 @@ pub struct Docks {
     last_rect: HashMap<&'static str, Rect>,
     /// The area of the model (the window without the side columns): panels stay inside it.
     pub area: Option<Rect>,
+    /// What a tool draws in the view that a panel must not cover (the arrows and rings of Move): the box of it, set by the tool each frame.
+    obstacles: std::cell::RefCell<HashMap<&'static str, Rect>>,
+    /// Where a panel that was not moved by the person went to keep clear of its obstacle.
+    auto: HashMap<&'static str, Pos2>,
 }
 
 pub struct DockOut {
@@ -52,6 +56,15 @@ impl Docks {
         self.last_rect.get(kind).copied()
     }
 
+    /// A tool says where its handles (arrows, rings) are on the screen: the panel of this kind keeps clear of them, unless the person moved it.
+    pub fn set_obstacle(&self, kind: &'static str, rect: Rect) {
+        self.obstacles.borrow_mut().insert(kind, rect);
+    }
+
+    pub fn clear_obstacle(&self, kind: &'static str) {
+        self.obstacles.borrow_mut().remove(kind);
+    }
+
     pub fn is_moved(&self, kind: &'static str) -> bool {
         self.moved.contains_key(kind)
     }
@@ -76,7 +89,33 @@ impl Docks {
             .get(kind)
             .copied()
             .unwrap_or(Vec2::new(width + 26.0, 140.0));
-        let pos = clamp_inside(self.moved.get(kind).copied().unwrap_or(default_pos), size, screen);
+        let mut pos = clamp_inside(self.moved.get(kind).copied().unwrap_or(default_pos), size, screen);
+        // a panel that the person did not move keeps clear of the handles that the tool draws in the view (a panel that covers an arrow is a press on the panel, not on the arrow)
+        let obstacle = self.obstacles.borrow().get(kind).copied();
+        if let (Some(ob), false) = (obstacle, self.moved.contains_key(kind)) {
+            let hits = |p: Pos2| Rect::from_min_size(p, size).expand(8.0).intersects(ob.expand(4.0));
+            let start = clamp_inside(self.auto.get(kind).copied().unwrap_or(pos), size, screen);
+            let mut chosen = start;
+            if hits(start) {
+                let m = 12.0;
+                let c = screen.center();
+                let candidates = [
+                    pos,
+                    Pos2::new(screen.min.x + m, screen.min.y + m),
+                    Pos2::new(screen.max.x - size.x - m, screen.max.y - size.y - m),
+                    Pos2::new(screen.min.x + m, screen.max.y - size.y - m),
+                    Pos2::new(c.x - size.x / 2.0, screen.min.y + m),
+                    Pos2::new(c.x - size.x / 2.0, screen.max.y - size.y - m),
+                    Pos2::new(screen.max.x - size.x - m, c.y - size.y / 2.0),
+                    Pos2::new(screen.min.x + m, c.y - size.y / 2.0),
+                ];
+                if let Some(free) = candidates.iter().map(|p| clamp_inside(*p, size, screen)).find(|p| !hits(*p)) {
+                    chosen = free;
+                }
+            }
+            self.auto.insert(kind, chosen);
+            pos = chosen;
+        }
         // the line to the place the panel belongs to, under the panel
         if let (Some(a), true) = (anchor, self.is_moved(kind)) {
             let rect = Rect::from_min_size(pos, size);

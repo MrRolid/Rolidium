@@ -316,6 +316,7 @@ impl App {
             "tilt": self.mesh_ui.tilt,
             "conversion": self.body_sel.and_then(rolidium_doc::meshes::conversion_report).map(|r| json!({"kinds": r.kinds, "single": r.single, "single_share": round3(r.single_share), "deviation": round3(r.max_deviation), "volume_solid": round3(r.volume_solid), "volume_mesh": round3(r.volume_mesh), "seconds": round3(r.seconds), "kept": r.kept})),
             "move_arrows": self.probe_move_arrows(),
+            "move_panel": self.docks.rect("move").map(|r| json!([round3(r.min.x as f64), round3(r.min.y as f64), round3(r.max.x as f64), round3(r.max.y as f64)])),
             "mesh_check": self.mesh_ui.report.as_ref().map(|(_, a)| super::meshtool::findings_text(a)),
             "preview_thick": self.preview.as_ref().map(|p| p.thick.len()),
             "preview_triangles": self.preview.as_ref().map(|p| p.triangles.len()),

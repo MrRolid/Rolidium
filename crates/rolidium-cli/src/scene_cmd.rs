@@ -249,7 +249,7 @@ impl Runner {
                 ));
                 Ok(true)
             }
-            "camera" | "caption" | "pace" | "xray" | "snapshot" | "camera-mode" => {
+            "camera" | "caption" | "pace" | "xray" | "section" | "snapshot" | "camera-mode" => {
                 // the window does these; without it they only say so (a script written for the live window runs anywhere)
                 self.say(format!(
                     "'{}' acts on the live window; there is none connected, so nothing was done",

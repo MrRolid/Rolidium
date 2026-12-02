@@ -2075,7 +2075,7 @@ Try a deviation of 0.02 to 0.1 mm, or a larger angle, or check the body (describ
                 self.run_links_command(&w)?;
             }
             "cylinder" | "cone" | "color" | "face-color" | "visible" | "camera" | "caption" | "pace"
-            | "xray" | "snapshot" | "camera-mode" => {
+            | "xray" | "section" | "snapshot" | "camera-mode" => {
                 self.run_scene_command(&w)?;
             }
             "collisions" | "topology" | "projected-area" => {

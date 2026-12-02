@@ -425,6 +425,17 @@ impl App {
         let Some(cs) = self.project(c, rect) else { return };
         let painter = ui.painter().with_clip_rect(rect);
         let len = ARROW_PX / self.px_per_mm0(rect);
+        // where the arrows and the rings are: the panel Move keeps clear of them
+        let mut cover = Rect::from_center_size(cs, Vec2::splat(24.0));
+        for i in 0..3 {
+            if let Some(tip) = self.project(c + AXES[i] * len, rect) {
+                cover = cover.union(Rect::from_center_size(tip, Vec2::splat(30.0)));
+            }
+            for p in self.ring_points(c, i, rect) {
+                cover = cover.union(Rect::from_center_size(p, Vec2::splat(8.0)));
+            }
+        }
+        self.docks.set_obstacle("move", cover);
         let active = self
             .move_ui
             .drag

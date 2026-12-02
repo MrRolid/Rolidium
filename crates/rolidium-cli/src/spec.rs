@@ -1151,8 +1151,24 @@ or the edges of a face (`kind edge`, `of_face 3`) or all cylindrical faces (`kin
     c(
         "xray",
         "set_xray",
-        "Turn the X-ray view of the live window on or off (every body half transparent, to show what is inside).",
-        &[p("state", Kind::Enum(&["on", "off"]), "on or off")],
+        "Turn the X-ray view of the live window on or off (every body half transparent, to show what is inside). With `bodies` (a list of body numbers) only those bodies are half transparent and the rest stay solid: use it for a cockpit canopy, a propeller or the housing of a motor. `off` without `bodies` also takes away the X-ray of single bodies.",
+        &[
+            p("state", Kind::Enum(&["on", "off"]), "on or off"),
+            p("bodies", Kind::Nums, "Numbers of the bodies that are half transparent (the X-ray of single bodies)").opt().word("bodies").items(1, 500),
+        ],
+        false,
+        "",
+    ),
+    c(
+        "section",
+        "set_section",
+        "Cut the picture of the live window with a plane (the model is not changed): `axis` x, y or z is the direction square to the plane, `position` is where along it (mm, default the middle of the model), `flip` shows the other side. The cut is coloured. Use it to check an inside (a channel, a seat, a wall) without X-ray. `state` off takes it away.",
+        &[
+            p("state", Kind::Enum(&["on", "off"]), "on or off"),
+            p("axis", Kind::Enum(&["x", "y", "z"]), "The plane is square to this axis").opt(),
+            p("position", Kind::Num, "Where along the axis the plane is").unit("mm").opt().word("position").range(COORD.0, COORD.1),
+            p("flip", Kind::Flag, "Show the other side").opt().word("flip"),
+        ],
         false,
         "",
     ),
