@@ -168,12 +168,12 @@ impl Job {
             }
             let r = combine_meshes(&cur, &tm, op_of(op), &stop)?;
             if r.triangles.is_empty() {
-                return Err(KernelError::Invalid(match op {
+                return Err(match op {
                     CombineOp::Intersect => {
-                        "The bodies do not overlap, so there is no common part".to_string()
+                        KernelError::Invalid("The bodies do not overlap, so there is no common part".into())
                     }
-                    _ => "The result is empty".to_string(),
-                })
+                    _ => KernelError::Invalid("The result is empty".into()),
+                }
                 .into());
             }
             if op == CombineOp::Merge {

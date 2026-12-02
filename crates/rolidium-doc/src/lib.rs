@@ -4491,15 +4491,10 @@ impl Document {
 /// Why a combine did not work, in words that say what to do (0.4.2): the input is not a valid solid, the bodies are apart (how far), they only touch (share no volume), they
 /// overlap but the result is not reliable (numerical tolerance). `a` is the target as it is now, `b` the tool.
 pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: CombineOp) -> String {
-    let verb = match op {
-        CombineOp::Merge => "merged",
-        CombineOp::Cut => "cut",
-        CombineOp::Intersect => "intersected",
-    };
     for (s, n) in [(a, name_a), (b, name_b)] {
         if !s.is_valid() {
             return format!(
-                "The body '{n}' is not a valid solid (describe_model shows valid=false for it), so the bodies cannot be {verb}. Rebuild that body (for example from its sketch), or remove the feature that broke it with undo."
+                "The body '{n}' is not a valid solid (describe_model shows valid=false for it), so the operation cannot be made. Rebuild that body (for example from its sketch), or remove the feature that broke it with undo."
             );
         }
     }
