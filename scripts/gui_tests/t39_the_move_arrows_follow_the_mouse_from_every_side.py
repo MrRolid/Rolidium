@@ -24,6 +24,14 @@ def centre_of(q, kind, ident):
     return [(b[i] + b[i + 3]) / 2 for i in range(3)]
 
 
+def move_panel_box(q):
+    """The place of the panel Move (left, top, right, bottom in pixels) from the places of its fields, or None when it is not open."""
+    pts = [v for k, v in q["widgets"].items() if k.startswith("move_") and v]
+    if not pts:
+        return None
+    return (min(p[0] for p in pts) - 130, min(p[1] for p in pts) - 70, max(p[0] for p in pts) + 130, max(p[1] for p in pts) + 30)
+
+
 def stable_arrows(timeout=40.0):
     """The arrows of the Move tool once they have stopped moving on the screen (the view is still turning for a while on a loaded machine; the places read before were from the middle of it,
     and a drag that starts where the arrow was ended in the status bar: t39 failed on a loaded machine for this reason)."""
@@ -65,9 +73,19 @@ def try_axes(label, kind, ident, row):
             print(f"skip {label} {kind} {name}: the axis points at the viewer ({ln:.0f} px)")
             continue
         ux, uy = dx / ln, dy / ln
-        x0, y0 = c[0] + dx * 0.9, c[1] + dy * 0.9
-        if not (vx + 5 < x0 < vx + vw - 5 and vy + 5 < y0 < vy + vh - 45):
-            print(f"skip {label} {kind} {name}: the arrow ends outside the view ({x0:.0f}, {y0:.0f})")
+        # the panel Move floats in the top right corner of the view; a press on it is a press on the panel, not on the arrow under it (the failures of this test on a loaded machine were all
+        # drags that began in that corner), so the drag begins on a part of the arrow that the panel does not cover
+        panel = move_panel_box(q)
+        x0 = y0 = None
+        for f in (0.9, 0.8, 0.7, 0.6, 0.5, 0.4):
+            px, py = c[0] + dx * f, c[1] + dy * f
+            inside_view = vx + 5 < px < vx + vw - 5 and vy + 5 < py < vy + vh - 45
+            covered = panel and panel[0] <= px <= panel[2] and panel[1] <= py <= panel[3]
+            if inside_view and not covered and not (panel and panel[0] <= px + ux * 40 <= panel[2] and panel[1] <= py + uy * 40 <= panel[3]):
+                x0, y0 = px, py
+                break
+        if x0 is None:
+            print(f"skip {label} {kind} {name}: the arrow is under the panel or outside the view")
             continue
         before = centre_of(q, kind, ident)
         # a drag that the window did not take (the press came while it was busy with the frame before) is made again: the test is about the direction of the move

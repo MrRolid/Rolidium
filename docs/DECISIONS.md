@@ -817,10 +817,13 @@ The person tried the live MCP on a second computer (Linux Mint 22.3, X11, a Rade
   tries), once more between the last two; edges that fit alone with a small radius are the last way. Every try asks for a cancel, tells how far it is (`Looking for the largest radius that fits`) and the result is in the log
   with the tries and the time (`kernel round-fit-done ...`). *Now:* the same box 0.24 s (5 tries at most) and no face under 2 mm2 (test `round_fit_time.rs`). The halving of `largest_working_size` stops at 1/256 of the size.
   The thin face at the joint of the circle and the rectangle that the person saw is this sliver (a round of nearly the whole depth of a wall); the geometry of the result is a valid solid.
-* **The test t39** (a drag of an arrow of the Move tool) failed now and then on a loaded machine. It was reproduced by loading the machine with 24 busy loops (the old test failed in 2 runs of 2). *Causes found:* (1) `drag`
-  pressed the button and moved the pointer within one frame of a slow program (now it waits for a frame after the press); (2) the test read the places of the arrows while the view was still turning, so that a drag started where
-  the arrow had been (once in the status bar): the test now waits until the arrows stand still and skips an arrow that ends outside the view; (3) the window was given the focus before it was on the screen (`BadMatch` at
-  the start): the test waits for the first frames. The window code was not changed.
+* **The test t39** (a drag of an arrow of the Move tool) failed now and then, on a loaded machine and, after the first fixes, also on a normal one (2 runs of 3). *The cause that remained:* the floating panel *Move* stands in the
+  top right corner of the view (`move_panel`, 250 px from the right edge), and when the arrow of a mesh pointed into that corner the test pressed on the panel and not on the arrow (every failing drag began at x from 790 to 850, y
+  from 120 to 230, and the screenshot of an attempt shows the panel over the tip of the arrow); which cases land there depends on where the view has settled, hence the failures at random places. The test now begins the drag on a
+  part of the arrow that the panel does not cover (the panel is found from the places of its fields in the probe) and says when a case is skipped. *Found on the way and fixed in the helpers (they made the failures more
+  frequent under load, the old test failed in 2 runs of 2 when the machine was loaded by 24 busy loops):* `drag` pressed the button and moved the pointer within one frame (it waits for a frame after the press now); the arrows
+  were read while the view was still turning (the test waits until they stand still); the window was given the focus before it was on the screen (`BadMatch` at the start; the test waits for the first frames); `steady` waited
+  20 s (60 s now). *That the panel covers an arrow is a small flaw of the window itself* (the panel can be dragged away); it was not changed.
 
 ## D95. Simulation is the main direction; the goals for 0.5
 
