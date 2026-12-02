@@ -144,7 +144,7 @@ Everything listed here works today.
 * `rolidium cli` (also available as `rolidium-cli` on Linux) runs scripts without a window: build parts, save them, export STL and STEP and render pictures.
 * `rolidium mcp` is an MCP server, so that an AI assistant (Claude Code, Claude Desktop, ...) can build, inspect and export models and get pictures of them
   without a window; see [docs/MCP.md](docs/MCP.md). Files only under a directory given at start, no network, a time limit per operation. `rolidium mcp-config` prints ready-made commands that connect it to a client.
-* **Live MCP (0.4.0):** `rolidium mcp --live` hands the steps of the agent to the running window over a local channel (no port, no network), so that you watch the model grow, with captions, the outlines of what changed, the mistakes and their corrections; a recording mode (F10) for videos and *Replay the build*. The guide for a beginner is [docs/MCP-LIVE.md](docs/MCP-LIVE.md).
+* **Live MCP (0.4.1):** `rolidium mcp --live` hands the steps of the agent to the running window over a local channel (no port, no network), so that you watch the model grow, with captions, the outlines of what changed, the mistakes and their corrections; a recording mode (F10) for videos and *Replay the build*. The guide for a beginner is [docs/MCP-LIVE.md](docs/MCP-LIVE.md).
 
 ## First steps
 
@@ -269,7 +269,7 @@ A rough order, with no dates. Details and design notes are in [`docs/ROADMAP.md`
 * 2D sections and laser cutting output.
 * Drawings: 2D views and sections with dimensions, exported to PDF, SVG and DXF.
 * CAM: 2.5D toolpaths first, then 3D, with safety checks and a G-code simulator.
-* Connect the MCP server to a running window so the changes can be watched live. *(Done in 0.4.0, see docs/MCP-LIVE.md. Left: a shadow in the pictures of the snapshot, the mesh tools in the live window, a test of the named pipe on Windows.)*
+* Connect the MCP server to a running window so the changes can be watched live. *(Done in 0.4.1, see docs/MCP-LIVE.md. Left: a shadow in the pictures of the snapshot, the mesh tools in the live window, a test of the named pipe on Windows.)*
 
 ## Feedback
 

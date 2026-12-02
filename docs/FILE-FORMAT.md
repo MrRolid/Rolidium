@@ -194,11 +194,11 @@ their own. The face is found again by its anchor when the body has been edited; 
 program that does not know the key (0.3.1 and older) ignores it, shows the colours of the bodies only, and keeps the key when it saves the file again (the unknown keys of a body are carried over).
 
 
-## History of the build (0.4.0)
+## History of the build (0.4.1)
 
-A document saved by Rolidium 0.4.0 may contain the history of how it was built, for **Replay the build**: `history/index.json` and `history/<hash>.brep`. The format version stays 2; the entries are zip entries
+A document saved by Rolidium 0.4.1 may contain the history of how it was built, for **Replay the build**: `history/index.json` and `history/<hash>.brep`. The format version stays 2; the entries are zip entries
 that older programs do not know, and a program that does not know them (0.3.2 and older) ignores them and writes them back unchanged when it saves the file again. A file without them (everything saved
-before 0.4.0) opens as always and has no history; the button *Replay the build* is then off.
+before 0.4.1) opens as always and has no history; the button *Replay the build* is then off.
 
 `history/index.json`:
 
@@ -216,7 +216,7 @@ that are shown: name, colour, visibility and a reference to a BREP; equal shapes
 time since the history began. Only the bodies are kept (not sketches or links): the replay shows the model, it does not rebuild it. Each event has `"face_colors": [{"body": 1, "anchor": {...}, "color": [r, g, b]}]` (the faces that have a colour of their own, found again by the anchor of the face as in `bodies/<id>.json`; 0.4.0, events written by the first dev versions have none). A history of more than 96 MB of shapes is not saved.
 The history is taken from the session (every step, failure, Undo and Redo of the window and of the live MCP) and from the file that was opened.
 
-## Material that was added by hand to the body of a link (0.4.0, D89)
+## Material that was added by hand to the body of a link (0.4.1, D89)
 
 A link that works on one body (a shell, a text, a pattern or a mirror that adds or cuts) may have `"after"` in its entry of `manifest.json`: the tools of the fuses and cuts that were made by hand on that body after the link
 made it, in order, which the link does again after every calculation:

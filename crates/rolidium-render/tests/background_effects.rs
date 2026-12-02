@@ -32,14 +32,30 @@ fn the_effects_change_the_background_only_and_are_off_when_they_are_off() {
         1.0, bg[0], bg[1], bg[2], 0.6, 0.6, 0.6, 0.5, 0.1, 0.1, 0.1, 0.0, 0.25, 0.5, 0.3, 0.3,
     ]);
     apply_background_effects(&mut img, 8, 8);
-    let px = |img: &[u8], x: usize, y: usize| [img[(y * 8 + x) * 4], img[(y * 8 + x) * 4 + 1], img[(y * 8 + x) * 4 + 2]];
+    let px = |img: &[u8], x: usize, y: usize| {
+        [
+            img[(y * 8 + x) * 4],
+            img[(y * 8 + x) * 4 + 1],
+            img[(y * 8 + x) * 4 + 2],
+        ]
+    };
     assert_eq!(px(&img, 6, 3), body, "a body is never touched");
     let (top, bottom) = (px(&img, 0, 0), px(&img, 0, 7));
-    assert!(top[0] > bottom[0] + 20, "the gradient goes from the top colour to the bottom colour: {top:?} {bottom:?}");
-    assert_ne!(px(&img, 0, 3), before[(3 * 8) * 4..(3 * 8) * 4 + 3], "the background changed");
+    assert!(
+        top[0] > bottom[0] + 20,
+        "the gradient goes from the top colour to the bottom colour: {top:?} {bottom:?}"
+    );
+    assert_ne!(
+        px(&img, 0, 3),
+        before[(3 * 8) * 4..(3 * 8) * 4 + 3],
+        "the background changed"
+    );
     // the shadow: darker near its centre than the plain gradient at the same height
     let near = px(&img, 1, 4)[0] as i32;
     let far = px(&img, 3, 4)[0] as i32;
-    assert!(near < far, "the shadow is darker near its centre than away from it: {near} {far}");
+    assert!(
+        near < far,
+        "the shadow is darker near its centre than away from it: {near} {far}"
+    );
     set_blit_params([0.0; 16]);
 }

@@ -71,7 +71,7 @@ The server uses one thread per core less one for the calculations that can share
 
 ## The tools
 
-The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace, X-ray and snapshot of the live window) are new in 0.4.0; the camera tools do nothing without a live window (they say so), and in the live mode `save_document` is done by the window and keeps the history of the build. See [MCP-LIVE.md](MCP-LIVE.md).
+The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace, X-ray and snapshot of the live window) are new in 0.4.1; the camera tools do nothing without a live window (they say so), and in the live mode `save_document` is done by the window and keeps the history of the build. See [MCP-LIVE.md](MCP-LIVE.md).
 
 | Tool | What it does |
 | --- | --- |

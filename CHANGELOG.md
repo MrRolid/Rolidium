@@ -6,11 +6,23 @@ version numbers follow [Semantic Versioning](https://semver.org/) (before 1.0, a
 Versions 0.0.0 to 0.1.13 were internal development versions and were not published; they are summarised so that the history of the
 features is visible. 0.2.0 is the first public release.
 
-## [Unreleased] - 0.4.1
+## [Unreleased] - 0.4.2
 
 (The series 0.4.x goes on until the goals of usability in `docs/ROADMAP.md` are met, D92.)
 
+## [0.4.1] - 2026-12-02
+
+*This is the release made from the state of 0.4.0 (tag `v0.4.0`, packages in `dist/release-0.4.0/`), which was **not published**: the last published release before 0.4.1 is 0.3.1. Everything in 0.3.2 and in 0.4.0 below is in 0.4.1; the code is that of 0.4.0, only the version, the notes and the references to the version in the guides are new.*
+
+### Tried before the release
+- The development packages 0.4.1-dev.260 were tried by the person who uses the program on **Linux on two computers** (a Ryzen with an NVIDIA card through Vulkan, an Intel i7 with an old Radeon HD 6450 through OpenGL, there also the live MCP with Claude Code) and on **Windows** (Intel HD graphics); they work. The live MCP on Windows was **not** tried.
+
+### Known issues (added)
+- **Rounding edges in the mode "the largest that passes"** can be slow (up to minutes) on a complex body that links work on.
+
 ## [0.4.0] - 2026-12-01
+
+*This version was made (tag `v0.4.0`, packages in `dist/release-0.4.0/`) but **not published**: the last published release before 0.4.1 is 0.3.1. Everything below is in 0.4.1.*
 
 ### Added
 - **The live MCP** (D86): `rolidium mcp --live` hands the steps of an AI agent (Claude Code, Claude Desktop) to the Rolidium window over a local channel (a Unix socket, a named pipe on Windows; no port, no network), so that the model grows in the window. The menu **Video**, item **Live MCP**, in the View block (and `rolidium --live`) shows the state and the exact commands for Claude Code and Claude Desktop with Copy buttons; the window asks "Allow / Refuse" when it was not switched on; **AGENT CONNECTED** with **Disconnect** is always shown. Every step of the agent is a step of Undo; the view can be turned meanwhile; a step made while the person edits is made again on the new state. `docs/MCP-LIVE.md` is the guide for a beginner (what MCP is, Claude Code on Linux Mint and Windows, registration, a first test, recording, safety, troubleshooting).
@@ -41,7 +53,7 @@ features is visible. 0.2.0 is the first public release.
 
 ## [0.3.2] - 2026-12-01
 
-*This version was made (tag `v0.3.2`, packages in `dist/release-0.3.2/`) but **not published**: the last published release before 0.4.0 is 0.3.1. Everything below is in 0.4.0.*
+*This version was made (tag `v0.3.2`, packages in `dist/release-0.3.2/`) but **not published**: the last published release before 0.4.0 is 0.3.1. Everything below is in 0.4.0, and so in 0.4.1.*
 
 ### Added
 - **A mesh becomes a solid with round surfaces.** The conversion recognises cylinders, cones, spheres and tori as well as planes; boundaries between faces are real lines, circles and ellipses. A hole's diameter and a round's radius can be changed on the converted solid and a wall with rounds next to it can be pulled. Tested there and back on a box with rounded edges, a plate with holes, a counterbore, a countersink and a chamfer, a boss with a cone and a round, and a container with magnet holes (faces by kind, radii, volume and deviation compared); 0.04 to 0.3 s where the flat conversion took 2 to 10 s. If the kernel refuses the result, fewer kinds of surfaces are tried, and at the last the flat conversion. D65, `docs/MESH.md`.
