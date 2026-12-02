@@ -765,7 +765,8 @@ With `add` or `cut` (the number of another body) the pieces are fused into that 
             p("second", Kind::Words, "A second direction for a grid: count spacing dx dy dz [total]").opt().word("second"),
             p("to", Kind::Nums, "The second piece lies at this point x y z: the spacing and the direction are read from it (type any spacing and direction, e.g. 0 1 0 0)").opt().word("to").items(3, 3),
             p("add", Kind::Int, "Number of the body the pieces are added to").opt().word("add").range(1.0, 100000.0),
-            p("cut", Kind::Int, "Number of the body the pieces are cut out of").opt().word("cut").range(1.0, 100000.0),
+            p("cut", Kind::Nums, "Numbers of the bodies the pieces are cut out of (one or many: the same pattern cuts all of them)").opt().word("cut").items(1, 100),
+            p("free", Kind::Flag, "With add or cut: no link is kept and the source (tool) body is deleted when the pieces are cut or added: nothing is left to unlink or delete").opt().word("free"),
             NAME,
         ],
         true,
@@ -786,7 +787,8 @@ The axis has a direction (ax ay az) and passes through the origin, or through th
             p("keep", Kind::Flag, "The pieces keep the orientation of the original (they are carried round the axis, not turned)").opt().word("keep"),
             p("from", Kind::Nums, "Numbers of the source bodies (default: the first body)").opt().word("from").items(1, 100),
             p("add", Kind::Int, "Number of the body the pieces are added to").opt().word("add").range(1.0, 100000.0),
-            p("cut", Kind::Int, "Number of the body the pieces are cut out of").opt().word("cut").range(1.0, 100000.0),
+            p("cut", Kind::Nums, "Numbers of the bodies the pieces are cut out of (one or many: the same pattern cuts all of them)").opt().word("cut").items(1, 100),
+            p("free", Kind::Flag, "With add or cut: no link is kept and the source (tool) body is deleted when the pieces are cut or added: nothing is left to unlink or delete").opt().word("free"),
             NAME,
         ],
         true,
@@ -824,7 +826,7 @@ A hole is cut out of the body again at every place, a pin is fused into it. The 
         "mirror_body",
         "Mirror a body in a plane: `x`, `y` or `z` is the plane of that coordinate (through the origin, or moved by `at` mm, or through the point given with `through`), or give `normal nx ny nz`. \
 Without a flag the body itself is mirrored. `keep` leaves the original and adds the mirror image as a new body. `merge` fuses the image with the original into one symmetric body (the body must touch the plane). \
-`live` makes a link: the image follows when the original is changed (edit_link, delete_link, unlink); a merged body cannot be live, because an edit of one half could not be carried to the other reliably.",
+`live` makes a link: the image follows when the original is changed, also when it is cut into, moved or has material added, so a repair of the original is not made twice (edit_link, delete_link, unlink); use it whenever the mirror image must keep up with the original; a merged body cannot be live, because an edit of one half could not be carried to the other reliably.",
         &[
             p("plane", Kind::Words, "x, y or z (the plane of that coordinate), or: normal nx ny nz"),
             p("at", Kind::Num, "Offset of the plane along its normal").unit("mm").opt().word("at").range(COORD.0, COORD.1),
@@ -887,7 +889,7 @@ Without a flag the body itself is mirrored. `keep` leaves the original and adds 
     c(
         "edit-link",
         "edit_link",
-        "Change a link and calculate it again: the number of pieces, the spacing (or `total`), the angle (or `full`) of a pattern, the point of a mirror plane, the wall of a shell (`thickness`), or the name. The bodies the link made keep their numbers where they can.",
+        "Change a link and calculate it again: the number of pieces, the spacing (or `total`), the angle (or `full`) of a pattern (`second_count` and `second_spacing` for the second direction of a grid), the point of a mirror plane, the wall of a shell (`thickness`), or the name. The bodies the link made keep their numbers where they can.",
         &[
             p("link", Kind::Int, "Number of the link, from 1 (see links)").range(1.0, 100000.0),
             p("count", Kind::Int, "New number of pieces").opt().word("count").range(1.0, 1000.0),
@@ -895,6 +897,8 @@ Without a flag the body itself is mirrored. `keep` leaves the original and adds 
             p("angle", Kind::Num, "New angle between pieces").unit("degrees").opt().word("angle").range(-3600.0, 3600.0),
             p("full", Kind::Flag, "Spread the pieces round the whole circle").opt().word("full"),
             p("total", Kind::Flag, "The spacing is the whole length").opt().word("total"),
+            p("second_count", Kind::Int, "New number of pieces in the second direction of a grid").opt().word("second_count").range(1.0, 1000.0),
+            p("second_spacing", Kind::Num, "New spacing in the second direction of a grid").unit("mm").opt().word("second_spacing").range(COORD.0, COORD.1),
             p("thickness", Kind::Num, "New wall thickness (a shell)").unit("mm").opt().word("thickness").range(0.01, 1000.0),
             NAME,
         ],

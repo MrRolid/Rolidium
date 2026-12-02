@@ -101,22 +101,77 @@ impl Runner {
         }
     }
 
-    fn mode_of(&self, w: &[&str]) -> Result<PatternMode, String> {
+    /// Where the pieces go: `add N` or `cut N M ...` (one link for each target body), else new bodies.
+    fn modes_of(&self, w: &[&str]) -> Result<Vec<PatternMode>, String> {
         for (word, add) in [("add", true), ("cut", false)] {
             if let Some(i) = w.iter().position(|t| *t == word) {
-                let n = number(
-                    w.get(i + 1)
-                        .ok_or_else(|| format!("'{word}' needs the number of a body"))?,
-                )?;
-                let id = self.body_number(n)?;
-                return Ok(if add {
-                    PatternMode::Add(id)
-                } else {
-                    PatternMode::Cut(id)
-                });
+                let ns = numbers_from(w, i + 1);
+                if ns.is_empty() {
+                    return Err(format!("'{word}' needs the number of a body"));
+                }
+                let mut out = Vec::new();
+                for n in ns {
+                    let id = self.body_number(number(n)?)?;
+                    if !out.iter().any(|m: &PatternMode| m.target() == Some(id)) {
+                        out.push(if add { PatternMode::Add(id) } else { PatternMode::Cut(id) });
+                    }
+                }
+                return Ok(out);
             }
         }
-        Ok(PatternMode::New)
+        Ok(vec![PatternMode::New])
+    }
+
+    /// Makes the link of a pattern, one for each target body; with `free` the links are taken away again and the tool bodies deleted, so that only the result stays.
+    fn add_pattern(
+        &mut self,
+        kind: LinkKind,
+        sources: Vec<BodyId>,
+        w: &[&str],
+        what: &str,
+    ) -> Result<(), String> {
+        let err = |e: rolidium_doc::DocError| e.to_string();
+        let modes = self.modes_of(w)?;
+        let free = w.contains(&"free");
+        if free && modes == [PatternMode::New] {
+            return Err("'free' goes with add or cut: it takes the pieces into a body without a link".into());
+        }
+        let name = Self::name_of(w);
+        let before_links = self.doc.state().links.len();
+        for m in &modes {
+            self.doc
+                .apply(Command::AddLink {
+                    kind: kind.with_mode(*m),
+                    sources: sources.clone(),
+                    name: name.clone(),
+                })
+                .map_err(err)?;
+            if free {
+                if let Some(id) = self.doc.state().links.last().map(|l| l.id) {
+                    self.doc.apply(Command::Unlink { link: id }).map_err(err)?;
+                }
+            }
+        }
+        if free {
+            for id in &sources {
+                if self.doc.body(*id).is_some() {
+                    self.doc.apply(Command::DeleteBody { body: *id }).map_err(err)?;
+                }
+            }
+            self.say(format!(
+                "{what}: pieces of {} body(ies) {} {} body(ies); no link kept, the tool body is deleted",
+                sources.len(),
+                if matches!(modes[0], PatternMode::Cut(_)) { "cut out of" } else { "added to" },
+                modes.len()
+            ));
+        } else if modes.len() > 1 {
+            self.sync_numbers();
+            let n = self.doc.state().links.len() - before_links;
+            self.say(format!("{what}: {n} links made, one for each of the {} target bodies", modes.len()));
+        } else {
+            self.report_link(what);
+        }
+        Ok(())
     }
 
     fn name_of(w: &[&str]) -> String {
@@ -263,16 +318,9 @@ impl Runner {
                         by_total,
                         second,
                     },
-                    self.mode_of(w)?,
+                    PatternMode::New,
                 );
-                self.doc
-                    .apply(Command::AddLink {
-                        kind,
-                        sources,
-                        name: Self::name_of(w),
-                    })
-                    .map_err(err)?;
-                self.report_link("linear-pattern");
+                self.add_pattern(kind, sources, w, "linear-pattern")?;
             }
             "circular-pattern" => {
                 let mut c = Cursor { w, i: 1 };
@@ -295,17 +343,10 @@ impl Runner {
                         full,
                         keep_orientation: w.contains(&"keep"),
                     },
-                    self.mode_of(w)?,
+                    PatternMode::New,
                 );
                 let sources = self.sources_of(w)?;
-                self.doc
-                    .apply(Command::AddLink {
-                        kind,
-                        sources,
-                        name: Self::name_of(w),
-                    })
-                    .map_err(err)?;
-                self.report_link("circular-pattern");
+                self.add_pattern(kind, sources, w, "circular-pattern")?;
             }
             "repeat-feature" => {
                 // repeat-feature <face> linear|circular|mirror|corners|grid ...: a hole or a pin of the body, repeated in the same body
@@ -535,6 +576,7 @@ impl Runner {
                         normal,
                         into: PatternMode::New,
                     });
+                    let before: Vec<BodyId> = self.doc.bodies().iter().map(|b| b.id).collect();
                     self.doc
                         .apply(Command::AddLink {
                             kind,
@@ -542,6 +584,26 @@ impl Runner {
                             name: Self::name_of(w),
                         })
                         .map_err(err)?;
+                    // `name` is the name of the link and of the mirror image
+                    let given = Self::name_of(w);
+                    if !given.is_empty() {
+                        let made: Vec<BodyId> = self
+                            .doc
+                            .bodies()
+                            .iter()
+                            .map(|b| b.id)
+                            .filter(|id| !before.contains(id))
+                            .collect();
+                        for (k, id) in made.iter().enumerate() {
+                            let name = if made.len() > 1 { format!("{given} {}", k + 1) } else { given.clone() };
+                            self.doc
+                                .apply(Command::Rename {
+                                    target: rolidium_doc::ItemId::Body(*id),
+                                    name,
+                                })
+                                .map_err(err)?;
+                        }
+                    }
                     self.report_link("mirror");
                 } else {
                     let before: Vec<BodyId> = self.doc.bodies().iter().map(|b| b.id).collect();
@@ -809,6 +871,19 @@ impl Runner {
                         }
                         if w.contains(&"total") {
                             p.by_total = true;
+                        }
+                        // the second direction of a grid
+                        let (sc, ss) = (val("second_count")?, val("second_spacing")?);
+                        if sc.is_some() || ss.is_some() {
+                            let Some(d2) = p.second.as_mut() else {
+                                return Err("this pattern has only one direction (it is not a grid): second_count and second_spacing change the second direction of a grid".into());
+                            };
+                            if let Some(k) = sc {
+                                d2.count = k as u32;
+                            }
+                            if let Some(x) = ss {
+                                d2.spacing = x;
+                            }
                         }
                         Some(LinkKind::Linear(p, *m))
                     }

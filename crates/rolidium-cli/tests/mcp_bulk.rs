@@ -253,3 +253,36 @@ fn several_faces_are_pulled_in_one_call() {
     // 25 x 20 x 25 = 12 500 (the box grew 5 mm along x and along z)
     assert!((d["bodies"][0]["volume_mm3"].as_f64().unwrap() - 12500.0).abs() < 1e-3, "{d}");
 }
+
+#[test]
+fn a_pattern_cuts_several_bodies_at_once_and_leaves_no_link_and_no_tool() {
+    let mut s = server();
+    // two plates one above the other and a cylinder that goes through both
+    ok(&mut s, "add_box", json!({"x": 100, "y": 30, "z": 5}));
+    ok(&mut s, "add_box", json!({"x": 100, "y": 30, "z": 5}));
+    ok(&mut s, "move_body", json!({"dx": 0, "dy": 0, "dz": 10, "body": 2}));
+    ok(&mut s, "add_cylinder", json!({"radius": 3, "height": 30, "at": [10, 15, -5]}));
+    let t = ok(
+        &mut s,
+        "linear_pattern",
+        json!({"count": 4, "spacing": 25, "dx": 1, "dy": 0, "dz": 0, "from": [3], "cut": [1, 2], "free": true}),
+    );
+    assert!(t.contains("no link kept"), "{t}");
+    assert_eq!(numbers(&mut s), vec![1, 2], "the cylinder is gone");
+    let links = ok(&mut s, "list_links", json!({}));
+    assert!(links.contains("no links"), "{links}");
+    let d = describe(&mut s);
+    let hole = std::f64::consts::PI * 9.0 * 5.0;
+    for b in d["bodies"].as_array().unwrap() {
+        let v = b["volume_mm3"].as_f64().unwrap();
+        assert!((v - (15000.0 - 4.0 * hole)).abs() < 1.0, "{v}");
+    }
+    // without `free` the links stay (one for each target)
+    ok(&mut s, "add_cylinder", json!({"radius": 2, "height": 30, "at": [10, 5, -5]}));
+    let t = ok(
+        &mut s,
+        "linear_pattern",
+        json!({"count": 2, "spacing": 30, "dx": 1, "dy": 0, "dz": 0, "from": [4], "cut": [1, 2]}),
+    );
+    assert!(t.contains("2 links"), "{t}");
+}

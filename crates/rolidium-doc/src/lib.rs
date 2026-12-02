@@ -1238,6 +1238,8 @@ impl Job {
                 | Command::EditLinkFill { .. }
                 | Command::Unlink { .. }
                 | Command::DeleteLink { .. }
+                // deleting a body that a link made (a shelled body, a copy of a pattern) takes the link away and needs no unlink first
+                | Command::DeleteBody { .. }
         );
         if !link_command {
             // a body that links work on may be moved or turned (the links go with it) and may get material added or removed (the links keep it); every other
@@ -4114,6 +4116,18 @@ impl Job {
             }
             Command::DeleteBody { body } => {
                 let n = st.bodies.len();
+                // a link that made the body, or works on it, goes with it (the other bodies it made stay as they are)
+                let ends: Vec<LinkId> = st
+                    .links
+                    .iter()
+                    .filter(|l| l.results.contains(body) || l.kind.mode().target() == Some(*body) || l.sources.contains(body))
+                    .map(|l| l.id)
+                    .collect();
+                if st.bodies.iter().any(|b| b.id == *body) {
+                    for id in ends {
+                        links::unlink(&mut st, id)?;
+                    }
+                }
                 st.bodies.retain(|b| b.id != *body);
                 if st.bodies.len() == n {
                     return Err(DocError::NoSuchBody);

@@ -150,7 +150,7 @@ pub fn advice(err: &str) -> Option<&'static str> {
         ("do not overlap", "Check the bounding boxes with describe_model and move one body with move_body so that they overlap, then try again."),
         ("unknown face selector", "Use top, bottom, front, back, left, right or #N with a face id from describe_model or select_geometry."),
         ("no planar face facing", "No flat face looks that way. Use describe_model or select_geometry and pass #N with the id of a face."),
-        ("there is no body", "Body numbers start at 1; call describe_model to see which bodies exist."),
+        ("there is no body", "Body numbers do not change when another body is deleted and a deleted number is not used again; the message lists the bodies there are (describe_model gives more)."),
         ("there is no curve", "Curve numbers start at 1; add one with add_3d_line or add_helix, and call describe_model to see them."),
         ("there is no sketch", "Sketch numbers start at 1; call describe_model to see them."),
         ("cuts through itself", "Make the profile smaller than the pitch or the bends, or change the path, then try again."),
