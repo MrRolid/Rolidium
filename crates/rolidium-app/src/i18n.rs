@@ -647,7 +647,7 @@ mod coverage {
         "Round size {} → {} mm", "Diameter {} → {} mm", "the round is gone", "the hole is closed", "the pin is gone",
         "Organic model, it stays a mesh", "The round next to the wall could not be kept at the new place, so the wall was moved without it",
         "The pull went away from the body, so it was cut the other way", "{} edges where two parts of the mesh touched were separated",
-        "the mesh had {} separate pieces: a solid was made of each", "Checking the mesh", "Converting a piece of the mesh", "Looking for flat and round faces",
+        "the mesh had {} separate pieces: a solid was made of each", "Checking the mesh", "Converting a piece of the mesh", "Looking for flat and round faces", "Looking for the largest radius that fits",
         "Looking for flat faces and cylinders only", "Making the solid from the faces found", "Making the solid from flat faces and cylinders", "Making flat faces",
         "Making flat faces at a finer accuracy", "Making a face of every triangle",
         "Click the flat rectangular face the copies go into (Pick the face)",

@@ -1260,7 +1260,13 @@ pub fn fit_with(
             }
         }
         // two patches of the same surface that touch are one
-        merge_regions(&mut regions, &mut region_of, &adj, tolerance);
+        merge_regions(
+            &mut regions,
+            &mut region_of,
+            &adj,
+            tolerance,
+            &|surf: &Surf, tris: &[u32]| refit(surf, tris, &um, &points, &normals, &vn, tolerance),
+        );
         // a patch of fewer than six triangles is nothing
         for r in regions.iter_mut() {
             if r.tris.len() < 6 {
@@ -1845,7 +1851,17 @@ fn same_surface(a: &Surf, b: &Surf, tol: f64) -> bool {
     }
 }
 
-fn merge_regions(regions: &mut [Region], region_of: &mut [u32], adj: &[Vec<u32>], tol: f64) {
+/// Patches of the same surface that touch are one patch. The result must not depend on the order in which the pairs are met (a hash set was iterated here, and the
+/// patch that came out as the root of a group kept its own surface, which fits the other patches worse: the same file gave a cylinder in one run and flat strips in
+/// the next): the pairs are taken in order, the smallest patch is the root, and the surface of a merged patch is fitted again to all its triangles; when it does not fit
+/// (within the tolerance) the pieces were noise and the group is flat faces.
+fn merge_regions(
+    regions: &mut [Region],
+    region_of: &mut [u32],
+    adj: &[Vec<u32>],
+    tol: f64,
+    refit_all: &dyn Fn(&Surf, &[u32]) -> Option<Surf>,
+) {
     let nr = regions.len();
     if nr < 2 {
         return;
@@ -1858,7 +1874,7 @@ fn merge_regions(regions: &mut [Region], region_of: &mut [u32], adj: &[Vec<u32>]
         }
         x
     }
-    let mut pairs: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
+    let mut pairs: std::collections::BTreeSet<(u32, u32)> = std::collections::BTreeSet::new();
     for (t, nb) in adj.iter().enumerate() {
         let a = region_of[t];
         if a == NONE {
@@ -1875,18 +1891,44 @@ fn merge_regions(regions: &mut [Region], region_of: &mut [u32], adj: &[Vec<u32>]
         if same_surface(&regions[a as usize].surf, &regions[b as usize].surf, tol) {
             let (ra, rb) = (find(&mut parent, a as usize), find(&mut parent, b as usize));
             if ra != rb {
-                parent[rb] = ra;
+                // the smaller index is the root, whatever the order of the unions
+                parent[ra.max(rb)] = ra.min(rb);
             }
         }
     }
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); nr];
     for i in 0..nr {
         let r = find(&mut parent, i);
-        if r != i {
-            let moved = std::mem::take(&mut regions[i].tris);
-            for &t in &moved {
-                region_of[t as usize] = r as u32;
+        members[r].push(i);
+    }
+    for r in 0..nr {
+        if members[r].len() < 2 {
+            continue;
+        }
+        let tris: Vec<u32> = members[r]
+            .iter()
+            .flat_map(|i| regions[*i].tris.iter().copied())
+            .collect();
+        let Some(surf) = refit_all(&regions[r].surf, &tris) else {
+            // the pieces say they are one surface and do not fit one: each was fitted to a few facets of a surface that is not round within the tolerance (the
+            // points of a coarse mesh lie off it), so they are flat faces of their triangles
+            for &i in &members[r] {
+                for &t in &regions[i].tris {
+                    region_of[t as usize] = NONE;
+                }
+                regions[i].tris.clear();
             }
-            regions[r].tris.extend(moved);
+            continue;
+        };
+        regions[r].surf = surf;
+        for &i in &members[r] {
+            if i != r {
+                let moved = std::mem::take(&mut regions[i].tris);
+                for &t in &moved {
+                    region_of[t as usize] = r as u32;
+                }
+                regions[r].tris.extend(moved);
+            }
         }
     }
 }

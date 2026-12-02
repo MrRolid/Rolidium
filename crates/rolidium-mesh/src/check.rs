@@ -401,20 +401,22 @@ pub fn separate_pinches(m: &mut TriMesh) -> usize {
                 .push((t as u32, a < b));
         }
     }
-    let bad: Vec<(u32, u32)> = by_edge
+    let mut bad: Vec<(u32, u32)> = by_edge
         .iter()
         .filter(|(_, v)| v.len() > 2)
         .map(|(k, _)| *k)
         .collect();
+    bad.sort_unstable(); // in order: the result does not depend on the order of a hash map
     if bad.is_empty() {
         return 0;
     }
     // links[t] = the triangles that t is joined to across an edge (through the manifold edges, and through the pairs of the pinched ones)
     let mut link: Vec<(u32, u32, u32, u32)> = Vec::new(); // (triangle, triangle, edge a, edge b)
-    for (&(a, b), v) in &by_edge {
-        if v.len() == 2 {
-            link.push((v[0].0, v[1].0, a, b));
-        }
+    let mut manifold: Vec<(&(u32, u32), &Vec<(u32, bool)>)> =
+        by_edge.iter().filter(|(_, v)| v.len() == 2).collect();
+    manifold.sort_unstable_by_key(|(k, _)| **k);
+    for (&(a, b), v) in manifold {
+        link.push((v[0].0, v[1].0, a, b));
     }
     let mut separated = 0usize;
     for &(a, b) in &bad {

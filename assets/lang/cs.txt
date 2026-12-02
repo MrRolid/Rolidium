@@ -1718,3 +1718,4 @@ Show or hide => Zobrazení nebo skrytí
 Group bodies => Seskupení těles
 Set material => Materiál
 The body '{}' is made by the link '{}', so this edit would break the link. Adding or removing material and moving or turning the body are allowed; for any other edit remove the link first (the command 'unlink' keeps the bodies as they are), or leave the body alone => Těleso '{}' vzniklo vazbou '{}', takže by ji tato úprava porušila. Přidání nebo odebrání materiálu a posun či otočení tělesa jsou povolené; u jakékoli jiné úpravy nejdřív vazbu odstraňte (příkaz 'unlink' ponechá tělesa, jak jsou), nebo těleso nechte být
+Looking for the largest radius that fits => Hledá se největší poloměr, který projde

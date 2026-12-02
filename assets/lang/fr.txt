@@ -1718,3 +1718,4 @@ Show or hide => Afficher ou masquer
 Group bodies => Grouper les corps
 Set material => Définir le matériau
 The body '{}' is made by the link '{}', so this edit would break the link. Adding or removing material and moving or turning the body are allowed; for any other edit remove the link first (the command 'unlink' keeps the bodies as they are), or leave the body alone => Le corps '{}' vient du lien '{}' ; cette modification casserait le lien. Ajouter ou retirer de la matière, déplacer ou faire pivoter le corps est permis ; pour toute autre modification, supprimez d'abord le lien (la commande 'unlink' garde les corps tels quels) ou laissez le corps
+Looking for the largest radius that fits => Recherche du plus grand rayon possible

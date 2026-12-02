@@ -34,7 +34,8 @@ pub fn largest_working_size(size: f64, mut works: impl FnMut(f64) -> bool) -> Op
     if lo == 0.0 {
         return None;
     }
-    for _ in 0..12 {
+    // eight halvings narrow the gap to 1/256 of the size, finer than the 0.1 mm or 0.01 mm the answer is rounded to below (twelve were done: a try is a whole operation of the kernel)
+    for _ in 0..8 {
         let mid = 0.5 * (lo + hi);
         if works(mid) {
             lo = mid;

@@ -4348,36 +4348,206 @@ pub fn combine_volume_ok(op: BooleanOp, target: f64, tool: f64, result: f64) -> 
     }
 }
 
-/// Rounds `ids` with `size`; where that does not go through, each edge gets the largest radius that does (alone, and then together with the others, the radii
-/// being made smaller until the rounds do not run into each other). Gives the solid, the history and how many edges got less than `size`.
+/// How far a face reaches from an edge, across the edge, as a limit for a round on a right-angled edge: the tangent line of the round lies as far from the edge as the radius, so a
+/// radius that is as large as the face is deep does not fit. Only what can be said safely is said (a limit that is too large does no harm, one that is too small would): a straight edge of a
+/// plane face (how far the outline goes across the edge in the plane) and a circular edge of a cylinder (how far the outline goes along the axis), and only where the two faces of the
+/// edge are square to each other; `None` for anything else.
+fn round_depth_limit(
+    solid: &Solid,
+    edge: rolidium_kernel::EdgeId,
+    faces: &[rolidium_kernel::FaceId],
+) -> Option<f64> {
+    use rolidium_kernel::{EdgeKind, FaceKind};
+    let e = solid.edge_info(edge).ok()?;
+    let mut infos = Vec::new();
+    for f in faces {
+        infos.push((*f, solid.face_info(*f).ok()?));
+    }
+    if infos.len() != 2 {
+        return None;
+    }
+    // the faces are square to each other: two planes with normals at a right angle, or a plane and a cylinder whose axis is its normal (a circle edge)
+    let square = match (infos[0].1.kind, infos[1].1.kind) {
+        (FaceKind::Plane, FaceKind::Plane) => {
+            infos[0]
+                .1
+                .normal
+                .normalize_or_zero()
+                .dot(infos[1].1.normal.normalize_or_zero())
+                .abs()
+                < 1e-6
+        }
+        (FaceKind::Plane, FaceKind::Cylinder) => {
+            infos[0]
+                .1
+                .normal
+                .normalize_or_zero()
+                .dot(infos[1].1.normal.normalize_or_zero())
+                .abs()
+                > 1.0 - 1e-6
+        }
+        (FaceKind::Cylinder, FaceKind::Plane) => {
+            infos[0]
+                .1
+                .normal
+                .normalize_or_zero()
+                .dot(infos[1].1.normal.normalize_or_zero())
+                .abs()
+                > 1.0 - 1e-6
+        }
+        _ => false,
+    };
+    if !square {
+        return None;
+    }
+    let mut limit: Option<f64> = None;
+    for (f, i) in &infos {
+        let outline = solid.face_outline(*f, 0.2).ok()?;
+        let pts = outline
+            .iter()
+            .flatten()
+            .map(|q| DVec3::new(q.x as f64, q.y as f64, q.z as f64));
+        let depth = match (i.kind, e.kind) {
+            (FaceKind::Plane, EdgeKind::Line) => {
+                let d = (e.end - e.start).normalize_or_zero();
+                let u = i.normal.normalize_or_zero().cross(d).normalize_or_zero();
+                if u == DVec3::ZERO {
+                    return None;
+                }
+                pts.map(|q| ((q - e.start).dot(u)).abs()).fold(0.0, f64::max)
+            }
+            (FaceKind::Cylinder, EdgeKind::Circle) => {
+                let a = i.normal.normalize_or_zero();
+                pts.map(|q| ((q - e.start).dot(a)).abs()).fold(0.0, f64::max)
+            }
+            _ => continue,
+        };
+        limit = Some(limit.map_or(depth, |l: f64| l.min(depth)));
+    }
+    limit.filter(|l| *l > 1e-6)
+}
+
+/// Rounds the edges with `size`, or, where that does not go through, with the largest radius that does (the notice says how many edges got less). The search is short, because
+/// every try is a whole round of the body in the kernel (a body of many faces took seconds for one, and the search by halving and narrowing took about fifty tries: three minutes):
+/// the radius of an edge is limited beforehand by how deep its faces are (`round_depth_limit`; nine tenths of it, so that no sliver of a tenth of the face is left standing), and then all the edges are tried together with a step of a few per cent
+/// down, once more between the last two. Every try asks if the user cancelled, tells how far it is and the result is written to the log with its time.
 fn round_edges_fit(
     solid: &Solid,
     ids: &[rolidium_kernel::EdgeId],
     size: f64,
 ) -> Result<(Solid, rolidium_kernel::History, usize), DocError> {
-    if let Ok(r) = solid.fillet(ids, size) {
+    use rolidium_kernel::{EdgeId, FaceId};
+    let t0 = std::time::Instant::now();
+    let mut tries = 0usize;
+    let stage = "Looking for the largest radius that fits";
+    let finish = |tries: usize, how: &str| {
+        rolidium_kernel::journal::note("round-fit-done", || {
+            // (not a format! with holes: the test of the translations takes those for texts of the window)
+            [
+                ids.len().to_string(),
+                "edges".into(),
+                size.to_string(),
+                "mm".into(),
+                tries.to_string(),
+                "tries".into(),
+                how.to_string(),
+                t0.elapsed().as_secs_f64().to_string(),
+                "s".into(),
+            ]
+            .join(" ")
+        });
+        progress::clear();
+    };
+    progress::set(stage, 0.0);
+    let first = solid.fillet(ids, size);
+    tries += 1;
+    if let Ok(r) = first {
+        finish(tries, "the size fits");
         return Ok((r.solid, r.history, 0));
     }
-    // what each edge can have by itself
-    let mut radii: Vec<(rolidium_kernel::EdgeId, f64)> = Vec::new();
-    for e in ids {
-        if let Some(m) = rolidium_kernel::largest_working_size(size, |v| solid.fillet(&[*e], v).is_ok()) {
-            radii.push((*e, m.min(size)));
+    // the faces of every edge, then the limit of every edge
+    let mut faces_of: std::collections::BTreeMap<u32, Vec<FaceId>> = std::collections::BTreeMap::new();
+    for f in solid.faces() {
+        if let Ok(es) = solid.face_edges(f) {
+            for e in es {
+                if ids.contains(&e) {
+                    faces_of.entry(e.0).or_default().push(f);
+                }
+            }
         }
     }
-    if radii.is_empty() {
+    let base: Vec<(EdgeId, f64)> = ids
+        .iter()
+        .map(|e| {
+            let limit = faces_of.get(&e.0).and_then(|fs| round_depth_limit(solid, *e, fs));
+            (
+                *e,
+                limit.map_or(size, |l| if l * 0.9 < size { l * 0.9 } else { size }),
+            )
+        })
+        .collect();
+    let attempt =
+        |list: &[(EdgeId, f64)], tries: &mut usize| -> Result<Option<rolidium_kernel::OpResult>, DocError> {
+            if rolidium_kernel::cancel_requested() {
+                return Err(KernelError::Cancelled.into());
+            }
+            *tries += 1;
+            progress::set(stage, (*tries as f32 / 14.0).min(0.95));
+            Ok(solid.fillet_radii(list).ok())
+        };
+    let done = |r: rolidium_kernel::OpResult, list: &[(EdgeId, f64)], tries: usize, how: &str| {
+        let smaller = ids.len() - list.iter().filter(|(_, v)| *v >= size - 1e-9).count();
+        finish(tries, how);
+        (r.solid, r.history, smaller)
+    };
+    // the limits first (one try), then the steps down
+    let mut working: Vec<(EdgeId, f64)> = base.clone();
+    if base.iter().any(|(_, r)| *r < size - 1e-9) {
+        if let Some(r) = attempt(&base, &mut tries)? {
+            return Ok(done(r, &base, tries, "the limits of the faces"));
+        }
+    }
+    let mut previous = 1.0;
+    for f in [0.85, 0.7, 0.55, 0.4, 0.3, 0.2, 0.1] {
+        let list: Vec<(EdgeId, f64)> = base.iter().map(|(e, r)| (*e, r * f)).collect();
+        if list.iter().all(|(_, r)| *r < 0.02) {
+            break;
+        }
+        if let Some(r) = attempt(&list, &mut tries)? {
+            // once more between this step and the one before it
+            let mid = (f + previous) * 0.5;
+            let list2: Vec<(EdgeId, f64)> = base.iter().map(|(e, r)| (*e, r * mid)).collect();
+            if previous - f > 0.1 {
+                if let Some(r2) = attempt(&list2, &mut tries)? {
+                    return Ok(done(r2, &list2, tries, "steps down"));
+                }
+            }
+            return Ok(done(r, &list, tries, "steps down"));
+        }
+        previous = f;
+    }
+    // no radius goes through on all the edges together: the edges that can be rounded alone with a small radius are taken, the others stay sharp
+    let small = (size * 0.1).clamp(0.05, 0.5);
+    working.clear();
+    for (e, r) in &base {
+        if rolidium_kernel::cancel_requested() {
+            return Err(KernelError::Cancelled.into());
+        }
+        tries += 1;
+        progress::set(stage, (tries as f32 / 14.0).min(0.95));
+        if solid.fillet_radii(&[(*e, small.min(*r))]).is_ok() {
+            working.push((*e, small.min(*r)));
+        }
+    }
+    if working.is_empty() {
+        finish(tries, "nothing fits");
         return Err(blend_too_large(size, None, false).into());
     }
-    // together: the radii are made smaller until the rounds of neighbours do not run into each other
-    let mut scale = 1.0;
-    for _ in 0..10 {
-        let list: Vec<(rolidium_kernel::EdgeId, f64)> = radii.iter().map(|(e, r)| (*e, r * scale)).collect();
-        if let Ok(r) = solid.fillet_radii(&list) {
-            let smaller = ids.len() - list.iter().filter(|(_, v)| *v >= size - 1e-9).count();
-            return Ok((r.solid, r.history, smaller));
-        }
-        scale *= 0.85;
+    // the small radii together; the largest that goes through for each edge alone was not looked for: the radius is told
+    if let Some(r) = attempt(&working, &mut tries)? {
+        return Ok(done(r, &working, tries, "the edges that fit alone"));
     }
+    finish(tries, "failed");
     Err(blend_too_large(size, None, false).into())
 }
 

@@ -291,11 +291,16 @@ fn loops_of(m: &TriMesh, group: &[u32], points: &[V3], normal: V3) -> Option<Vec
             *edges.entry((a, b)).or_insert(0) += 1;
         }
     }
+    // the edges in order: the loops must not depend on the order of a hash map (it differs from run to run)
+    let mut boundary: Vec<(u32, u32)> = edges
+        .iter()
+        .filter(|(&(a, b), &c)| c == 1 && !edges.contains_key(&(b, a)))
+        .map(|(&k, _)| k)
+        .collect();
+    boundary.sort_unstable();
     let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
-    for (&(a, b), &c) in &edges {
-        if c == 1 && !edges.contains_key(&(b, a)) {
-            next.entry(a).or_default().push(b);
-        }
+    for (a, b) in boundary {
+        next.entry(a).or_default().push(b);
     }
     let basis_u = unit(cross(
         normal,

@@ -1718,3 +1718,4 @@ Show or hide => 表示/非表示
 Group bodies => ボディをグループ化
 Set material => 材料を設定
 The body '{}' is made by the link '{}', so this edit would break the link. Adding or removing material and moving or turning the body are allowed; for any other edit remove the link first (the command 'unlink' keeps the bodies as they are), or leave the body alone => ボディ '{}' はリンク '{}' で作られているため、この編集はリンクを壊します。材料の追加・削除やボディの移動・回転は可能です。それ以外の編集は、先にリンクを削除する('unlink' コマンドはボディをそのまま残します)か、ボディに触れないでください
+Looking for the largest radius that fits => 収まる最大の半径を探しています
