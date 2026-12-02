@@ -1695,7 +1695,7 @@ impl Runner {
                         let m = b.material_or_default();
                         format!(
                             "body {} '{}': mass {:.3} g ({} {} g/cm3)",
-                            b.id,
+                            self.body_label(b.id),
                             b.name,
                             b.mass_g().unwrap_or(f64::NAN),
                             m.name,
@@ -1716,7 +1716,7 @@ impl Runner {
                         let p = b.solid.props().ok();
                         format!(
                             "body {} '{}': {} faces, volume {:.3}, valid {}",
-                            b.id,
+                            self.body_label(b.id),
                             b.name,
                             b.solid.face_count(),
                             p.map(|p| p.volume).unwrap_or(f64::NAN),
@@ -1787,15 +1787,32 @@ impl Runner {
                     return Err("deviation must be 0.001..10 mm and angle 1..90 degrees".into());
                 }
                 let mut mesh = rolidium_kernel::Mesh::default();
+                let mut coarser: Vec<String> = Vec::new();
                 for id in &ids {
-                    let m = self
-                        .doc
-                        .body(*id)
-                        .unwrap()
+                    let b = self.doc.body(*id).unwrap();
+                    let (m, used, open) = b
                         .solid
-                        .mesh(dev, ang.to_radians())
+                        .mesh_closed(dev, ang.to_radians())
                         .map_err(|e| e.to_string())?;
+                    if open > 0 {
+                        // a file with holes is never written
+                        return Err(format!(
+                            "The mesh of body {} '{}' has {open} open edge(s) at the deviation {dev} mm and at the coarser ones up to {used} mm, so no file was written (a file with holes would not print). \
+Try a deviation of 0.02 to 0.1 mm, or a larger angle, or check the body (describe_model shows valid=false for a broken body).",
+                            self.body_label(*id),
+                            b.name
+                        ));
+                    }
+                    if used > dev {
+                        coarser.push(format!("body {} '{}': {used} mm", self.body_label(*id), b.name));
+                    }
                     mesh.append(&m);
+                }
+                if !coarser.is_empty() {
+                    self.say(format!(
+                        "the mesh at {dev} mm had holes, so a coarser deviation was used: {}",
+                        coarser.join("; ")
+                    ));
                 }
                 if with_meshes {
                     for m in self.doc.meshes().iter().filter(|m| m.visible) {

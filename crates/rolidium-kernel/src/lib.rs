@@ -497,6 +497,36 @@ impl Solid {
         Ok(m)
     }
 
+    /// A triangulation for a file: the mesh must be closed (no edge that only one triangle has), because a hole in an STL file is not seen until the file is printed or opened again.
+    /// When the mesh at `linear` has holes it is made again with a coarser deviation (twice, four times, eight times, at most 0.5 mm), which is told with the third value.
+    /// Returns the mesh, the deviation it was made with, and the number of open edges left (0 when it is closed; when no deviation gave a closed mesh the one with the fewest is returned).
+    pub fn mesh_closed(&self, linear: f64, angular: f64) -> Result<(Mesh, f64, usize)> {
+        let first = self.mesh(linear, angular)?;
+        let open = first.open_edges();
+        if open == 0 {
+            return Ok((first, linear, 0));
+        }
+        let mut best = (first, linear, open);
+        for k in [2.0, 4.0, 8.0] {
+            let dev = (linear * k).min(0.5);
+            if dev <= best.1 {
+                continue;
+            }
+            if cancel_requested() {
+                return Err(KernelError::Cancelled);
+            }
+            let m = self.mesh(dev, angular)?;
+            let o = m.open_edges();
+            if o < best.2 {
+                best = (m, dev, o);
+            }
+            if o == 0 {
+                break;
+            }
+        }
+        Ok(best)
+    }
+
     /// Triangulation tuned for display: the chord error scales with the size of the part, and with the size of the smallest features of a face
     /// (a thread of a thin wire on a big cone is meshed for the wire, not for the cone).
     pub fn display_mesh(&self) -> Result<Mesh> {

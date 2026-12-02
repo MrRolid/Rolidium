@@ -485,10 +485,17 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
         } => Done::Export((|| {
             let mut tris = 0;
             let mut all = Mesh::default();
-            for s in &solids {
-                let m = s
-                    .mesh(params.deviation, params.angle_deg.to_radians())
+            for (k, s) in solids.iter().enumerate() {
+                // a file with holes is never written: a mesh with open edges is made again coarser, and when that does not help the export fails
+                let (m, used, open) = s
+                    .mesh_closed(params.deviation, params.angle_deg.to_radians())
                     .map_err(|e| e.to_string())?;
+                if open > 0 {
+                    return Err(crate::i18n::trf(
+                        "The mesh of body {} has {} open edges even at the deviation {} mm, so no file was written (a file with holes would not print). Try a deviation of 0.02 to 0.1 mm.",
+                        &[(k + 1).to_string(), open.to_string(), used.to_string()],
+                    ));
+                }
                 let base = all.positions.len() as u32;
                 all.positions.extend(&m.positions);
                 all.normals.extend(&m.normals);

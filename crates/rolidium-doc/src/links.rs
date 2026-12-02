@@ -806,6 +806,10 @@ fn apply(st: &mut State, link: &mut Link, out: Outcome, next: &mut u64) {
             .copied()
             .filter(|id| st.bodies.iter().any(|b| b.id == *id))
         {
+            // the colours of single faces of the source come to the copy again (the copy moved or changed)
+            let carried = crate::carried_face_colors(&*st, src.id, &src.solid, 0, id, &solid, &history);
+            st.face_colors.retain(|(b, _, _)| *b != id);
+            st.face_colors.extend(carried);
             let b = st.bodies.iter_mut().find(|b| b.id == id).unwrap();
             b.solid = solid;
             b.features = features;
@@ -813,6 +817,8 @@ fn apply(st: &mut State, link: &mut Link, out: Outcome, next: &mut u64) {
         } else {
             let id = *next;
             *next += 1;
+            let carried = crate::carried_face_colors(&*st, src.id, &src.solid, 0, id, &solid, &history);
+            st.face_colors.extend(carried);
             st.bodies.push(Body {
                 id,
                 name: format!("{} {}", src.name, per_source[si] + 1),

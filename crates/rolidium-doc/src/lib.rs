@@ -830,6 +830,31 @@ fn remap_features(features: &mut Vec<Feature>, history: &History) {
     features.retain(|f| !f.faces.is_empty());
 }
 
+/// The faces with a colour of their own of the body `from` (found on `from_solid`), as the colours of the faces of `to_solid` that descend from them by `history` (operand `operand`),
+/// for the body `to`. The caller adds them (and takes away the old colours of `to` when `to_solid` replaces a solid whose colours are stale).
+pub(crate) fn carried_face_colors(
+    st: &State,
+    from: BodyId,
+    from_solid: &Solid,
+    operand: u8,
+    to: BodyId,
+    to_solid: &Solid,
+    history: &History,
+) -> Vec<(BodyId, FaceAnchor, [f32; 3])> {
+    let mut carried: Vec<(BodyId, FaceAnchor, [f32; 3])> = Vec::new();
+    for (_, a, c) in st.face_colors.iter().filter(|(b, _, _)| *b == from) {
+        let Some(f) = a.find(from_solid) else { continue };
+        for nf in history.successors(operand, f) {
+            if let Ok(anchor) = FaceAnchor::of(to_solid, nf) {
+                if !carried.iter().any(|(_, x, _)| *x == anchor) {
+                    carried.push((to, anchor, *c));
+                }
+            }
+        }
+    }
+    carried
+}
+
 /// The axis of a revolve must lie in the plane of the profile and must not cut through it
 /// (touching its boundary is fine).
 fn check_axis(plane: &PlaneDef, reg: &Region, p: DVec3, d: DVec3) -> Result<(), DocError> {
@@ -2328,7 +2353,9 @@ impl Job {
                 let mut features = st.bodies[tpos].features.clone();
                 let mut cur = st.bodies[tpos].solid.clone();
                 let mut pieces: Vec<Solid> = Vec::new();
-                for (i, (_, tool)) in tool_solids.iter().enumerate() {
+                // the colours of the faces of the tools that stay on the result (a merge, an intersection) go with them
+                let mut tool_colors: Vec<(BodyId, FaceAnchor, [f32; 3])> = Vec::new();
+                for (i, (tool_id, tool)) in tool_solids.iter().enumerate() {
                     let before = cur.volume()?;
                     let tool_volume = tool.volume()?;
                     // "do not touch" is said only when the bodies really are apart
@@ -2389,6 +2416,9 @@ impl Job {
                         _ => {}
                     }
                     remap_features(&mut features, &r.history);
+                    if bop != BooleanOp::Cut {
+                        tool_colors.extend(carried_face_colors(&st, *tool_id, tool, 1, *target, &r.solid, &r.history));
+                    }
                     cur = r.solid;
                     log_tool(*target, tool, bop);
                 }
@@ -2396,6 +2426,11 @@ impl Job {
                     !(*keep_tools && *op != CombineOp::Merge) && tool_solids.iter().any(|(t, _)| t == id)
                 };
                 let first = *target;
+                for tc in tool_colors {
+                    if !st.face_colors.iter().any(|(b, a, _)| *b == tc.0 && *a == tc.1) {
+                        st.face_colors.push(tc);
+                    }
+                }
                 if pieces.is_empty() {
                     st.bodies[tpos].solid = cur;
                     st.bodies[tpos].features = features;
@@ -3608,6 +3643,8 @@ impl Job {
                         next += 1;
                         first.get_or_insert(id);
                         let src = st.bodies[pos].clone();
+                        let carried = carried_face_colors(&st, *bid, &src.solid, 0, id, &r.solid, &r.history);
+                        st.face_colors.extend(carried);
                         st.bodies.push(Body {
                             id,
                             name: format!("{} mirror", src.name),
@@ -3618,6 +3655,11 @@ impl Job {
                             material: src.material,
                         });
                     } else {
+                        // the colours of single faces go with their faces to the mirror image
+                        let old = st.bodies[pos].solid.clone();
+                        let carried = carried_face_colors(&st, *bid, &old, 0, *bid, &r.solid, &r.history);
+                        st.face_colors.retain(|(b, _, _)| b != bid);
+                        st.face_colors.extend(carried);
                         let b = &mut st.bodies[pos];
                         remap_features(&mut b.features, &r.history);
                         b.solid = r.solid;

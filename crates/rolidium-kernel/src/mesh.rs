@@ -150,6 +150,45 @@ impl Mesh {
         self.indices.len() / 3
     }
 
+    /// The number of edges that only one triangle has (after the vertices that lie at the same place are taken for one): a closed mesh has none. The faces of a solid are meshed one by one, so a face
+    /// whose mesh does not reach the mesh of its neighbour leaves such edges: a hole in the exported file. The places are compared within a millionth of the size of the mesh (at least a
+    /// thousandth of a millimetre).
+    pub fn open_edges(&self) -> usize {
+        use std::collections::HashMap;
+        if self.indices.is_empty() {
+            return 0;
+        }
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for p in &self.positions {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let cell = ((hi - lo).max_element() * 1e-6).max(1e-3);
+        let mut ids: HashMap<(i64, i64, i64), u32> = HashMap::new();
+        let mut weld: Vec<u32> = Vec::with_capacity(self.positions.len());
+        for p in &self.positions {
+            let key = (
+                (p.x / cell).round() as i64,
+                (p.y / cell).round() as i64,
+                (p.z / cell).round() as i64,
+            );
+            let n = ids.len() as u32;
+            weld.push(*ids.entry(key).or_insert(n));
+        }
+        let mut uses: HashMap<(u32, u32), u32> = HashMap::new();
+        for t in self.indices.as_chunks::<3>().0 {
+            let v = [weld[t[0] as usize], weld[t[1] as usize], weld[t[2] as usize]];
+            for k in 0..3 {
+                let (a, b) = (v[k], v[(k + 1) % 3]);
+                if a == b {
+                    continue;
+                }
+                *uses.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+        }
+        uses.values().filter(|n| **n % 2 == 1).count()
+    }
+
     /// Binary STL (80-byte header, little-endian). Facet normals are computed from the triangle.
     pub fn write_stl_binary<W: Write>(&self, w: &mut W) -> std::io::Result<()> {
         let mut header = [0u8; 80];

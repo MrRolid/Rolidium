@@ -544,6 +544,7 @@ impl Runner {
                         .map_err(err)?;
                     self.report_link("mirror");
                 } else {
+                    let before: Vec<BodyId> = self.doc.bodies().iter().map(|b| b.id).collect();
                     self.doc
                         .apply(Command::Mirror {
                             bodies: sources,
@@ -553,7 +554,40 @@ impl Runner {
                             merge,
                         })
                         .map_err(err)?;
-                    self.say(format!("mirror: {} body(ies)", self.doc.bodies().len()));
+                    // `name`: the mirror images are new bodies and get the name that was asked for (the rest of the line is not a link name here)
+                    let given = Self::name_of(w);
+                    let made: Vec<BodyId> = self
+                        .doc
+                        .bodies()
+                        .iter()
+                        .map(|b| b.id)
+                        .filter(|id| !before.contains(id))
+                        .collect();
+                    if !given.is_empty() {
+                        for (k, id) in made.iter().enumerate() {
+                            let name = if made.len() > 1 {
+                                format!("{given} {}", k + 1)
+                            } else {
+                                given.clone()
+                            };
+                            self.doc
+                                .apply(Command::Rename {
+                                    target: rolidium_doc::ItemId::Body(*id),
+                                    name,
+                                })
+                                .map_err(err)?;
+                        }
+                    }
+                    self.sync_numbers();
+                    let rows: Vec<String> = made
+                        .iter()
+                        .filter_map(|id| self.doc.body(*id).map(|b| format!("body {} '{}'", self.body_label(*id), b.name)))
+                        .collect();
+                    self.say(format!(
+                        "mirror: {} body(ies){}",
+                        self.doc.bodies().len(),
+                        if rows.is_empty() { String::new() } else { format!("; new: {}", rows.join(", ")) }
+                    ));
                 }
             }
             "shell" => {
