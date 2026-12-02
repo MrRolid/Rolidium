@@ -1273,6 +1273,13 @@ impl Job {
             ) {
                 allowed.extend(links::keep_material_edits(&self.base, &mut c.state, &log));
             }
+            // a round or a chamfer: the link keeps the material it took off (and added)
+            match &self.command {
+                Command::FilletEdges { body, .. } | Command::FilletEdgesFit { body, .. } => {
+                    allowed.extend(links::keep_shape_edit(&self.base, &mut c.state, *body));
+                }
+                _ => {}
+            }
             if let Some((link, link_name, body, body_name)) =
                 links::derived_edit(&self.base, &c.state, &allowed)
             {

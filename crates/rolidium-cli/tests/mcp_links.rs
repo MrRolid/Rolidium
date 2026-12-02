@@ -102,3 +102,29 @@ fn the_second_direction_of_a_grid_is_edited_too() {
     let (e, t) = run(&mut s, "edit_link", json!({"link": 2, "second_count": 3}));
     assert!(e && t.contains("only one direction"), "{t}");
 }
+
+#[test]
+fn a_plate_with_holes_from_a_pattern_is_rounded_without_removing_the_link() {
+    let mut s = server();
+    ok(&mut s, "add_box", json!({"x": 100, "y": 40, "z": 10}));
+    ok(&mut s, "add_cylinder", json!({"radius": 3, "height": 30, "at": [15, 20, -5]}));
+    ok(&mut s, "linear_pattern", json!({"count": 4, "spacing": 25, "dx": 1, "dy": 0, "dz": 0, "from": [2], "cut": [1]}));
+    let v0 = volume_of(&mut s, 1);
+    // the outer edges of the top face: ask for the edges of the face looking up that are lines
+    let top: Value = serde_json::from_str(&ok(&mut s, "select_geometry", json!({"kind": "face", "normal": "+z", "extreme": "+z"}))).unwrap();
+    let face = top["faces"][0]["id"].as_u64().unwrap();
+    let edges: Value = serde_json::from_str(&ok(&mut s, "select_geometry", json!({"kind": "edge", "of_face": face, "edge_kind": "line"}))).unwrap();
+    let ids: Vec<u64> = edges["edges"].as_array().unwrap().iter().map(|e| e["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids.len(), 4);
+    let (e, t) = run(&mut s, "round_edges", json!({"size": 2, "edges": ids}));
+    assert!(!e, "a round on a body of a link: {t}");
+    let v1 = volume_of(&mut s, 1);
+    assert!(v1 < v0 - 10.0, "the plate is rounded: {v0} -> {v1}");
+    let list = ok(&mut s, "list_links", json!({}));
+    assert!(list.contains("link 1:"), "the link stays: {list}");
+    // the link is calculated again with more holes and the round is still there
+    ok(&mut s, "edit_link", json!({"link": 1, "count": 3}));
+    let v2 = volume_of(&mut s, 1);
+    assert!(v2 < 40000.0 - 3.0 * std::f64::consts::PI * 9.0 * 10.0 - 10.0, "one hole fewer, the round stays: {v2}");
+    assert!(v2 > v1, "{v1} -> {v2}");
+}

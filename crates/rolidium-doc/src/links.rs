@@ -1948,3 +1948,47 @@ pub(crate) fn keep_material_edits(
     }
     done
 }
+
+/// A round or a chamfer of a body that a link works on (a plate that a pattern cut holes into): the material the edit took off and the material it added are kept as tools
+/// of the link (see `Link::after`), as for any other edit of material by hand, so that the link stays and the body is rounded again whenever the link is calculated again.
+/// (The rounds of the edges of the holes stay where they were made: when the pattern changes, change them again.) Returns the bodies that were taken care of.
+pub(crate) fn keep_shape_edit(before: &State, after: &mut State, body: BodyId) -> Vec<BodyId> {
+    let (Some(was), Some(is)) = (
+        before.bodies.iter().find(|b| b.id == body),
+        after.bodies.iter().find(|b| b.id == body),
+    ) else {
+        return Vec::new();
+    };
+    if was.solid.shape_id() == is.solid.shape_id() {
+        return Vec::new();
+    }
+    let mine: Vec<usize> = after
+        .links
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.results.contains(&body))
+        .map(|(i, _)| i)
+        .collect();
+    if mine.is_empty()
+        || mine
+            .iter()
+            .any(|&i| after.links[i].kind.mode().target() != Some(body) || after.links[i].results != [body])
+    {
+        return Vec::new();
+    }
+    let removed = was.solid.boolean_pieces(&is.solid, BooleanOp::Cut).unwrap_or_default();
+    let added = is.solid.boolean_pieces(&was.solid, BooleanOp::Cut).unwrap_or_default();
+    let tools: Vec<(Solid, bool)> = removed
+        .into_iter()
+        .map(|s| (s, false))
+        .chain(added.into_iter().map(|s| (s, true)))
+        .collect();
+    let last = *mine.last().unwrap();
+    let produced = is.solid.clone();
+    let l = &mut after.links[last];
+    l.after.extend(tools);
+    if l.kind.works_in_place() {
+        l.produced = Some(produced);
+    }
+    vec![body]
+}
