@@ -52,7 +52,14 @@ impl App {
             self.set_status("There are fewer than two bodies to check", true);
             return;
         }
-        let clearance = self.checks.clearance.replace(',', ".").trim().parse::<f64>().unwrap_or(0.0).max(0.0);
+        let clearance = self
+            .checks
+            .clearance
+            .replace(',', ".")
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(0.0)
+            .max(0.0);
         let doc = self.doc.clone();
         let rev = doc.revision();
         let (tx, rx) = channel();
@@ -77,7 +84,11 @@ impl App {
         match rx.try_recv() {
             Ok(Ok(r)) => {
                 let rev = self.checks.report.as_ref().map_or(self.doc.revision(), |x| x.1);
-                let (o, t, n) = (r.count(CollisionKind::Overlap), r.count(CollisionKind::Touch), r.count(CollisionKind::Near));
+                let (o, t, n) = (
+                    r.count(CollisionKind::Overlap),
+                    r.count(CollisionKind::Touch),
+                    r.count(CollisionKind::Near),
+                );
                 self.checks.report = Some((r, rev));
                 self.checks.running = None;
                 self.set_status(
@@ -211,7 +222,11 @@ impl App {
         let shape = if t.closed {
             trf(
                 "closed, {} part(s), {} hole(s) through, {} cavity(ies)",
-                &[t.parts.to_string(), t.through_holes.to_string(), t.cavities.to_string()],
+                &[
+                    t.parts.to_string(),
+                    t.through_holes.to_string(),
+                    t.cavities.to_string(),
+                ],
             )
         } else {
             trf("not closed: {} open edges", &[t.open_edges.to_string()])
@@ -220,7 +235,10 @@ impl App {
         line(
             ui,
             tr("Shadow X / Y / Z"),
-            format!("{:.0} / {:.0} / {:.0} mm²", info.shadow[0], info.shadow[1], info.shadow[2]),
+            format!(
+                "{:.0} / {:.0} / {:.0} mm²",
+                info.shadow[0], info.shadow[1], info.shadow[2]
+            ),
         );
     }
 }

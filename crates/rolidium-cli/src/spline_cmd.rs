@@ -78,7 +78,12 @@ fn biarc(p0: DVec2, t0: DVec2, p1: DVec2, t1: DVec2) -> Option<(DVec2, Vec<Entit
     let second = arc_from(p1, -t1, j)?;
     let second = match second {
         Entity::Line { .. } => Entity::Line { a: j, b: p1 },
-        Entity::Arc { center, radius, start, sweep } => {
+        Entity::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        } => {
             // the same circle traversed the other way: from the junction to p1
             let end = start + sweep;
             Entity::Arc {
@@ -95,6 +100,7 @@ fn biarc(p0: DVec2, t0: DVec2, p1: DVec2, t1: DVec2) -> Option<(DVec2, Vec<Entit
 
 /// The arcs of the smooth curve through `points` (at least two; closed: the last joins the first). `start` and `end` give the direction of the curve at the first and the last point
 /// (not for a closed curve). Returns the entities and the number of spans that could not be made smooth (they are straight lines).
+#[allow(clippy::needless_range_loop)]
 pub fn spline_entities(
     points: &[DVec2],
     closed: bool,
@@ -165,8 +171,10 @@ pub fn spline_entities(
     } else if start.is_some() || end.is_some() {
         return Err("a closed curve has no ends: the tangents at the ends are for an open curve".into());
     }
-    if tan.iter().any(|t| *t == DVec2::ZERO) {
-        return Err("two neighbouring points coincide in direction (the curve folds back): move a point".into());
+    if tan.contains(&DVec2::ZERO) {
+        return Err(
+            "two neighbouring points coincide in direction (the curve folds back): move a point".into(),
+        );
     }
     let spans = if closed { n } else { n - 1 };
     let mut out = Vec::new();
@@ -194,7 +202,9 @@ impl Runner {
             return Ok(false);
         }
         let numbers_after = |word: &str| -> Result<Option<Vec<f64>>, String> {
-            let Some(i) = w.iter().position(|t| *t == word) else { return Ok(None) };
+            let Some(i) = w.iter().position(|t| *t == word) else {
+                return Ok(None);
+            };
             let mut v = Vec::new();
             for t in &w[i + 1..] {
                 match t.replace(',', ".").parse::<f64>() {
@@ -217,7 +227,8 @@ impl Runner {
             }
         };
         let closed = w.contains(&"closed");
-        let (entities, lines) = spline_entities(&points, closed, pair("start_tangent")?, pair("end_tangent")?)?;
+        let (entities, lines) =
+            spline_entities(&points, closed, pair("start_tangent")?, pair("end_tangent")?)?;
         let target = match (self.sketch, self.plane) {
             (Some(id), _) if self.doc.sketch(id).is_some() => SketchTarget::Existing(id),
             (_, Some((plane, body))) => SketchTarget::New { plane, body },
@@ -256,12 +267,21 @@ mod tests {
                 let d = (*b - *a).normalize();
                 (*a, d, *b, d)
             }
-            Entity::Arc { center, radius, start, sweep } => {
+            Entity::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => {
                 let p = |ang: f64| *center + DVec2::from_angle(ang) * *radius;
                 let dir = |ang: f64| {
                     let r = DVec2::from_angle(ang);
                     let t = left(r);
-                    if *sweep >= 0.0 { t } else { -t }
+                    if *sweep >= 0.0 {
+                        t
+                    } else {
+                        -t
+                    }
                 };
                 (p(*start), dir(*start), p(start + sweep), dir(start + sweep))
             }
@@ -272,7 +292,9 @@ mod tests {
     #[test]
     fn a_circle_of_eight_points_is_a_closed_chain_that_is_smooth_everywhere() {
         let r = 20.0;
-        let pts: Vec<DVec2> = (0..8).map(|k| DVec2::from_angle(k as f64 * std::f64::consts::TAU / 8.0) * r).collect();
+        let pts: Vec<DVec2> = (0..8)
+            .map(|k| DVec2::from_angle(k as f64 * std::f64::consts::TAU / 8.0) * r)
+            .collect();
         let (arcs, lines) = spline_entities(&pts, true, None, None).unwrap();
         assert_eq!((arcs.len(), lines), (16, 0));
         // every arc starts where the one before ends, with the same direction
@@ -280,7 +302,10 @@ mod tests {
             let (_, d0, _, _) = end_of(&arcs[i]);
             let (_, _, e1, d1) = end_of(&arcs[(i + arcs.len() - 1) % arcs.len()]);
             let (s0, _, _, _) = end_of(&arcs[i]);
-            assert!(e1.distance(s0) < 1e-9, "arc {i} does not start where the one before ends: {e1} {s0}");
+            assert!(
+                e1.distance(s0) < 1e-9,
+                "arc {i} does not start where the one before ends: {e1} {s0}"
+            );
             assert!(d0.dot(d1) > 1.0 - 1e-9, "arc {i}: the tangent jumps: {d0} {d1}");
         }
         // and it is a circle to a hair: every junction is at the radius
@@ -292,8 +317,19 @@ mod tests {
 
     #[test]
     fn an_open_curve_with_given_end_directions_leaves_and_arrives_that_way() {
-        let pts = [DVec2::new(0.0, 0.0), DVec2::new(10.0, 6.0), DVec2::new(25.0, 8.0), DVec2::new(40.0, 0.0)];
-        let (arcs, lines) = spline_entities(&pts, false, Some(DVec2::new(0.0, 1.0)), Some(DVec2::new(0.0, -1.0))).unwrap();
+        let pts = [
+            DVec2::new(0.0, 0.0),
+            DVec2::new(10.0, 6.0),
+            DVec2::new(25.0, 8.0),
+            DVec2::new(40.0, 0.0),
+        ];
+        let (arcs, lines) = spline_entities(
+            &pts,
+            false,
+            Some(DVec2::new(0.0, 1.0)),
+            Some(DVec2::new(0.0, -1.0)),
+        )
+        .unwrap();
         assert_eq!(lines, 0);
         let (s, d0, _, _) = end_of(&arcs[0]);
         let (_, _, e, d1) = end_of(arcs.last().unwrap());

@@ -263,7 +263,11 @@ impl Mesh {
         let mut ids: HashMap<(i64, i64, i64), u32> = HashMap::new();
         let mut weld: Vec<u32> = Vec::with_capacity(n);
         for p in &self.positions {
-            let key = ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
+            let key = (
+                (p.x / cell).round() as i64,
+                (p.y / cell).round() as i64,
+                (p.z / cell).round() as i64,
+            );
             let k = ids.len() as u32;
             weld.push(*ids.entry(key).or_insert(k));
         }

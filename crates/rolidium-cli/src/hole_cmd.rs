@@ -6,7 +6,7 @@
 
 use super::{select_face, Runner};
 use glam::DVec3;
-use rolidium_doc::{BodyId, Command, CombineOp};
+use rolidium_doc::{BodyId, CombineOp, Command};
 use rolidium_kernel::{Profile, ProfileSegment, Solid};
 
 /// A screw size: the name, the tap drill of the coarse thread (the hole the thread is cut in), the clearance hole of the medium series (the screw goes through), the diameter and the
@@ -21,14 +21,62 @@ pub struct Screw {
 
 /// M2 to M10 (ISO 261 and 262 for the thread, ISO 273 medium for the clearance, ISO 4762 for the head).
 pub const SCREWS: &[Screw] = &[
-    Screw { name: "M2", tap: 1.6, clearance: 2.4, head: 3.8, head_height: 2.0 },
-    Screw { name: "M2.5", tap: 2.05, clearance: 2.9, head: 4.5, head_height: 2.5 },
-    Screw { name: "M3", tap: 2.5, clearance: 3.4, head: 5.5, head_height: 3.0 },
-    Screw { name: "M4", tap: 3.3, clearance: 4.5, head: 7.0, head_height: 4.0 },
-    Screw { name: "M5", tap: 4.2, clearance: 5.5, head: 8.5, head_height: 5.0 },
-    Screw { name: "M6", tap: 5.0, clearance: 6.6, head: 10.0, head_height: 6.0 },
-    Screw { name: "M8", tap: 6.8, clearance: 9.0, head: 13.0, head_height: 8.0 },
-    Screw { name: "M10", tap: 8.5, clearance: 11.0, head: 16.0, head_height: 10.0 },
+    Screw {
+        name: "M2",
+        tap: 1.6,
+        clearance: 2.4,
+        head: 3.8,
+        head_height: 2.0,
+    },
+    Screw {
+        name: "M2.5",
+        tap: 2.05,
+        clearance: 2.9,
+        head: 4.5,
+        head_height: 2.5,
+    },
+    Screw {
+        name: "M3",
+        tap: 2.5,
+        clearance: 3.4,
+        head: 5.5,
+        head_height: 3.0,
+    },
+    Screw {
+        name: "M4",
+        tap: 3.3,
+        clearance: 4.5,
+        head: 7.0,
+        head_height: 4.0,
+    },
+    Screw {
+        name: "M5",
+        tap: 4.2,
+        clearance: 5.5,
+        head: 8.5,
+        head_height: 5.0,
+    },
+    Screw {
+        name: "M6",
+        tap: 5.0,
+        clearance: 6.6,
+        head: 10.0,
+        head_height: 6.0,
+    },
+    Screw {
+        name: "M8",
+        tap: 6.8,
+        clearance: 9.0,
+        head: 13.0,
+        head_height: 8.0,
+    },
+    Screw {
+        name: "M10",
+        tap: 8.5,
+        clearance: 11.0,
+        head: 16.0,
+        head_height: 10.0,
+    },
 ];
 
 pub fn screw(name: &str) -> Option<&'static Screw> {
@@ -37,10 +85,21 @@ pub fn screw(name: &str) -> Option<&'static Screw> {
 
 /// A disc of the plane `(origin, normal, x_dir)` as a prism of `depth` going against the normal (into the body); with `teardrop` the profile is a circle with a point at the top
 /// (`up` in the plane): the point is two lines at 45 degrees to the vertical, tangent to the circle, so that a hole whose axis is horizontal can be printed without support.
-fn tool(origin: DVec3, normal: DVec3, x_dir: DVec3, radius: f64, depth: f64, teardrop: bool) -> Result<Solid, String> {
+fn tool(
+    origin: DVec3,
+    normal: DVec3,
+    x_dir: DVec3,
+    radius: f64,
+    depth: f64,
+    teardrop: bool,
+) -> Result<Solid, String> {
     let profile = if teardrop {
         let k = std::f64::consts::FRAC_1_SQRT_2;
-        let (t1, t2, apex) = ([radius * k, radius * k], [-radius * k, radius * k], [0.0, radius / k]);
+        let (t1, t2, apex) = (
+            [radius * k, radius * k],
+            [-radius * k, radius * k],
+            [0.0, radius / k],
+        );
         Profile {
             loops: vec![vec![
                 ProfileSegment::Arc {
@@ -95,7 +154,10 @@ impl Runner {
         }
         let n = info.normal.normalize();
         // the points: x y z, one after another, projected onto the plane of the face
-        let pp = w.iter().position(|t| *t == "points").ok_or("'points' is missing: the places of the holes, x y z for each")?;
+        let pp = w
+            .iter()
+            .position(|t| *t == "points")
+            .ok_or("'points' is missing: the places of the holes, x y z for each")?;
         let mut coords = Vec::new();
         for t in &w[pp + 1..] {
             match t.replace(',', ".").parse::<f64>() {
@@ -114,10 +176,27 @@ impl Runner {
             })
             .collect();
         // the diameters
-        let thread = word("thread").map(|t| screw(t).ok_or_else(|| format!("unknown thread '{t}'; the sizes are {}", SCREWS.iter().map(|s| s.name).collect::<Vec<_>>().join(", ")))).transpose()?;
+        let thread = word("thread")
+            .map(|t| {
+                screw(t).ok_or_else(|| {
+                    format!(
+                        "unknown thread '{t}'; the sizes are {}",
+                        SCREWS.iter().map(|s| s.name).collect::<Vec<_>>().join(", ")
+                    )
+                })
+            })
+            .transpose()?;
         let through = w.contains(&"through");
         let depth = num("depth")?;
-        let fit = word("fit").unwrap_or(if thread.is_some() { if through { "clearance" } else { "tap" } } else { "" });
+        let fit = word("fit").unwrap_or(if thread.is_some() {
+            if through {
+                "clearance"
+            } else {
+                "tap"
+            }
+        } else {
+            ""
+        });
         let (shank, head): (f64, Option<(f64, f64)>) = match (thread, num("diameter")?) {
             (Some(s), None) => match fit {
                 "tap" => (s.tap, None),
@@ -134,7 +213,11 @@ impl Runner {
         }
         let extent = {
             let (lo, hi) = solid.bounding_box().map_err(|e| e.to_string())?;
-            let corners = [lo, hi].into_iter().flat_map(|a| [lo, hi].into_iter().flat_map(move |b| [lo, hi].into_iter().map(move |c| DVec3::new(a.x, b.y, c.z))));
+            let corners = [lo, hi].into_iter().flat_map(|a| {
+                [lo, hi]
+                    .into_iter()
+                    .flat_map(move |b| [lo, hi].into_iter().map(move |c| DVec3::new(a.x, b.y, c.z)))
+            });
             let (mut a, mut b) = (f64::MAX, f64::MIN);
             for c in corners {
                 a = a.min(c.dot(n));
@@ -197,7 +280,11 @@ impl Runner {
         }
         let n_tools = tools.len();
         let backup = self.doc.clone();
-        let before = self.doc.body(id).and_then(|b| b.solid.volume().ok()).unwrap_or(0.0);
+        let before = self
+            .doc
+            .body(id)
+            .and_then(|b| b.solid.volume().ok())
+            .unwrap_or(0.0);
         let r = (|| -> Result<(), String> {
             let c = self
                 .doc
@@ -220,7 +307,11 @@ impl Runner {
             self.doc = backup;
             return Err(e);
         }
-        let after = self.doc.body(id).and_then(|b| b.solid.volume().ok()).unwrap_or(0.0);
+        let after = self
+            .doc
+            .body(id)
+            .and_then(|b| b.solid.volume().ok())
+            .unwrap_or(0.0);
         if before - after < 1e-6 * before.max(1.0) {
             self.doc = backup;
             return Err(format!(
@@ -231,15 +322,28 @@ impl Runner {
         }
         self.sync_numbers();
         let what = match (thread, fit) {
-            (Some(s), "tap") => format!("{} hole for the thread (drill {} mm; no thread is modelled)", s.name, shank),
+            (Some(s), "tap") => format!(
+                "{} hole for the thread (drill {} mm; no thread is modelled)",
+                s.name, shank
+            ),
             (Some(s), "clearance") => format!("{} through hole for the screw ({} mm)", s.name, shank),
-            (Some(s), _) => format!("{} hole with a counterbore for the head ({} mm, head {} mm deep {} mm)", s.name, shank, head.map_or(0.0, |h| h.0), head.map_or(0.0, |h| h.1)),
+            (Some(s), _) => format!(
+                "{} hole with a counterbore for the head ({} mm, head {} mm deep {} mm)",
+                s.name,
+                shank,
+                head.map_or(0.0, |h| h.0),
+                head.map_or(0.0, |h| h.1)
+            ),
             (None, _) => format!("hole of {shank} mm"),
         };
         let mut text = format!(
             "{} x {what}, {}{}; removed {:.3} mm3 from body {}",
             points.len(),
-            if through { "through".to_string() } else { format!("{hole_depth} mm deep") },
+            if through {
+                "through".to_string()
+            } else {
+                format!("{hole_depth} mm deep")
+            },
             if tear { ", teardrop (point up)" } else { "" },
             before - after,
             self.body_label(id)

@@ -58,7 +58,6 @@ mod scene_cmd;
 pub use scene_cmd::parse_color;
 pub mod check_cmd;
 pub mod hole_cmd;
-pub mod spline_cmd;
 pub mod mcp;
 pub mod mesh_cmd;
 pub mod numbers;
@@ -66,6 +65,7 @@ pub mod phases;
 pub mod regions;
 pub mod soft;
 pub mod spec;
+pub mod spline_cmd;
 pub mod stl_scale;
 
 #[derive(Debug, thiserror::Error)]
@@ -1797,7 +1797,11 @@ impl Runner {
                         let d: f64 = what.replace(',', ".").parse().map_err(|_| {
                             format!(
                                 "unknown material '{what}'; the materials are: {}, or a density in g/cm3",
-                                rolidium_materials::all().iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")
+                                rolidium_materials::all()
+                                    .iter()
+                                    .map(|m| m.name.clone())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
                             )
                         })?;
                         rolidium_doc::Material {

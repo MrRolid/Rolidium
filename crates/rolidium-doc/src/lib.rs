@@ -2450,7 +2450,11 @@ impl Job {
                     while !rest.is_empty() {
                         let k = rest
                             .iter()
-                            .position(|(_, t)| joined.iter().any(|j| j.distance_to(t).map(|d| d <= 1e-6).unwrap_or(true)))
+                            .position(|(_, t)| {
+                                joined
+                                    .iter()
+                                    .any(|j| j.distance_to(t).map(|d| d <= 1e-6).unwrap_or(true))
+                            })
                             .unwrap_or(0);
                         let item = rest.remove(k);
                         joined.push(item.1.clone());
@@ -2468,7 +2472,13 @@ impl Job {
                     let tool_volume = tool.volume()?;
                     // "do not touch" is said only when the bodies really are apart
                     let apart = || cur.distance_to(tool).map(|d| d > 1e-6).unwrap_or(false);
-                    let name_of = |id: BodyId| st.bodies.iter().find(|b| b.id == id).map(|b| b.name.clone()).unwrap_or_default();
+                    let name_of = |id: BodyId| {
+                        st.bodies
+                            .iter()
+                            .find(|b| b.id == id)
+                            .map(|b| b.name.clone())
+                            .unwrap_or_default()
+                    };
                     let explain = || explain_combine(&cur, tool, &name_of(*target), &name_of(*tool_id), *op);
                     let r = match cur.boolean_checked(tool, bop) {
                         Ok(r) => r,
@@ -2510,7 +2520,9 @@ impl Job {
                     }
                     remap_features(&mut features, &r.history);
                     if bop != BooleanOp::Cut {
-                        tool_colors.extend(carried_face_colors(&st, *tool_id, tool, 1, *target, &r.solid, &r.history));
+                        tool_colors.extend(carried_face_colors(
+                            &st, *tool_id, tool, 1, *target, &r.solid, &r.history,
+                        ));
                     }
                     cur = r.solid;
                     log_tool(*target, tool, bop);
@@ -3282,10 +3294,16 @@ impl Job {
             }
             Command::SetBodiesColor { bodies, color } => {
                 if !color.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)) {
-                    return Err(KernelError::Invalid("a colour is three numbers between 0 and 1".into()).into());
+                    return Err(
+                        KernelError::Invalid("a colour is three numbers between 0 and 1".into()).into(),
+                    );
                 }
                 for id in bodies {
-                    st.bodies.iter_mut().find(|b| b.id == *id).ok_or(DocError::NoSuchBody)?.color = *color;
+                    st.bodies
+                        .iter_mut()
+                        .find(|b| b.id == *id)
+                        .ok_or(DocError::NoSuchBody)?
+                        .color = *color;
                 }
                 Ok(self.done(st, "Colour"))
             }
@@ -3294,7 +3312,11 @@ impl Job {
                     if let Some(m) = st.meshes.iter_mut().find(|m| m.id == *id) {
                         m.visible = *visible;
                     } else {
-                        st.bodies.iter_mut().find(|b| b.id == *id).ok_or(DocError::NoSuchBody)?.visible = *visible;
+                        st.bodies
+                            .iter_mut()
+                            .find(|b| b.id == *id)
+                            .ok_or(DocError::NoSuchBody)?
+                            .visible = *visible;
                     }
                 }
                 Ok(self.done(st, if *visible { "Shown" } else { "Hidden" }))
@@ -3340,7 +3362,10 @@ impl Job {
             Command::SetDocumentMaterial { material } => {
                 if let Some(m) = material {
                     if !(m.density.is_finite() && m.density > 0.0 && m.density < 100.0) {
-                        return Err(KernelError::Invalid("the density must be a positive number (g/cm³)".into()).into());
+                        return Err(KernelError::Invalid(
+                            "the density must be a positive number (g/cm³)".into(),
+                        )
+                        .into());
                     }
                 }
                 for b in st.bodies.iter_mut() {
@@ -4241,7 +4266,11 @@ impl Job {
                 let ends: Vec<LinkId> = st
                     .links
                     .iter()
-                    .filter(|l| l.results.contains(body) || l.kind.mode().target() == Some(*body) || l.sources.contains(body))
+                    .filter(|l| {
+                        l.results.contains(body)
+                            || l.kind.mode().target() == Some(*body)
+                            || l.sources.contains(body)
+                    })
                     .map(|l| l.id)
                     .collect();
                 if st.bodies.iter().any(|b| b.id == *body) {

@@ -6,7 +6,7 @@
 
 use super::{select_face, Runner};
 use glam::DVec3;
-use rolidium_doc::{Command, ItemId};
+use rolidium_doc::Command;
 use rolidium_kernel::Solid;
 
 /// A colour as three numbers 0 to 1: a name (`red`, `steel`, `rubber`...), `#rrggbb`, or three numbers (0 to 1, or 0 to 255 when one of them is over 1).
@@ -158,7 +158,10 @@ impl Runner {
                 let ids = self.scope_bodies()?;
                 let c = parse_color(&w[1..])?;
                 self.doc
-                    .apply(Command::SetBodiesColor { bodies: ids.clone(), color: c })
+                    .apply(Command::SetBodiesColor {
+                        bodies: ids.clone(),
+                        color: c,
+                    })
                     .map_err(err)?;
                 self.say(format!(
                     "colour of {} body(ies) {:.2} {:.2} {:.2}",

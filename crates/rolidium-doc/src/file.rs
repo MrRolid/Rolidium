@@ -840,7 +840,10 @@ pub fn save_to_bytes(
         manifest.insert("group_counter".into(), json!(st.group_counter));
         match &st.material {
             Some(m) => {
-                manifest.insert("document_material".into(), json!({"name": m.name, "density": m.density}));
+                manifest.insert(
+                    "document_material".into(),
+                    json!({"name": m.name, "density": m.density}),
+                );
             }
             None => {
                 manifest.remove("document_material");

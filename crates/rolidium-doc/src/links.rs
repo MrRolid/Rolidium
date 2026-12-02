@@ -1977,8 +1977,14 @@ pub(crate) fn keep_shape_edit(before: &State, after: &mut State, body: BodyId) -
     {
         return Vec::new();
     }
-    let removed = was.solid.boolean_pieces(&is.solid, BooleanOp::Cut).unwrap_or_default();
-    let added = is.solid.boolean_pieces(&was.solid, BooleanOp::Cut).unwrap_or_default();
+    let removed = was
+        .solid
+        .boolean_pieces(&is.solid, BooleanOp::Cut)
+        .unwrap_or_default();
+    let added = is
+        .solid
+        .boolean_pieces(&was.solid, BooleanOp::Cut)
+        .unwrap_or_default();
     let tools: Vec<(Solid, bool)> = removed
         .into_iter()
         .map(|s| (s, false))

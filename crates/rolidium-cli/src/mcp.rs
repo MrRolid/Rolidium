@@ -35,9 +35,10 @@ const MAX_FILE_BYTES: u64 = 200 * 1024 * 1024;
 const INSTRUCTIONS: &str = "Rolidium is a direct-modelling CAD program. Units are millimetres and degrees; Z is up. \
 Typical flow: start_sketch on a plane (xy, xz, yz) or a face, draw closed shapes (sketch_rectangle, sketch_circle, sketch_line, sketch_arc), \
 pull_region to give them thickness (mode cut makes holes and pockets), then round_edges / chamfer_edges / combine_bodies, \
-and save_document / export_stl. Call describe_model to learn the numbers and ids (bodies from 1, faces and edges from 0) that other tools refer to, \
-select_geometry to find faces or edges by a query, and render_view to look at the result (it returns a picture). \
-A failing call leaves the model unchanged and explains what to try instead.";
+and save_document / export_stl. Body numbers (from 1) do not change when another body is deleted; every call that changes the model answers with the bodies it made, changed or deleted, so call describe_model only when you need numbers \
+(it is short; with body=N it lists the faces and edges, ids from 0, of that body) and select_geometry to find faces or edges by a query. Many things go in one call: bodies=[...] for move, colour and visibility, \
+renames, numbers for delete, faces for the colour of faces and for a pull, regions for a pull of several regions of a sketch, add_hole for holes at many points, sketch_spline for a smooth curve, check_collisions to find overlaps. \
+render_view looks at the result (it returns a picture). A failing call leaves the model unchanged and explains what to try instead.";
 
 /// What a tool call returns.
 pub struct ToolOutput {
@@ -346,12 +347,9 @@ impl Server {
             .iter()
             .filter(|o| !d.bodies().iter().any(|b| b.id == o.id))
             .map(|o| {
-                format!(
-                    "{}",
-                    self.runner
-                        .numbers_label_or(o.id)
-                        .map_or(format!("'{}'", o.name), |n| format!("{n} '{}'", o.name))
-                )
+                self.runner
+                    .numbers_label_or(o.id)
+                    .map_or(format!("'{}'", o.name), |n| format!("{n} '{}'", o.name))
             })
             .collect();
         let total = rows.len();

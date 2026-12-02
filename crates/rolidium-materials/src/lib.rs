@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Rolid spol. s r.o.
 // SPDX-License-Identifier: AGPL-3.0-only
+#![allow(clippy::needless_range_loop)]
 //! The materials (shared by the mass of a body in the document and the strength analysis; it was `rolidium_fea::material` before 0.4.2): the modulus of elasticity, the Poisson number, the yield strength and the density, in the units of the analysis (millimetre, newton, megapascal; the density in tonnes
 //! per cubic millimetre, so that a weight in newtons comes out of a mass in tonnes and an acceleration in millimetres per second squared).
 //!

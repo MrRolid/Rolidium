@@ -61,10 +61,6 @@ impl Docks {
         self.obstacles.borrow_mut().insert(kind, rect);
     }
 
-    pub fn clear_obstacle(&self, kind: &'static str) {
-        self.obstacles.borrow_mut().remove(kind);
-    }
-
     pub fn is_moved(&self, kind: &'static str) -> bool {
         self.moved.contains_key(kind)
     }
@@ -93,7 +89,11 @@ impl Docks {
         // a panel that the person did not move keeps clear of the handles that the tool draws in the view (a panel that covers an arrow is a press on the panel, not on the arrow)
         let obstacle = self.obstacles.borrow().get(kind).copied();
         if let (Some(ob), false) = (obstacle, self.moved.contains_key(kind)) {
-            let hits = |p: Pos2| Rect::from_min_size(p, size).expand(8.0).intersects(ob.expand(4.0));
+            let hits = |p: Pos2| {
+                Rect::from_min_size(p, size)
+                    .expand(8.0)
+                    .intersects(ob.expand(4.0))
+            };
             let start = clamp_inside(self.auto.get(kind).copied().unwrap_or(pos), size, screen);
             let mut chosen = start;
             if hits(start) {
@@ -109,7 +109,11 @@ impl Docks {
                     Pos2::new(screen.max.x - size.x - m, c.y - size.y / 2.0),
                     Pos2::new(screen.min.x + m, c.y - size.y / 2.0),
                 ];
-                if let Some(free) = candidates.iter().map(|p| clamp_inside(*p, size, screen)).find(|p| !hits(*p)) {
+                if let Some(free) = candidates
+                    .iter()
+                    .map(|p| clamp_inside(*p, size, screen))
+                    .find(|p| !hits(*p))
+                {
                     chosen = free;
                 }
             }

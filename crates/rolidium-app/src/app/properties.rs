@@ -234,7 +234,9 @@ impl App {
         // one step for the whole document: every body and every body made later has this material (the mass and the strength analysis count with it)
         if ui
             .small_button(tr("Use for all bodies"))
-            .on_hover_text(tr("Sets this material for every body of the document and for the bodies you make later"))
+            .on_hover_text(tr(
+                "Sets this material for every body of the document and for the bodies you make later",
+            ))
             .clicked()
         {
             choice_all = Some(current.clone());

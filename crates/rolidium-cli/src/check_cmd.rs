@@ -71,7 +71,11 @@ impl CollisionReport {
 
 /// The collisions among the bodies `ids` of a document, without changing anything: a quick test with the boxes first (sorted along X, so a few hundred bodies take a moment), then the exact
 /// distance for the pairs whose boxes meet, and for those that touch or overlap the volume they share. `clearance` also reports the pairs that are closer than this (mm).
-pub fn find_collisions(doc: &rolidium_doc::Document, ids: &[BodyId], clearance: f64) -> Result<CollisionReport, String> {
+pub fn find_collisions(
+    doc: &rolidium_doc::Document,
+    ids: &[BodyId],
+    clearance: f64,
+) -> Result<CollisionReport, String> {
     let t0 = std::time::Instant::now();
     let clearance = clearance.max(0.0);
     let mut boxes: Vec<(BodyId, DVec3, DVec3)> = Vec::new();
@@ -118,7 +122,12 @@ pub fn find_collisions(doc: &rolidium_doc::Document, ids: &[BodyId], clearance: 
             });
             continue;
         }
-        let scale = a.solid.volume().unwrap_or(0.0).min(b.solid.volume().unwrap_or(0.0)).max(1e-9);
+        let scale = a
+            .solid
+            .volume()
+            .unwrap_or(0.0)
+            .min(b.solid.volume().unwrap_or(0.0))
+            .max(1e-9);
         let shared = a
             .solid
             .boolean(&b.solid, BooleanOp::Common)
@@ -176,15 +185,27 @@ impl Runner {
                     let (na, nb) = (self.body_label(p.a), self.body_label(p.b));
                     let (na, nb) = (na.min(nb), na.max(nb));
                     pairs.push(match p.kind {
-                        CollisionKind::Overlap => json!({"a": na, "b": nb, "kind": "overlap", "overlap_mm3": round(p.value)}),
+                        CollisionKind::Overlap => {
+                            json!({"a": na, "b": nb, "kind": "overlap", "overlap_mm3": round(p.value)})
+                        }
                         CollisionKind::Touch => json!({"a": na, "b": nb, "kind": "touch", "distance_mm": 0}),
-                        CollisionKind::Near => json!({"a": na, "b": nb, "kind": "near", "distance_mm": round(p.value)}),
+                        CollisionKind::Near => {
+                            json!({"a": na, "b": nb, "kind": "near", "distance_mm": round(p.value)})
+                        }
                     });
                 }
                 pairs.sort_by(|x, y| {
                     let key = |v: &Value| {
                         (
-                            v["kind"].as_str().map(|k| if k == "overlap" { 0 } else if k == "touch" { 1 } else { 2 }),
+                            v["kind"].as_str().map(|k| {
+                                if k == "overlap" {
+                                    0
+                                } else if k == "touch" {
+                                    1
+                                } else {
+                                    2
+                                }
+                            }),
                             v["a"].as_u64(),
                             v["b"].as_u64(),
                         )
