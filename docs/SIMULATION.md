@@ -102,6 +102,8 @@ The times of the prototype on a loaded machine (the debug build of the project, 
 |---|---|---|---|
 | beam 100 x 10 x 10, 2.5 mm | 3 840 | 19 683 | 7.7 s (0.07 / 0.28 / 7.3 / 0.07) |
 | L-bracket of `examples/01-bracket.txt`, 2 mm | 11 567 | 61 968 | 18.6 s (2.4 / 1.3 / 14.8 / 0.1) |
+| the same, 1.5 mm | 28 541 | 142 119 | 71 s (3.6 / 1.2 / 66 / 0.3), the machine was loaded by about 80 |
+| the same, 1 mm | 110 231 | 500 526 | 500 s (8.7 / 15 / 474 / 1.2), the machine was loaded by about 80 |
 
 The solution (the factorisation) is most of the time. For the window the goal is 50 000 elements in under a minute on the computer of the person; the way: the factorisation on several threads (it is a library that can), the
 assembly on threads, a quick preview with the elements of the first order.
@@ -178,7 +180,9 @@ image stress.png iso 1280 720     # the map of the von Mises stress on the defor
 safety factor, the check of the forces, warnings) and the picture.
 
 Example of the L-bracket of `examples/01-bracket.txt`, held by the bottom of the plate, 200 N sideways on the top of the wall, aluminium 6061-T6, elements of 2 mm: 20 656 nodes, 11 567 elements, 61 968 unknowns, 18.6 s on a loaded
-machine; the largest movement 0.223 mm at the top of the wall. (The largest stress that the calculation gives is at the edge of one of the holes of the wall and depends on the mesh: see the sizes below.)
+machine; the largest movement 0.223 mm at the top of the wall. **The largest stress of this part is not to be trusted:** it is a peak at the edge of a hole and depends on the mesh (241 MPa at 2 mm, 192 MPa at 1.5 mm,
+115 MPa at 1 mm, somewhere else each time), while the movement is steady (0.223, 0.239 and 0.228 mm). The calculation also says that 17 to 19 % of the elements on the boundary were left out (the walls of 5 mm and the holes of
+6 and 8 mm are of two to four elements). This is the state of the mesher (D96): for a part like this the map shows where the stress is high, and the number at the peak is an upper estimate.
 
 ## 7. What the window needs (D98)
 
