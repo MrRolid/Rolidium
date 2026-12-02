@@ -989,6 +989,7 @@ A quick test with the boxes of the bodies comes first, so an assembly of hundred
         &[
             p("clearance", Kind::Num, "Also report the pairs that are closer than this (default 0: only overlaps and touching)").unit("mm").opt().word("clearance").range(0.0, 1.0e4),
             p("limit", Kind::Int, "Most pairs listed (default 100, overlaps first)").opt().word("limit").range(1.0, 5000.0),
+            p("time_limit", Kind::Num, "Seconds the exact measuring may take (default 60); a result that is cut short says how many pairs were not measured").unit("s").opt().word("time_limit").range(1.0, 3600.0),
             BODIES,
         ],
         false,

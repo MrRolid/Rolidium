@@ -1750,3 +1750,4 @@ not closed: {} open edges => no cerrado: {} aristas abiertas
 {} and {}: overlap {} mm³ => {} y {}: solape {} mm³
 {} and {}: touch => {} y {}: contacto
 {} and {}: {} mm apart => {} y {}: a {} mm
+The time limit ended the check: {} pairs were not measured => El límite de tiempo terminó la comprobación: {} pares no se midieron

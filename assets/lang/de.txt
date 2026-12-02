@@ -1750,3 +1750,4 @@ not closed: {} open edges => nicht geschlossen: {} offene Kanten
 {} and {}: overlap {} mm³ => {} und {}: Überschneidung {} mm³
 {} and {}: touch => {} und {}: Berührung
 {} and {}: {} mm apart => {} und {}: {} mm Abstand
+The time limit ended the check: {} pairs were not measured => Das Zeitlimit hat die Prüfung beendet: {} Paare wurden nicht gemessen

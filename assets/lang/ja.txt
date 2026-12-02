@@ -1750,3 +1750,4 @@ not closed: {} open edges => 閉じていません: 開いた辺{}本
 {} and {}: overlap {} mm³ => {}と{}: 重なり {} mm³
 {} and {}: touch => {}と{}: 接触
 {} and {}: {} mm apart => {}と{}: {} mm離れている
+The time limit ended the check: {} pairs were not measured => 制限時間でチェックが終了しました: {}組が未測定です

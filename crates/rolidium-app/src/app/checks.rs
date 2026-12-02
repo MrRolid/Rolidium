@@ -68,7 +68,7 @@ impl App {
             .name("rolidium-collisions".into())
             .stack_size(64 << 20)
             .spawn(move || {
-                let r = find_collisions(&doc, &ids, clearance);
+                let r = find_collisions(&doc, &ids, clearance, std::time::Duration::from_secs(120));
                 let _ = tx.send(r);
                 ctx_done.request_repaint();
             });
@@ -146,6 +146,12 @@ impl App {
                 }
                 if rev != self.doc.revision() {
                     ui.weak(tr("The model has changed since: check again"));
+                }
+                if rep.unchecked > 0 {
+                    ui.colored_label(
+                        crate::theme::rgb(240, 200, 110),
+                        trf("The time limit ended the check: {} pairs were not measured", &[rep.unchecked.to_string()]),
+                    );
                 }
                 if rep.pairs.is_empty() {
                     ui.label(tr("No collisions"));

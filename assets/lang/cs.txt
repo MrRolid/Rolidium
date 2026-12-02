@@ -1750,3 +1750,4 @@ not closed: {} open edges => není uzavřené: {} otevřených hran
 {} and {}: overlap {} mm³ => {} a {}: překryv {} mm³
 {} and {}: touch => {} a {}: dotyk
 {} and {}: {} mm apart => {} a {}: {} mm od sebe
+The time limit ended the check: {} pairs were not measured => Časový limit ukončil kontrolu: {} dvojic nebylo změřeno

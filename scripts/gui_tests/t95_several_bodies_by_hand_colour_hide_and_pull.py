@@ -35,6 +35,11 @@ cols = {c["id"]: c["color"] for c in p["extra"]["colors"]}
 check(all(cols[i][0] > 0.8 and cols[i][1] < 0.4 for i in ids[:3]), f"the three marked bodies are red: {[cols[i] for i in ids[:3]]}")
 check(cols[ids[3]][0] < 0.8, f"the fourth is not: {cols[ids[3]]}")
 shot("01-three-red")
+# what is drawn follows the document: the marked bodies are red in the picture, the fourth is not
+px = pixel("01-three-red", *screen(p, "b"))
+check(px[0] > px[2] + 40, f"the second body is drawn red: {px}")
+px4 = pixel("01-three-red", *screen(p, "d"))
+check(px4[0] <= px4[2] + 40, f"the fourth body is not drawn red: {px4}")
 # one step of Undo takes the colour from all three
 key("z", ctrl=True)
 p = settle(0.8)
@@ -56,6 +61,8 @@ p = settle(0.8)
 vis = {b["id"]: b["visible"] for b in p["bodies"]}
 check(not any(vis[i] for i in ids[:3]) and vis[ids[3]], f"the three marked bodies are hidden, the fourth is not: {vis}")
 shot("02-hidden")
+px = pixel("02-hidden", *screen(p, "b"))
+check(not (px[0] > px[2] + 40), f"a hidden body is not drawn: {px}")
 key("z", ctrl=True)
 p = settle(0.8)
 check(all(b["visible"] for b in p["bodies"]), "one Ctrl+Z shows all of them again")

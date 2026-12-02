@@ -3203,6 +3203,8 @@ impl App {
                 }
                 | Command::DeleteLink { .. }
                 | Command::SetBodyColor { .. }
+                | Command::SetBodiesColor { .. }
+                | Command::SetBodiesVisible { .. }
                 | Command::SetFaceColor { .. }
         );
         // a command that is made here and not on the worker can still change bodies (a curve edited, the sweeps along it follow): their

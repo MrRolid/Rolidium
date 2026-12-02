@@ -61,6 +61,8 @@ pub struct CollisionReport {
     /// The pairs whose boxes meet (the only ones measured exactly).
     pub candidates: usize,
     pub millis: u64,
+    /// The exact measuring stopped at the time limit: the pairs that were not measured (the cheapest pairs are measured first).
+    pub unchecked: usize,
 }
 
 impl CollisionReport {
@@ -75,6 +77,7 @@ pub fn find_collisions(
     doc: &rolidium_doc::Document,
     ids: &[BodyId],
     clearance: f64,
+    budget: std::time::Duration,
 ) -> Result<CollisionReport, String> {
     let t0 = std::time::Instant::now();
     let clearance = clearance.max(0.0);
@@ -101,7 +104,16 @@ pub fn find_collisions(
         candidates: candidates.len(),
         ..Default::default()
     };
-    for (i, j) in &candidates {
+    // the pairs of simple bodies first (the exact distance of two bodies of many faces takes the longest): within the time limit as many pairs as possible are measured
+    candidates.sort_by_key(|(i, j)| {
+        let faces = |k: usize| doc.body(boxes[k].0).map_or(0, |b| b.solid.face_count());
+        faces(*i) + faces(*j)
+    });
+    for (done, (i, j)) in candidates.iter().enumerate() {
+        if t0.elapsed() > budget {
+            report.unchecked = candidates.len() - done;
+            break;
+        }
         let (a, b) = (
             doc.body(boxes[*i].0).ok_or("a body is gone")?,
             doc.body(boxes[*j].0).ok_or("a body is gone")?,
@@ -179,7 +191,8 @@ impl Runner {
                 } else {
                     self.scope_bodies()?
                 };
-                let r = find_collisions(&self.doc, &ids, clearance)?;
+                let limit_s = after("time_limit")?.unwrap_or(60.0).clamp(1.0, 3600.0);
+                let r = find_collisions(&self.doc, &ids, clearance, std::time::Duration::from_secs_f64(limit_s))?;
                 let mut pairs: Vec<Value> = Vec::new();
                 for p in &r.pairs {
                     let (na, nb) = (self.body_label(p.a), self.body_label(p.b));
@@ -222,8 +235,10 @@ impl Runner {
                     "near": r.count(CollisionKind::Near),
                     "pairs": pairs,
                     "truncated": truncated,
+                    "complete": r.unchecked == 0,
+                    "unchecked_pairs": r.unchecked,
                     "time_ms": r.millis,
-                    "note": "kind overlap: they share volume (overlap_mm3); touch: they meet with faces or edges and share none; near (only when clearance > 0): the gap is distance_mm. Pairs whose boxes are apart are not listed.",
+                    "note": "kind overlap: they share volume (overlap_mm3); touch: they meet with faces or edges and share none; near (only when clearance > 0): the gap is distance_mm. Pairs whose boxes are apart are not listed. When complete is false the time limit (time_limit) ended the exact measuring: unchecked_pairs pairs whose boxes meet were not measured (the pairs of the simplest bodies are measured first); call again with bodies=[...] for the rest, or with a longer time_limit.",
                 });
                 self.say(v.to_string());
                 Ok(true)
