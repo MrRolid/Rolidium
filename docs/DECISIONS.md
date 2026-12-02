@@ -799,3 +799,73 @@ The person tried the live MCP on a second computer (Linux Mint 22.3, X11, a Rade
   the history (saved with it) and in the replay; the gradient and the shadow are in the snapshots and in the pictures of the sequence (the same formula on the processor).
 * **The channel**: a second window says which file the first one listens on; a socket left by a killed window is taken over, and a window that could not listen looks again every two seconds (test t90).
 * **The log** has a line when the program ends properly; the report of a problem does not call the next start a restart after a crash when the line is there.
+
+## D94. The fixes of 0.4.2: the same result every time, a round that does not take minutes, the test t39
+
+* **The conversion of a mesh must give the same solid for the same file** (`rolidium-mesh`). *Cause of the unstable test* `the_accuracy_larger_than_the_error_of_the_points_...`: in `fit::merge_regions` the pairs of patches of
+  the same round surface were taken from a `HashSet` (its order is different in every run), the patch that happened to be the root of a group kept its own surface, and that surface fits the other patches of the group
+  worse or better: the same mesh was a cylinder in one run and flat strips in the next (the test failed in about 7 runs of 10). *Fix:* the pairs are taken in order (`BTreeSet`), the smallest patch is the root, and the surface of
+  the merged patch is **fitted again to all its triangles** within the tolerance of the conversion; where it does not fit, the pieces were noise and are flat faces (so a rough mesh gives flat faces at the fine accuracy and a
+  cylinder at the coarse one, the behaviour that the accuracy is meant to give, D84). The other places that took the order of a hash map (`convert::loops_of`, `check::separate_pinches`) are sorted. The test
+  `mesh_determinism.rs` converts the same meshes ten times and compares the kinds and the numbers of the faces and the volume (it failed on the old code). *Not compared:* before and after on the private files (the
+  results of the private files after the change are plausible, the earlier numbers were not kept).
+* **The round "the largest that fits"** (`round_edges_fit`). The old search made about fifty tries of a round of the whole body in the kernel (by halving and narrowing, for every edge alone, and then the scale of all together).
+  *What was measured:* on a hollow box 80 x 60 x 30 mm (walls 2 mm) with eight posts and an opening in the floor made of a circle and a rectangle (47 faces) one try takes 0.01 to 0.2 s and the whole search 4.9 s; the shell link
+  of the body made it 5.5 s before a refusal. The three minutes of the person (a body with the same shape and an older shell) are **not reproduced** (the file is not here): a try there was about 3 s, and the number of tries
+  is what the search controls. *Fix:* the radius of an edge is limited beforehand by how deep its faces are across the edge (a plane face with a straight edge, a cylinder with a circular edge, only where the two faces are square
+  to each other; nine tenths of it, so that no sliver of a tenth of the wall is left standing: the old search left 0.01 mm), then all the edges are tried together at that limit and at steps of a few per cent down (at most eight
+  tries), once more between the last two; edges that fit alone with a small radius are the last way. Every try asks for a cancel, tells how far it is (`Looking for the largest radius that fits`) and the result is in the log
+  with the tries and the time (`kernel round-fit-done ...`). *Now:* the same box 0.24 s (5 tries at most) and no face under 2 mm2 (test `round_fit_time.rs`). The halving of `largest_working_size` stops at 1/256 of the size.
+  The thin face at the joint of the circle and the rectangle that the person saw is this sliver (a round of nearly the whole depth of a wall); the geometry of the result is a valid solid.
+* **The test t39** (a drag of an arrow of the Move tool) failed now and then on a loaded machine. It was reproduced by loading the machine with 24 busy loops (the old test failed in 2 runs of 2). *Causes found:* (1) `drag`
+  pressed the button and moved the pointer within one frame of a slow program (now it waits for a frame after the press); (2) the test read the places of the arrows while the view was still turning, so that a drag started where
+  the arrow had been (once in the status bar): the test now waits until the arrows stand still and skips an arrow that ends outside the view; (3) the window was given the focus before it was on the screen (`BadMatch` at
+  the start): the test waits for the first frames. The window code was not changed.
+
+## D95. Simulation is the main direction; the goals for 0.5
+
+The person wants simulations as soon as possible; they are the main direction of the project. **The main novelty of 0.5 is the first usable strength analysis** (the goals are in `docs/ROADMAP.md`, "Goals for 0.5" and
+"Simulation"; the design is in `docs/SIMULATION.md`). The order: (1) the strength analysis (linear statics, tetrahedra, supports, forces, pressures, materials with the source of the numbers, the von Mises map, the smallest
+safety factor; for 3D printing the direction of printing with a lower strength across the layers and the warning that a part with a filling and layers is not a solid piece), (2) the strength further (load cases, natural
+frequencies, a tool of the MCP), (3) a virtual wind tunnel by the lattice Boltzmann method on the graphics card (rough, marked so), (4) an exchange of files with an OpenFOAM that the person runs on their own (no linking, nothing
+shipped). The series 0.4.x goes on (D92) until the goals for 0.5 are met, the first of them being the strength analysis. *Rules for the work:* the methods are taken from textbooks and the literature; the source code and
+the documentation of other CAD and simulation programs are not read; a library is taken only with a licence without GPL and AGPL (`cargo deny`), a C++ library is built statically like Open CASCADE, for Linux and for Windows.
+
+## D96. The volume mesh of tetrahedra: what was compared, what was chosen
+
+The analysis needs a mesh of tetrahedra from a body of the kernel (with holes and rounds), with the faces of the body known on its boundary (to say where a support and a force are).
+
+* **Gmsh** (GPL-2 or later), **TetGen** (AGPL, or a commercial licence) and the package for meshing of **CGAL** (GPL, or a commercial licence): excluded by the licence.
+* **Netgen / nglib** (LGPL-2.1 or later): the licence is allowed (`deny.toml` lists LGPL); it makes tetrahedra from a closed surface of triangles (the function of its library that the documentation describes) and is built by
+  CMake. *Not tried:* there is no build of it here, and the static build for Linux and for Windows (a large C++ code, the build time, the size, the relinking that the LGPL asks for) is a work of its own. It is the first
+  candidate if the mesher below is not enough.
+* **Open CASCADE** has no volume mesher in its free part (its mesh is a mesh of surfaces).
+* **Rust crates:** `spade` and similar make a Delaunay triangulation in the plane only; the wrappers of TetGen carry its licence. None was found that makes tetrahedra from a surface under a permissive licence.
+* **An own mesher** (`rolidium-fea::mesh`), chosen for the prototype: a lattice of cubes cut into six tetrahedra (the cutting along a diagonal that every textbook of the finite element method shows), the tetrahedra whose
+  centre is inside are kept (a vertical line is cut by the surface, the heights of the cuts are sorted), the nodes of the boundary move to the closest point of the face of their triangles, and between two faces to the place
+  where they meet (an edge of the body stays an edge, and the plane of a symmetry stays a plane), the flat or turned tetrahedra are left out, the nodes are smoothed along the surface, the nodes in the middle of the edges of the
+  boundary go to the surface where the element stays valid. **Limits:** the lattice is fitted to the box round the body (a block is meshed without any distortion, a curved surface to the size of the elements); a feature
+  smaller than an element is lost; a wall of one or two elements is meshed roughly (stiffer in bending), and where the lattice cuts a thin wall at an angle some boundary elements are left out (the number is told, and the result
+  near them is not to be trusted); the quality of the elements is not guaranteed, and the stress at a curved boundary converges slowly (the plate with a hole: -10 %, -6 %, +0.2 % at three sizes). **The next step**, if the
+  quality is not enough: the isosurface stuffing (Labelle and Shewchuk, 2007), which cuts the lattice by the surface and has a guaranteed bound of the angles, or Netgen.
+
+## D97. The element, the solution, the materials
+
+* **The element:** the tetrahedron with ten nodes (quadratic, isoparametric: the edges of the boundary may be curved), four points of integration, the strain matrix and the stiffness as in the textbooks of the finite
+  element method; linear elastic isotropic material. The load of a face is spread over its triangles (a force over the area; a pressure against the normal), as the consistent load of the quadratic triangle (the nodes
+  in the middle of the edges). A support takes away all three movements of a face, or one or two of them (the plane of a symmetry; the movement of the others is free).
+* **The solution:** the rows of the held nodes are taken out, and the sparse system is solved by the sparse Cholesky factorisation of `faer` (MIT; a pure Rust library: no C++ build, the same for Linux and Windows; it brings
+  `gemm` and others, the Cargo.lock grew by about a thousand lines). The advisory RUSTSEC-2024-0436 (the macro crate `paste` is no longer maintained, no vulnerability) is ignored in `deny.toml` with this reason. The
+  stress is worked out in every element at its ten nodes and the values of the elements that share a node are averaged.
+* **The materials** are in a table with a source for every row (typical values of handbooks and data sheets, rounded); the plastics of 3D printing are marked: the strength across the layers is a part of the strength
+  along them (the factor is given by the person), and the result for a printed part is told to be an estimate. The check of the result is the equality of the forces (the loads and the reactions) printed with it.
+* **The checks** (`rolidium-fea/tests/verification.rs`, `rolidium-cli/tests/analysis_verification.rs`): a cantilever beam (deflection and bending stress), a plate with a hole in tension (the concentration of stress of Peterson),
+  a thick pipe under pressure (the formulas of Lame), each at three sizes of the elements; the tables are in `docs/SIMULATION.md`.
+
+## D98. What the window and 0.5 need
+
+The interface for now is the command line only (`rolidium analyze <setup>`; D95). For the window: a panel *Analysis* (the material, the faces to hold and to load by clicking them, the size of the elements, Run with progress and
+Cancel on a thread of its own like the other long operations), the map on the part in the view with a bar of colours and the largest values, the deformation with a scale, a section through the part; the setup saved in the file
+(the format of the file stays 2, new optional entries); the list of the refusals with a next step; a mesher that is robust (D96); the time under a minute for 50 000 elements (the solution of the present prototype takes 15 s
+for 62 000 unknowns on a loaded machine, so a factor of a few is needed: threads in the assembly, the elements of the first order for a quick preview); the translations; a tool of the MCP. Not before 0.5: contacts, loads
+by weight and by acceleration, the temperature, the nonlinear material and large movements.

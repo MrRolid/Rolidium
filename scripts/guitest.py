@@ -154,7 +154,14 @@ def type_text(text):
 def drag(x0, y0, x1, y1, steps=14):
     move(x0, y0)
     time.sleep(0.2)
+    f0 = probe()["frame"]
     button(1, True)
+    # the press has to be seen by a frame of its own before the pointer moves away: a loaded program takes the press and the moves of 0.3 s in one frame, tests the arrow under the
+    # pointer where it is by then (not where the press was) and takes the drag for nothing (t39 failed now and then for this reason)
+    t_end = time.time() + 3.0
+    while time.time() < t_end and probe()["frame"] <= f0:
+        time.sleep(0.05)
+    time.sleep(0.1)
     for i in range(1, steps + 1):
         move(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
     return lambda: button(1, False)
@@ -162,6 +169,16 @@ def drag(x0, y0, x1, y1, steps=14):
 
 def focus_app_window():
     """No window manager runs in Xvfb, so give the program window the keyboard focus."""
+    # the window has to be on the screen before it gets the focus (on a loaded machine it is not after a second: XSetInputFocus then fails with BadMatch and ends the test)
+    t_end = time.time() + 90.0
+    while time.time() < t_end:
+        try:
+            with open(PROBE) as f:
+                if json.load(f).get("frame", 0) >= 2:
+                    break
+        except Exception:
+            pass
+        time.sleep(0.2)
     x11.XDefaultRootWindow.restype = ctypes.c_ulong
     root = x11.XDefaultRootWindow(D)
     r, p = ctypes.c_ulong(), ctypes.c_ulong()

@@ -5,6 +5,7 @@
 axes, with the camera above, below, behind and at the side, and after the body was turned by 180 degrees."""
 # FIXTURE: box 40 30 20; box 10 10 10
 from guitest import *
+import json
 
 W = os.environ["ROLIDIUM_WORK"]
 time.sleep(1.0)
@@ -23,13 +24,37 @@ def centre_of(q, kind, ident):
     return [(b[i] + b[i + 3]) / 2 for i in range(3)]
 
 
+def stable_arrows(timeout=40.0):
+    """The arrows of the Move tool once they have stopped moving on the screen (the view is still turning for a while on a loaded machine; the places read before were from the middle of it,
+    and a drag that starts where the arrow was ended in the status bar: t39 failed on a loaded machine for this reason)."""
+    last, same, t0 = None, 0, time.time()
+    while time.time() - t0 < timeout:
+        q = probe()
+        arr = q["extra"]["move_arrows"]
+        if arr and arr["centre"] and not q["busy"]:
+            if last is not None and all(
+                abs(a - b) < 0.6
+                for k in ("centre", "x", "y", "z")
+                if arr.get(k) and last.get(k)
+                for a, b in zip(arr[k], last[k])
+            ):
+                same += 1
+                if same >= 3:
+                    return q, arr
+            else:
+                same = 0
+            last = arr
+        time.sleep(0.15)
+    q = probe()
+    return q, q["extra"]["move_arrows"]
+
+
 def try_axes(label, kind, ident, row):
     for ax, name in enumerate("xyz"):
         key("m")
         settle(0.3)
         click(*steady(row))
-        q = settle(0.6)
-        arr = q["extra"]["move_arrows"]
+        q, arr = stable_arrows()
         if not arr or not arr["centre"] or not arr[name]:
             check(False, f"{label} {kind} {name}: no arrow")
             continue
@@ -41,6 +66,9 @@ def try_axes(label, kind, ident, row):
             continue
         ux, uy = dx / ln, dy / ln
         x0, y0 = c[0] + dx * 0.9, c[1] + dy * 0.9
+        if not (vx + 5 < x0 < vx + vw - 5 and vy + 5 < y0 < vy + vh - 45):
+            print(f"skip {label} {kind} {name}: the arrow ends outside the view ({x0:.0f}, {y0:.0f})")
+            continue
         before = centre_of(q, kind, ident)
         # a drag that the window did not take (the press came while it was busy with the frame before) is made again: the test is about the direction of the move
         for attempt in range(3):
@@ -57,6 +85,9 @@ def try_axes(label, kind, ident, row):
                 time.sleep(0.2)
             if moved_now:
                 break
+            z = probe()
+            print(f"attempt {attempt} of {label} {kind} {name} did not move the body: busy {z['busy']} mesh_job {z['mesh_job']} arrows {z['extra'].get('move_arrows')} drag from ({x0:.0f}, {y0:.0f}) by ({ux * 40:.0f}, {uy * 40:.0f})")
+            shot(f"t39-attempt-{label}-{name}-{attempt}")
             settle(0.5)
         q = wait_for(lambda z: not z["busy"] and abs(centre_of(z, kind, ident)[ax] - before[ax]) > 1e-6, f"{label} {kind} {name}: the body moved", 20)
         after = centre_of(q, kind, ident)

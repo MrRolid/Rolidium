@@ -1,0 +1,7 @@
+# The L-bracket of ../01-bracket.txt: bolted by its plate (the bottom face is held), 200 N sideways on the top of the wall
+model ../models/01-bracket.rolidium
+material aluminium 6061-T6
+size 2
+fix face near 30 -20 0
+force face near 2.5 -20 45 200 0 0
+image bracket-stress.png iso 1280 720

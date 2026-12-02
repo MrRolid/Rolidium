@@ -1,0 +1,2 @@
+# A beam 100 x 10 x 10 mm (the cantilever of examples/analysis/beam.txt)
+box 100 10 10

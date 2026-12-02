@@ -236,17 +236,37 @@ Nothing here is done, and it is not decided which parts will be in the open core
 
 ## Goals for 0.5
 
-The series 0.4.x goes on until these are met (D92). Each one is a test that can be run, not a feeling:
+The series 0.4.x goes on until these are met (D92). **The main novelty of 0.5 is the first usable strength analysis** (D95): simulation is the main direction of the project from here on, and the version 0.5 is the one that
+brings it to the window. Each goal is a test that can be run, not a feeling:
 
-1. **A beginner builds a part from the guide.** A person who has never used a 3D program builds a plate with holes and a hollow box with a lid from `docs/GUIDE` in 30 minutes, without asking anybody (tried with at least three people).
-2. **No stop that has no way out.** Every refusal of the program says what to do next and does it with one click (the way out of a body held by a link is an example, D89); a list of the refusals is checked by a test that
+1. **The first usable strength analysis (the main goal).** In the window, a person chooses a body, a material (a table with the modulus, the Poisson number, the yield strength and the density, with the source of the numbers),
+   the faces that are held and the forces or pressures on faces, and gets in under a minute (for a part of up to 50 000 elements on the computer of the person) the map of the von Mises stress on the deformed part, the largest
+   stress and movement and the smallest safety factor. It is checked against the cases that can be worked out by hand (a cantilever beam, a plate with a hole, a thick pipe under pressure) to within a few per cent at the finest of
+   three meshes (the table is in `docs/SIMULATION.md`), and the text of the result says what it does not know. For a part for 3D printing the direction of printing can be chosen, the strength across the layers is lower, and the
+   result is called an estimate where the part has a filling and layers. The prototype for the command line is there since 0.4.2 (`rolidium analyze`).
+2. **A beginner builds a part from the guide.** A person who has never used a 3D program builds a plate with holes and a hollow box with a lid from `docs/GUIDE` in 30 minutes, without asking anybody (tried with at least three people).
+3. **No stop that has no way out.** Every refusal of the program says what to do next and does it with one click (the way out of a body held by a link is an example, D89); a list of the refusals is checked by a test that
    every message has a next step.
-3. **Reliability.** 100 scripted scenarios (the demos, the examples, the scenarios of the live MCP) run without a crash or a wrong result on Linux and on Windows, and a fault inside the kernel never loses work (also on Windows).
-4. **The live MCP on Windows** has been tried by a person on a real machine (the named pipe), and a recording made with it has been published.
-5. **Speed on an old computer.** A model of 100 bodies turns at 30 frames a second and a pull of a face takes under a second on the old computer of the person (4 cores, a passive Radeon).
-6. **Sketches that hold.** Dimensions and constraints in a sketch (equal, parallel, tangent, symmetric) so that a dimension can be changed later, and a sketch that follows the face it was drawn on.
-7. **Files.** What is saved is opened by every later 0.4.x and by 0.5; STEP round trip keeps names and colours.
-8. **Translations** are complete in all five languages for every window of the program, checked by the test, and read by a native speaker for Czech and German.
+4. **Reliability.** 100 scripted scenarios (the demos, the examples, the scenarios of the live MCP) run without a crash or a wrong result on Linux and on Windows, and a fault inside the kernel never loses work (also on Windows).
+5. **The live MCP on Windows** has been tried by a person on a real machine (the named pipe), and a recording made with it has been published.
+6. **Speed on an old computer.** A model of 100 bodies turns at 30 frames a second and a pull of a face takes under a second on the old computer of the person (4 cores, a passive Radeon).
+7. **Sketches that hold.** Dimensions and constraints in a sketch (equal, parallel, tangent, symmetric) so that a dimension can be changed later, and a sketch that follows the face it was drawn on.
+8. **Files.** What is saved is opened by every later 0.4.x and by 0.5; STEP round trip keeps names and colours.
+9. **Translations** are complete in all five languages for every window of the program, checked by the test, and read by a native speaker for Czech and German.
+
+## Simulation
+
+Simulation is the main direction of the project (D95). The order is the order of the work; the design, the method, the checks and the limits are in [SIMULATION.md](SIMULATION.md).
+
+1. **Strength analysis (the goal of 0.5).** Linear statics, a volume mesh of tetrahedra, a fixed support and a force or a pressure on faces, materials with the modulus of elasticity, the Poisson number, the yield strength and the
+   density (metals and the usual materials for 3D printing, with rough values and where they come from), the map of the von Mises stress, the enlarged deformation, the smallest safety factor. For 3D printing: the direction of
+   printing with a lower strength in the direction Z, and a clear warning that a print with a filling and layers is not a solid piece of the material and the result is an estimate.
+2. **Strength, further.** Several load cases, natural frequencies, a tool of the MCP so that an agent can run the calculation, read the result and change the model (the rule of the MCP stays: files under `--root`, nothing is run).
+   Contacts, bolt pre-load and sliding supports in the window; a mesh that follows the small features (the isosurface stuffing or a library, D96); the stress without the singularities at supports.
+3. **A virtual wind tunnel.** A rough calculation of the flow of air and of water by the lattice Boltzmann method on the graphics card through wgpu: streamlines, the pressure on the surface, the comparison of the drag of
+   variants. It is marked as a rough one everywhere. Uses: cooling in a 3D printer, the keel and the rudder of a boat, covers, drones. The surface of the water with waves comes later.
+4. **An exchange with OpenFOAM** that the person starts on their own: an export of the flow task (the surface, the dictionaries of the case) and a read of the result for display. Only an exchange of files: no linking of code, nothing
+   is shipped with the program.
 
 ## A network channel for the live MCP (possible, not planned)
 

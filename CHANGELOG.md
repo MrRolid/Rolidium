@@ -8,7 +8,27 @@ features is visible. 0.2.0 is the first public release.
 
 ## [Unreleased] - 0.4.2
 
-(The series 0.4.x goes on until the goals of usability in `docs/ROADMAP.md` are met, D92.)
+(The series 0.4.x goes on until the goals in `docs/ROADMAP.md` are met, D92. **Simulation is the main direction of the project and the first usable strength analysis is the main novelty of 0.5**, D95.)
+
+### Added
+- **A prototype of the strength analysis for the command line** (`rolidium analyze <setup.txt>`, D95 to D98, `docs/SIMULATION.md`): a volume mesh of tetrahedra with ten nodes made from the surface of a body, linear
+  elasticity, the supports (a fixed face, or a face that only slides) and the loads (a force over a face, a pressure on a face), a sparse Cholesky solution, the stress by von Mises at the nodes, the largest movement and stress
+  with their places, the smallest safety factor, the check of the forces, and a picture of the stress map on the deformed part. A table of 13 materials with the source of every row (metals and the materials of 3D printers;
+  `rolidium analyze --materials`), the direction of printing with a lower strength across the layers (a second safety factor) and the warning that a printed part is an estimate. New crate `rolidium-fea`; the library `faer`
+  (MIT) solves the system. Checked against a cantilever beam (-0.8 % in the deflection and +0.2 % in the stress at the finest mesh), a plate with a hole in tension (+0.2 %, -6 % and -10 % at three sizes) and a thick pipe
+  under pressure (+4 % and +3 %); the tables and the limits are in `docs/SIMULATION.md`. Examples in `examples/analysis/`. **Not in the window yet.**
+- `docs/ROADMAP.md`: the goals for 0.5 with the strength analysis first, and the plan of the simulations (strength, a virtual wind tunnel, an exchange of files with OpenFOAM); decisions D94 to D98.
+
+### Fixed
+- **The conversion of a mesh to a solid gave a different result in different runs of the program** for the same file: the patches of one round surface were merged in the order of a hash set (D94). The order is fixed, the
+  merged patch is fitted again to all its triangles, and a test converts the same meshes ten times.
+- **The round "the largest that fits"** tried the kernel about fifty times and took minutes on a body of many faces; it now limits the radius by how deep the faces are, tries a few times, shows how far it is, can be cancelled,
+  writes its time to the log, and leaves no sliver of a wall (a round of nearly the whole depth of a wall left a thin face). 5 s became 0.3 s on a hollow box with posts; the three minutes of the person were not reproduced.
+- The window test t39 (a drag of an arrow of the Move tool) failed now and then on a loaded machine: three causes in the test (the press and the moves in one frame, the arrows read while the view was turning, the focus before
+  the window was on the screen) are fixed; the window code was not changed.
+
+### Changed
+- `deny.toml` ignores the advisory RUSTSEC-2024-0436 (the macro crate `paste`, used by `gemm` of `faer`, is no longer maintained); `pin-project-lite` is updated because the version in the lock file was yanked.
 
 ## [0.4.1] - 2026-12-02
 

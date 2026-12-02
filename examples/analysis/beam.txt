@@ -1,0 +1,7 @@
+# A cantilever beam: held at the end x = 0, 100 N across the end x = 100 (rolidium cli run beam-build.txt --file beam.rolidium)
+model beam.rolidium
+material steel S235
+size 2.5
+fix face near 0 5 5
+force face near 100 5 5 0 0 -100
+image beam-stress.png iso 1280 720
