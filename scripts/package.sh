@@ -44,7 +44,7 @@ cp assets/appicon/png/* assets/appicon/rolidium.svg "$L/icons/"
 cp assets/icons-preview.html "$L/"
 cp assets/desktop/install-desktop-entry.sh assets/desktop/rolidium.desktop "$L/"
 cp LICENSE assets/legal/THIRD-PARTY-LICENSES.txt CHANGELOG.md "$L/"
-cp docs/MCP.md docs/MCP-LIVE.md "$L/docs/"; cp -r docs/images "$L/docs/images"; cp -r examples "$L/examples"
+cp docs/MCP.md docs/MCP-LIVE.md docs/SIMULATION.md "$L/docs/"; cp -r docs/images "$L/docs/images"; cp -r examples "$L/examples"
 cat > "$L/README.txt" <<EOF
 Rolidium $version ($hash), Alpha. Developed by Martin Vorel, published by Rolid spol. s r.o. (connect@rolid.com). Licence: AGPL-3.0-only (LICENSE).
 Third-party licences (Open CASCADE, libraries, fonts): THIRD-PARTY-LICENSES.txt, also reachable from About in the window.
@@ -54,13 +54,14 @@ One program, three modes: ./rolidium (window), ./rolidium cli ... (scripts; link
 Connect the MCP server to an AI client: ./rolidium mcp-config   prints ready-made commands with the real path of this folder (docs/MCP.md).
 Examples: ./rolidium cli run examples/01-bracket.txt      Times of the main operations: ./rolidium cli times
 Live MCP (an AI agent builds in the window while you watch; also recording mode and replay of a build): the button Live MCP in the window, or ./rolidium --live; docs/MCP-LIVE.md
+Strength analysis (a prototype for the command line): ./rolidium analyze --example, examples/analysis/, docs/SIMULATION.md
 Needs glibc >= 2.35, libstdc++ with GLIBCXX_3.4.30 (Linux Mint 21 or newer) and a Vulkan driver (the cli and mcp modes need none).
 Bug reports and ideas: https://github.com/MrRolid/Rolidium/issues  (About > Save diagnostics for graphics problems).
 EOF
 # ---- Windows
 cp target/x86_64-pc-windows-gnu/release/rolidium.exe "$W/"
 cp LICENSE assets/legal/THIRD-PARTY-LICENSES.txt CHANGELOG.md "$W/"
-cp docs/MCP.md docs/MCP-LIVE.md "$W/docs/"; cp scripts/windows-scenario.txt "$W/"; cp -r examples "$W/examples"
+cp docs/MCP.md docs/MCP-LIVE.md docs/SIMULATION.md "$W/docs/"; cp scripts/windows-scenario.txt "$W/"; cp -r examples "$W/examples"
 cat > "$W/README.txt" <<EOF
 Rolidium $version ($hash) for 64-bit Windows, Alpha. Developed by Martin Vorel, published by Rolid spol. s r.o. (connect@rolid.com).
 Licence: AGPL-3.0-only (LICENSE). Third-party licences: THIRD-PARTY-LICENSES.txt (also reachable from About in the window).
