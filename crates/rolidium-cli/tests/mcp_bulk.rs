@@ -216,3 +216,40 @@ fn a_loft_uses_only_the_sketches_that_are_named() {
     let e = fails(&mut s, "loft_profiles", json!({"kind": "smooth", "sketches": [1, 9]}));
     assert!(e.contains("there is no sketch 9"), "{e}");
 }
+
+#[test]
+fn many_circles_of_one_sketch_are_cut_in_one_call() {
+    let mut s = server();
+    ok(&mut s, "add_box", json!({"x": 100, "y": 60, "z": 10}));
+    ok(&mut s, "start_sketch", json!({"on": "top", "body": 1}));
+    let centres = [(10.0, 10.0), (30.0, 22.0), (55.0, 14.0), (80.0, 40.0), (20.0, 45.0), (65.0, 48.0)];
+    for (x, y) in centres {
+        ok(&mut s, "sketch_circle", json!({"cx": x, "cy": y, "diameter": 6}));
+    }
+    let list = ok(&mut s, "list_regions", json!({}));
+    assert!(list.contains("region"), "{list}");
+    let t = ok(&mut s, "pull_region", json!({"regions": [0, 1, 2, 3, 4, 5], "distance": -10, "mode": "cut"}));
+    assert!(t.contains("6 regions"), "{t}");
+    let d = describe(&mut s);
+    let v = d["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    let want = 100.0 * 60.0 * 10.0 - 6.0 * std::f64::consts::PI * 9.0 * 10.0;
+    assert!((v - want).abs() < 1.0, "{v} vs {want}");
+    // one step of Undo takes all the holes back
+    ok(&mut s, "undo", json!({}));
+    let d = describe(&mut s);
+    assert!((d["bodies"][0]["volume_mm3"].as_f64().unwrap() - 60000.0).abs() < 1e-6);
+}
+
+#[test]
+fn several_faces_are_pulled_in_one_call() {
+    let mut s = server();
+    ok(&mut s, "add_box", json!({"x": 20, "y": 20, "z": 20}));
+    let d: Value = serde_json::from_str(&ok(&mut s, "select_geometry", json!({"kind": "face", "normal": "+x"}))).unwrap();
+    let fx = d["faces"][0]["id"].as_u64().unwrap();
+    let d: Value = serde_json::from_str(&ok(&mut s, "select_geometry", json!({"kind": "face", "normal": "+z"}))).unwrap();
+    let fz = d["faces"][0]["id"].as_u64().unwrap();
+    ok(&mut s, "pull_face", json!({"faces": [fx, fz], "distance": 5, "mode": "add"}));
+    let d = describe(&mut s);
+    // 25 x 20 x 25 = 12 500 (the box grew 5 mm along x and along z)
+    assert!((d["bodies"][0]["volume_mm3"].as_f64().unwrap() - 12500.0).abs() < 1e-3, "{d}");
+}

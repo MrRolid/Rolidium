@@ -495,11 +495,13 @@ Shapes drawn afterwards belong to one sketch until the next start_sketch. Plane 
         "pull-region",
         "pull_region",
         "Extrude a closed region of the current sketch along the normal of its plane by a distance (mm). A positive distance goes along the normal, a negative one against it. \
-Mode auto joins the result to a body it touches or makes a new body, add joins, cut removes material from the bodies the region passes through (use it for holes and pockets).",
+Mode auto joins the result to a body it touches or makes a new body, add joins, cut removes material from the bodies the region passes through (use it for holes and pockets). \
+`regions` (a list of labels, instead of `region`) pulls several regions by the same distance in ONE step: N circles drawn in one sketch are cut as an irregular grid of holes with one call.",
         &[
-            p("region", Kind::Int, "Region label from list_regions (stays the same when other regions are used)").range(0.0, 10000.0),
+            p("region", Kind::Int, "Region label from list_regions (stays the same when other regions are used); or use regions").opt().range(0.0, 10000.0),
             p("distance", Kind::Num, "Extrusion distance, may be negative").unit("mm").range(-1.0e5, 1.0e5),
             p("mode", MODE_NEW, "auto, new, add or cut").opt(),
+            p("regions", Kind::Nums, "Labels of several regions to pull together (instead of region)").opt().word("regions").items(1, 1000),
             NAME,
         ],
         true,
@@ -509,12 +511,13 @@ Mode auto joins the result to a body it touches or makes a new body, add joins, 
         "pull",
         "pull_face",
         "Push or pull a flat face of a body along its normal by a distance (mm): positive grows the body outwards, negative cuts into it. \
-Mode auto lets the program decide, add forces adding material, cut forces removing it.",
+Mode auto lets the program decide, add forces adding material, cut forces removing it. `faces` (a list of face ids, instead of `face`) pulls several faces of the body by the same distance in one step.",
         &[
-            p("face", Kind::Text, "top, bottom, front, back, left, right or #N (face id from describe_model)"),
+            p("face", Kind::Text, "top, bottom, front, back, left, right or #N (face id from describe_model); or use faces").opt(),
             p("distance", Kind::Num, "Distance along the outward normal").unit("mm").range(-1.0e5, 1.0e5),
             p("mode", MODE, "auto, add or cut").opt(),
             BODY,
+            p("faces", Kind::Nums, "Ids of several faces of the body (instead of face)").opt().word("faces").items(1, 1000),
         ],
         true,
         "",
