@@ -192,7 +192,12 @@ impl Runner {
                     self.scope_bodies()?
                 };
                 let limit_s = after("time_limit")?.unwrap_or(60.0).clamp(1.0, 3600.0);
-                let r = find_collisions(&self.doc, &ids, clearance, std::time::Duration::from_secs_f64(limit_s))?;
+                let r = find_collisions(
+                    &self.doc,
+                    &ids,
+                    clearance,
+                    std::time::Duration::from_secs_f64(limit_s),
+                )?;
                 let mut pairs: Vec<Value> = Vec::new();
                 for p in &r.pairs {
                     let (na, nb) = (self.body_label(p.a), self.body_label(p.b));
