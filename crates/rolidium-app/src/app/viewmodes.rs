@@ -385,14 +385,23 @@ impl App {
         face: Option<u32>,
     ) -> Option<Command> {
         let mut cmd = None;
+        // a body that is one of several marked bodies: the X-ray and the colour are for all of them
+        let marked = self.marked_bodies();
+        let group: Vec<BodyId> = if marked.len() > 1 && marked.contains(&body) {
+            marked
+        } else {
+            vec![body]
+        };
         let mut on = self.xray_bodies.contains(&body);
         let r = ui.checkbox(&mut on, tr("X-ray of this body only"));
         self.probe_widget("ctx_xray_body", r.rect);
         if r.clicked() {
-            if on {
-                self.xray_bodies.insert(body);
-            } else {
-                self.xray_bodies.remove(&body);
+            for id in &group {
+                if on {
+                    self.xray_bodies.insert(*id);
+                } else {
+                    self.xray_bodies.remove(id);
+                }
             }
             self.layers_changed = true;
             ui.close();
@@ -401,7 +410,14 @@ impl App {
         let mut seen: Vec<(&'static str, Rect)> = Vec::new();
         let m = ui.menu_button(tr("Body colour"), |ui| {
             if let Some(c) = Self::colour_choice(ui, current, &mut seen) {
-                cmd = Some(Command::SetBodyColor { body, color: c });
+                cmd = Some(if group.len() > 1 {
+                    Command::SetBodiesColor {
+                        bodies: group.clone(),
+                        color: c,
+                    }
+                } else {
+                    Command::SetBodyColor { body, color: c }
+                });
             }
         });
         self.probe_widget("ctx_body_colour", m.response.rect);

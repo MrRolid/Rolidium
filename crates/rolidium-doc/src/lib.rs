@@ -488,6 +488,16 @@ pub enum Command {
         sketch: SketchId,
         entities: Vec<rolidium_sketch::EntityId>,
     },
+    /// The colour of several bodies in one step (the right button on one of the marked bodies, a list in a tool of the MCP).
+    SetBodiesColor {
+        bodies: Vec<BodyId>,
+        color: [f32; 3],
+    },
+    /// Shows or hides several bodies in one step.
+    SetBodiesVisible {
+        bodies: Vec<BodyId>,
+        visible: bool,
+    },
     /// Sets the material of a body (`None`: back to the default of the document).
     SetMaterial {
         body: BodyId,
@@ -3269,6 +3279,25 @@ impl Job {
                     .ok_or(DocError::NoSuchBody)?
                     .color = *color;
                 Ok(self.done(st, "Colour"))
+            }
+            Command::SetBodiesColor { bodies, color } => {
+                if !color.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)) {
+                    return Err(KernelError::Invalid("a colour is three numbers between 0 and 1".into()).into());
+                }
+                for id in bodies {
+                    st.bodies.iter_mut().find(|b| b.id == *id).ok_or(DocError::NoSuchBody)?.color = *color;
+                }
+                Ok(self.done(st, "Colour"))
+            }
+            Command::SetBodiesVisible { bodies, visible } => {
+                for id in bodies {
+                    if let Some(m) = st.meshes.iter_mut().find(|m| m.id == *id) {
+                        m.visible = *visible;
+                    } else {
+                        st.bodies.iter_mut().find(|b| b.id == *id).ok_or(DocError::NoSuchBody)?.visible = *visible;
+                    }
+                }
+                Ok(self.done(st, if *visible { "Shown" } else { "Hidden" }))
             }
             Command::SetFaceColor { body, face, color } => {
                 let solid = st

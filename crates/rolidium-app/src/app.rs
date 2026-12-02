@@ -3283,14 +3283,28 @@ impl App {
                 if ui.button(tr("Delete body")).clicked() {
                     chosen = Some((Command::DeleteBody { body }, "Deleted (Ctrl+Z brings it back)"));
                 }
-                if ui.button(tr("Hide")).clicked() {
-                    chosen = Some((
-                        Command::SetVisible {
-                            target: ItemId::Body(body),
-                            visible: false,
-                        },
-                        "Hidden",
-                    ));
+                let hide = ui.button(tr("Hide"));
+                self.probe_widget("ctx_hide_body", hide.rect);
+                if hide.clicked() {
+                    // a body of several that are marked: all of them are hidden in one step
+                    let marked = self.marked_bodies();
+                    chosen = Some(if marked.len() > 1 && marked.contains(&body) {
+                        (
+                            Command::SetBodiesVisible {
+                                bodies: marked,
+                                visible: false,
+                            },
+                            "Hidden",
+                        )
+                    } else {
+                        (
+                            Command::SetVisible {
+                                target: ItemId::Body(body),
+                                visible: false,
+                            },
+                            "Hidden",
+                        )
+                    });
                 }
                 let face = self.ctx_face.filter(|(b, _)| *b == body).map(|(_, f)| f);
                 if let Some(c) = self.body_look_menu(ui, body, face) {
@@ -5841,17 +5855,33 @@ impl eframe::App for App {
                                                                 }))
                                                                 .clicked()
                                                             {
-                                                                tree_cmd = Some((
-                                                                    Command::SetVisible {
-                                                                        target: ItemId::Body(b.id),
-                                                                        visible: !b.visible,
-                                                                    },
-                                                                    if b.visible {
-                                                                        "Hidden"
-                                                                    } else {
-                                                                        "Shown"
-                                                                    },
-                                                                ));
+                                                                // one of several marked bodies: all of them are hidden or shown in one step
+                                                                let many: Vec<BodyId> = if marked.len() > 1 && marked.contains(&b.id) {
+                                                                    bodies.iter().map(|x| x.id).filter(|id| marked.contains(id)).collect()
+                                                                } else {
+                                                                    Vec::new()
+                                                                };
+                                                                tree_cmd = Some(if many.len() > 1 {
+                                                                    (
+                                                                        Command::SetBodiesVisible {
+                                                                            bodies: many,
+                                                                            visible: !b.visible,
+                                                                        },
+                                                                        if b.visible { "Hidden" } else { "Shown" },
+                                                                    )
+                                                                } else {
+                                                                    (
+                                                                        Command::SetVisible {
+                                                                            target: ItemId::Body(b.id),
+                                                                            visible: !b.visible,
+                                                                        },
+                                                                        if b.visible {
+                                                                            "Hidden"
+                                                                        } else {
+                                                                            "Shown"
+                                                                        },
+                                                                    )
+                                                                });
                                                                 ui.close();
                                                             }
                                                             if ui.button(tr("Rename")).clicked() {
@@ -5862,7 +5892,18 @@ impl eframe::App for App {
                                                                 ui.close();
                                                             }
                                                             if let Some(c) = self.body_look_menu(ui, b.id, None) {
-                                                                tree_cmd = Some((c, "Colour"));
+                                                                // the body is one of several marked bodies: the colour goes to all of them in one step
+                                                                let many: Vec<BodyId> = if marked.len() > 1 && marked.contains(&b.id) {
+                                                                    bodies.iter().map(|x| x.id).filter(|id| marked.contains(id)).collect()
+                                                                } else {
+                                                                    Vec::new()
+                                                                };
+                                                                tree_cmd = Some(match (c, many.len() > 1) {
+                                                                    (Command::SetBodyColor { color, .. }, true) => {
+                                                                        (Command::SetBodiesColor { bodies: many, color }, "Colour")
+                                                                    }
+                                                                    (c, _) => (c, "Colour"),
+                                                                });
                                                             }
                                                         });
                                                     });

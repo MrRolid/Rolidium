@@ -157,11 +157,9 @@ impl Runner {
             "color" => {
                 let ids = self.scope_bodies()?;
                 let c = parse_color(&w[1..])?;
-                for id in &ids {
-                    self.doc
-                        .apply(Command::SetBodyColor { body: *id, color: c })
-                        .map_err(err)?;
-                }
+                self.doc
+                    .apply(Command::SetBodiesColor { bodies: ids.clone(), color: c })
+                    .map_err(err)?;
                 self.say(format!(
                     "colour of {} body(ies) {:.2} {:.2} {:.2}",
                     ids.len(),
@@ -234,14 +232,12 @@ impl Runner {
                     Some("hide") | Some("off") | Some("false") => false,
                     _ => return Err("visible needs show or hide".into()),
                 };
-                for id in &ids {
-                    self.doc
-                        .apply(Command::SetVisible {
-                            target: ItemId::Body(*id),
-                            visible: show,
-                        })
-                        .map_err(err)?;
-                }
+                self.doc
+                    .apply(Command::SetBodiesVisible {
+                        bodies: ids.clone(),
+                        visible: show,
+                    })
+                    .map_err(err)?;
                 self.say(format!(
                     "{} body(ies) {}",
                     ids.len(),
