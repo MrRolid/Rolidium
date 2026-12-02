@@ -97,7 +97,7 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
         "rolidium-cli" => ("cli", args.to_vec()),
         "rolidium-mcp" => ("mcp", args.to_vec()),
         _ => match args.first().map(String::as_str) {
-            Some(m @ ("cli" | "mcp" | "mcp-config")) => (m, args[1..].to_vec()),
+            Some(m @ ("cli" | "mcp" | "mcp-config" | "analyze")) => (m, args[1..].to_vec()),
             _ => return None,
         },
     };
@@ -105,6 +105,7 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
     Some(match mode {
         "cli" => rolidium_cli::entry::cli(rest),
         "mcp" => rolidium_cli::entry::mcp(rest),
+        "analyze" => rolidium_cli::entry::analyze(rest),
         _ => rolidium_cli::entry::mcp_config(rest),
     })
 }

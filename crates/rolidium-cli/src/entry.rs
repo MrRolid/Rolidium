@@ -10,6 +10,7 @@ USAGE:
     rolidium-cli run <scenario.txt>     run a scenario file
     rolidium-cli exec \"<command>\" ...   run commands given on the command line
     ... --file model.rolidium           (run/exec) open the file first if it exists and save it afterwards
+    rolidium-cli analyze <setup.txt>    strength analysis of a body (a prototype; `analyze help`, docs/SIMULATION.md)
     rolidium-cli bench                  measure the performance targets
     rolidium-cli times [machine|open]   table of the times of the main operations, with their stages (machine: only the small operations in the big document)
     rolidium-cli --version
@@ -49,6 +50,7 @@ pub fn cli(mut args: Vec<String>) -> i32 {
             );
             0
         }
+        Some("analyze") => crate::analyze::entry(args[1..].to_vec()),
         Some("bench") => crate::bench::run(),
         Some("times") => crate::bench::times(args.get(1).map(String::as_str)),
         Some("help") | Some("--help") | Some("-h") | None => {
@@ -108,6 +110,11 @@ OPTIONS:
 
 The server keeps one document in memory for as long as it runs. It uses no network and runs no commands.
 See docs/MCP.md.";
+
+/// The strength analysis (`rolidium analyze`).
+pub fn analyze(args: Vec<String>) -> i32 {
+    crate::analyze::entry(args)
+}
 
 /// The MCP server (`rolidium-mcp`, or `rolidium mcp`). Returns the exit code.
 pub fn mcp(mut args: Vec<String>) -> i32 {

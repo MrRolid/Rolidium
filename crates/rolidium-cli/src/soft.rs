@@ -20,8 +20,24 @@ pub struct SoftBody<'a> {
     pub face_colors: Vec<(u32, [f32; 3])>,
 }
 
+/// A mesh with a colour at every point (a map of a result: the stress), drawn with the colours blended over each triangle and a little shading.
+pub struct ColoredMesh {
+    pub positions: Vec<Vec3>,
+    pub triangles: Vec<[u32; 3]>,
+    pub colors: Vec<[f32; 3]>,
+}
+
+/// A bar of colours along the right edge with a number at each end.
+pub struct ColorBar {
+    pub colors: Vec<[f32; 3]>,
+    pub low: String,
+    pub high: String,
+}
+
 #[derive(Default)]
 pub struct SoftScene<'a> {
+    pub colored: Vec<ColoredMesh>,
+    pub colorbar: Option<ColorBar>,
     pub bodies: Vec<SoftBody<'a>>,
     /// Polylines drawn on top: (points, colour).
     pub lines: Vec<(Vec<Vec3>, [f32; 3])>,
@@ -153,7 +169,8 @@ impl Canvas {
     }
 }
 
-const FONT: [(char, [u8; 7]); 12] = [
+const FONT: [(char, [u8; 7]); 13] = [
+    ('.', [0, 0, 0, 0, 0, 0b00110, 0b00110]),
     (
         '0',
         [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
@@ -257,6 +274,27 @@ pub fn render(scene: &SoftScene, camera: &Camera, w: usize, h: usize) -> Vec<u8>
         ))
     };
     let key = Vec3::new(0.4, -0.5, 0.8).normalize();
+    for cm in &scene.colored {
+        for tri in &cm.triangles {
+            let ids = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+            let ps = [cm.positions[ids[0]], cm.positions[ids[1]], cm.positions[ids[2]]];
+            let (Some(a), Some(b), Some(c)) = (to_screen(ps[0]), to_screen(ps[1]), to_screen(ps[2])) else {
+                continue;
+            };
+            let cs = [cm.colors[ids[0]], cm.colors[ids[1]], cm.colors[ids[2]]];
+            let n = (ps[1] - ps[0]).cross(ps[2] - ps[0]).normalize_or_zero();
+            let centre = (ps[0] + ps[1] + ps[2]) / 3.0;
+            let view = (eye - centre).normalize_or_zero();
+            let shade = 0.78 + 0.22 * n.dot(view).abs();
+            cv.triangle([a, b, c], |bary| {
+                let mut col = [0.0f32; 3];
+                for i in 0..3 {
+                    col[i] = (cs[0][i] * bary[0] + cs[1][i] * bary[1] + cs[2][i] * bary[2]) * shade;
+                }
+                col
+            });
+        }
+    }
     for body in &scene.bodies {
         let m = body.mesh;
         for (t, tri) in m.indices.as_chunks::<3>().0.iter().enumerate() {
@@ -332,6 +370,37 @@ pub fn render(scene: &SoftScene, camera: &Camera, w: usize, h: usize) -> Vec<u8>
         if let Some((x, y, _)) = to_screen(*p) {
             draw_label(&mut cv, x, y, text, SS as i32 + 1);
         }
+    }
+    if let Some(bar) = &scene.colorbar {
+        let (bw, bh) = (sw as f32 * 0.025, sh as f32 * 0.6);
+        let x0 = sw as f32 - bw * 3.0;
+        let y0 = sh as f32 * 0.2;
+        let n = bar.colors.len().max(1);
+        for yy in 0..bh as i32 {
+            // the top of the bar is the largest value
+            let t = 1.0 - yy as f32 / bh;
+            let c = bar.colors[((t * (n - 1) as f32).round() as usize).min(n - 1)];
+            for xx in 0..bw as i32 {
+                let (px, py) = (x0 as i32 + xx, y0 as i32 + yy);
+                if px >= 0 && py >= 0 && (px as usize) < sw && (py as usize) < sh {
+                    cv.color[py as usize * sw + px as usize] = c;
+                }
+            }
+        }
+        draw_label(
+            &mut cv,
+            x0 - bw * 1.2,
+            y0 - 14.0 * SS as f32,
+            &bar.high,
+            SS as i32 + 1,
+        );
+        draw_label(
+            &mut cv,
+            x0 - bw * 1.2,
+            y0 + bh + 6.0 * SS as f32,
+            &bar.low,
+            SS as i32 + 1,
+        );
     }
     // scale down
     let mut out = vec![255u8; w * h * 4];

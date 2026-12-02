@@ -5,6 +5,10 @@ targets = ["x86_64-unknown-linux-gnu"]
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # `paste` (a macro crate that is no longer maintained, no vulnerability is known) is used by `gemm`, which `faer` (the sparse solver of the strength analysis, MIT) uses; D96
+    "RUSTSEC-2024-0436",
+]
 
 [licenses]
 version = 2

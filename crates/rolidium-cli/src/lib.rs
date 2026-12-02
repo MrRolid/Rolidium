@@ -48,6 +48,7 @@ use rolidium_render::{BodyDraw, Camera, Frame, Renderer, StandardView};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub mod analyze;
 pub mod bench;
 pub mod describe;
 pub mod entry;
