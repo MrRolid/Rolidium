@@ -57,6 +57,8 @@ pub mod live;
 mod scene_cmd;
 pub use scene_cmd::parse_color;
 pub mod check_cmd;
+pub mod hole_cmd;
+pub mod spline_cmd;
 pub mod mcp;
 pub mod mesh_cmd;
 pub mod numbers;
@@ -2080,6 +2082,12 @@ Try a deviation of 0.02 to 0.1 mm, or a larger angle, or check the body (describ
             }
             "collisions" | "topology" | "projected-area" => {
                 self.run_check_command(&w)?;
+            }
+            "hole" => {
+                self.run_hole_command(&w)?;
+            }
+            "spline" => {
+                self.run_spline_command(&w)?;
             }
             other => return Err(format!("unknown command '{other}'")),
         }

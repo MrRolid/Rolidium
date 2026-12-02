@@ -1014,6 +1014,41 @@ A quick test with the boxes of the bodies comes first, so an assembly of hundred
         false,
         "box 10 20 30\nprojected-area x",
     ),
+    c(
+        "hole",
+        "add_hole",
+        "Make holes in a flat face of a body in one step: at the points given (x y z each, projected onto the face), with a `diameter`, or a screw size `thread` M2 to M10 with a `fit`: tap (the hole the thread is cut in: the tap drill of the coarse thread), clearance (the screw goes through: ISO 273 medium) or counterbore (clearance and a recess for a socket head). \
+`depth` in mm or `through`. `teardrop` gives a hole whose axis is horizontal a point at the top (two lines at 45 degrees), so that it can be printed without support; it does nothing on a face that lies flat. No thread is modelled: the hole has the size a thread is cut in or a screw goes through. \
+To change a hole later: `pull_face` on its round wall changes the diameter, `pull_face` on its bottom the depth, `move_feature` the place; to make the same hole again at other places call add_hole with more points.",
+        &[
+            p("points", Kind::Nums, "The places of the holes: x y z for each (projected onto the face)").word("points").items(3, 3000),
+            p("face", Kind::Text, "The flat face the holes start in: top, bottom, front, back, left, right or #N (default top)").opt().word("face"),
+            p("diameter", Kind::Num, "Diameter of the hole (or use thread)").unit("mm").opt().word("diameter").range(0.1, 1000.0),
+            p("thread", Kind::Enum(&["M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10"]), "Screw size (instead of diameter)").opt().word("thread"),
+            p("fit", Kind::Enum(&["tap", "clearance", "counterbore"]), "With thread: tap (default for a blind hole), clearance (default with through) or counterbore").opt().word("fit"),
+            p("depth", Kind::Num, "Depth of the hole (or use through)").unit("mm").opt().word("depth").range(0.01, 1.0e5),
+            p("through", Kind::Flag, "The hole goes right through the body").opt().word("through"),
+            p("teardrop", Kind::Flag, "A point at the top for a horizontal hole that is printed").opt().word("teardrop"),
+            BODY,
+        ],
+        true,
+        "box 40 30 20\nhole points 10 10 20 30 20 20 depth 5 diameter 4",
+    ),
+    c(
+        "spline",
+        "sketch_spline",
+        "Draw a smooth curve through points in the current sketch, in one call: `points` x y for each, `closed` to join the last point to the first (a closed shape is a region that can be pulled, revolved or used as a profile of a loft or a sweep). \
+The curve is made of circular arcs that meet with the same tangent at every point (no corner where the points are), so a cross-section of a fuselage or a canopy through 8 to 16 points is smooth and convex where the points are. The direction at a point is taken from its neighbours; for an open curve \
+`start_tangent` and `end_tangent` (a direction x y in the plane of the sketch) set how the curve leaves the first and arrives at the last point. Fewer points that follow the shape well are better than many that zigzag.",
+        &[
+            p("points", Kind::Nums, "x y for each point, in the order along the curve").word("points").items(4, 2000),
+            p("closed", Kind::Flag, "Join the last point to the first (at least three points)").opt().word("closed"),
+            p("start_tangent", Kind::Nums, "Direction x y of the curve at the first point (open curve)").opt().word("start_tangent").items(2, 2),
+            p("end_tangent", Kind::Nums, "Direction x y of the curve at the last point (open curve)").opt().word("end_tangent").items(2, 2),
+        ],
+        true,
+        "sketch xy\nspline points 0 0 10 8 25 10 40 0 closed",
+    ),
     c("undo", "undo", "Undo the last change of the model.", &[], true, ""),
     c("redo", "redo", "Redo the change that was undone.", &[], true, ""),
     c(
