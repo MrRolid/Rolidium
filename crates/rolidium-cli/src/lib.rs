@@ -1425,7 +1425,7 @@ impl Runner {
                     "intersect" => rolidium_doc::CombineOp::Intersect,
                     o => return Err(format!("unknown operation '{o}'")),
                 };
-                let keep = w.last() == Some(&"keep");
+                let keep = w.contains(&"keep");
                 let nums: Vec<usize> = w[2..].iter().filter_map(|x| x.parse().ok()).collect();
                 if nums.len() < 2 {
                     return Err("combine needs a target and at least one tool (body numbers from 1)".into());
@@ -1439,6 +1439,7 @@ impl Runner {
                         tools,
                         op,
                         keep_tools: keep,
+                        source_colors: !w.contains(&"target_colors"),
                     })
                     .map_err(|e| e.to_string())?;
                 let vol: f64 = self

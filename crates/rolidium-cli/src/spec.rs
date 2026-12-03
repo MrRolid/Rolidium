@@ -588,12 +588,13 @@ Without `lines` the whole sketch is used. The reply says how many gaps were join
         "combine",
         "combine_bodies",
         "Combine bodies: merge (union) the tools into the target, cut (subtract) the tools from the target, or intersect (keep the common part). \
-Bodies are numbered from 1 as in describe_model. Refused with an explanation when the bodies do not overlap or the result is impossible; the model is then unchanged.",
+Bodies are numbered from 1 as in describe_model. Refused with an explanation when the bodies do not overlap or the result is impossible; the model is then unchanged. A merge keeps the colour of every source body on the faces that come from it (a body of the colour of the target adds nothing); `target_colors` turns that off. Merging many bodies at once is done step by step inside, in the order in which they touch.",
         &[
             p("op", Kind::Enum(&["merge", "cut", "intersect"]), "merge, cut or intersect"),
             p("target", Kind::Int, "Body number of the target").range(1.0, 100000.0),
             p("tools", Kind::Nums, "Body numbers of the tools").items(1, 100),
             p("keep", Kind::Flag, "Keep the tool bodies (cut and intersect)").opt().word("keep"),
+            p("target_colors", Kind::Flag, "A merge gives every face the colour of the target (otherwise each source body keeps its colour on the faces that come from it)").opt().word("target_colors"),
         ],
         true,
         "",

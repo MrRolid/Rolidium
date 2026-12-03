@@ -46,6 +46,7 @@ fn a_cylinder_cut_through_a_mesh_and_one_undo() {
         tools: vec![cyl],
         op: CombineOp::Cut,
         keep_tools: false,
+        source_colors: true,
     })
     .unwrap();
     let v = volume(&d, mesh);
@@ -72,6 +73,7 @@ fn join_and_common_part_of_a_mesh_and_a_solid_and_of_two_meshes() {
         tools: vec![boxy],
         op: CombineOp::Merge,
         keep_tools: true,
+        source_colors: true,
     })
     .unwrap();
     assert!((volume(&d, mesh) - 1875.0).abs() < 0.5, "{}", volume(&d, mesh));
@@ -81,6 +83,7 @@ fn join_and_common_part_of_a_mesh_and_a_solid_and_of_two_meshes() {
         tools: vec![boxy],
         op: CombineOp::Intersect,
         keep_tools: true,
+        source_colors: true,
     })
     .unwrap();
     assert!((volume(&d, mesh) - 125.0).abs() < 0.5);
@@ -91,6 +94,7 @@ fn join_and_common_part_of_a_mesh_and_a_solid_and_of_two_meshes() {
         tools: vec![mesh],
         op: CombineOp::Cut,
         keep_tools: true,
+        source_colors: true,
     })
     .unwrap();
     assert!(d.bodies().iter().all(|b| b.id != boxy), "the solid became a mesh");
@@ -112,6 +116,7 @@ fn a_small_flat_hole_is_patched_and_said_and_a_big_one_is_refused_with_the_reaso
             tools: vec![cyl],
             op: CombineOp::Cut,
             keep_tools: false,
+            source_colors: true,
         })
         .unwrap();
     let said = c.notice.unwrap_or_default();
@@ -137,6 +142,7 @@ fn a_small_flat_hole_is_patched_and_said_and_a_big_one_is_refused_with_the_reaso
             tools: vec![c2],
             op: CombineOp::Cut,
             keep_tools: false,
+            source_colors: true,
         })
         .unwrap_err();
     let msg = e.to_string();
@@ -179,6 +185,7 @@ fn a_cylinder_through_the_cat_in_under_two_seconds() {
             tools: vec![cyl],
             op,
             keep_tools: true,
+            source_colors: true,
         });
         let secs = t.elapsed().as_secs_f64();
         match res {

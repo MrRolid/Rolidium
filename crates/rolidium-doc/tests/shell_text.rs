@@ -299,6 +299,7 @@ fn a_hole_through_a_wall_is_put_back_after_the_shell() {
         tools: vec![tool],
         op: rolidium_doc::CombineOp::Cut,
         keep_tools: false,
+        source_colors: true,
     })
     .unwrap();
     assert!(!d

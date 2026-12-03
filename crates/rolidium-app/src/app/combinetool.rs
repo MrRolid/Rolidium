@@ -11,6 +11,8 @@ pub struct CombineUi {
     pub tools: Vec<BodyId>,
     pub op: CombineOp,
     pub keep: bool,
+    /// A merge keeps the colour of every body on the faces that come from it (on by default).
+    pub source_colors: bool,
 }
 
 impl Default for CombineUi {
@@ -20,6 +22,7 @@ impl Default for CombineUi {
             tools: Vec::new(),
             op: CombineOp::Merge,
             keep: false,
+            source_colors: true,
         }
     }
 }
@@ -87,6 +90,7 @@ impl App {
             tools: self.combine.tools.clone(),
             op: self.combine.op,
             keep_tools: self.combine.keep,
+            source_colors: self.combine.source_colors,
         });
         self.combine.target = None;
         self.combine.tools.clear();
@@ -187,6 +191,13 @@ impl App {
                     egui::Checkbox::new(&mut self.combine.keep, tr("Keep tools")),
                 )
                 .on_hover_text(tr("The subtracted or intersected bodies stay in the document"));
+                let r = ui
+                    .add_enabled(
+                        self.combine.op == CombineOp::Merge,
+                        egui::Checkbox::new(&mut self.combine.source_colors, tr("Keep the colours of the bodies")),
+                    )
+                    .on_hover_text(tr("The faces that come from a body keep the colour of that body"));
+                self.probe_widget("combine_source_colors", r.rect);
                 ui.horizontal(|ui| {
                     let r = ui.button(tr("Apply"));
                     self.probe_widget("combine_apply", r.rect);

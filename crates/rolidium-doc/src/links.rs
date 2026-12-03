@@ -510,6 +510,8 @@ struct Outcome {
     copies: Vec<(usize, Solid, History)>,
     target: Option<Solid>,
     warnings: Vec<String>,
+    /// The colours that the faces of the pieces that were added to the target keep on the result (anchors on the result).
+    colors: Vec<(crate::FaceAnchor, [f32; 3])>,
 }
 
 fn boxes_meet(a: &Solid, b: &Solid) -> bool {
@@ -556,6 +558,7 @@ fn calculate_generated(st: &State, link: &Link) -> Result<Outcome, DocError> {
     let warnings: Vec<String> = made.notice.into_iter().collect();
     match link.kind.mode() {
         PatternMode::New => Ok(Outcome {
+            colors: Vec::new(),
             copies: vec![(0, made.tool, History::default())],
             target: None,
             warnings,
@@ -568,6 +571,7 @@ fn calculate_generated(st: &State, link: &Link) -> Result<Outcome, DocError> {
                 .ok_or_else(|| bad("The link lost the body it works on"))?;
             let r = base.boolean_checked(&made.tool, if cut { BooleanOp::Cut } else { BooleanOp::Fuse })?;
             Ok(Outcome {
+                colors: Vec::new(),
                 copies: Vec::new(),
                 target: Some(r.solid),
                 warnings,
@@ -609,6 +613,7 @@ fn calculate_in_place(st: &State, link: &Link) -> Result<Outcome, DocError> {
         _ => return Err(bad("This link does not work in place")),
     };
     Ok(Outcome {
+        colors: Vec::new(),
         copies: Vec::new(),
         target: Some(solid),
         warnings,
@@ -637,6 +642,7 @@ fn calculate(st: &State, link: &Link) -> Result<Outcome, DocError> {
         }
     }
     let mut target = None;
+    let mut colors: Vec<(crate::FaceAnchor, [f32; 3])> = Vec::new();
     match link.kind.mode() {
         PatternMode::New => {
             // pieces that overlap each other (the original included): only the pairs whose boxes meet are tested
@@ -692,6 +698,7 @@ fn calculate(st: &State, link: &Link) -> Result<Outcome, DocError> {
                         }
                         target = Some(cur);
                         return Ok(Outcome {
+                            colors: Vec::new(),
                             copies,
                             target,
                             warnings,
@@ -701,7 +708,35 @@ fn calculate(st: &State, link: &Link) -> Result<Outcome, DocError> {
                     Err(_) => outside = 0,
                 }
             }
-            for p in pieces {
+            // what colour the faces of each piece have: the colours of single faces of its source (carried to the copies by the history), else the colour of the source body when it is
+            // not the colour of the body the pieces are added to
+            let target_color = tb.color;
+            let mut piece_colors: Vec<Vec<(FaceId, [f32; 3])>> = Vec::new();
+            let mut piece_default: Vec<Option<[f32; 3]>> = Vec::new();
+            if !cut {
+                for b in &sources {
+                    let own: Vec<(FaceId, [f32; 3])> = st
+                        .face_colors
+                        .iter()
+                        .filter(|(id, _, _)| *id == b.id)
+                        .filter_map(|(_, a, c)| a.find(&b.solid).map(|f| (f, *c)))
+                        .collect();
+                    piece_colors.push(own);
+                    piece_default.push(Some(b.color).filter(|c| *c != target_color));
+                }
+                for (si, _, history) in &copies {
+                    let src = sources[*si];
+                    let mut own: Vec<(FaceId, [f32; 3])> = Vec::new();
+                    for (_, a, c) in st.face_colors.iter().filter(|(id, _, _)| *id == src.id) {
+                        if let Some(f) = a.find(&src.solid) {
+                            own.extend(history.successors(0, f).into_iter().map(|nf| (nf, *c)));
+                        }
+                    }
+                    piece_colors.push(own);
+                    piece_default.push(Some(src.color).filter(|c| *c != target_color));
+                }
+            }
+            for (pi, p) in pieces.into_iter().enumerate() {
                 let meets = if cut {
                     common_volume(&cur, p) > 1e-9
                 } else {
@@ -712,6 +747,27 @@ fn calculate(st: &State, link: &Link) -> Result<Outcome, DocError> {
                     continue;
                 }
                 let r = cur.boolean_checked(p, if cut { BooleanOp::Cut } else { BooleanOp::Fuse })?;
+                if !cut {
+                    for f in p.faces() {
+                        let explicit = piece_colors[pi].iter().find(|(x, _)| *x == f).map(|(_, c)| *c);
+                        let Some(color) = explicit.or(piece_default[pi]) else {
+                            continue;
+                        };
+                        let Ok(src) = p.face_info(f) else { continue };
+                        for nf in r.history.successors(1, f) {
+                            let Ok(now) = r.solid.face_info(nf) else { continue };
+                            // a face of the piece that grew into a face of the target is the target's
+                            if explicit.is_none() && now.area > src.area * 1.001 + 1e-6 {
+                                continue;
+                            }
+                            if let Ok(a) = crate::FaceAnchor::of(&r.solid, nf) {
+                                if !colors.iter().any(|(x, _): &(crate::FaceAnchor, [f32; 3])| *x == a) {
+                                    colors.push((a, color));
+                                }
+                            }
+                        }
+                    }
+                }
                 cur = r.solid;
             }
             if outside > 0 {
@@ -724,6 +780,7 @@ fn calculate(st: &State, link: &Link) -> Result<Outcome, DocError> {
         }
     }
     Ok(Outcome {
+        colors,
         copies,
         target,
         warnings,
@@ -751,6 +808,11 @@ fn apply(st: &mut State, link: &mut Link, out: Outcome, next: &mut u64) {
         }
         if let Some(b) = st.bodies.iter_mut().find(|b| b.id == t) {
             b.solid = solid;
+        }
+        for (a, c) in out.colors {
+            if !st.face_colors.iter().any(|(b, x, _)| *b == t && *x == a) {
+                st.face_colors.push((t, a, c));
+            }
         }
         link.results = vec![t];
         return;

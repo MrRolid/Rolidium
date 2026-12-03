@@ -69,6 +69,7 @@ fn posts_can_be_added_to_a_shell_and_stay_when_the_wall_changes() {
         tools: vec![pole],
         op: CombineOp::Merge,
         keep_tools: false,
+        source_colors: true,
     })
     .expect("a body that the shell link works on takes material");
     assert_eq!(d.state().links.len(), 1, "the link stays");
@@ -102,6 +103,7 @@ fn the_edits_by_hand_are_in_the_file() {
         tools: vec![pole],
         op: CombineOp::Merge,
         keep_tools: false,
+        source_colors: true,
     })
     .unwrap();
     let bytes = save_to_bytes(&d, None, "test").unwrap();

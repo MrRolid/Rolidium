@@ -452,6 +452,8 @@ pub enum Command {
         tools: Vec<BodyId>,
         op: CombineOp,
         keep_tools: bool,
+        /// A merge keeps the colour of each source body as the colour of the faces that come from it (when it differs from the colour of the target).
+        source_colors: bool,
     },
     /// Rebuild a complete hole or pin with a new diameter.
     SetCylinderDiameter {
@@ -2475,6 +2477,7 @@ impl Job {
                 tools,
                 op,
                 keep_tools,
+                source_colors,
             } => {
                 if st.meshes.iter().any(|m| m.id == *target || tools.contains(&m.id)) {
                     return self.combine_with_meshes(st, *target, tools, *op, *keep_tools);
@@ -2585,6 +2588,27 @@ impl Job {
                         tool_colors.extend(carried_face_colors(
                             &st, *tool_id, tool, 1, *target, &r.solid, &r.history,
                         ));
+                    }
+                    // a merge keeps the colour of the body that a face comes from: the faces of the tool get its colour, unless it is the colour of the target (a face of the tool that grew
+                    // into a face of the target, as a coplanar top does, is the target's)
+                    if bop == BooleanOp::Fuse && *source_colors {
+                        let tool_color = st.bodies.iter().find(|b| b.id == *tool_id).map(|b| b.color);
+                        if let Some(tc) = tool_color.filter(|c| *c != st.bodies[tpos].color) {
+                            for f in tool.faces() {
+                                let Ok(src) = tool.face_info(f) else { continue };
+                                for nf in r.history.successors(1, f) {
+                                    let Ok(now) = r.solid.face_info(nf) else { continue };
+                                    if now.area > src.area * 1.001 + 1e-6 {
+                                        continue;
+                                    }
+                                    if let Ok(anchor) = FaceAnchor::of(&r.solid, nf) {
+                                        if !tool_colors.iter().any(|(_, x, _)| *x == anchor) {
+                                            tool_colors.push((*target, anchor, tc));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     cur = r.solid;
                     log_tool(*target, tool, bop);
@@ -6296,6 +6320,7 @@ mod phase1h_tests {
                 tools: vec![b],
                 op,
                 keep_tools: keep,
+                source_colors: true,
             })
             .unwrap();
             assert_eq!(d.bodies().len(), bodies, "{op:?} keep {keep}");
@@ -6329,6 +6354,7 @@ mod phase1h_tests {
                     tools: vec![b],
                     op,
                     keep_tools: false,
+                    source_colors: true,
                 })
                 .unwrap_err();
             assert!(
@@ -6359,6 +6385,7 @@ mod phase1h_tests {
             tools: vec![s],
             op: CombineOp::Cut,
             keep_tools: false,
+            source_colors: true,
         })
         .unwrap();
         assert_eq!(d.bodies().len(), 2);
@@ -6392,6 +6419,7 @@ mod phase1h_tests {
             tools: vec![b],
             op: CombineOp::Merge,
             keep_tools: false,
+            source_colors: true,
         })
         .unwrap();
         assert_eq!(d.body(a).unwrap().features.len(), 1);
@@ -7363,6 +7391,7 @@ mod naming_tests {
             tools: vec![b],
             op: CombineOp::Merge,
             keep_tools: false,
+            source_colors: true,
         })
         .unwrap();
         assert_eq!(d.bodies().len(), 1);

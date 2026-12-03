@@ -299,6 +299,7 @@ impl Runner {
                     tools: ids,
                     op: CombineOp::Cut,
                     keep_tools: false,
+                    source_colors: true,
                 })
                 .map_err(|e| e.to_string())?;
             Ok(())
