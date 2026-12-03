@@ -73,6 +73,9 @@ pub struct Server {
     pub live: Option<crate::live::LiveClient>,
     /// `--live` was given: the connection is made at the first tool call (so that the client gets the answer to its first messages at once, also while the window starts).
     pub live_wanted: bool,
+    /// The connection that is being made (the window starts, or the person has not yet answered the question "may the agent connect?"): the answer arrives here. While it is
+    /// pending no call is carried out: the agent gets "waiting for the permission" at once, so a series of calls is never done in part.
+    live_connecting: Option<std::sync::mpsc::Receiver<Result<crate::live::LiveClient, String>>>,
 }
 
 /// The bytes of a base64 text (`None` when it is not one).
@@ -182,6 +185,7 @@ impl Server {
             timeout,
             live: None,
             live_wanted: false,
+            live_connecting: None,
         })
     }
 
@@ -520,16 +524,62 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         }
     }
 
+    /// How long a call waits for the connection (the window starts, the person answers) before it tells the agent to wait: `ROLIDIUM_LIVE_PATIENCE_MS`, 2.5 s by default.
+    fn live_patience() -> Duration {
+        let ms = std::env::var("ROLIDIUM_LIVE_PATIENCE_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(2500);
+        Duration::from_millis(ms)
+    }
+
+    /// The connection of the first call: made in a thread, so that the call is answered at once when the person has to allow it. `Err` is the answer to give to the agent.
+    fn live_connect_step(&mut self) -> Result<(), ToolOutput> {
+        let fail = |text: String| ToolOutput {
+            text,
+            image: None,
+            is_error: true,
+        };
+        if self.live_connecting.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let root = self.root_text();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::live::LiveClient::connect_or_start(root.as_deref(), Duration::from_secs(90)));
+            });
+            self.live_connecting = Some(rx);
+        }
+        let rx = self.live_connecting.as_ref().expect("set above");
+        match rx.recv_timeout(Self::live_patience()) {
+            Ok(Ok(c)) => {
+                self.live_connecting = None;
+                self.live = Some(c);
+                Ok(())
+            }
+            Ok(Err(e)) => {
+                self.live_connecting = None;
+                Err(fail(format!(
+                    "{e} No command was carried out. Every call made while waiting was dropped; make the whole series again when the connection is allowed."
+                )))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(fail(
+                "Waiting for the permission in the Rolidium window: the person has to allow the connection of the agent there (or the window is still starting). No command was carried out and none is kept; \
+                 call again in a few seconds, and start the series again from its first call."
+                    .to_string(),
+            )),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.live_connecting = None;
+                Err(fail(
+                    "The connection to the Rolidium window could not be made. No command was carried out.".to_string(),
+                ))
+            }
+        }
+    }
+
     /// A tool call handed to the window. When the channel is gone (the window was closed, the person pressed Disconnect) the connection is made again once.
     fn call_live(&mut self, tool: &str, args: &Value) -> ToolOutput {
         if self.live.is_none() {
-            // the first call: the window is started when it is not running, and the person may be asked whether the agent may connect
-            if let Err(e) = self.connect_live(Duration::from_secs(90)) {
-                return ToolOutput {
-                    text: e,
-                    image: None,
-                    is_error: true,
-                };
+            if let Err(out) = self.live_connect_step() {
+                return out;
             }
         }
         for attempt in 0..2 {

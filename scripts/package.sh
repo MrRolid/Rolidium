@@ -75,7 +75,14 @@ Settings: %APPDATA%\\rolidium, autosave and log: %LOCALAPPDATA%\\rolidium. The e
 Bug reports and ideas: https://github.com/MrRolid/Rolidium/issues
 EOF
 # ---- archives (python: symlinks in the tar, plain files in the zip)
-rm -rf "$OUT" && mkdir -p "$OUT"
+# only the packages and checksums of this script are replaced; other files in the folder (a dev folder may hold the user's own files) stay
+mkdir -p "$OUT"
+if [ "$mode" = dev ]; then
+  find "$OUT" -maxdepth 1 -type f \( -name 'rolidium-*-dev.*' -o -name 'Rolidium-*-dev.*' -o -name 'rolidium_*~dev.*' -o -name SHA256SUMS \) -delete
+  rm -rf "$OUT/antivirus"
+else
+  rm -rf "$OUT" && mkdir -p "$OUT"
+fi
 python3 - "$version" "$fver" "${OUT#dist/}" <<'PY'
 import sys, os, tarfile, zipfile
 v, fv, out = sys.argv[1], sys.argv[2], sys.argv[3]
