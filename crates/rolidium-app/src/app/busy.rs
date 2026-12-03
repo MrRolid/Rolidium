@@ -43,6 +43,8 @@ impl App {
         if self.text.wait_sketch && self.sk.is_none() {
             self.text_close();
         }
+        self.take_shape_answers();
+        self.long_work_tick();
         crate::memwatch::start();
         crate::memwatch::set_computing(!self.idle());
         if self.idle() {
@@ -55,6 +57,33 @@ impl App {
             self.cancelling = false;
         } else if self.busy_since.is_none() {
             self.busy_since = Some(Instant::now());
+        }
+    }
+
+    /// A long operation (a check, a boolean, a round, a conversion, a file) that took longer than the time set in Settings ends with a tone; one that the person cancelled does not.
+    fn long_work_tick(&mut self) {
+        let working = matches!(self.busy, Busy::Command | Busy::Export | Busy::File)
+            || self.checks.running()
+            || self.mesh_ui.job.is_some();
+        if working {
+            if self.long_since.is_none() {
+                self.long_since = Some(Instant::now());
+                self.long_silent = false;
+            }
+            if self.cancelling {
+                self.long_silent = true;
+            }
+            return;
+        }
+        let Some(since) = self.long_since.take() else {
+            return;
+        };
+        if self.long_silent || self.cancelling {
+            return;
+        }
+        if self.settings.long_beep && since.elapsed().as_secs() >= u64::from(self.settings.long_beep_secs) {
+            self.long_beeps += 1;
+            crate::sound::play_done(self.settings.volume);
         }
     }
 

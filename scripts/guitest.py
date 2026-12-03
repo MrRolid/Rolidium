@@ -36,6 +36,18 @@ def button(n, down):
     sync()
 
 
+def scroll(n, x=None, y=None):
+    """The wheel: n steps (positive zooms in at the pointer)."""
+    if x is not None:
+        move(x, y)
+        time.sleep(0.2)
+    for _ in range(abs(n)):
+        button(4 if n > 0 else 5, True)
+        button(4 if n > 0 else 5, False)
+        time.sleep(0.05)
+    time.sleep(0.3)
+
+
 def click(x=None, y=None):
     if x is not None:
         move(x, y)

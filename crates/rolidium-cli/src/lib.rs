@@ -110,6 +110,8 @@ pub struct Runner {
     pub stable_regions: bool,
     /// The stable numbers of the bodies and links (only used when `stable_regions` is on, D99).
     pub numbers: numbers::Numbers,
+    /// The results of the last check of collisions (a repeated check measures only the pairs of bodies that changed).
+    pub(crate) collision_cache: std::sync::Mutex<check_cmd::CollisionCache>,
 }
 
 impl Default for Runner {
@@ -215,6 +217,7 @@ impl Runner {
             region_labels: regions::RegionLabels::default(),
             stable_regions: false,
             numbers: numbers::Numbers::default(),
+            collision_cache: Default::default(),
             meshes: Vec::new(),
             view_log: Vec::new(),
         }
@@ -1822,14 +1825,13 @@ impl Runner {
                     ));
                 } else {
                     let ids = self.scope_bodies()?;
-                    for id in &ids {
-                        self.doc
-                            .apply(Command::SetMaterial {
-                                body: *id,
-                                material: Some(material.clone()),
-                            })
-                            .map_err(|e| e.to_string())?;
-                    }
+                    // one step for all of them
+                    self.doc
+                        .apply(Command::SetBodiesMaterial {
+                            bodies: ids.clone(),
+                            material: Some(material.clone()),
+                        })
+                        .map_err(|e| e.to_string())?;
                     self.say(format!("material {} for {} body(ies)", material.name, ids.len()));
                 }
             }

@@ -2404,6 +2404,49 @@ double solid_distance(const Shape& a, const Shape& b) {
     });
 }
 
+// The relation of two solids for the check of collisions: [distance (0 when they touch, overlap or one lies in the other), the volume they share (only when the distance is 0)].
+// It works on private copies of both shapes (made here, without the triangles), so many pairs can be measured at the same moment on many threads, whatever else other threads do with the
+// shared data of the bodies; it takes no lock.
+rust::Vec<double> pair_relation(const Shape& a, const Shape& b, bool want_shared) {
+    return guarded_free("pair_relation", [&] {
+        check_cancelled();
+        BRepBuilderAPI_Copy ca(a.s, true, false), cb(b.s, true, false);
+        TopoDS_Shape sa = ca.Shape(), sb = cb.Shape();
+        BRepExtrema_DistShapeShape d(sa, sb);
+        d.Perform(progress());
+        check_cancelled();
+        if (!d.IsDone()) fail("the distance of the bodies cannot be found");
+        double v = d.Value();
+        if (v < 1e-7) v = 0.0;
+        if (v > 0.0) {
+            TopExp_Explorer ea(sa, TopAbs_VERTEX), eb(sb, TopAbs_VERTEX);
+            if (eb.More() && BRepClass3d_SolidClassifier(sa, BRep_Tool::Pnt(TopoDS::Vertex(eb.Current())), 1e-6).State() == TopAbs_IN) v = 0.0;
+            else if (ea.More() && BRepClass3d_SolidClassifier(sb, BRep_Tool::Pnt(TopoDS::Vertex(ea.Current())), 1e-6).State() == TopAbs_IN) v = 0.0;
+        }
+        rust::Vec<double> out;
+        out.push_back(v);
+        double shared = 0.0;
+        if (v == 0.0 && want_shared) {
+            BRepAlgoAPI_Common alg;
+            TopTools_ListOfShape args, tools;
+            args.Append(sa);
+            tools.Append(sb);
+            alg.SetArguments(args);
+            alg.SetTools(tools);
+            alg.SetRunParallel(false);
+            alg.Build(progress());
+            check_cancelled();
+            if (alg.IsDone() && !alg.HasErrors() && !alg.Shape().IsNull()) {
+                GProp_GProps g;
+                BRepGProp::VolumeProperties(alg.Shape(), g);
+                shared = g.Mass();
+            }
+        }
+        out.push_back(shared);
+        return out;
+    });
+}
+
 rust::String shape_diag(const Shape& sh) {
     return guarded("shape_diag", [&] {
         double te = 0, tv = 0, tf = 0;

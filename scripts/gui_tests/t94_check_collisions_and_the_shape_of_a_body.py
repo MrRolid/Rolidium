@@ -28,18 +28,25 @@ check({tc["a"], tc["b"]} == {ids[1], ids[2]}, f"the bodies 2 and 3 touch: {tc}")
 check(rep["fresh"], "the result is about the model as it is")
 check([b["volume"] for b in p["bodies"]] == vols, "the check changed nothing in the model")
 shot("01-collisions")
+# the touches are folded under their count (a touch is no fault); a click on the header opens the list
+check("collision-touches-header" in p["widgets"], f"the touches have a header with their count: {list(p['widgets'])}")
+check("collision_row_1" not in p["widgets"], "the touching pair is not listed until the header is opened")
+click(*screen(p, "collision-touches-header"))
+p = settle(0.6)
+check("collision_row_1" in p["widgets"], "the touching pair is listed after the header is opened")
+shot("01b-touches-open")
 # a click on the row of the overlap marks the two bodies
 click(*screen(p, "collision_row_0"))
 p = settle(0.8)
 shot("02-marked")
 # the shape of a body: the first has a hole through it
 click(*screen(p, f"body_row_{ids[0]}"))
-p = settle(0.8)
+p = wait_for(lambda q: q["extra"]["checks"]["shape"], "the shape is worked out", 30)
 shape = p["extra"]["checks"]["shape"]
 check(shape and shape["closed"] and shape["through_holes"] == 1 and shape["parts"] == 1, f"the box with a hole is closed with one hole through: {shape}")
 check(shape and abs(shape["shadow"][2] - (40 * 30 - math_pi * 64)) < 40 * 30 * 0.02, f"its plan shadow is the box without the hole: {shape and shape['shadow']}")
 click(*screen(p, f"body_row_{ids[3]}"))
-p = settle(0.8)
+p = wait_for(lambda q: q["extra"]["checks"]["shape"] and q["extra"]["checks"]["shape"]["through_holes"] == 0, "the shape of the cube is worked out", 30)
 shape = p["extra"]["checks"]["shape"]
 check(shape and shape["through_holes"] == 0 and abs(shape["shadow"][0] - 400) < 12, f"a cube: no holes, shadow 400 mm2: {shape}")
 shot("03-shape")

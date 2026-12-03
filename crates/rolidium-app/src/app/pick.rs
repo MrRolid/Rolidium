@@ -381,29 +381,33 @@ impl App {
                 return *v;
             }
         }
-        let others: Vec<&rolidium_doc::Body> = self
+        // asked on a thread of its own (a model of hundreds of bodies needs seconds for the distances; the window must not wait for them): until the answer comes it is "no"
+        if !self.joint_pending.borrow_mut().insert(key.clone()) {
+            return false;
+        }
+        let mids: Vec<DVec3> = edges
+            .iter()
+            .filter_map(|e| self.edge_polyline(body, *e))
+            .map(|pl| pl[pl.len() / 2].as_dvec3())
+            .collect();
+        let others: Vec<rolidium_kernel::Solid> = self
             .doc
             .bodies()
             .iter()
             .filter(|b| b.id != body && b.visible)
+            .map(|b| b.solid.clone())
             .collect();
-        let found = !others.is_empty()
-            && edges.iter().any(|e| {
-                let Some(pl) = self.edge_polyline(body, *e) else {
-                    return false;
-                };
-                let mid = pl[pl.len() / 2].as_dvec3();
-                let Ok(probe) =
-                    rolidium_kernel::Solid::cuboid(mid - DVec3::splat(1e-3), mid + DVec3::splat(1e-3))
-                else {
-                    return false;
-                };
-                others
-                    .iter()
-                    .any(|o| o.solid.distance_to(&probe).is_ok_and(|d| d < 2e-3))
-            });
-        *self.joint_cache.borrow_mut() = Some((key, found));
-        found
+        let inbox = self.joint_inbox.clone();
+        let ctx = self.egui_ctx.clone();
+        let k = key;
+        let _ = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
+            let found = body_joint_at(&mids, &others);
+            if let Ok(mut g) = inbox.lock() {
+                g.push((k, found));
+            }
+            ctx.request_repaint();
+        });
+        false
     }
 
     pub(super) fn chain_extra(&self, body: BodyId, edges: &[u32]) -> Vec<u32> {
@@ -775,6 +779,27 @@ impl App {
 }
 
 /// The edges that a round or chamfer of `edges` treats too (the kernel follows edges that continue each other tangentially).
+/// Whether another body of `others` touches one of the points `mids`: the boxes of the bodies tell which ones are near enough to be measured exactly.
+fn body_joint_at(mids: &[DVec3], others: &[rolidium_kernel::Solid]) -> bool {
+    let tol = DVec3::splat(2e-3);
+    for mid in mids {
+        let Ok(probe) = rolidium_kernel::Solid::cuboid(*mid - DVec3::splat(1e-3), *mid + DVec3::splat(1e-3))
+        else {
+            continue;
+        };
+        for o in others {
+            let near = o
+                .bounding_box()
+                .map(|(lo, hi)| (*mid + tol).cmpge(lo).all() && (*mid - tol).cmple(hi).all())
+                .unwrap_or(true);
+            if near && o.distance_to(&probe).is_ok_and(|d| d < 2e-3) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn chain_extra_of(
     solid: &rolidium_kernel::Solid,
     features: &[rolidium_doc::Feature],
@@ -815,6 +840,15 @@ impl App {
             Ok(mut g) => std::mem::take(&mut *g),
             Err(_) => return,
         };
+        let joints: Vec<_> = match self.joint_inbox.lock() {
+            Ok(mut g) => std::mem::take(&mut *g),
+            Err(_) => Vec::new(),
+        };
+        for (k, v) in joints {
+            self.joint_pending.borrow_mut().remove(&k);
+            *self.joint_cache.borrow_mut() = Some((k, v));
+            self.layers_changed = true;
+        }
         if got.is_empty() {
             return;
         }

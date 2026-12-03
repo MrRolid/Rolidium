@@ -2373,7 +2373,7 @@ impl App {
                             });
                     }
                     ui.weak(format!(
-                        "{}: ({:.1}, {:.1}, {:.1}) ⟂ ({:.2}, {:.2}, {:.2})",
+                        "{}: ({:.1}, {:.1}, {:.1}) ⊥ ({:.2}, {:.2}, {:.2})",
                         p.plane_label, p.plane.origin.x, p.plane.origin.y, p.plane.origin.z, p.plane.dir.x, p.plane.dir.y, p.plane.dir.z
                     ));
                     ui.horizontal(|ui| {

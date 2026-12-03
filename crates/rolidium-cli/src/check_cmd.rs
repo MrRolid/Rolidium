@@ -6,8 +6,11 @@
 use super::Runner;
 use glam::{DVec3, Vec3};
 use rolidium_doc::BodyId;
-use rolidium_kernel::BooleanOp;
+use rolidium_kernel::Solid;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 fn round(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0 + 0.0
@@ -63,6 +66,13 @@ pub struct CollisionReport {
     pub millis: u64,
     /// The exact measuring stopped at the time limit: the pairs that were not measured (the cheapest pairs are measured first).
     pub unchecked: usize,
+    /// The person (or the client) cancelled the check: what was found so far is in `pairs`.
+    pub cancelled: bool,
+    /// The pairs measured in this check, and the pairs taken over from the last check (their two bodies did not change).
+    pub measured: usize,
+    pub reused: usize,
+    /// How many threads measured.
+    pub threads: usize,
 }
 
 impl CollisionReport {
@@ -71,13 +81,77 @@ impl CollisionReport {
     }
 }
 
-/// The collisions among the bodies `ids` of a document, without changing anything: a quick test with the boxes first (sorted along X, so a few hundred bodies take a moment), then the exact
-/// distance for the pairs whose boxes meet, and for those that touch or overlap the volume they share. `clearance` also reports the pairs that are closer than this (mm).
+/// What a check of collisions tells while it runs, and how it is stopped: the window shows the progress and the pairs found so far, and `cancel` ends the check (what was found stays).
+#[derive(Default)]
+pub struct CollisionJob {
+    pub cancel: AtomicBool,
+    /// The pairs to measure exactly (the pairs whose boxes meet and that are not known from the last check), and how many are done.
+    pub total: AtomicUsize,
+    pub done: AtomicUsize,
+    /// The pairs that overlap, touch or are near, as they are found.
+    pub found: Mutex<Vec<CollisionPair>>,
+}
+
+/// The results of the last check, so that a check repeated after a change measures only the pairs of the bodies that changed (a body is the same when its solid is the same one).
+#[derive(Default)]
+pub struct CollisionCache {
+    pairs: HashMap<(BodyId, BodyId), CachedPair>,
+}
+
+struct CachedPair {
+    a: Solid,
+    b: Solid,
+    /// The distance and, when they meet, the shared volume.
+    distance: f64,
+    shared: f64,
+}
+
+impl CollisionCache {
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+}
+
+/// How a pair lies, from its distance and shared volume: `None` when it is apart by more than the clearance.
+fn classify(distance: f64, shared: f64, scale: f64, clearance: f64) -> Option<(CollisionKind, f64)> {
+    if distance > clearance.max(1e-6) {
+        return None;
+    }
+    if distance > 1e-6 {
+        return Some((CollisionKind::Near, distance));
+    }
+    if shared > 1e-7 * scale {
+        Some((CollisionKind::Overlap, shared))
+    } else {
+        Some((CollisionKind::Touch, 0.0))
+    }
+}
+
+/// The collisions among the bodies `ids` of a document, without changing anything (no cache, no progress): see [`find_collisions_job`].
 pub fn find_collisions(
     doc: &rolidium_doc::Document,
     ids: &[BodyId],
     clearance: f64,
     budget: std::time::Duration,
+) -> Result<CollisionReport, String> {
+    find_collisions_job(doc, ids, clearance, budget, None, &CollisionJob::default())
+}
+
+/// The collisions among the bodies `ids`: a quick test with the boxes first (sorted along X, so a few hundred bodies take a moment), then the exact distance for the pairs whose boxes
+/// meet, and for those that touch or overlap the volume they share. `clearance` also reports the pairs that are closer than this (mm). The pairs are measured on all the threads of the
+/// program, each on private copies of the two bodies (the kernel takes no lock for that); with a `cache` the pairs of bodies that did not change since the last check are not measured
+/// again. `job` shows the progress and takes the cancel.
+pub fn find_collisions_job(
+    doc: &rolidium_doc::Document,
+    ids: &[BodyId],
+    clearance: f64,
+    budget: std::time::Duration,
+    cache: Option<&Mutex<CollisionCache>>,
+    job: &CollisionJob,
 ) -> Result<CollisionReport, String> {
     let t0 = std::time::Instant::now();
     let clearance = clearance.max(0.0);
@@ -104,64 +178,167 @@ pub fn find_collisions(
         candidates: candidates.len(),
         ..Default::default()
     };
-    // the pairs of simple bodies first (the exact distance of two bodies of many faces takes the longest): within the time limit as many pairs as possible are measured
-    candidates.sort_by_key(|(i, j)| {
-        let faces = |k: usize| doc.body(boxes[k].0).map_or(0, |b| b.solid.face_count());
-        faces(*i) + faces(*j)
-    });
-    for (done, (i, j)) in candidates.iter().enumerate() {
-        if t0.elapsed() > budget {
-            report.unchecked = candidates.len() - done;
-            break;
-        }
-        let (a, b) = (
-            doc.body(boxes[*i].0).ok_or("a body is gone")?,
-            doc.body(boxes[*j].0).ok_or("a body is gone")?,
-        );
-        if rolidium_kernel::cancel_requested() {
-            return Err("cancelled".into());
-        }
-        let d = a.solid.distance_to(&b.solid).map_err(|e| e.to_string())?;
-        if d > clearance.max(1e-6) {
-            continue;
-        }
-        if d > 1e-6 {
-            report.pairs.push(CollisionPair {
-                a: a.id,
-                b: b.id,
-                kind: CollisionKind::Near,
-                value: d,
-            });
-            continue;
-        }
-        let scale = a
-            .solid
-            .volume()
-            .unwrap_or(0.0)
-            .min(b.solid.volume().unwrap_or(0.0))
-            .max(1e-9);
-        let shared = a
-            .solid
-            .boolean(&b.solid, BooleanOp::Common)
-            .ok()
-            .and_then(|r| r.solid.volume().ok())
-            .unwrap_or(0.0);
-        if shared > 1e-7 * scale {
-            report.pairs.push(CollisionPair {
-                a: a.id,
-                b: b.id,
-                kind: CollisionKind::Overlap,
-                value: shared,
-            });
-        } else {
-            report.pairs.push(CollisionPair {
-                a: a.id,
-                b: b.id,
-                kind: CollisionKind::Touch,
-                value: 0.0,
-            });
+    let key = |i: usize, j: usize| {
+        let (a, b) = (boxes[i].0, boxes[j].0);
+        (a.min(b), a.max(b))
+    };
+    // what is known from the last check
+    let mut results: Vec<Option<(f64, f64)>> = vec![None; candidates.len()];
+    if let Some(c) = cache {
+        let c = c.lock().map_err(|_| "the cache is damaged".to_string())?;
+        for (n, (i, j)) in candidates.iter().enumerate() {
+            let (Some(a), Some(b)) = (doc.body(boxes[*i].0), doc.body(boxes[*j].0)) else {
+                continue;
+            };
+            if let Some(h) = c.pairs.get(&key(*i, *j)) {
+                let same = (h.a.is_same_solid(&a.solid) && h.b.is_same_solid(&b.solid))
+                    || (h.a.is_same_solid(&b.solid) && h.b.is_same_solid(&a.solid));
+                if same {
+                    results[n] = Some((h.distance, h.shared));
+                }
+            }
         }
     }
+    let faces = |k: usize| doc.body(boxes[k].0).map_or(0, |b| b.solid.face_count());
+    // the pairs still to measure: the dearest first (they decide how soon the last thread is done)
+    let mut todo: Vec<usize> = (0..candidates.len()).filter(|n| results[*n].is_none()).collect();
+    todo.sort_by_key(|n| std::cmp::Reverse(faces(candidates[*n].0) + faces(candidates[*n].1)));
+    job.total.store(todo.len(), Ordering::Relaxed);
+    job.done.store(0, Ordering::Relaxed);
+    if let Ok(mut f) = job.found.lock() {
+        f.clear();
+    }
+    let push_found = |n: usize, d: f64, sh: f64| {
+        let (i, j) = candidates[n];
+        let (Some(a), Some(b)) = (doc.body(boxes[i].0), doc.body(boxes[j].0)) else {
+            return;
+        };
+        let scale = if d <= 1e-6 {
+            a.solid
+                .volume()
+                .unwrap_or(0.0)
+                .min(b.solid.volume().unwrap_or(0.0))
+                .max(1e-9)
+        } else {
+            1.0
+        };
+        if let Some((kind, value)) = classify(d, sh, scale, clearance) {
+            if let Ok(mut f) = job.found.lock() {
+                f.push(CollisionPair {
+                    a: a.id,
+                    b: b.id,
+                    kind,
+                    value,
+                });
+            }
+        }
+    };
+    // the pairs known from the last check are reported at once
+    for (n, known) in results.iter().enumerate() {
+        if let Some((d, sh)) = *known {
+            push_found(n, d, sh);
+        }
+    }
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let failure: Mutex<Option<String>> = Mutex::new(None);
+    let measured: Mutex<Vec<(usize, f64, f64)>> = Mutex::new(Vec::new());
+    let threads = rolidium_kernel::par::threads().min(todo.len()).max(1);
+    let slow_log = std::env::var_os("ROLIDIUM_COLLISION_LOG").is_some();
+    // for the scripted window tests: every pair takes this long more (to see the progress and to cancel)
+    let pause = std::env::var("ROLIDIUM_COLLISION_PAUSE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(std::time::Duration::from_millis);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let work = || loop {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                if job.cancel.load(Ordering::Relaxed)
+                    || rolidium_kernel::cancel_requested()
+                    || t0.elapsed() > budget
+                {
+                    stop.store(true, Ordering::Relaxed);
+                    return;
+                }
+                let t = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&n) = todo.get(t) else { return };
+                let (i, j) = candidates[n];
+                let (Some(a), Some(b)) = (doc.body(boxes[i].0), doc.body(boxes[j].0)) else {
+                    *failure.lock().unwrap() = Some("a body is gone".into());
+                    stop.store(true, Ordering::Relaxed);
+                    return;
+                };
+                let t1 = std::time::Instant::now();
+                if let Some(p) = pause {
+                    std::thread::sleep(p);
+                }
+                // the kernel measures the distance first and the shared volume only when they meet
+                match a.solid.relation(&b.solid, true) {
+                    Ok((d, sh)) => {
+                        if slow_log {
+                            eprintln!(
+                                "pair {} | {} ({} + {} faces): {:.0} ms, distance {d:.3}, shared {sh:.2}",
+                                a.name,
+                                b.name,
+                                a.solid.face_count(),
+                                b.solid.face_count(),
+                                t1.elapsed().as_secs_f64() * 1000.0
+                            );
+                        }
+                        measured.lock().unwrap().push((n, d, sh));
+                        push_found(n, d, sh);
+                        job.done.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(e) => {
+                        if !matches!(e, rolidium_kernel::KernelError::Cancelled) {
+                            *failure.lock().unwrap() = Some(e.to_string());
+                        }
+                        stop.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                }
+            };
+            let _ = std::thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn_scoped(scope, work);
+        }
+    });
+    if let Some(e) = failure.into_inner().unwrap() {
+        return Err(e);
+    }
+    let measured = measured.into_inner().unwrap();
+    report.unchecked = todo.len() - measured.len();
+    report.measured = measured.len();
+    report.reused = candidates.len() - todo.len();
+    report.threads = threads;
+    report.cancelled = job.cancel.load(Ordering::Relaxed);
+    for (n, d, sh) in &measured {
+        results[*n] = Some((*d, *sh));
+    }
+    if let Some(c) = cache {
+        let mut c = c.lock().map_err(|_| "the cache is damaged".to_string())?;
+        c.pairs.clear();
+        for (n, (i, j)) in candidates.iter().enumerate() {
+            if let (Some((d, sh)), Some(a), Some(b)) =
+                (results[n], doc.body(boxes[*i].0), doc.body(boxes[*j].0))
+            {
+                c.pairs.insert(
+                    key(*i, *j),
+                    CachedPair {
+                        a: a.solid.clone(),
+                        b: b.solid.clone(),
+                        distance: d,
+                        shared: sh,
+                    },
+                );
+            }
+        }
+    }
+    report.pairs = job.found.lock().map(|f| f.clone()).unwrap_or_default();
+    report.pairs.sort_by_key(|p| (p.a.min(p.b), p.a.max(p.b)));
     report.millis = t0.elapsed().as_millis() as u64;
     Ok(report)
 }
@@ -192,11 +369,14 @@ impl Runner {
                     self.scope_bodies()?
                 };
                 let limit_s = after("time_limit")?.unwrap_or(60.0).clamp(1.0, 3600.0);
-                let r = find_collisions(
+                // the pairs of bodies that did not change since the last call are not measured again
+                let r = find_collisions_job(
                     &self.doc,
                     &ids,
                     clearance,
                     std::time::Duration::from_secs_f64(limit_s),
+                    Some(&self.collision_cache),
+                    &CollisionJob::default(),
                 )?;
                 let mut pairs: Vec<Value> = Vec::new();
                 for p in &r.pairs {
@@ -243,7 +423,10 @@ impl Runner {
                     "complete": r.unchecked == 0,
                     "unchecked_pairs": r.unchecked,
                     "time_ms": r.millis,
-                    "note": "kind overlap: they share volume (overlap_mm3); touch: they meet with faces or edges and share none; near (only when clearance > 0): the gap is distance_mm. Pairs whose boxes are apart are not listed. When complete is false the time limit (time_limit) ended the exact measuring: unchecked_pairs pairs whose boxes meet were not measured (the pairs of the simplest bodies are measured first); call again with bodies=[...] for the rest, or with a longer time_limit.",
+                    "measured_pairs": r.measured,
+                    "reused_pairs": r.reused,
+                    "threads": r.threads,
+                    "note": "kind overlap: they share volume (overlap_mm3); touch: they meet with faces or edges and share none; near (only when clearance > 0): the gap is distance_mm. Pairs whose boxes are apart are not listed. When complete is false the time limit (time_limit) ended the exact measuring: unchecked_pairs pairs whose boxes meet were not measured (the dearest pairs are measured first); call again with bodies=[...] for the rest, or with a longer time_limit.",
                 });
                 self.say(v.to_string());
                 Ok(true)

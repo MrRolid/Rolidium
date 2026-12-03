@@ -25,6 +25,9 @@ pub struct Catalog {
     pub name: String,
     exact: HashMap<String, String>,
     patterns: Vec<(Vec<String>, String)>,
+    /// The counted texts: the English text with `{}` for the count and its forms (one after the other, separated by " | "). They are not patterns: "{} faces" must not turn
+    /// every message that ends with " faces" into a count.
+    counted: HashMap<String, String>,
 }
 
 fn unescape(s: &str) -> String {
@@ -60,7 +63,9 @@ impl Catalog {
             if v.is_empty() {
                 continue;
             }
-            if k.contains("{}") {
+            if k.contains("{}") && v.contains(" | ") {
+                self.counted.insert(k, v);
+            } else if k.contains("{}") {
                 let parts: Vec<String> = k.split("{}").map(str::to_string).collect();
                 self.patterns.retain(|(p, _)| *p != parts);
                 self.patterns.push((parts, v));
@@ -72,7 +77,9 @@ impl Catalog {
 
     #[cfg(test)]
     pub fn has(&self, key: &str) -> bool {
-        self.exact.contains_key(key) || self.patterns.iter().any(|(p, _)| p.join("{}") == key)
+        self.exact.contains_key(key)
+            || self.counted.contains_key(key)
+            || self.patterns.iter().any(|(p, _)| p.join("{}") == key)
     }
 
     pub fn translate(&self, text: &str) -> String {
@@ -197,6 +204,48 @@ pub fn trf(text: &str, args: &[String]) -> String {
         out.push_str(piece);
     }
     out
+}
+
+/// Which form of a counted noun a language uses for the number `n` (0 is the first form). The forms of a text are written in the language file one after the other, separated by " | ":
+/// English, German and Spanish have two (one, other), French two (0 and 1, other), Czech three (1, 2 to 4, 0 and 5 or more), Japanese one (written twice, so that the text is a counted text like the others).
+pub fn plural_form(code: &str, n: usize) -> usize {
+    match code {
+        "ja" => 0,
+        "cs" | "sk" => match n {
+            1 => 0,
+            2..=4 => 1,
+            _ => 2,
+        },
+        "fr" => usize::from(n > 1),
+        _ => usize::from(n != 1),
+    }
+}
+
+/// A counted message in the form its language needs: `plural` is the English text with `{}` for the count (it is the key of the language file, where the forms follow one another
+/// separated by " | "), `singular` the English text for exactly one. "{} overlaps" gives three different forms for 1, for 2 to 4 and for 5 or more in Czech.
+pub fn trn(plural: &str, singular: &str, n: usize) -> String {
+    let s = state().read().unwrap_or_else(|e| e.into_inner());
+    count_text(&s.catalog, &s.code, plural, singular, n)
+}
+
+fn count_text(catalog: &Catalog, code: &str, plural: &str, singular: &str, n: usize) -> String {
+    let translated = (code != "en")
+        .then(|| {
+            catalog
+                .counted
+                .get(plural)
+                .cloned()
+                .or_else(|| catalog.exact.get(plural).cloned())
+        })
+        .flatten();
+    let text = match translated {
+        Some(t) => {
+            let forms: Vec<&str> = t.split(" | ").collect();
+            forms[plural_form(code, n).min(forms.len() - 1)].to_string()
+        }
+        None => (if n == 1 { singular } else { plural }).to_string(),
+    };
+    text.replacen("{}", &n.to_string(), 1)
 }
 
 #[cfg(test)]
@@ -415,7 +464,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod coverage {
+pub(crate) mod coverage {
     use super::*;
     use std::path::{Path, PathBuf};
 
@@ -456,6 +505,7 @@ mod coverage {
         for name in [
             "tr",
             "trf",
+            "trn",
             "set_status",
             "set_status_quiet",
             "Invalid",
@@ -734,6 +784,16 @@ mod coverage {
         "This wall cannot be pulled",
         "Undo: the step is taken back",
         "Redo: the step is brought again",
+        // the status lines of the tools that a `match` chooses (the test of the status lines finds them), and the rows of the properties of the body of a face
+        "Sweep: click the path (a curve, a chain of sketch lines or a chain of edges)",
+        "Sweep: click the profile (a sketch region or a flat face), then the path",
+        "A grid: set the numbers in the panel, Enter applies, Esc cancels",
+        "A row: set the number in the panel, Enter applies, Esc cancels",
+        "Into the corners: change the options in the panel, Enter applies, Esc cancels",
+        "Mirror: change the options in the panel, Enter applies, Esc cancels",
+        "Body",
+        "Body volume",
+        "Body mass",
         "up",
         "down",
         "towards +X",
@@ -820,6 +880,181 @@ mod coverage {
         assert!(
             missing.is_empty(),
             "{} texts are missing in the Czech file",
+            missing.len()
+        );
+    }
+
+    /// A counted text has the right form for every count in every language: Czech has three (1, 2 to 4, and 0 or 5 and more), French counts 0 as singular, Japanese has one.
+    #[test]
+    fn counted_texts_have_the_forms_of_their_language() {
+        let files = [
+            ("cs", include_str!("../../../assets/lang/cs.txt"), 3),
+            ("de", include_str!("../../../assets/lang/de.txt"), 2),
+            ("es", include_str!("../../../assets/lang/es.txt"), 2),
+            ("fr", include_str!("../../../assets/lang/fr.txt"), 2),
+            ("ja", include_str!("../../../assets/lang/ja.txt"), 2),
+        ];
+        let counts = [
+            0usize, 1, 2, 3, 4, 5, 10, 11, 12, 21, 22, 100, 101, 102, 302, 1000,
+        ];
+        for (code, text, nforms) in files {
+            let cat = Catalog::parse(text);
+            for key in ["{} overlaps", "{} touches", "{} near", "{} faces", "{} edges"] {
+                let forms: Vec<&str> = cat
+                    .counted
+                    .get(key)
+                    .unwrap_or_else(|| panic!("{code}: no forms of '{key}'"))
+                    .split(" | ")
+                    .collect();
+                assert_eq!(forms.len(), nforms, "{code}: the forms of '{key}'");
+                for n in counts {
+                    // the form each language uses, by the rules written out here once more
+                    let want = match code {
+                        "cs" => match n {
+                            1 => 0,
+                            2..=4 => 1,
+                            _ => 2,
+                        },
+                        "fr" => usize::from(n > 1),
+                        "ja" => 0,
+                        _ => usize::from(n != 1),
+                    };
+                    let got = count_text(&cat, code, key, key, n);
+                    assert_eq!(
+                        got,
+                        forms[want].replace("{}", &n.to_string()),
+                        "{code}: '{key}' for {n}"
+                    );
+                }
+            }
+        }
+        // English, and a language that has no entry: one, other
+        let none = Catalog::default();
+        assert_eq!(
+            count_text(&none, "en", "{} overlaps", "{} overlap", 1),
+            "1 overlap"
+        );
+        assert_eq!(
+            count_text(&none, "en", "{} overlaps", "{} overlap", 4),
+            "4 overlaps"
+        );
+        assert_eq!(
+            count_text(&none, "xx", "{} overlaps", "{} overlap", 0),
+            "0 overlaps"
+        );
+        // "{} faces" is no pattern: a message that only ends with those words is not turned into a count
+        let cs = Catalog::parse(files[0].1);
+        assert_eq!(cs.translate("Select the faces"), "Select the faces");
+    }
+
+    /// The string literals of a Rust source (without the comments and the test module).
+    pub(crate) fn literals(text: &str) -> Vec<String> {
+        let text = text.split("#[cfg(test)]").next().unwrap_or(text);
+        let mut out = Vec::new();
+        let mut chars = text.chars().peekable();
+        let mut prev = ' ';
+        while let Some(c) = chars.next() {
+            // a line comment or a char literal such as '"' is no string
+            if c == '/' && chars.peek() == Some(&'/') {
+                for d in chars.by_ref() {
+                    if d == '\n' {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if c == '\'' {
+                // 'x', '\n', '"': skip the char literal (a lifetime has no closing quote right after one char)
+                let rest: String = chars.clone().take(3).collect();
+                if rest.starts_with('"') && rest.chars().nth(1) == Some('\'') {
+                    chars.next();
+                    chars.next();
+                }
+                prev = c;
+                continue;
+            }
+            if c != '"' || prev == 'r' || prev == '#' {
+                prev = c;
+                continue;
+            }
+            let mut s = String::new();
+            while let Some(d) = chars.next() {
+                match d {
+                    '\\' => match chars.next() {
+                        Some('n') => s.push('\n'),
+                        Some('\n') => {
+                            while chars.peek().is_some_and(|x| x.is_whitespace()) {
+                                chars.next();
+                            }
+                        }
+                        Some(o) => s.push(o),
+                        None => break,
+                    },
+                    '"' => break,
+                    d => s.push(d),
+                }
+            }
+            out.push(s);
+            prev = '"';
+        }
+        out
+    }
+    /// The status lines and the hints of the tools (0.4.2: the line of the Mirror tool was English in Czech, a literal chosen by a `match` that the scan of the calls does not see):
+    /// every string literal of the window that reads as an instruction to the person (it holds a word like Enter, Esc, click, drag, type, press, select) and has four words or more
+    /// is in the language file. A text that is no message of the window (a log line, a key) goes into `NOT_STATUS`.
+    #[test]
+    fn every_status_line_and_hint_of_the_tools_is_in_the_language_files() {
+        const NOT_STATUS: &[&str] = &[];
+        let cs = Catalog::parse(include_str!("../../../assets/lang/cs.txt"));
+        let mut files = Vec::new();
+        rs_files(&root().join("crates/rolidium-app/src"), &mut files);
+        let mut missing = Vec::new();
+        for f in files {
+            let name = f.file_name().unwrap().to_string_lossy().to_string();
+            if [
+                "selftest.rs",
+                "bench.rs",
+                "editbench.rs",
+                "i18n.rs",
+                "probe.rs",
+                "assets_index.rs",
+                "logging.rs",
+            ]
+            .contains(&name.as_str())
+            {
+                continue;
+            }
+            for lit in literals(&std::fs::read_to_string(&f).unwrap()) {
+                let words = lit.split_whitespace().count();
+                let says = [
+                    "Enter", "Esc ", "Esc,", "Esc)", "click", "Click", "drag", "Drag", "type ", "Type ",
+                    "press", "Press", "select", "Select", "Choose", "choose", "Shift", "Ctrl", "Tab ",
+                    "Hold ", "hold ", "Set ", "set the", "Pick", "pick ", "Move the", "Use ", "Turn ",
+                    "Draw ", "Place ",
+                ]
+                .iter()
+                .any(|w| lit.contains(w));
+                if words >= 4
+                    && lit.chars().next().is_some_and(|c| c.is_alphabetic())
+                    && says
+                    && lit.is_ascii()
+                    && !lit.contains("::")
+                    && !lit.contains("{:")
+                    && !NOT_STATUS.contains(&lit.as_str())
+                    && !cs.has(&lit)
+                {
+                    missing.push(format!("{}: {lit}", f.file_name().unwrap().to_string_lossy()));
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        for m in &missing {
+            eprintln!("{m}");
+        }
+        assert!(
+            missing.is_empty(),
+            "{} status lines or hints are not in the language files",
             missing.len()
         );
     }
@@ -1018,11 +1253,14 @@ mod coverage {
                 "{code}: missing {missing:?}, extra {extra:?}"
             );
             for (k, v) in &e {
-                assert_eq!(
-                    k.matches("{}").count(),
-                    v.matches("{}").count(),
-                    "{code}: placeholders of '{k}'"
-                );
+                // a counted text has its forms one after the other, each with the same placeholders as the key
+                for form in v.split(" | ") {
+                    assert_eq!(
+                        k.matches("{}").count(),
+                        form.matches("{}").count(),
+                        "{code}: placeholders of '{k}'"
+                    );
+                }
                 assert!(!v.is_empty(), "{code}: empty translation of '{k}'");
             }
             assert!(text.contains("@name"), "{code}: no language name");

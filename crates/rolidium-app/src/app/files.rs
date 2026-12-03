@@ -409,7 +409,11 @@ impl App {
             );
         } else {
             self.set_status(
-                trf("Imported {} body(ies) from the STEP file", &[n.to_string()]),
+                trn(
+                    "Imported {} bodies from the STEP file",
+                    "Imported {} body from the STEP file",
+                    n,
+                ),
                 false,
             );
         }

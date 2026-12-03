@@ -104,6 +104,33 @@ class Mcp:
             raise RuntimeError(f"no body named {name}: {sorted(self.bodies_named().values())}")
         return found[-1] if last else found[0]
 
+    def trim_overlaps(self, rules):
+        """Bodies of a finished model must not share volume: the check of collisions lists the overlapping pairs, and for each pair that a rule names the overlap is cut out of the first body
+        (the second stays whole: `keep`). `rules` is a list of (name begins with, name begins with): the first kind is cut by the second. Returns the number of cuts; the answer of
+        `check_collisions` is told the model has no overlap left (a pair that no rule names stays, and is an error)."""
+        import json
+        names = {b["number"]: b["name"] for b in json.loads(self.ok("describe_model"))["bodies"]}
+        pairs = [p for p in json.loads(self.ok("check_collisions"))["pairs"] if p["kind"] == "overlap"]
+        cuts = 0
+        for p in pairs:
+            for target, tool in ((p["a"], p["b"]), (p["b"], p["a"])):
+                if any(names[target].startswith(t) and names[tool].startswith(u) for t, u in rules):
+                    text, err, _ = self.call("combine_bodies", op="cut", target=target, tools=[tool], keep=True)
+                    if err and "lie on each other" in text:
+                        # the program's own advice: faces that lie on each other make the kernel fail; the body moves by a hundredth of a millimetre and the cut is made again
+                        self.ok("move_body", dx=0, dy=0, dz=0.011, body=target)
+                        self.ok("combine_bodies", op="cut", target=target, tools=[tool], keep=True)
+                    elif err:
+                        raise RuntimeError(text)
+                    cuts += 1
+                    break
+            else:
+                raise RuntimeError(f"no rule for the overlap of {names[p['a']]} and {names[p['b']]}")
+        left = json.loads(self.ok("check_collisions"))["overlapping"]
+        if left:
+            raise RuntimeError(f"{left} pairs still share volume")
+        return cuts
+
     def close(self):
         try:
             self.p.stdin.close()

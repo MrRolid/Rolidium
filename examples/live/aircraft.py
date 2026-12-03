@@ -50,13 +50,13 @@ a.ok("camera_mode", mode="follow")
 CHORD, SPAN, T = 160.0, 300.0, 0.12
 
 
-def airfoil(k=10):
+def airfoil(k=10, scale=1.0):
     """The outline of a symmetric aerofoil (NACA 00xx) as two sides: the upper side from the leading edge to the trailing edge, and the lower side from the leading edge to the trailing edge."""
     xs = [0.5 * (1 - math.cos(math.pi * i / k)) for i in range(k + 1)]
     yt = lambda x: 5 * T * (0.2969 * math.sqrt(x) - 0.1260 * x - 0.3516 * x ** 2 + 0.2843 * x ** 3 - 0.1036 * x ** 4)
-    up = [(round(x * CHORD, 3), round(yt(x) * CHORD, 3)) for x in xs]
+    up = [(round(x * CHORD * scale, 3), round(yt(x) * CHORD * scale, 3)) for x in xs]
     # the trailing edge is closed with a straight line of 3 mm (a sharper edge would not leave room for a wall)
-    up[-1] = (CHORD, 1.5)
+    up[-1] = (round(CHORD * scale, 3), 1.5)
     lo = [(x, -y) for (x, y) in up]
     return up, lo
 
@@ -65,15 +65,18 @@ def largest_in(text):
     return re.findall(r"about ([0-9]+\.?[0-9]*) mm", text)
 
 
-def draw_airfoil(offset):
-    """Three calls: the upper side and the lower side, each a smooth curve from the leading edge (it leaves straight up, and straight down) to the trailing edge, and the line that closes the edge."""
-    up, lo = airfoil()
+def draw_airfoil(offset, scale=1.0, shift=0.0):
+    """Three calls: the upper side and the lower side, each a smooth curve from the leading edge (it leaves straight up, and straight down) to the trailing edge, and the line that closes the edge.
+    A rib is drawn a little smaller than the skin (`scale`): a face that lies exactly on the face of another body is a boolean that fails."""
+    up, lo = airfoil(scale=scale)
+    up = [(round(x + shift, 3), y) for x, y in up]
+    lo = [(round(x + shift, 3), y) for x, y in lo]
     flat = lambda pts: [c for p in pts for c in p]
     slope = lambda pts: [pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]]
     a.ok("start_sketch", on="xz", offset=offset)
     a.ok("sketch_spline", points=flat(up), start_tangent=[0, 1], end_tangent=slope(up))
     a.ok("sketch_spline", points=flat(lo), start_tangent=[0, -1], end_tangent=slope(lo))
-    a.ok("sketch_line", x1=CHORD, y1=1.5, x2=CHORD, y2=-1.5)
+    a.ok("sketch_line", x1=up[-1][0], y1=1.5, x2=up[-1][0], y2=-1.5)
 
 
 # ---- the wing
@@ -86,6 +89,16 @@ bb = json.loads(a.ok("describe_model", body=n("Wing skin"), limit=1))["bodies"][
 y0, y1 = bb["min"][1], bb["max"][1]
 print("wing y from", y0, "to", y1)
 
+# ---- the wing skin becomes a shell
+say("The skin of the wing is hollow: a shell with 20 mm walls")
+text, err, _ = a.call("shell_body", thickness=20, open="y+ y-", **{"from": [n("Wing skin")]})
+assert err and largest_in(text), "a wall of 20 mm cannot be made in a wing 19 mm thick, and the program says what fits"
+largest = [float(x) for x in re.findall(r"about ([0-9]+\.?[0-9]*) mm", text)]
+wall = round(0.5 * largest[0], 1) if largest else 1.0
+say(f"The program says {largest[0] if largest else 'a thinner wall'} mm is the most that fits: the skin gets {wall} mm")
+a.ok("shell_body", thickness=wall, open="y+ y-", **{"from": [n("Wing skin")]})
+snap("05-shell")
+
 # ---- the spar
 say("The main spar: a steel rod through the wing at a quarter of the chord")
 a.ok("add_cylinder", radius=4.5, height=SPAN - 12, at=[CHORD * 0.27, y0 + 6, 0], axis="y", name="Main spar")
@@ -93,10 +106,12 @@ color("Main spar", "steel")
 snap("02-spar")
 
 # ---- ribs: the same aerofoil, 3 mm thick, in a row along the span
-say("A rib: the same aerofoil, 3 mm thick")
-draw_airfoil(-(y0 + 8))
+say("A rib: the same aerofoil a little smaller, 3 mm thick")
+draw_airfoil(-(y0 + 12), scale=0.85, shift=10.0)
 a.ok("pull_region", region=0, distance=3, mode="new", name="Rib")
 color("Rib", "orange")
+say("The spar goes through the rib: the rib gets its hole (no two bodies may share volume)")
+a.ok("combine_bodies", op="cut", target=n("Rib"), tools=[n("Main spar")], keep=True)
 say("Six ribs in a row along the span")
 a.ok("linear_pattern", count=6, spacing=(SPAN - 24) / 5, dx=1, dy=0, dz=0, **{"from": [n("Rib")]})
 snap("03-ribs-wrong")
@@ -105,16 +120,6 @@ a.ok("undo")
 say("Along the span, the Y direction")
 a.ok("linear_pattern", count=6, spacing=(SPAN - 24) / 5, dx=0, dy=1, dz=0, **{"from": [n("Rib")]})
 snap("04-ribs")
-
-# ---- the wing skin becomes a shell
-say("The skin of the wing is hollow: a shell with 20 mm walls")
-text, err, _ = a.call("shell_body", thickness=20, open="y+ y-", **{"from": [n("Wing skin")]})
-assert err and largest_in(text), "a wall of 20 mm cannot be made in a wing 19 mm thick, and the program says what fits"
-largest = [float(x) for x in re.findall(r"about ([0-9]+\.?[0-9]*) mm", text)]
-wall = round(0.8 * largest[0], 1) if largest else 1.0
-say(f"The program says {largest[0] if largest else 'a thinner wall'} mm is the most that fits: the skin gets {wall} mm")
-a.ok("shell_body", thickness=wall, open="y+ y-", **{"from": [n("Wing skin")]})
-snap("05-shell")
 
 # ---- the nacelle
 say("The nacelle: a profile of a streamlined body, revolved about the X axis")
@@ -125,6 +130,11 @@ a.ok("sketch_line", x1=150, y1=0, x2=0, y2=0)
 a.ok("revolve_region", region=0, axis="x", angle=360, name="Nacelle")
 a.ok("move_body", dx=-122, dy=y0 + 85, dz=-3, body=n("Nacelle"))
 color("Nacelle", "red")
+a.ok("combine_bodies", op="cut", target=n("Nacelle"), tools=[n("Wing skin")], keep=True)
+# the tail of the nacelle inside the hollow wing is left as a piece of its own (a cut that splits a body makes a new body of the piece): it is not wanted
+for num, name in sorted(a.bodies_named().items()):
+    if name.startswith("Body "):
+        a.ok("delete_item", what="body", number=num)
 snap("06-nacelle")
 
 # ---- the propeller
@@ -138,6 +148,9 @@ color("Blade", "black")
 a.ok("circular_pattern", count=3, angle="full", ax=1, ay=0, az=0, through=[NX - 12, NY, NZ], **{"from": [n("Blade")]})
 snap("07-propeller")
 
+left = json.loads(a.ok("check_collisions"))
+names = {b["number"]: b["name"] for b in json.loads(a.ok("describe_model"))["bodies"]}
+assert left["overlapping"] == 0, "no two bodies of the model share volume: " + str([(names[p["a"]], names[p["b"]], p.get("overlap_mm3")) for p in left["pairs"] if p["kind"] == "overlap"])
 say("The part is done: X-ray shows the spar and the ribs inside the wing")
 a.ok("set_xray", state="on")
 a.ok("camera_mode", mode="orbit")

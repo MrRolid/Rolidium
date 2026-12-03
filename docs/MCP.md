@@ -143,7 +143,7 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `ungroup` | Dissolve a group: its bodies and groups go one level up |
 | `sketch_pattern` | Repeat the shapes of the current sketch along a line or round a point (the new shapes make regions that can be pulled together) |
 | `sketch_mirror` | Mirror the shapes of the current sketch in a line |
-| `check_collisions` | Find the bodies that collide, without changing anything: pairs with `overlap` (volume shared), `touch` or `near` (gap below a clearance); a quick test of boxes first, so hundreds of bodies are checked in a moment |
+| `check_collisions` | Find the bodies that collide, without changing anything: pairs with `overlap` (volume shared), `touch` or `near` (gap below a clearance); a quick test of boxes first, then the pairs are measured on all the threads (the router of the demos, 338 bodies, in about 10 s on 8 threads); a repeated call measures only the pairs of the bodies that changed (`measured_pairs`, `reused_pairs`) |
 | `check_topology` | The shape of a body: closed, parts, cavities, holes that go right through it (the genus) |
 | `projected_area` | The area of the shadow of bodies on a plane square to a direction (frontal area, plan area) |
 | `add_hole` | Holes in a flat face in one step, at many points: a diameter or a screw size M2 to M10 (tap drill, clearance hole or counterbore for the head), a depth or through, a teardrop point for a printed horizontal hole |
@@ -198,7 +198,7 @@ bodies and `detail=full` those of all bodies, in parts.
 many tools in one call, whatever the order of the list, as long as each of them touches the target or a tool before it. `move_body` with `copy` and `name` names the copy, and the answer gives the box of
 the body that moved (not of the last body of the document). `mirror_body` takes `name` too.
 
-**Looking without changing.** `check_collisions` (pairs of bodies with `overlap`, `touch` or `near`), `check_topology` (closed, parts, cavities, holes through), `projected_area` (the shadow of the bodies in a direction).
+**Looking without changing.** `check_collisions` (pairs of bodies with `overlap`, `touch` or `near`; the answer says how many pairs were measured, how many were taken from the last call and on how many threads; only an overlap is a fault, a touch is how a screw sits in its hole), `check_topology` (closed, parts, cavities, holes through), `projected_area` (the shadow of the bodies in a direction).
 
 **Holes and curves.** `add_hole` makes the tools and cuts them in one step: `points` (x y z for each hole, projected onto the flat `face`, default the top), `diameter` or `thread` (M2, M2.5, M3, M4, M5, M6, M8, M10) with `fit` (`tap`: the tap drill of the coarse thread, `clearance`: the clearance hole of the medium series,
 `counterbore`: the clearance hole and a recess for the head of a socket screw), `depth` or `through`, `teardrop` (a point at the top of a hole whose axis is horizontal, so that it prints without support). The sizes (mm): M2 tap 1.6, clearance 2.4, head 3.8 x 2; M2.5 2.05, 2.9, 4.5 x 2.5; M3 2.5, 3.4, 5.5 x 3; M4 3.3, 4.5, 7 x 4; M5 4.2, 5.5, 8.5 x 5;

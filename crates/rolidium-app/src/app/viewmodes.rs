@@ -424,6 +424,29 @@ impl App {
         for (n, r) in seen.drain(..) {
             self.probe_widget(n, r);
         }
+        // the material of all the marked bodies (the list of the strength analysis, as in the Selection panel)
+        let m = ui.menu_button(tr("Material"), |ui| {
+            for (i, mat) in rolidium_materials::all().iter().enumerate() {
+                let d = (mat.density_g_cm3() * 1000.0).round() / 1000.0;
+                let item = ui.button(format!("{} ({d} g/cm³)", mat.name));
+                self.probe_widget(&format!("ctx_material_{i}"), item.rect);
+                if item.clicked() {
+                    cmd = Some(Command::SetBodiesMaterial {
+                        bodies: group.clone(),
+                        material: if i == 0 {
+                            None
+                        } else {
+                            Some(rolidium_doc::Material {
+                                name: mat.name.clone(),
+                                density: d,
+                            })
+                        },
+                    });
+                    ui.close();
+                }
+            }
+        });
+        self.probe_widget("ctx_material", m.response.rect);
         if let Some(f) = face {
             let mut seen_face: Vec<(&'static str, Rect)> = Vec::new();
             let m = ui.menu_button(tr("Face colour"), |ui| {

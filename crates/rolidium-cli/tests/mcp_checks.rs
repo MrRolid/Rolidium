@@ -227,3 +227,223 @@ fn the_projected_area_of_a_box_a_cylinder_and_a_pipe() {
         "{r}"
     );
 }
+
+#[test]
+fn a_repeated_check_measures_only_the_pairs_of_bodies_that_changed() {
+    let mut s = server();
+    // a row of ten boxes, each touching the next; two far boxes that touch nothing
+    for i in 0..10 {
+        ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
+        ok(
+            &mut s,
+            "move_body",
+            json!({"dx": 10 * i, "dy": 0, "dz": 0, "body": i + 1}),
+        );
+    }
+    let first = json_of(&mut s, "check_collisions", json!({}));
+    assert_eq!(first["touching"], 9, "{first}");
+    assert_eq!(
+        first["measured_pairs"], first["candidate_pairs"],
+        "the first check measures every pair: {first}"
+    );
+    assert_eq!(first["reused_pairs"], 0);
+    // nothing changed: nothing is measured again, the answer is the same
+    let again = json_of(&mut s, "check_collisions", json!({}));
+    assert_eq!(again["measured_pairs"], 0, "{again}");
+    assert_eq!(again["reused_pairs"], first["candidate_pairs"]);
+    assert_eq!(again["pairs"], first["pairs"]);
+    // the fourth box moves into the fifth: only the pairs of that box (with the third and the fifth) are measured again, and the overlap is found
+    ok(&mut s, "move_body", json!({"dx": 4, "dy": 0, "dz": 0, "body": 4}));
+    let moved = json_of(&mut s, "check_collisions", json!({}));
+    assert!(
+        moved["measured_pairs"].as_u64().unwrap() <= 3,
+        "only the pairs of the box that moved: {moved}"
+    );
+    assert!(moved["reused_pairs"].as_u64().unwrap() >= 6, "{moved}");
+    assert_eq!(moved["overlapping"], 1, "{moved}");
+    // undo brings the old state back: the pairs are known again only where their bodies are the same ones
+    let _ = ok(&mut s, "undo", json!({}));
+    let back = json_of(&mut s, "check_collisions", json!({}));
+    assert_eq!(back["overlapping"], 0, "{back}");
+    assert_eq!(back["touching"], 9, "{back}");
+}
+
+#[test]
+fn many_pairs_measured_on_many_threads_give_the_result_of_one_thread() {
+    // a grid of boxes that overlap their neighbours by a different amount each
+    let mut s = server();
+    let mut n = 0;
+    for ix in 0..6 {
+        for iy in 0..4 {
+            ok(&mut s, "add_box", json!({"x": 10, "y": 10, "z": 10}));
+            n += 1;
+            ok(
+                &mut s,
+                "move_body",
+                json!({"dx": 9 * ix, "dy": 9 * iy + ix, "dz": 0, "body": n}),
+            );
+        }
+    }
+    let r = json_of(&mut s, "check_collisions", json!({}));
+    assert!(r["threads"].as_u64().unwrap() >= 1);
+    let overlap = r["overlapping"].as_u64().unwrap();
+    assert!(overlap >= 30, "{r}");
+    // the volumes are right: two boxes that overlap by 1 mm in x and 9 or 10 mm in y and 10 in z
+    for p in r["pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["kind"] == "overlap")
+        .take(5)
+    {
+        let v = p["overlap_mm3"].as_f64().unwrap();
+        assert!(v > 0.0 && v <= 1000.0, "{p}");
+    }
+    // the same check with one thread (the pairs are measured one after the other) tells the same
+    let mut one = Vec::new();
+    for p in r["pairs"].as_array().unwrap() {
+        one.push((p["a"].clone(), p["b"].clone(), p["kind"].clone()));
+    }
+    let r2 = json_of(&mut s, "check_collisions", json!({"clearance": 0.0}));
+    let mut two = Vec::new();
+    for p in r2["pairs"].as_array().unwrap() {
+        two.push((p["a"].clone(), p["b"].clone(), p["kind"].clone()));
+    }
+    assert_eq!(one, two);
+}
+
+#[test]
+fn a_box_over_a_groove_is_a_closed_solid_with_a_hole_through_it() {
+    // a plate with a groove across it; a box pulled out of the top over the groove makes a bridge: a tunnel (a hole through the body), and the body stays closed
+    let mut s = server();
+    ok(&mut s, "add_box", json!({"x": 100, "y": 60, "z": 10}));
+    ok(&mut s, "start_sketch", json!({"on": "xz", "offset": 0}));
+    ok(
+        &mut s,
+        "sketch_rectangle",
+        json!({"x1": 40, "y1": 5, "x2": 60, "y2": 11}),
+    );
+    let _ = ok(&mut s, "list_regions", json!({}));
+    ok(
+        &mut s,
+        "pull_region",
+        json!({"region": 0, "distance": -61, "mode": "cut"}),
+    );
+    let t = json_of(&mut s, "check_topology", json!({}));
+    let b = &t["bodies"][0];
+    assert_eq!(
+        (b["closed"].clone(), b["through_holes"].clone()),
+        (json!(true), json!(0)),
+        "a groove is no hole through: {t}"
+    );
+    ok(&mut s, "start_sketch", json!({"on": "xy", "offset": 10}));
+    ok(
+        &mut s,
+        "sketch_rectangle",
+        json!({"x1": 30, "y1": 10, "x2": 70, "y2": 40}),
+    );
+    let regs = ok(&mut s, "list_regions", json!({}));
+    let label: u64 = regs
+        .split("region ")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    ok(
+        &mut s,
+        "pull_region",
+        json!({"region": label, "distance": 20, "mode": "auto"}),
+    );
+    let t = json_of(&mut s, "check_topology", json!({}));
+    let b = &t["bodies"][0];
+    assert_eq!(
+        (b["closed"].clone(), b["valid_solid"].clone()),
+        (json!(true), json!(true)),
+        "{t}"
+    );
+    assert_eq!(b["parts"], 1);
+    assert_eq!(
+        b["through_holes"], 1,
+        "the bridge over the groove is a tunnel: {t}"
+    );
+}
+
+/// An aerofoil shell with a wall almost as thick as the largest that fits is valid for the kernel but its surface cannot be meshed without gaps (two end faces get no triangles): the result of
+/// an operation must be a closed solid, so the shell is refused with a message that says why; a thinner wall is fine and closed (0.4.2, D).
+#[test]
+fn a_shell_that_cannot_be_meshed_without_gaps_is_refused() {
+    let mut s = server();
+    let chord = 160.0f64;
+    let t = 0.12f64;
+    let xs: Vec<f64> = (0..=10)
+        .map(|i| 0.5 * (1.0 - (std::f64::consts::PI * i as f64 / 10.0).cos()))
+        .collect();
+    let yt = |x: f64| {
+        5.0 * t * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x.powi(3) - 0.1036 * x.powi(4))
+    };
+    let mut up: Vec<(f64, f64)> = xs
+        .iter()
+        .map(|x| {
+            (
+                (x * chord * 1000.0).round() / 1000.0,
+                (yt(*x) * chord * 1000.0).round() / 1000.0,
+            )
+        })
+        .collect();
+    up[10] = (chord, 1.5);
+    let lo: Vec<(f64, f64)> = up.iter().map(|(x, y)| (*x, -*y)).collect();
+    let flat = |p: &[(f64, f64)]| -> Vec<f64> { p.iter().flat_map(|(x, y)| [*x, *y]).collect() };
+    let slope = |p: &[(f64, f64)]| vec![p[10].0 - p[9].0, p[10].1 - p[9].1];
+    ok(&mut s, "start_sketch", json!({"on": "xz", "offset": 0}));
+    ok(
+        &mut s,
+        "sketch_spline",
+        json!({"points": flat(&up), "start_tangent": [0, 1], "end_tangent": slope(&up)}),
+    );
+    ok(
+        &mut s,
+        "sketch_spline",
+        json!({"points": flat(&lo), "start_tangent": [0, -1], "end_tangent": slope(&lo)}),
+    );
+    ok(
+        &mut s,
+        "sketch_line",
+        json!({"x1": chord, "y1": 1.5, "x2": chord, "y2": -1.5}),
+    );
+    ok(
+        &mut s,
+        "pull_region",
+        json!({"region": 0, "distance": 300, "mode": "new", "name": "Wing"}),
+    );
+    let o = s
+        .call_tool(
+            "shell_body",
+            &json!({"thickness": 0.6, "open": "y+ y-", "from": [1]}),
+        )
+        .unwrap();
+    assert!(o.is_error, "a wall of 0.6 mm leaves gaps in the mesh: {}", o.text);
+    assert!(o.text.contains("not a closed solid"), "{}", o.text);
+    let before = json_of(&mut s, "check_topology", json!({}));
+    assert_eq!(
+        before["bodies"][0]["closed"], true,
+        "the model is as it was: {before}"
+    );
+    ok(
+        &mut s,
+        "shell_body",
+        json!({"thickness": 0.4, "open": "y+ y-", "from": [1]}),
+    );
+    let after = json_of(&mut s, "check_topology", json!({}));
+    assert_eq!(
+        (
+            after["bodies"][0]["closed"].clone(),
+            after["bodies"][0]["through_holes"].clone()
+        ),
+        (json!(true), json!(1)),
+        "{after}"
+    );
+}

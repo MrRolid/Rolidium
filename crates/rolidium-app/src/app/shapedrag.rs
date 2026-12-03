@@ -525,7 +525,7 @@ impl App {
                 painter.text(
                     r.center(),
                     egui::Align2::CENTER_CENTER,
-                    format!("⌀ {txt}"),
+                    format!("Ø {txt}"),
                     egui::FontId::proportional(13.0),
                     Color32::from_gray(230),
                 );

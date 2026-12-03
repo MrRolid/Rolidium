@@ -409,3 +409,36 @@ fn machine_file_lists_overlaps_and_loose_bodies() {
         );
     }
 }
+
+/// No two bodies of the router share volume (0.4.2, G: the screws that went through the nut holder, the carriage and the portal plate without a hole now have their holes). The check of
+/// collisions measures the pairs on all the threads: some ten seconds for the 340 bodies. A touch is fine (a screw in its hole), an overlap is not.
+#[test]
+fn the_machine_file_has_no_overlap() {
+    let Some(_) = machine_file() else {
+        println!("no examples/demos/10-cnc-router/10-cnc-router.rolidium: nothing to check");
+        return;
+    };
+    let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s =
+        rolidium_cli::mcp::Server::new(Some(&demos_dir()), std::time::Duration::from_secs(600)).unwrap();
+    let o = s
+        .call_tool(
+            "open_document",
+            &serde_json::json!({"path": "10-cnc-router/10-cnc-router.rolidium"}),
+        )
+        .unwrap();
+    assert!(!o.is_error, "{}", o.text);
+    let o = s
+        .call_tool("check_collisions", &serde_json::json!({"time_limit": 600}))
+        .unwrap();
+    assert!(!o.is_error, "{}", o.text);
+    let r: serde_json::Value = serde_json::from_str(&o.text).unwrap();
+    assert_eq!(r["complete"], true, "{r}");
+    let overlaps: Vec<&serde_json::Value> = r["pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["kind"] == "overlap")
+        .collect();
+    assert!(overlaps.is_empty(), "bodies share volume: {overlaps:?}");
+}

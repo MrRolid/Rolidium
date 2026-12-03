@@ -6,7 +6,7 @@
 
 use super::snap::opposite_distance;
 use super::*;
-use crate::i18n::{parse_num, tr, trf};
+use crate::i18n::{parse_num, tr, trf, trn};
 use rolidium_doc::rolidium_sketch::EntityId;
 use rolidium_doc::{BlendKind, PullMode};
 
@@ -673,9 +673,10 @@ impl App {
                 if *extra > 0 {
                     ui.colored_label(
                         crate::theme::rgb(217, 128, 255),
-                        trf(
-                            "{} more edge(s) continue them tangentially and are treated too",
-                            &[extra.to_string()],
+                        trn(
+                            "{} more edges continue them tangentially and are treated too",
+                            "{} more edge continues them tangentially and is treated too",
+                            *extra,
                         ),
                     );
                 }

@@ -191,6 +191,7 @@ impl App {
             "sketches": sketches,
             "groups": st.groups.len(),
             "selection": self.selection.iter().map(|(b, f)| json!([b, f])).collect::<Vec<_>>(),
+            "edge_sel": self.edge_sel.iter().map(|(b, e)| json!([b, e])).collect::<Vec<_>>(),
             "entity_sel": self.entity_sel.map(|(s, e)| json!([s, e])),
             "hover": hover,
             "hover_obj": self.hover_obj.map(|o| format!("{o:?}")),
@@ -253,14 +254,16 @@ impl App {
         use rolidium_cli::check_cmd::CollisionKind;
         json!({
             "running": self.checks.running(),
+            "progress": self.checks.progress(),
             "error": self.checks.error,
             "report": self.checks.report.as_ref().map(|(r, rev)| json!({
                 "overlap": r.count(CollisionKind::Overlap), "touch": r.count(CollisionKind::Touch), "near": r.count(CollisionKind::Near),
                 "pairs": r.pairs.iter().map(|p| json!({"a": p.a, "b": p.b, "kind": format!("{:?}", p.kind), "value": round3(p.value)})).collect::<Vec<_>>(),
                 "fresh": *rev == self.doc.revision(),
+                "cancelled": r.cancelled, "unchecked": r.unchecked, "measured": r.measured, "reused": r.reused,
             })),
             "shape": self.body_sel.and_then(|id| self.checks.cached_shape(id)).map(|i| json!({
-                "closed": i.topology.closed, "parts": i.topology.parts, "cavities": i.topology.cavities, "through_holes": i.topology.through_holes,
+                "closed": i.topology.closed, "open_edges": i.topology.open_edges, "parts": i.topology.parts, "cavities": i.topology.cavities, "through_holes": i.topology.through_holes,
                 "shadow": [round3(i.shadow[0]), round3(i.shadow[1]), round3(i.shadow[2])],
             })),
         })
@@ -317,12 +320,14 @@ impl App {
             "shell": json!({"body": self.shell.body, "open": self.shell.open.len(), "thickness": self.shell.thickness, "side": format!("{:?}", self.shell.side), "editing": self.shell.editing, "preview": self.shell.preview_on, "calculating": self.shell.job_running(), "error": self.shell.error, "notes": self.shell.notes, "heavier": self.shell.heavier.len()}),
             "text": json!({"target": self.text.target.map(|t| format!("{t:?}")), "text": self.text.text, "outline": self.text.outline.len(), "engrave": self.text.engrave, "height": self.text.height, "depth": self.text.depth, "error": self.text.error, "editing": self.text.editing, "family": self.text.family, "origin": [self.text.origin.x, self.text.origin.y, self.text.origin.z], "x_dir": [round3(self.text.x_dir.x), round3(self.text.x_dir.y), round3(self.text.x_dir.z)]}),
             "perf": json!({"window_ms": round3(self.work_ms[0] as f64), "viewport_ms": round3(self.work_ms[1] as f64), "pointer_ms": round3(self.work_ms[2] as f64), "frame_ms": round3(self.frame_ms as f64), "faces": self.meshes.iter().map(|m| m.faces.len()).sum::<usize>(), "parts": crate::prof::all_text(), "worst_kernel": format!("{:?}", crate::prof::worst_kernel_call())}),
+            "props": self.prop_cache.as_ref().map(|(_, v)| v.iter().map(|p| json!([p.label, p.value])).collect::<Vec<_>>()),
+            "long_beeps": self.long_beeps,
             "round_size": self.edge_size_text,
             "view_labels": self.probe_view_labels(),
             "sweep": json!({"profile": self.sweep.profile.is_some(), "path": self.sweep.path.is_some(), "preview": self.sweep.preview.len()}),
             "tool_state": json!({"tool": format!("{:?}", self.tool), "preview_mesh": self.preview_mesh.is_some(), "preview": self.preview.is_some(), "loft": self.loft.profiles.len()}),
             "trim": json!({"on": self.trim.on, "preview": self.trim.preview.as_ref().map(|p| p.len())}),
-            "colors": self.doc.bodies().iter().map(|b| json!({"id": b.id, "color": b.color, "faces": self.doc.face_colors_of(b.id).len()})).collect::<Vec<_>>(),
+            "colors": self.doc.bodies().iter().map(|b| json!({"id": b.id, "color": b.color, "faces": self.doc.face_colors_of(b.id).len(), "material": b.material.as_ref().map(|m| m.name.clone())})).collect::<Vec<_>>(),
             "sketch_entities": self.doc.sketches().iter().map(|s| s.sketch.entities().iter().map(|(_, e)| format!("{e:?}")).collect::<Vec<_>>()).collect::<Vec<_>>(),
             "shell_ui": json!({"closed": self.shell.closed, "round_fit": self.shell.round_fit, "thicken": self.shell.thicken, "saved_view": self.tool_view_saved.is_some()}),
             "view": json!({"xray": self.xray, "xray_bodies": self.xray_bodies.iter().collect::<Vec<_>>(), "section": {"on": self.section.on, "axis": self.section.axis, "pos": round3(self.section.pos), "flip": self.section.flip, "lo": round3(self.section.lo), "hi": round3(self.section.hi), "by_tool": self.section.by_tool}}),

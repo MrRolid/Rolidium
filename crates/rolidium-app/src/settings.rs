@@ -62,6 +62,9 @@ pub struct Settings {
     pub sound: bool,
     /// 0.0..=1.0
     pub volume: f64,
+    /// A tone when a long operation (a check, a boolean, a round, a conversion, an analysis) is done, and how long it must have taken (seconds).
+    pub long_beep: bool,
+    pub long_beep_secs: u32,
     /// Minutes between autosaves; 0 switches autosave off.
     pub autosave_minutes: u32,
     /// Threads for the calculations: 0 = automatic (one per core less one).
@@ -171,6 +174,8 @@ impl Default for Settings {
             snap: true,
             language: String::new(),
             sound: true,
+            long_beep: true,
+            long_beep_secs: 10,
             volume: 0.5,
             autosave_minutes: 2,
             threads: 0,
@@ -230,6 +235,8 @@ impl Settings {
                 "language" => s.language = v.to_string(),
                 "sound" => s.sound = v != "false",
                 "volume" => s.volume = v.parse().unwrap_or(s.volume),
+                "long_beep" => s.long_beep = v != "false",
+                "long_beep_secs" => s.long_beep_secs = v.parse().unwrap_or(s.long_beep_secs),
                 "check_updates" => {
                     s.check_updates = match v {
                         "yes" => Some(true),
@@ -311,6 +318,7 @@ impl Settings {
             s.grid_step = 1.0;
         }
         s.volume = s.volume.clamp(0.0, 1.0);
+        s.long_beep_secs = s.long_beep_secs.clamp(1, 3600);
         s
     }
 
@@ -334,7 +342,7 @@ impl Settings {
             let _ = std::fs::create_dir_all(d);
         }
         let text = format!(
-            "theme={}\nbackend={}\nautosave_minutes={}\nthreads={}\ncheck_updates={}\nskip_version={}\nlast_check_day={}\nfile_dir={}\nexport_dir={}\npreset={}\ndeviation={}\nangle_deg={}\nascii={}\ngrid_step={}\nsnap={}\nlanguage={}\nsound={}\nvolume={}\n",
+            "theme={}\nbackend={}\nautosave_minutes={}\nthreads={}\ncheck_updates={}\nskip_version={}\nlast_check_day={}\nfile_dir={}\nexport_dir={}\npreset={}\ndeviation={}\nangle_deg={}\nascii={}\ngrid_step={}\nsnap={}\nlanguage={}\nsound={}\nvolume={}\nlong_beep={}\nlong_beep_secs={}\n",
             self.theme,
             self.backend,
             self.autosave_minutes,
@@ -356,7 +364,9 @@ impl Settings {
             self.snap,
             self.language,
             self.sound,
-            self.volume
+            self.volume,
+            self.long_beep,
+            self.long_beep_secs
         );
         let mut text = text;
         text.push_str(&format!(
@@ -409,6 +419,8 @@ mod tests {
             language: "cs".into(),
             sound: false,
             volume: 0.25,
+            long_beep: false,
+            long_beep_secs: 25,
             autosave_minutes: 5,
             threads: 4,
             check_updates: Some(true),

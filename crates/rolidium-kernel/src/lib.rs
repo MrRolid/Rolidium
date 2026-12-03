@@ -442,6 +442,13 @@ impl Solid {
         Ok(native::solid_distance(&self.shape, &other.shape)?)
     }
 
+    /// How two solids lie to each other, for the check of collisions: the smallest distance (0 when they touch, overlap or one lies in the other) and, when the distance is 0 and
+    /// `want_shared` is set, the volume they share (0 when they only touch). It works on private copies and takes no lock, so it can run for many pairs at once on many threads.
+    pub fn relation(&self, other: &Solid, want_shared: bool) -> Result<(f64, f64)> {
+        let v = native::pair_relation(&self.shape, &other.shape, want_shared)?;
+        Ok((v[0], v[1]))
+    }
+
     pub fn volume(&self) -> Result<f64> {
         if let Some(v) = self.volume.get() {
             return Ok(*v);
@@ -487,6 +494,26 @@ impl Solid {
             return Err(KernelError::InvalidResult);
         }
         Ok(self)
+    }
+
+    /// The number of edges of the mesh of this solid that only one triangle has, at the best of a few deviations (0: the surface can be meshed without gaps, which is what a file for
+    /// printing and the check of the shape need). A solid can be valid for the kernel and still have a face that cannot be meshed (a wall that is almost as thick as the largest one that
+    /// fits leaves a sliver of a face): that is no closed solid for anything that comes after.
+    pub fn mesh_gaps(&self) -> Result<usize> {
+        let (lo, hi) = self.bounding_box()?;
+        let dev = ((hi - lo).length() * 0.004).max(0.01);
+        let mut best = usize::MAX;
+        for k in [1.0, 0.25, 2.0] {
+            if native::cancel_requested() {
+                return Err(KernelError::Cancelled);
+            }
+            let open = self.mesh(dev * k, 0.5)?.open_edges();
+            best = best.min(open);
+            if open == 0 {
+                break;
+            }
+        }
+        Ok(best)
     }
 
     /// Triangulate with the given linear (mm) and angular (rad) deflection.

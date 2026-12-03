@@ -11,6 +11,8 @@ script's base; the hand-made model differs from it where it was edited. To make 
 The strict checks of the test (no overlap, one connected piece) hold for the script's base; for the hand-made file the test only requires that it opens, that every body is valid and that it survives a STEP round trip,
 and it lists the bodies that overlap and the ones that touch nothing (`cargo test -p rolidium-cli --test demos -- --ignored --nocapture machine_file_lists`).
 
+**0.4.2:** the check of collisions found five screws that went through a part without a hole (the nut holder left, the X carriage left 1 and the portal side plate left); the holes were cut with the screws as tools, so the model has no two bodies that share volume (a test checks it). Nothing else in the file was changed.
+
 **Axes:** X is the travel of the portal along the long profiles of the frame, Y is the travel of the carrier along the cross beam of the portal, Z is vertical.
 The bodies are listed by group (frame, table, X axis, portal, Y axis, Z axis, spindle); the screws are at the end of their group. Every body has a name ("Frame profile long left",
 "X motor left", "Z ball screw", "Screw M5x24").

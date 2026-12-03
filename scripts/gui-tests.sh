@@ -25,9 +25,18 @@ for t in "${TESTS[@]}"; do
   SCREEN=$(sed -n 's/^# SCREEN: *//p' "$py" | head -1)      # the size of the virtual screen, default 1280x800
   SETTINGS=$(sed -n 's/^# SETTINGS: *//p' "$py" | head -1)  # more lines of settings.conf, name=value separated by spaces
   EXTRA=$(sed -n 's/^# ENV: *//p' "$py" | head -1)          # more environment variables for the program, NAME=value separated by spaces
+  MODELFILE=$(sed -n 's/^# MODELFILE: *//p' "$py" | head -1)  # a file of the repository (the demos) that the fixture commands are then run on
   MODEL="$W/model.rolidium"
   if [ -n "${GUI_MODELFILE:-}" ]; then
     cp "$GUI_MODELFILE" "$MODEL"   # a ready file instead of the fixture (for measuring on a model that is slow to make)
+  elif [ -n "$MODELFILE" ]; then
+    cp "$ROOT/$MODELFILE" "$MODEL"
+    if [ -n "$FIXTURE" ]; then
+      IFS=';' read -ra CMDS <<< "$FIXTURE"
+      ARGS=()
+      for c in "${CMDS[@]}"; do ARGS+=("$(echo "$c" | sed 's/^ *//; s/ *$//')"); done
+      "$BIN" cli exec "${ARGS[@]}" --file "$MODEL" >"$W/fixture.log" 2>&1 || { echo "FIXTURE FAILED for $t"; cat "$W/fixture.log"; fail=1; continue; }
+    fi
   elif [ -n "$FIXTURE" ]; then
     IFS=';' read -ra CMDS <<< "$FIXTURE"
     ARGS=()

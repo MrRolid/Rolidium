@@ -12,11 +12,19 @@ const RATE: u32 = 22_050;
 
 /// A short, quiet two-note falling tone as a 16-bit mono WAV file. `volume` is 0..=1.
 pub fn error_tone_wav(volume: f64) -> Vec<u8> {
+    tone_wav(&[(392.0_f64, 0.16_f64), (293.66, 0.26)], volume)
+}
+
+/// A short, quiet two-note rising tone: a long operation is done.
+pub fn done_tone_wav(volume: f64) -> Vec<u8> {
+    tone_wav(&[(523.25_f64, 0.14_f64), (783.99, 0.3)], volume)
+}
+
+fn tone_wav(notes: &[(f64, f64)], volume: f64) -> Vec<u8> {
     let volume = volume.clamp(0.0, 1.0);
     // Notes (Hz, seconds); each has a slow attack and a long smooth decay so it sounds soft.
-    let notes = [(392.0_f64, 0.16_f64), (293.66, 0.26)];
     let mut samples: Vec<i16> = Vec::new();
-    for (freq, len) in notes {
+    for &(freq, len) in notes {
         let n = (len * RATE as f64) as usize;
         for i in 0..n {
             let t = i as f64 / RATE as f64;
@@ -51,6 +59,15 @@ pub fn error_tone_wav(volume: f64) -> Vec<u8> {
 
 /// Plays the error tone without blocking. Silently does nothing if there is no player.
 pub fn play_error(volume: f64) {
+    play(error_tone_wav(volume), volume);
+}
+
+/// Plays the tone of a long operation that is done, without blocking.
+pub fn play_done(volume: f64) {
+    play(done_tone_wav(volume), volume);
+}
+
+fn play(wav: Vec<u8>, volume: f64) {
     if volume <= 0.0 || std::env::var_os("ROLIDIUM_NO_SOUND").is_some() {
         return;
     }
@@ -58,7 +75,6 @@ pub fn play_error(volume: f64) {
     if cfg!(windows) {
         return;
     }
-    let wav = error_tone_wav(volume);
     let _ = std::thread::Builder::new()
         .name("error-tone".into())
         .spawn(move || {

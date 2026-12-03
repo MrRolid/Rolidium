@@ -503,6 +503,11 @@ pub enum Command {
         body: BodyId,
         material: Option<Material>,
     },
+    /// Sets the material of several bodies in one step (one step of Undo).
+    SetBodiesMaterial {
+        bodies: Vec<BodyId>,
+        material: Option<Material>,
+    },
     /// Sets the material of the whole document, in one step: every body gets it, and so does every body that is made later (`None`: back to steel, and the bodies
     /// are as they were made: the ones with no material of their own of the document become steel again).
     SetDocumentMaterial {
@@ -1394,6 +1399,7 @@ impl Job {
                 b.material = Some(m.clone());
             }
         }
+        self.refuse_open_results(&c.state)?;
         if !notes.is_empty() {
             let text = notes.join("; ");
             c.notice = Some(match c.notice.take() {
@@ -1402,6 +1408,58 @@ impl Job {
             });
         }
         Ok(c)
+    }
+
+    /// The result of an operation must be a closed solid: every body that the command made new is meshed, and a surface that cannot be meshed without gaps is refused (0.4.2, D).
+    /// The kernel finds such a body valid (a shell with a wall almost as thick as the largest one that fits is one), but it cannot be exported or measured, and its volume and
+    /// mass cannot be trusted. Bodies of very many faces are not meshed here (the window makes their meshes anyway), nor are the commands that only move, name or colour.
+    fn refuse_open_results(&self, state: &State) -> Result<(), DocError> {
+        const MAX_FACES: usize = 1500;
+        if !matches!(
+            self.command,
+            Command::PullFace { .. }
+                | Command::PullEach { .. }
+                | Command::PullMany { .. }
+                | Command::PullRegion { .. }
+                | Command::FilletEdges { .. }
+                | Command::FilletEdgesFit { .. }
+                | Command::EditBlend { .. }
+                | Command::ChamferAngled { .. }
+                | Command::EditChamfer { .. }
+                | Command::Combine { .. }
+                | Command::Sweep { .. }
+                | Command::Revolve { .. }
+                | Command::RevolveFace { .. }
+                | Command::Loft { .. }
+                | Command::AddLink { .. }
+                | Command::AddFeatureLink { .. }
+                | Command::EditLink { .. }
+                | Command::EditLinkFill { .. }
+        ) {
+            return Ok(());
+        }
+        for b in &state.bodies {
+            let is_new = !self
+                .base
+                .bodies
+                .iter()
+                .any(|o| o.id == b.id && o.solid.is_same_solid(&b.solid));
+            if !is_new || b.solid.face_count() > MAX_FACES {
+                continue;
+            }
+            match b.solid.mesh_gaps() {
+                Ok(0) | Err(KernelError::Cancelled) => {}
+                Ok(open) => {
+                    return Err(KernelError::Invalid(format!(
+                        "The result is not a closed solid: the surface of the body '{}' has gaps when it is meshed ({open} open edges), so nothing was changed. A wall that is almost as thick as the largest one that fits, or a detail smaller than the wall, often causes this: try a smaller value",
+                        b.name
+                    ))
+                    .into());
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(())
     }
 
     /// A pull of a flat face of the body that a pattern cuts from or adds to (a plate with holes): the same pull is made on the body as it was before the
@@ -3361,6 +3419,24 @@ impl Job {
                     .find(|b| b.id == *body)
                     .ok_or(DocError::NoSuchBody)?
                     .material = material.clone();
+                Ok(self.done(st, "Material"))
+            }
+            Command::SetBodiesMaterial { bodies, material } => {
+                if let Some(m) = material {
+                    if !(m.density.is_finite() && m.density > 0.0 && m.density < 100.0) {
+                        return Err(KernelError::Invalid(
+                            "the density must be a positive number (g/cm³)".into(),
+                        )
+                        .into());
+                    }
+                }
+                for id in bodies {
+                    st.bodies
+                        .iter_mut()
+                        .find(|b| b.id == *id)
+                        .ok_or(DocError::NoSuchBody)?
+                        .material = material.clone();
+                }
                 Ok(self.done(st, "Material"))
             }
             Command::SetDocumentMaterial { material } => {

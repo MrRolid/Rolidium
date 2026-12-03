@@ -4,24 +4,65 @@
 //! shape of the selected body: closed or not, parts, cavities, holes that go right through it, and its shadow (the area seen along X, Y and Z).
 
 use super::*;
-use crate::i18n::{tr, trf};
-use rolidium_cli::check_cmd::{find_collisions, CollisionKind, CollisionReport};
+use crate::i18n::{tr, trf, trn};
+use rolidium_cli::check_cmd::{
+    find_collisions_job, CollisionCache, CollisionJob, CollisionKind, CollisionPair, CollisionReport,
+};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Mutex;
+
+/// The shape of a body that a thread worked out: the body, the stamp of its mesh when the thread started, and the shape (`None` when it could not be made).
+type ShapeAnswer = (BodyId, u64, Option<ShapeInfo>);
+
+/// A check of collisions that is running on its threads.
+pub struct Running {
+    rx: Receiver<Result<CollisionReport, String>>,
+    job: Arc<CollisionJob>,
+    started: std::time::Instant,
+}
 
 #[derive(Default)]
 pub struct CheckUi {
     /// The check runs on a thread of its own (a few hundred bodies take a moment; the window stays free).
-    running: Option<Receiver<Result<CollisionReport, String>>>,
+    running: Option<Running>,
+    /// The results of the last check: a check repeated after a change measures only the pairs of the bodies that changed.
+    cache: Arc<Mutex<CollisionCache>>,
+    numbers: rolidium_cli::numbers::Numbers,
+    /// How long the last check took (seconds).
+    pub last_secs: f64,
     /// The last result, with the revision of the document it is about.
     pub report: Option<(CollisionReport, u64)>,
     pub error: Option<String>,
     pub clearance: String,
     /// The topology and the shadows of bodies, by the body and the stamp of its display mesh.
     shape: std::collections::HashMap<BodyId, (u64, ShapeInfo)>,
+    shape_pending: std::collections::HashSet<(BodyId, u64)>,
+    shape_inbox: Arc<Mutex<Vec<ShapeAnswer>>>,
+}
+
+/// The shape of a solid from a mesh of its own: fine enough to keep the holes (the size of the body divided by two hundred), and the shadows.
+fn shape_of_solid(solid: &rolidium_kernel::Solid) -> Option<ShapeInfo> {
+    let (lo, hi) = solid.bounding_box().ok()?;
+    let dev = ((hi - lo).length() * 0.005).max(0.01);
+    let mesh = solid.mesh(dev, 0.5).ok()?;
+    let topology = mesh.topology();
+    let shadow = [
+        mesh.projected_area(glam::Vec3::X, 600).0,
+        mesh.projected_area(glam::Vec3::Y, 600).0,
+        mesh.projected_area(glam::Vec3::Z, 600).0,
+    ];
+    Some(ShapeInfo {
+        valid: solid.is_valid(),
+        topology,
+        shadow,
+    })
 }
 
 #[derive(Clone, Debug)]
 pub struct ShapeInfo {
+    /// The kernel finds the body a valid solid (a closed shell, no fault of the faces).
+    pub valid: bool,
     pub topology: rolidium_kernel::Topology,
     pub shadow: [f64; 3],
 }
@@ -31,13 +72,24 @@ impl CheckUi {
         self.running.is_some()
     }
 
+    /// While the check runs: the pairs done, the pairs to measure and the pairs found so far.
+    pub fn progress(&self) -> Option<(usize, usize, usize)> {
+        let r = self.running.as_ref()?;
+        Some((
+            r.job.done.load(Ordering::Relaxed),
+            r.job.total.load(Ordering::Relaxed),
+            r.job.found.lock().map_or(0, |f| f.len()),
+        ))
+    }
+
     pub fn cached_shape(&self, id: BodyId) -> Option<ShapeInfo> {
         self.shape.get(&id).map(|(_, i)| i.clone())
     }
 }
 
 impl App {
-    /// Starts the check of collisions among the marked bodies (two or more), else among all the bodies.
+    /// Starts the check of collisions among the marked bodies (two or more), else among all the bodies. It runs on threads of its own with a progress, the pairs found so far
+    /// are listed while it runs, and Cancel ends it (what was found stays).
     pub(super) fn collisions_start(&mut self) {
         if self.checks.running.is_some() {
             return;
@@ -64,38 +116,66 @@ impl App {
         let rev = doc.revision();
         let (tx, rx) = channel();
         let ctx_done = self.egui_ctx.clone();
+        let job = Arc::new(CollisionJob::default());
+        let (job2, cache) = (job.clone(), self.checks.cache.clone());
         let _ = std::thread::Builder::new()
             .name("rolidium-collisions".into())
             .stack_size(64 << 20)
             .spawn(move || {
-                let r = find_collisions(&doc, &ids, clearance, std::time::Duration::from_secs(120));
+                let r = find_collisions_job(
+                    &doc,
+                    &ids,
+                    clearance,
+                    std::time::Duration::from_secs(24 * 3600),
+                    Some(&cache),
+                    &job2,
+                );
                 let _ = tx.send(r);
                 ctx_done.request_repaint();
             });
-        self.checks.running = Some(rx);
+        self.checks.running = Some(Running {
+            rx,
+            job,
+            started: std::time::Instant::now(),
+        });
         self.checks.error = None;
         self.checks.report = Some((CollisionReport::default(), rev));
         self.set_status("Checking the collisions among the bodies", false);
     }
 
+    /// The status line after a check: how many pairs overlap, touch and are near.
+    pub(super) fn collisions_status(r: &CollisionReport) -> String {
+        trf(
+            "Collisions: {}, {}, {}",
+            &[
+                trn("{} overlaps", "{} overlap", r.count(CollisionKind::Overlap)),
+                trn("{} touches", "{} touch", r.count(CollisionKind::Touch)),
+                trn("{} near", "{} near", r.count(CollisionKind::Near)),
+            ],
+        )
+    }
+
     /// Once a frame: takes the result of the check when it is ready.
     pub(super) fn checks_tick(&mut self) {
-        let Some(rx) = &self.checks.running else { return };
-        match rx.try_recv() {
+        let Some(run) = &self.checks.running else { return };
+        // while it runs the window is drawn again a few times a second (the progress and the pairs found)
+        self.egui_ctx
+            .request_repaint_after(std::time::Duration::from_millis(250));
+        match run.rx.try_recv() {
             Ok(Ok(r)) => {
+                let secs = run.started.elapsed().as_secs_f64();
                 let rev = self.checks.report.as_ref().map_or(self.doc.revision(), |x| x.1);
-                let (o, t, n) = (
-                    r.count(CollisionKind::Overlap),
-                    r.count(CollisionKind::Touch),
-                    r.count(CollisionKind::Near),
-                );
+                let text = Self::collisions_status(&r);
+                let cancelled = r.cancelled;
                 self.checks.report = Some((r, rev));
                 self.checks.running = None;
+                self.checks.last_secs = secs;
                 self.set_status(
-                    trf(
-                        "Collisions: {} overlap, {} touch, {} near",
-                        &[o.to_string(), t.to_string(), n.to_string()],
-                    ),
+                    if cancelled {
+                        format!("{text} ({})", tr("cancelled"))
+                    } else {
+                        text
+                    },
                     false,
                 );
             }
@@ -111,7 +191,18 @@ impl App {
         }
     }
 
-    /// The header "Check" of the document column: the button, the clearance and the list of the pairs.
+    /// The stable number of a body (the one the MCP tools use; the same body keeps it while the document is open), for the lists where two bodies have the same name.
+    fn body_number(&mut self, id: BodyId) -> usize {
+        self.checks.numbers.sync(&self.doc);
+        self.live
+            .numbers
+            .body_number(id)
+            .or_else(|| self.checks.numbers.body_number(id))
+            .unwrap_or(0)
+    }
+
+    /// The header "Check" of the document column: the button, the clearance and the list of the pairs. The overlaps are listed first, in red; the touches and the near pairs are folded
+    /// under their counts (a touch at a bearing, a screw in its hole or a fitted part is the way it should be).
     pub(super) fn checks_ui(&mut self, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new(tr("Check"))
             .default_open(true)
@@ -131,67 +222,141 @@ impl App {
                     self.probe_widget("check_clearance", r.rect);
                     ui.label("mm");
                 });
-                if self.checks.running.is_some() {
+                let mut live_pairs: Option<Vec<CollisionPair>> = None;
+                let mut cancelled_now = false;
+                if let Some(run) = &self.checks.running {
+                    let (done, total) = (run.job.done.load(Ordering::Relaxed), run.job.total.load(Ordering::Relaxed));
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(tr("Checking..."));
+                        ui.label(trf("Checking {} of {} pairs", &[done.to_string(), total.to_string()]));
+                        let r = ui.small_button(tr("Cancel"));
+                        self.probe_widget("check_cancel", r.rect);
+                        if r.clicked() {
+                            run.job.cancel.store(true, Ordering::Relaxed);
+                            cancelled_now = true;
+                        }
                     });
+                    let frac = if total == 0 { 0.0 } else { done as f32 / total as f32 };
+                    ui.add(egui::ProgressBar::new(frac).desired_width(200.0).desired_height(6.0));
+                    live_pairs = run.job.found.lock().ok().map(|f| f.clone());
+                }
+                if cancelled_now {
+                    self.long_silent = true;
                 }
                 if let Some(e) = &self.checks.error {
                     ui.colored_label(crate::theme::rgb(240, 120, 110), e.clone());
                 }
                 let Some((rep, rev)) = self.checks.report.clone() else { return };
-                if self.checks.running.is_some() {
-                    return;
-                }
-                if rev != self.doc.revision() {
+                let running = live_pairs.is_some();
+                let pairs = live_pairs.unwrap_or(rep.pairs.clone());
+                if !running && rev != self.doc.revision() {
                     ui.weak(tr("The model has changed since: check again"));
                 }
-                if rep.unchecked > 0 {
+                if !running && rep.unchecked > 0 {
                     ui.colored_label(
                         crate::theme::rgb(240, 200, 110),
-                        trf("The time limit ended the check: {} pairs were not measured", &[rep.unchecked.to_string()]),
+                        trf("The check stopped: {} pairs were not measured", &[rep.unchecked.to_string()]),
                     );
                 }
-                if rep.pairs.is_empty() {
-                    ui.label(tr("No collisions"));
+                if pairs.is_empty() {
+                    if !running {
+                        ui.label(tr("No collisions"));
+                    }
                     return;
                 }
-                let mut shown = rep.pairs.clone();
-                shown.sort_by_key(|p| match p.kind {
-                    CollisionKind::Overlap => 0,
-                    CollisionKind::Touch => 1,
-                    CollisionKind::Near => 2,
+                let count = |k: CollisionKind| pairs.iter().filter(|p| p.kind == k).count();
+                let mut shown = pairs.clone();
+                shown.sort_by_key(|p| {
+                    (
+                        match p.kind {
+                            CollisionKind::Overlap => 0,
+                            CollisionKind::Touch => 1,
+                            CollisionKind::Near => 2,
+                        },
+                        p.a.min(p.b),
+                        p.a.max(p.b),
+                    )
                 });
-                egui::ScrollArea::vertical().id_salt("collision-list").max_height(180.0).show(ui, |ui| {
-                    for (i, p) in shown.iter().enumerate() {
-                        let name = |id: BodyId| self.doc.body(id).map_or("?".to_string(), |b| b.name.clone());
-                        let text = match p.kind {
-                            CollisionKind::Overlap => trf("{} and {}: overlap {} mm³", &[name(p.a), name(p.b), format!("{:.1}", p.value)]),
-                            CollisionKind::Touch => trf("{} and {}: touch", &[name(p.a), name(p.b)]),
-                            CollisionKind::Near => trf("{} and {}: {} mm apart", &[name(p.a), name(p.b), format!("{:.2}", p.value)]),
-                        };
-                        let colour = match p.kind {
-                            CollisionKind::Overlap => crate::theme::rgb(240, 120, 110),
-                            CollisionKind::Touch => crate::theme::rgb(240, 200, 110),
-                            CollisionKind::Near => crate::theme::rgb(160, 200, 240),
-                        };
-                        let r = ui.selectable_label(false, egui::RichText::new(text).color(colour));
-                        self.probe_widget(&format!("collision_row_{i}"), r.rect);
-                        if r.clicked() {
-                            // the two bodies are marked: they are outlined in the view
-                            self.clear_selection();
-                            self.body_sel = Some(p.a);
-                            self.move_sel = vec![p.b];
-                            self.layers_changed = true;
-                            self.flash_bodies(&[p.a, p.b]);
-                        }
+                let mut clicked: Option<(BodyId, BodyId)> = None;
+                let mut row = |app: &mut Self, ui: &mut egui::Ui, i: usize, p: &CollisionPair, colour: egui::Color32| {
+                    let label = |app: &mut Self, id: BodyId| {
+                        let n = app.body_number(id);
+                        let name = app.doc.body(id).map_or("?".to_string(), |b| b.name.clone());
+                        format!("#{n} {name}")
+                    };
+                    let (na, nb) = (label(app, p.a), label(app, p.b));
+                    let text = match p.kind {
+                        CollisionKind::Overlap => trf("{} and {}: overlap {} mm³", &[na, nb, format!("{:.1}", p.value)]),
+                        CollisionKind::Touch => trf("{} and {}: touch", &[na, nb]),
+                        CollisionKind::Near => trf("{} and {}: {} mm apart", &[na, nb, format!("{:.2}", p.value)]),
+                    };
+                    let r = ui.selectable_label(false, egui::RichText::new(text).color(colour));
+                    app.probe_widget(&format!("collision_row_{i}"), r.rect);
+                    if r.clicked() {
+                        clicked = Some((p.a, p.b));
+                    }
+                };
+                // the overlaps: the faults to look at
+                let overlaps: Vec<&CollisionPair> = shown.iter().filter(|p| p.kind == CollisionKind::Overlap).collect();
+                ui.label(
+                    egui::RichText::new(trn("{} overlaps", "{} overlap", count(CollisionKind::Overlap)))
+                        .color(if overlaps.is_empty() { crate::theme::rgb(150, 200, 150) } else { crate::theme::rgb(240, 120, 110) })
+                        .strong(),
+                );
+                egui::ScrollArea::vertical().id_salt("collision-overlaps").max_height(160.0).show(ui, |ui| {
+                    for (i, p) in overlaps.iter().enumerate() {
+                        row(self, ui, i, p, crate::theme::rgb(240, 120, 110));
                     }
                 });
+                // the touches and the near pairs, folded: a touch is no fault
+                let neutral = ui.visuals().weak_text_color();
+                for (kind, head, single, id) in [
+                    (CollisionKind::Touch, "{} touches", "{} touch", "collision-touches"),
+                    (CollisionKind::Near, "{} near", "{} near", "collision-near"),
+                ] {
+                    let n = count(kind);
+                    if n == 0 {
+                        continue;
+                    }
+                    let title = trn(head, single, n);
+                    let h = egui::CollapsingHeader::new(egui::RichText::new(title).color(neutral))
+                        .id_salt(id)
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            if kind == CollisionKind::Touch {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(tr(
+                                            "Bodies that touch are normal where parts fit together: bearings, screws in their holes, fitted parts. Only an overlap is a fault.",
+                                        ))
+                                        .weak(),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                            egui::ScrollArea::vertical().id_salt(format!("{id}-list")).max_height(180.0).show(ui, |ui| {
+                                let base = overlaps.len();
+                                for (i, p) in shown.iter().filter(|p| p.kind == kind).enumerate() {
+                                    row(self, ui, base + i, p, neutral);
+                                }
+                            });
+                        });
+                    self.probe_widget(&format!("{id}-header"), h.header_response.rect);
+                }
+                if let Some((a, b)) = clicked {
+                    // the two bodies are marked: they are outlined in the view
+                    self.clear_selection();
+                    self.body_sel = Some(a);
+                    self.move_sel = vec![b];
+                    self.layers_changed = true;
+                    self.flash_bodies(&[a, b]);
+                }
             });
     }
 
-    /// The shape of a body from its display mesh (cached until the mesh changes).
+    /// The shape of a body (cached until the body changes). It is made on a thread of its own from a mesh made for this (the display mesh is not watertight: the faces that are
+    /// finer than their neighbours leave cracks that are no fault of the body), so the window does not wait for the kernel and does not report open edges that are not there.
+    /// `None` until the answer comes.
     pub(super) fn shape_info(&mut self, id: BodyId) -> Option<ShapeInfo> {
         let entry = self.entry(id)?;
         let stamp = entry.stamp;
@@ -200,19 +365,37 @@ impl App {
                 return Some(info.clone());
             }
         }
-        let mesh = entry.mesh.clone();
-        if mesh.indices.len() > 3_000_000 {
+        if !self.checks.shape_pending.insert((id, stamp)) {
             return None;
         }
-        let topology = mesh.topology();
-        let shadow = [
-            mesh.projected_area(glam::Vec3::X, 600).0,
-            mesh.projected_area(glam::Vec3::Y, 600).0,
-            mesh.projected_area(glam::Vec3::Z, 600).0,
-        ];
-        let info = ShapeInfo { topology, shadow };
-        self.checks.shape.insert(id, (stamp, info.clone()));
-        Some(info)
+        let solid = self.doc.body(id)?.solid.clone();
+        let inbox = self.checks.shape_inbox.clone();
+        let ctx = self.egui_ctx.clone();
+        let _ = std::thread::Builder::new()
+            .name("rolidium-shape".into())
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let info = shape_of_solid(&solid);
+                if let Ok(mut g) = inbox.lock() {
+                    g.push((id, stamp, info));
+                }
+                ctx.request_repaint();
+            });
+        None
+    }
+
+    /// Once a frame: the shapes that were worked out on the threads are taken in.
+    pub(super) fn take_shape_answers(&mut self) {
+        let got: Vec<_> = match self.checks.shape_inbox.lock() {
+            Ok(mut g) => std::mem::take(&mut *g),
+            Err(_) => return,
+        };
+        for (id, stamp, info) in got {
+            self.checks.shape_pending.remove(&(id, stamp));
+            if let Some(info) = info {
+                self.checks.shape.insert(id, (stamp, info));
+            }
+        }
     }
 
     /// The rows of the shape of the selected body for the panel Selection.
@@ -226,8 +409,10 @@ impl App {
             });
         };
         // short rows: a long one would widen the column and take the room of the view
-        if t.closed {
+        if t.closed && info.valid {
             line(ui, tr("Shape"), tr("closed"));
+        } else if t.closed {
+            line(ui, tr("Shape"), tr("not a valid solid"));
         } else {
             line(
                 ui,

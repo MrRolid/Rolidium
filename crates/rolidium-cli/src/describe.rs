@@ -272,6 +272,8 @@ pub fn describe(
         });
         if !b.solid.is_valid() {
             o["valid"] = json!(false);
+            o["volume_note"] =
+                json!("this body is not a valid closed solid: its volume and mass are not reliable");
         }
         let listed = ask.only.is_some()
             || ask.detail == Detail::Full

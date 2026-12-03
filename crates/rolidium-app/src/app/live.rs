@@ -148,7 +148,7 @@ pub struct LiveUi {
     next_try: Option<Instant>,
     last_tick: Option<Instant>,
     /// The stable numbers of the bodies as the last step of the agent left them.
-    numbers: rolidium_cli::numbers::Numbers,
+    pub(super) numbers: rolidium_cli::numbers::Numbers,
 }
 
 impl Default for LiveUi {

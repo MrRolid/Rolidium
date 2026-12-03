@@ -130,6 +130,20 @@ impl App {
             }
             let n = self.selection.len();
             out.push(prop(if n > 1 { "Total area" } else { "Area" }, fmt_area(total)));
+            // the body the faces belong to (a face was clicked to learn the mass of the body): its name, volume and mass
+            let body = self.selection[0].0;
+            if self.body_sel.is_none() && self.selection.iter().all(|(b, _)| *b == body) {
+                if let Some(b) = self.doc.body(body) {
+                    let name: String = b.name.chars().take(16).collect();
+                    out.push(prop("Body", name));
+                    if let Some(p) = body_props(&b.solid) {
+                        out.push(prop("Body volume", fmt_volume(p.volume)));
+                        if let Some(g) = b.mass_g() {
+                            out.push(prop("Body mass", fmt_mass(g)));
+                        }
+                    }
+                }
+            }
             if n == 1 {
                 let (b, f) = self.selection[0];
                 if let Some(d) = self
@@ -272,7 +286,23 @@ impl App {
                 "Material of the document changed",
             );
         } else if let Some(material) = choice {
-            self.run_doc_command(Command::SetMaterial { body: id, material }, "Material changed");
+            // several bodies marked: the material is for all of them, in one step
+            let marked = self.marked_bodies();
+            if marked.len() > 1 && marked.contains(&id) {
+                let solids: Vec<BodyId> = marked
+                    .into_iter()
+                    .filter(|b| self.doc.body(*b).is_some())
+                    .collect();
+                self.run_doc_command(
+                    Command::SetBodiesMaterial {
+                        bodies: solids,
+                        material,
+                    },
+                    "Material changed",
+                );
+            } else {
+                self.run_doc_command(Command::SetMaterial { body: id, material }, "Material changed");
+            }
         }
     }
 
@@ -283,6 +313,16 @@ impl App {
         if let (Some(id), true) = (self.body_sel, self.selection.is_empty()) {
             self.shape_rows(ui, id);
         }
+        // a body that is not a closed solid: its volume and mass cannot be trusted
+        let unreliable_of = self.body_sel.or_else(|| {
+            let b = self.selection.first().map(|(b, _)| *b)?;
+            self.selection.iter().all(|(x, _)| *x == b).then_some(b)
+        });
+        let unreliable = unreliable_of
+            .and_then(|id| self.shape_info(id))
+            .is_some_and(|i| !i.valid || !i.topology.closed);
+        let body_mass_label = tr("Body mass");
+        let body_label = tr("Body");
         for p in self.selection_properties() {
             // the material sits right above the mass it gives
             if p.label == mass_label {
@@ -298,6 +338,30 @@ impl App {
                         .copy_text(p.value.split(" (").next().unwrap_or(&p.value).to_string());
                 }
             });
+            if unreliable && (p.label == mass_label || p.label == body_mass_label) {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(tr(
+                            "Not a closed solid: the volume and the mass are not reliable",
+                        ))
+                        .color(crate::theme::rgb(240, 200, 110)),
+                    )
+                    .wrap(),
+                );
+            }
+            // a face was chosen: the way to the whole body (its mass is a row above)
+            if p.label == body_label {
+                let b = self.selection.first().map(|(b, _)| *b);
+                if let Some(b) = b {
+                    let r = ui.small_button(tr("Select whole body"));
+                    self.probe_widget("select_whole_body", r.rect);
+                    if r.clicked() {
+                        self.clear_selection();
+                        self.body_sel = Some(b);
+                        self.layers_changed = true;
+                    }
+                }
+            }
         }
     }
 }

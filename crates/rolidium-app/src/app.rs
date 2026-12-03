@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::exportdialog::{DialogAction, ExportDialog};
 use crate::graphics;
-use crate::i18n::{self, parse_num, tr, trf};
+use crate::i18n::{self, parse_num, tr, trf, trn};
 use crate::icons::{self, Help};
 use crate::logging::{self, log};
 use crate::settings::Settings;
@@ -445,6 +445,11 @@ pub struct App {
     /// Text of the density field while it is being typed, per body.
     density_text: std::collections::HashMap<BodyId, String>,
     busy_since: Option<Instant>,
+    /// Since when something has been working (for the tone of a long operation), and whether the person cancelled it.
+    long_since: Option<Instant>,
+    long_silent: bool,
+    /// How many times the tone of a long operation was asked for (the scripted tests read it; the tone itself is off in them).
+    long_beeps: u32,
     cancelling: bool,
     move_curves: Vec<rolidium_doc::CurveId>,
     about_open: bool,
@@ -528,6 +533,8 @@ pub struct App {
     /// Where the Pull button of the left column was drawn (the guide points at it).
     pull_btn_rect: Rect,
     joint_cache: std::cell::RefCell<Option<(JointKey, bool)>>,
+    joint_pending: std::cell::RefCell<std::collections::HashSet<JointKey>>,
+    joint_inbox: Arc<std::sync::Mutex<Vec<(JointKey, bool)>>>,
     pick_cache: std::cell::RefCell<pickcache::PickCache>,
     file_path: Option<PathBuf>,
     file_dialog: Option<crate::filedialog::FileDialog>,
@@ -743,6 +750,9 @@ impl App {
             view_before_sketch: None,
             density_text: Default::default(),
             busy_since: None,
+            long_since: None,
+            long_silent: false,
+            long_beeps: 0,
             cancelling: false,
             move_curves: Vec::new(),
             about_open: false,
@@ -803,6 +813,8 @@ impl App {
             guide,
             pull_btn_rect: Rect::NOTHING,
             joint_cache: Default::default(),
+            joint_pending: Default::default(),
+            joint_inbox: Default::default(),
             pick_cache: Default::default(),
             file_path: None,
             file_dialog: None,
@@ -3207,6 +3219,22 @@ impl App {
                 | Command::SetBodiesVisible { .. }
                 | Command::SetFaceColor { .. }
         );
+        // what only changes how bodies look or what they are made of: the marked bodies stay marked, so that the next action of the menu (hide, colour, material) is for all of them
+        let keep_marks = matches!(
+            cmd,
+            Command::SetBodyColor { .. }
+                | Command::SetBodiesColor { .. }
+                | Command::SetFaceColor { .. }
+                | Command::SetBodiesVisible { .. }
+                | Command::SetVisible {
+                    target: ItemId::Body(_),
+                    ..
+                }
+                | Command::SetMaterial { .. }
+                | Command::SetBodiesMaterial { .. }
+                | Command::SetDocumentMaterial { .. }
+        );
+        let marks = keep_marks.then(|| (self.selection.clone(), self.body_sel, self.move_sel.clone()));
         // a command that is made here and not on the worker can still change bodies (a curve edited, the sweeps along it follow): their
         // meshes are made again whatever the command was
         let before: Vec<(BodyId, rolidium_kernel::Solid)> = self
@@ -3225,6 +3253,12 @@ impl App {
                         .zip(after)
                         .any(|((id, s), b)| *id != b.id || !s.is_same_solid(&b.solid));
                 self.clear_selection();
+                if let Some((faces, body, moved)) = marks {
+                    let alive = |b: &BodyId| self.doc.body(*b).is_some();
+                    self.selection = faces.into_iter().filter(|(b, _)| alive(b)).collect();
+                    self.body_sel = body.filter(alive);
+                    self.move_sel = moved.into_iter().filter(alive).collect();
+                }
                 if let Some(sm) = &mut self.sk {
                     sm.drawing = None;
                     if sm.sketch.is_some_and(|id| self.doc.sketch(id).is_none()) {
@@ -3310,7 +3344,12 @@ impl App {
                 }
                 let face = self.ctx_face.filter(|(b, _)| *b == body).map(|(_, f)| f);
                 if let Some(c) = self.body_look_menu(ui, body, face) {
-                    chosen = Some((c, "Colour"));
+                    let text = if matches!(c, Command::SetBodiesMaterial { .. }) {
+                        "Material changed"
+                    } else {
+                        "Colour"
+                    };
+                    chosen = Some((c, text));
                 }
             }
             CtxTarget::Edge(body, edge) => {
@@ -5423,9 +5462,29 @@ impl App {
                 {
                     changed = true;
                 }
+                // a tone when a long operation is done: the time it must have taken is chosen here, the volume is the one below
                 ui.horizontal(|ui| {
-                    ui.add_enabled_ui(self.settings.sound, |ui| {
-                        ui.label(tr("Volume"));
+                    if ui
+                        .checkbox(&mut self.settings.long_beep, tr("Tone when a long operation is done"))
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    ui.add_enabled_ui(self.settings.long_beep, |ui| {
+                        let mut secs = self.settings.long_beep_secs;
+                        if ui
+                            .add(egui::DragValue::new(&mut secs).range(1..=3600).suffix(" s"))
+                            .on_hover_text(tr("An operation that takes longer than this ends with a tone"))
+                            .changed()
+                        {
+                            self.settings.long_beep_secs = secs;
+                            changed = true;
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(self.settings.sound || self.settings.long_beep, |ui| {
+                        ui.label(tr("Sound volume"));
                         let mut pct = (self.settings.volume * 100.0).round();
                         if ui
                             .add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %"))
@@ -5436,6 +5495,9 @@ impl App {
                         }
                         if ui.button(tr("Test")).clicked() {
                             crate::sound::play_error(self.settings.volume);
+                        }
+                        if ui.button(tr("Test the tone of a long operation")).clicked() {
+                            crate::sound::play_done(self.settings.volume);
                         }
                     });
                 });
@@ -5798,9 +5860,10 @@ impl eframe::App for App {
                                                             self.entry(b.id).map_or(0, |m| m.faces.len());
                                                         let derived = rolidium_doc::link_of_result(self.doc.state(), b.id).is_some();
                                                         let mut t = if b.visible {
-                                                            trf(
-                                                                "{}  ({} faces)",
-                                                                &[b.name.clone(), faces.to_string()],
+                                                            format!(
+                                                                "{}  ({})",
+                                                                b.name,
+                                                                trn("{} faces", "{} face", faces)
                                                             )
                                                         } else {
                                                             format!("{}  ({})", b.name, tr("hidden"))
@@ -6135,7 +6198,7 @@ impl eframe::App for App {
                                     self.curve_edit_ui(ui, cid);
                                 }
                                 if !self.edge_sel.is_empty() {
-                                    ui.label(trf("{} edge(s)", &[self.edge_sel.len().to_string()]));
+                                    ui.label(trn("{} edges", "{} edge", self.edge_sel.len()));
                                     let b = self.edge_sel[0].0;
                                     let sel: Vec<u32> = self
                                         .edge_sel
@@ -6147,9 +6210,10 @@ impl eframe::App for App {
                                     if n > 0 {
                                         ui.colored_label(
                                     crate::theme::rgb(217, 128, 255),
-                                    trf(
-                                        "{} more edge(s) continue them tangentially and are treated too",
-                                        &[n.to_string()],
+                                    trn(
+                                        "{} more edges continue them tangentially and are treated too",
+                                        "{} more edge continues them tangentially and is treated too",
+                                        n,
                                     ),
                                 );
                                     }
@@ -6559,6 +6623,76 @@ mod marks {
         assert!(all, "a mark of a list is not in the fonts");
         // and the one that was drawn as an empty box is not, so the test would notice it
         assert!(!ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::proportional(14.0), '\u{26D3}')));
+        out.textures_delta.clear();
+    }
+}
+
+#[cfg(test)]
+mod glyphs {
+    use super::*;
+
+    /// Every character that the program writes in its windows is in the fonts that are shipped with it (a character that is not drawn as an empty box: the arrow in the panel of the
+    /// Mirror tool was). The characters are those of the string literals of the sources of the window and of the five language files.
+    #[test]
+    fn every_character_of_the_texts_is_in_the_fonts() {
+        let ctx = egui::Context::default();
+        install_fallback_fonts(&ctx);
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut texts: Vec<(String, String)> = Vec::new();
+        let mut files = Vec::new();
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        walk(&root.join("crates/rolidium-app/src"), &mut files);
+        for f in files {
+            let name = f.file_name().unwrap().to_string_lossy().to_string();
+            if ["selftest.rs", "bench.rs", "i18n.rs", "probe.rs", "logging.rs"].contains(&name.as_str()) {
+                continue;
+            }
+            for lit in crate::i18n::coverage::literals(&std::fs::read_to_string(&f).unwrap()) {
+                texts.push((name.clone(), lit));
+            }
+        }
+        for l in ["cs", "de", "es", "fr", "ja"] {
+            let text = std::fs::read_to_string(root.join(format!("assets/lang/{l}.txt"))).unwrap();
+            for line in text
+                .lines()
+                .filter(|x| !x.starts_with('#') && !x.starts_with('@'))
+            {
+                texts.push((format!("{l}.txt"), line.to_string()));
+            }
+        }
+        let mut missing: std::collections::BTreeSet<(char, String)> = Default::default();
+        ctx.fonts_mut(|f| {
+            for (file, t) in &texts {
+                for c in t.chars() {
+                    if c.is_ascii() || c.is_whitespace() || c.is_control() {
+                        continue;
+                    }
+                    if !f.has_glyph(&egui::FontId::proportional(14.0), c)
+                        || !f.has_glyph(&egui::FontId::monospace(14.0), c)
+                    {
+                        missing.insert((c, format!("{file}: {}", t.chars().take(60).collect::<String>())));
+                    }
+                }
+            }
+        });
+        for (c, at) in &missing {
+            eprintln!("U+{:04X} {c} is not in the fonts ({at})", *c as u32);
+        }
+        assert!(
+            missing.is_empty(),
+            "{} characters are not in the fonts",
+            missing.len()
+        );
         out.textures_delta.clear();
     }
 }
