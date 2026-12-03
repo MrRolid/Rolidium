@@ -2124,7 +2124,7 @@ mod name_tests {
         let bytes = save_to_bytes(&d, None, "test").unwrap();
         let back = load_from_bytes(&bytes).unwrap();
         let names: Vec<&str> = back.state.bodies.iter().map(|b| b.name.as_str()).collect();
-        assert_eq!(names, vec!["Frame profile left", "Frame profile left", "Body 3"]);
+        assert_eq!(names, vec!["Frame profile left", "Frame profile left", "Box"]);
         // a file whose bodies have no name entry (written before names were chosen freely) gets the default names
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let mut out = std::io::Cursor::new(Vec::new());

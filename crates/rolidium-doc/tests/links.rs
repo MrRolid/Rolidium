@@ -386,7 +386,11 @@ fn a_hand_edit_of_a_derived_body_is_refused_until_the_link_is_removed() {
         (volume(&d, copy) - before).abs() < 1e-9,
         "the refused edit changed the body"
     );
-    assert!(d.apply(Command::DeleteBody { body: copy }).is_err());
+    // a body that a link made is deleted without removing the link first (0.4.2: the link goes with it); Undo brings it back
+    d.apply(Command::DeleteBody { body: copy }).unwrap();
+    assert!(d.body(copy).is_none());
+    assert!(d.undo());
+    assert!(d.body(copy).is_some());
     // a name, a colour and visibility are not an edit of the shape
     d.apply(Command::Rename {
         target: ItemId::Body(copy),

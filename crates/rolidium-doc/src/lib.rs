@@ -858,6 +858,10 @@ fn remap_features(features: &mut Vec<Feature>, history: &History) {
 /// The name of a body that has none given: what the shape is (a box, a plate, a cylinder, a tube, a cone, a sphere, a torus) or else what made it (`tool`), and a number
 /// only where the name is already taken ("Cylinder", "Cylinder 2").
 pub(crate) fn auto_name(st: &State, solid: &Solid, tool: &str) -> String {
+    // a shape that is none of the known ones and has no better word than "Body" is numbered as before (Body 1, Body 2)
+    if tool == "Body" && shape_name(solid).is_none() {
+        return format!("Body {}", st.body_counter);
+    }
     let base = shape_name(solid).unwrap_or(tool);
     let taken = |n: &str| st.bodies.iter().any(|b| b.name == n);
     if !taken(base) {
@@ -5289,7 +5293,7 @@ mod phase1b_tests {
     #[test]
     fn numbering_series_and_empty_sketches_vanish() {
         let (mut d, id) = doc_box();
-        assert_eq!(d.bodies()[0].name, "Body 1");
+        assert_eq!(d.bodies()[0].name, "Box");
         let plane = PlaneDef::from_face(DVec3::new(0.0, 0.0, 20.0), DVec3::Z);
         let mut ids = vec![];
         for r in [3.0, 4.0] {
@@ -6252,7 +6256,9 @@ mod phase1h_tests {
                 })
                 .unwrap_err();
             assert!(
-                e.to_string().contains("nothing to") || e.to_string().contains("do not overlap"),
+                e.to_string().contains("nothing to")
+                    || e.to_string().contains("do not overlap")
+                    || e.to_string().contains("are apart"),
                 "{e}"
             );
             assert_eq!(d.revision(), rev);
@@ -7319,6 +7325,7 @@ mod naming_tests {
         })
         .unwrap();
         assert_eq!(d.bodies()[0].name, "Z ball screw");
-        assert!(d.bodies()[1].name.starts_with("Body "));
+        // a body without a name is named by what it is
+        assert_eq!(d.bodies()[1].name, "Box");
     }
 }
