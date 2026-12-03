@@ -1745,9 +1745,12 @@ There is no common part: the bodies '{}' and '{}' only touch and share no volume
 There is nothing to cut: the bodies '{}' and '{}' are apart (the nearest points are {} mm from each other). Move the tool into the target first. => 切り取るものがありません。ボディ「{}」と「{}」は離れています（最も近い点が{} mm離れています）。先に工具を対象の中へ動かしてください。
 There is nothing to cut: the bodies '{}' and '{}' only touch (a face on a face) and share no volume. Move the tool 0.01 mm into the target, or make it slightly larger. => 切り取るものがありません。ボディ「{}」と「{}」は面どうしで接しているだけで体積を共有していません。工具を0.01 mm対象の中へ動かすか、少し大きくしてください。
 Use for all bodies => すべてのボディに使用
-closed, {} part(s), {} hole(s) through, {} cavity(ies) => 閉じている、部品{}、貫通穴{}、空洞{}
 not closed: {} open edges => 閉じていません: 開いた辺{}本
 {} and {}: overlap {} mm³ => {}と{}: 重なり {} mm³
 {} and {}: touch => {}と{}: 接触
 {} and {}: {} mm apart => {}と{}: {} mm離れている
 The time limit ended the check: {} pairs were not measured => 制限時間でチェックが終了しました: {}組が未測定です
+closed => 閉じている
+Holes through => 貫通穴
+Parts => 部品
+Cavities => 空洞

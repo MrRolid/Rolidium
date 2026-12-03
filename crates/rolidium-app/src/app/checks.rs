@@ -225,19 +225,23 @@ impl App {
                 ui.label(egui::RichText::new(value).monospace());
             });
         };
-        let shape = if t.closed {
-            trf(
-                "closed, {} part(s), {} hole(s) through, {} cavity(ies)",
-                &[
-                    t.parts.to_string(),
-                    t.through_holes.to_string(),
-                    t.cavities.to_string(),
-                ],
-            )
+        // short rows: a long one would widen the column and take the room of the view
+        if t.closed {
+            line(ui, tr("Shape"), tr("closed"));
         } else {
-            trf("not closed: {} open edges", &[t.open_edges.to_string()])
-        };
-        line(ui, tr("Shape"), shape);
+            line(
+                ui,
+                tr("Shape"),
+                trf("not closed: {} open edges", &[t.open_edges.to_string()]),
+            );
+        }
+        line(ui, tr("Holes through"), t.through_holes.to_string());
+        if t.parts > 1 {
+            line(ui, tr("Parts"), t.parts.to_string());
+        }
+        if t.cavities > 0 {
+            line(ui, tr("Cavities"), t.cavities.to_string());
+        }
         line(
             ui,
             tr("Shadow X / Y / Z"),

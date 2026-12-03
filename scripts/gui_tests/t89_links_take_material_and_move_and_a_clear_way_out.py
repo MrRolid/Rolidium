@@ -63,10 +63,10 @@ shot("02-box-with-posts")
 # the lid with holes from a pattern, lifted
 agent.ok("add_box", x=60, y=40, z=3, name="Lid")
 agent.ok("add_cylinder", radius=2, height=5, at=[10, 20, -1], name="Hole tool")
-agent.ok("linear_pattern", count=3, spacing=15, dx=1, dy=0, dz=0, **{"from": [3], "cut": 2})
+agent.ok("linear_pattern", count=3, spacing=15, dx=1, dy=0, dz=0, **{"from": [4], "cut": 3})
 p = settle(1.0)
 nl = len(p["links"])
-agent.ok("move_body", dx=0, dy=0, dz=45, body=2)
+agent.ok("move_body", dx=0, dy=0, dz=45, body=3)
 p = settle(1.2)
 check(len(p["links"]) == nl, "the lid with the pattern was moved, the link stays")
 lid = p["bodies"][1]

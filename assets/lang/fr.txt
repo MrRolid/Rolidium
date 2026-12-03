@@ -1745,9 +1745,12 @@ There is no common part: the bodies '{}' and '{}' only touch and share no volume
 There is nothing to cut: the bodies '{}' and '{}' are apart (the nearest points are {} mm from each other). Move the tool into the target first. => Il n'y a rien à couper : les corps '{}' et '{}' sont séparés (les points les plus proches sont à {} mm). Déplacez d'abord l'outil dans la cible.
 There is nothing to cut: the bodies '{}' and '{}' only touch (a face on a face) and share no volume. Move the tool 0.01 mm into the target, or make it slightly larger. => Il n'y a rien à couper : les corps '{}' et '{}' ne font que se toucher (face contre face) et ne partagent aucun volume. Enfoncez l'outil de 0,01 mm dans la cible ou agrandissez-le légèrement.
 Use for all bodies => Utiliser pour tous les corps
-closed, {} part(s), {} hole(s) through, {} cavity(ies) => fermé, {} pièce(s), {} trou(s) traversant(s), {} cavité(s)
 not closed: {} open edges => non fermé : {} arêtes ouvertes
 {} and {}: overlap {} mm³ => {} et {} : chevauchement {} mm³
 {} and {}: touch => {} et {} : contact
 {} and {}: {} mm apart => {} et {} : à {} mm
 The time limit ended the check: {} pairs were not measured => La limite de temps a arrêté la vérification : {} paires n'ont pas été mesurées
+closed => fermé
+Holes through => Trous traversants
+Parts => Pièces
+Cavities => Cavités

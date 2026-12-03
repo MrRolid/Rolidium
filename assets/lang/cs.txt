@@ -1745,9 +1745,12 @@ There is no common part: the bodies '{}' and '{}' only touch and share no volume
 There is nothing to cut: the bodies '{}' and '{}' are apart (the nearest points are {} mm from each other). Move the tool into the target first. => Není co odečíst: tělesa '{}' a '{}' jsou od sebe (nejbližší body jsou {} mm daleko). Nejdřív posuňte nástroj do cíle.
 There is nothing to cut: the bodies '{}' and '{}' only touch (a face on a face) and share no volume. Move the tool 0.01 mm into the target, or make it slightly larger. => Není co odečíst: tělesa '{}' a '{}' se jen dotýkají (plocha na ploše) a nesdílejí žádný objem. Posuňte nástroj o 0,01 mm do cíle nebo ho udělejte o málo větší.
 Use for all bodies => Použít pro všechna tělesa
-closed, {} part(s), {} hole(s) through, {} cavity(ies) => uzavřené, dílů: {}, průchozích otvorů: {}, dutin: {}
 not closed: {} open edges => není uzavřené: {} otevřených hran
 {} and {}: overlap {} mm³ => {} a {}: překryv {} mm³
 {} and {}: touch => {} a {}: dotyk
 {} and {}: {} mm apart => {} a {}: {} mm od sebe
 The time limit ended the check: {} pairs were not measured => Časový limit ukončil kontrolu: {} dvojic nebylo změřeno
+closed => uzavřené
+Holes through => Průchozí otvory
+Parts => Díly
+Cavities => Dutiny
