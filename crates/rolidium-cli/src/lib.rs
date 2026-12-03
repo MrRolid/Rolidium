@@ -2195,6 +2195,7 @@ Try a deviation of 0.02 to 0.1 mm, or a larger angle, or check the body (describ
             scene_radius: 0.0,
             xray: self.render_xray,
             xray_bodies: Vec::new(),
+            xray_alpha: 0.0,
             hidden_bodies: Vec::new(),
             clip: self.render_clip,
         };

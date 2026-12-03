@@ -406,6 +406,12 @@ impl App {
             self.layers_changed = true;
             ui.close();
         }
+        let r =
+            ui.add(egui::Slider::new(&mut self.xray_transparency, 0.0..=0.95).text(tr("X-ray transparency")));
+        self.probe_widget("ctx_xray_transparency", r.rect);
+        if r.changed() {
+            self.layers_changed = true;
+        }
         let current = self.doc.body(body).map_or([0.7; 3], |b| b.color);
         let mut seen: Vec<(&'static str, Rect)> = Vec::new();
         let m = ui.menu_button(tr("Body colour"), |ui| {

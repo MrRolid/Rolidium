@@ -65,6 +65,17 @@ struct SnapBody {
     faces: Vec<(u32, [f32; 3])>,
 }
 
+/// What the window shows besides the model (the live window gives it to the thread that draws `render_view`, so that the picture has the same section and X-ray).
+#[derive(Clone, Default, Debug)]
+pub struct ViewState {
+    /// The section plane (`n . p + d`, the side where this is negative is cut away).
+    pub section: Option<[f32; 4]>,
+    pub xray: bool,
+    pub xray_bodies: Vec<rolidium_doc::BodyId>,
+    /// 0 solid .. 1 invisible.
+    pub xray_transparency: f32,
+}
+
 pub struct Server {
     pub runner: Runner,
     root: Option<PathBuf>,
@@ -75,6 +86,8 @@ pub struct Server {
     pub live_wanted: bool,
     /// The connection that is being made (the window starts, or the person has not yet answered the question "may the agent connect?"): the answer arrives here. While it is
     /// pending no call is carried out: the agent gets "waiting for the permission" at once, so a series of calls is never done in part.
+    /// The section and X-ray of the live window (empty without a window).
+    pub view: ViewState,
     live_connecting: Option<std::sync::mpsc::Receiver<Result<crate::live::LiveClient, String>>>,
 }
 
@@ -185,6 +198,10 @@ impl Server {
             timeout,
             live: None,
             live_wanted: false,
+            view: ViewState {
+                xray_transparency: 0.8,
+                ..Default::default()
+            },
             live_connecting: None,
         })
     }
@@ -544,7 +561,10 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
             let (tx, rx) = std::sync::mpsc::channel();
             let root = self.root_text();
             std::thread::spawn(move || {
-                let _ = tx.send(crate::live::LiveClient::connect_or_start(root.as_deref(), Duration::from_secs(90)));
+                let _ = tx.send(crate::live::LiveClient::connect_or_start(
+                    root.as_deref(),
+                    Duration::from_secs(90),
+                ));
             });
             self.live_connecting = Some(rx);
         }
@@ -641,6 +661,45 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                 .unwrap_or_default()
         };
         let (hf, he) = (ids("highlight_faces"), ids("highlight_edges"));
+        // the section and the X-ray: the ones of the window, or those asked for in this call
+        let mut clip = self.view.section;
+        if let Some(axis) = obj.get("section_axis").and_then(Value::as_str) {
+            let n = match axis {
+                "x" => Vec3::X,
+                "y" => Vec3::Y,
+                _ => Vec3::Z,
+            };
+            let s = if obj.get("section_flip").and_then(Value::as_bool).unwrap_or(false) {
+                -1.0
+            } else {
+                1.0
+            };
+            let pos = match num("section_position") {
+                Some(p) => p as f32,
+                None => {
+                    // the middle of the model along the axis
+                    let (mut a, mut b) = (f32::MAX, f32::MIN);
+                    for bd in self.runner.doc.bodies().iter().filter(|b| b.visible) {
+                        if let Ok((lo, hi)) = bd.solid.bounding_box() {
+                            let k = match axis {
+                                "x" => 0,
+                                "y" => 1,
+                                _ => 2,
+                            };
+                            a = a.min(lo[k] as f32);
+                            b = b.max(hi[k] as f32);
+                        }
+                    }
+                    if a <= b {
+                        (a + b) / 2.0
+                    } else {
+                        0.0
+                    }
+                }
+            };
+            clip = Some([n.x * s, n.y * s, n.z * s, -pos * s]);
+        }
+        let xray_all = obj.get("xray").and_then(Value::as_bool).unwrap_or(self.view.xray);
         let body_n = num("body").map_or(1, |n| n as usize);
         let view = obj.get("view").and_then(Value::as_str).unwrap_or("iso");
         let doc = &self.runner.doc;
@@ -672,7 +731,12 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
             .filter(|(_, b)| b.visible)
             .map(|(i, _)| i + 1)
             .collect();
-        let mut scene = soft::SoftScene::default();
+        let mut scene = soft::SoftScene {
+            clip,
+            xray: xray_all,
+            xray_alpha: (1.0 - self.view.xray_transparency).clamp(0.05, 1.0),
+            ..Default::default()
+        };
         let mut lo = Vec3::splat(f32::MAX);
         let mut hi = Vec3::splat(f32::MIN);
         for (m, ..) in &meshes {
@@ -706,13 +770,27 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
             hi = Vec3::splat(50.0);
         }
         let mut camera = Camera::default();
-        match view {
-            "custom" => {
-                camera.yaw =
-                    -std::f32::consts::FRAC_PI_2 + (num("azimuth").unwrap_or(30.0) as f32).to_radians();
-                camera.pitch = (num("elevation").unwrap_or(25.0) as f32).to_radians();
-            }
-            v => camera.set_view(match v {
+        let from = obj.get("from").and_then(Value::as_str);
+        if let Some(side) = from {
+            let Some(sv) = StandardView::from_side(side) else {
+                return fail(format!(
+                    "from must be one of +x, -x, +y, -y, +z, -z (not '{side}')"
+                ));
+            };
+            camera.set_view(sv);
+            camera.turn_deg(
+                true,
+                num("azimuth").map(|a| a as f32),
+                num("elevation").map(|e| e as f32),
+            );
+        } else if view == "custom" {
+            camera.turn_deg(
+                false,
+                Some(num("azimuth").unwrap_or(30.0) as f32),
+                Some(num("elevation").unwrap_or(25.0) as f32),
+            );
+        } else {
+            camera.set_view(match view {
                 "top" => StandardView::Top,
                 "bottom" => StandardView::Bottom,
                 "front" => StandardView::Front,
@@ -720,7 +798,12 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                 "left" => StandardView::Left,
                 "right" => StandardView::Right,
                 _ => StandardView::Isometric,
-            }),
+            });
+            camera.turn_deg(
+                true,
+                num("azimuth").map(|a| a as f32),
+                num("elevation").map(|e| e as f32),
+            );
         }
         camera.fit(lo, hi);
         let mut notes = Vec::new();
@@ -753,6 +836,7 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
             let (m, color, face_colors) = meshes_iter.next().unwrap();
             let on = *n == body_n;
             scene.bodies.push(soft::SoftBody {
+                xray: self.view.xray_bodies.contains(&doc.bodies()[*n - 1].id),
                 mesh: m,
                 color: *color,
                 face_colors: face_colors.clone(),
@@ -784,10 +868,23 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                 Err(e) => return fail(e),
             }
         }
+        let eye = camera.eye() - camera.target;
         let mut text = format!(
-            "{view} view, {w}x{h}, {} bodies, {} sketch shapes drawn. Axes: X red, Y green, Z blue.",
+            "{} view, {w}x{h}, {} bodies, {} sketch shapes drawn. The observer stands at azimuth {:.0}, elevation {:.0} degrees ({}). Axes: X red, Y green, Z blue.{}{}",
+            from.unwrap_or(view),
             scene.bodies.len(),
-            scene.lines.len()
+            scene.lines.len(),
+            (eye.y.atan2(eye.x).to_degrees() + 270.0) % 360.0 - 180.0,
+            camera.pitch.to_degrees(),
+            {
+                let s = [("+x", eye.x), ("-x", -eye.x), ("+y", eye.y), ("-y", -eye.y), ("+z", eye.z), ("-z", -eye.z)]
+                    .into_iter()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map_or("", |a| a.0);
+                format!("mostly on the {s} side")
+            },
+            if scene.clip.is_some() { " Section on." } else { "" },
+            if scene.xray || scene.bodies.iter().any(|b| b.xray) { " X-ray on." } else { "" },
         );
         for n in notes {
             text.push(' ');

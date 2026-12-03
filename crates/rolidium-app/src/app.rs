@@ -289,6 +289,8 @@ pub struct App {
     xray: bool,
     /// Bodies that are shown half transparent, each one alone (the right button menu of a body).
     xray_bodies: std::collections::BTreeSet<BodyId>,
+    /// How clear the X-ray is: 0 solid, 1 invisible (0.8 by default; the right button menu and the tool `set_xray` change it).
+    xray_transparency: f32,
     section: viewmodes::SectionUi,
     text: texttool::TextUi,
     /// How many vertices of curves the last uploaded layers hold (for the self-test: what is drawn must match the document).
@@ -632,6 +634,7 @@ impl App {
             shell: Default::default(),
             xray: false,
             xray_bodies: Default::default(),
+            xray_transparency: DEFAULT_XRAY_TRANSPARENCY,
             section: Default::default(),
             text: Default::default(),
             drawn_curve_vertices: 0,
@@ -4011,6 +4014,7 @@ impl App {
                 scene_radius,
                 xray: self.xray,
                 xray_bodies: self.xray_bodies.iter().copied().collect(),
+                xray_alpha: 1.0 - self.xray_transparency,
                 hidden_bodies: self.hidden_bodies(),
                 clip: self.view_clip(),
             },
@@ -6602,6 +6606,9 @@ impl eframe::App for App {
 
 /// The mark before the name of a body that a link made (a pattern, a mirror, a shell). It has to be a character that the fonts of the program have
 /// (a test checks it; the chain character U+26D3 is in none of them and was drawn as an empty box).
+/// How clear the X-ray is at the start (0 solid, 1 invisible).
+pub const DEFAULT_XRAY_TRANSPARENCY: f32 = 0.8;
+
 pub const LINKED_MARK: &str = "\u{2194}";
 
 #[cfg(test)]

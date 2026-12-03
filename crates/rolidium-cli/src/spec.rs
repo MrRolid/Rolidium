@@ -1150,11 +1150,13 @@ or the edges of a face (`kind edge`, `of_face 3`) or all cylindrical faces (`kin
     c(
         "camera",
         "camera",
-        "Move the camera of the live window (it does nothing without one): `view` a standard view (iso, top, bottom, front, back, left, right, overview = the whole model), or `azimuth` and `elevation` in degrees, and/or `focus` = the number of a body to look at closely. The move is animated. Use it to show the audience what you are working on.",
+        "Move the camera of the live window (it does nothing without one). Say where the observer stands with `view` (a standard view) or `from` (+x, -x, +y, -y, +z, -z: the side of the model where the observer stands, looking at it), then `azimuth` and `elevation` (degrees) turn that view: azimuth turns the observer counter-clockwise seen from above, elevation lifts it. Without `view` or `from`, azimuth and elevation are the place of the observer: azimuth 0 is on the -y side (the front), 90 on the +x side, elevation 0 is level with the model. `focus` = the number of a body to look at closely (it keeps the direction). The move is animated, and `snapshot_view` waits for it to end. A manual camera call switches camera_mode to fixed (follow and orbit would move the view away again). The reply names the direction.\n\
+Where the observer stands: top = +z (above, X to the right, Y up); bottom = -z; front = -y (looking along +y, X to the right); back = +y (looking along -y, X to the left); left = -x (looking along +x, so the +x end of a model that lies along X, such as an aircraft with its nose at +x, is far away and you see it from behind, or from the front when the nose is at -x: it is NOT a side view of such a model); right = +x (looking along -x); iso = the front, a little from +x, above; overview = the whole model in the present direction. For the side of a model that lies along X use front or back (`from` -y or +y); for one that lies along Y use left or right (`from` -x or +x). Examples: {\"view\":\"front\",\"azimuth\":35,\"elevation\":20}, {\"from\":\"+x\"}, {\"azimuth\":180,\"elevation\":0}.",
         &[
-            p("view", Kind::Enum(&["iso", "top", "bottom", "front", "back", "left", "right", "overview"]), "A standard view").opt(),
-            p("azimuth", Kind::Num, "Turn about Z (0 = looking from -Y)").unit("degrees").opt().word("azimuth").range(-360.0, 360.0),
-            p("elevation", Kind::Num, "Height of the camera above the XY plane").unit("degrees").opt().word("elevation").range(-89.0, 89.0),
+            p("view", Kind::Enum(&["iso", "top", "bottom", "front", "back", "left", "right", "overview"]), "A standard view (where the observer stands: see the description)").opt(),
+            p("from", Kind::Enum(&["+x", "-x", "+y", "-y", "+z", "-z"]), "The side of the model where the observer stands").opt(),
+            p("azimuth", Kind::Num, "With a view: turn it about Z; without: the place of the observer (0 = on the -y side, 90 = +x)").unit("degrees").opt().word("azimuth").range(-360.0, 360.0),
+            p("elevation", Kind::Num, "With a view: lift it; without: the height of the observer above the model's level (0 = level)").unit("degrees").opt().word("elevation").range(-89.0, 89.0),
             p("focus", Kind::Int, "Number of a body to zoom on").opt().word("focus").range(1.0, 100000.0),
         ],
         false,
@@ -1187,10 +1189,11 @@ or the edges of a face (`kind edge`, `of_face 3`) or all cylindrical faces (`kin
     c(
         "xray",
         "set_xray",
-        "Turn the X-ray view of the live window on or off (every body half transparent, to show what is inside). With `bodies` (a list of body numbers) only those bodies are half transparent and the rest stay solid: use it for a cockpit canopy, a propeller or the housing of a motor. `off` without `bodies` also takes away the X-ray of single bodies.",
+        "Turn the X-ray view of the live window on or off (every body half transparent, to show what is inside). With `bodies` (a list of body numbers) only those bodies are half transparent and the rest stay solid: use it for a cockpit canopy, a propeller or the housing of a motor. `off` without `bodies` also takes away the X-ray of single bodies. `transparency` (0 solid .. 1 invisible, 0.8 by default) sets how clear the X-rayed bodies are for the whole window: use 0.9 for a propeller or a canopy inside which you want to see, 0.5 for a faint hint. snapshot_view and render_view show the same X-ray as the window. Example: {\"state\":\"on\",\"bodies\":[13],\"transparency\":0.85}.",
         &[
             p("state", Kind::Enum(&["on", "off"]), "on or off"),
             p("bodies", Kind::Nums, "Numbers of the bodies that are half transparent (the X-ray of single bodies)").opt().word("bodies").items(1, 500),
+            p("transparency", Kind::Num, "How clear the X-ray is: 0 solid, 1 invisible (default 0.8)").opt().word("transparency").range(0.0, 0.95),
         ],
         false,
         "",
@@ -1198,7 +1201,7 @@ or the edges of a face (`kind edge`, `of_face 3`) or all cylindrical faces (`kin
     c(
         "section",
         "set_section",
-        "Cut the picture of the live window with a plane (the model is not changed): `axis` x, y or z is the direction square to the plane, `position` is where along it (mm, default the middle of the model), `flip` shows the other side. The cut is coloured. Use it to check an inside (a channel, a seat, a wall) without X-ray. `state` off takes it away.",
+        "Cut the picture of the live window with a plane (the model is not changed): `axis` x, y or z is the direction square to the plane, `position` is where along it (mm, default the middle of the model), `flip` shows the other side. The cut is coloured (orange). Use it to check an inside (a channel, a seat, a wall) without X-ray. `state` off takes it away. The section is in the live view, in snapshot_view and in render_view (also the render_view of a window without a section can ask for one with section_axis). It cuts the picture of the closed solids: the inside that shows through the cut is the colour of the cut. Example: {\"state\":\"on\",\"axis\":\"y\",\"position\":0}.",
         &[
             p("state", Kind::Enum(&["on", "off"]), "on or off"),
             p("axis", Kind::Enum(&["x", "y", "z"]), "The plane is square to this axis").opt(),
@@ -1212,11 +1215,16 @@ or the edges of a face (`kind edge`, `of_face 3`) or all cylindrical faces (`kin
         name: "render",
         tool: "render_view",
         summary: "Draw the model to a PNG picture and return it as an image. Works without a window or a graphics card. \
-View: iso, top, bottom, front, back, left, right, or custom with azimuth and elevation. The camera frames the whole model. \
+View: iso, top, bottom, front, back, left, right (the observer stands on +z, -z, -y, +y, -x, +x, and iso is the front from a little +x, above), or `from` (+x, -x, +y, -y, +z, -z: the side where the observer stands), or custom with azimuth and elevation (0 = on the -y side). azimuth and elevation also turn a named view or `from`. The camera frames the whole model. The section and the X-ray of the live window are in the picture (or ask for them: section_axis, section_position, section_flip, xray). \
 Optionally highlight faces and edges (orange) and label them with their ids (F12 = face 12, E5 = edge 5), which helps to check what a later operation will refer to. Sketch lines are drawn yellow, 3D lines violet.",
         params: &[
             p("view", Kind::Enum(&["iso", "top", "bottom", "front", "back", "left", "right", "custom"]), "Direction of view (default iso)").opt(),
-            p("azimuth", Kind::Num, "Custom view: turn about Z (0 = looking from -Y, positive turns the camera to the right)")
+            p("from", Kind::Enum(&["+x", "-x", "+y", "-y", "+z", "-z"]), "The side of the model where the observer stands (instead of view)").opt(),
+            p("section_axis", Kind::Enum(&["x", "y", "z"]), "Cut the picture with a plane square to this axis").opt(),
+            p("section_position", Kind::Num, "Where along that axis the plane is (default the middle of the model)").unit("mm").opt().range(COORD.0, COORD.1),
+            p("section_flip", Kind::Flag, "Show the other side of the section").opt(),
+            p("xray", Kind::Flag, "Draw every body half transparent").opt(),
+            p("azimuth", Kind::Num, "Custom view: turn about Z (0 = looking from -Y, positive turns the camera to the right); with a view or from: turns that view")
                 .unit("degrees")
                 .opt()
                 .range(-360.0, 360.0),

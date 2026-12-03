@@ -163,7 +163,18 @@ fn meshes_of(bodies: &[BodyInput], cache: &mut MeshCache) -> Result<Vec<MeshEntr
 
 /// A small isometric picture of the model for the file (None if the GPU cannot be used).
 fn preview_png(gpu: &GpuHandle, meshes: &[MeshEntry]) -> Option<Vec<u8>> {
-    render_png(gpu, meshes, None, [320, 240], false)
+    render_png(gpu, meshes, None, [320, 240], &PictureView::default())
+}
+
+/// What a picture shows besides the shapes, as the window shows it: the X-ray of the whole view or of single bodies, and the section plane.
+#[derive(Clone, Default)]
+pub struct PictureView {
+    pub xray: bool,
+    pub xray_bodies: Vec<rolidium_doc::BodyId>,
+    /// The section plane (normal and offset, as the window gives it to the renderer).
+    pub clip: Option<[f32; 4]>,
+    /// How much of an X-rayed body shows (0: the default).
+    pub xray_alpha: f32,
 }
 
 /// A picture of the meshes as the window draws them: from `camera` (None: the isometric view of the whole model), `size` pixels, with the X-ray view when asked.
@@ -173,7 +184,7 @@ pub fn render_png(
     meshes: &[MeshEntry],
     camera: Option<rolidium_render::Camera>,
     size: [u32; 2],
-    xray: bool,
+    view: &PictureView,
 ) -> Option<Vec<u8>> {
     use rolidium_render::{BodyDraw, Camera, Frame, Renderer, StandardView};
     if meshes.is_empty() {
@@ -214,12 +225,17 @@ pub fn render_png(
         render_ids: false,
         grid_levels: None,
         scene_radius: 0.0,
-        xray,
-        xray_bodies: Vec::new(),
+        xray: view.xray,
+        xray_bodies: view.xray_bodies.clone(),
+        xray_alpha: view.xray_alpha,
         hidden_bodies: Vec::new(),
-        clip: None,
+        clip: view.clip,
     };
     let mut rgba = r.render_to_rgba(&gpu.device, &gpu.queue, &frame).ok()?;
+    // a picture is opaque: the alpha that the X-ray writes into the target (for the blending) must not make the solid bodies see-through in the file
+    for px in rgba.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
     // the gradient and the shadow of the recording mode are in the picture too
     rolidium_render::apply_background_effects(&mut rgba, size[0], size[1]);
     rolidium_render::encode_png(&rgba, size[0], size[1]).ok()

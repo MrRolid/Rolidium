@@ -26,6 +26,34 @@ pub enum StandardView {
     Isometric,
 }
 
+impl StandardView {
+    /// The view of an observer who stands on the side `side` of the model (`+x`, `-x`, `+y`, `-y`, `+z`, `-z`) and looks at it.
+    pub fn from_side(side: &str) -> Option<StandardView> {
+        Some(match side.trim().to_ascii_lowercase().as_str() {
+            "+x" | "x" => StandardView::Right,
+            "-x" => StandardView::Left,
+            "+y" | "y" => StandardView::Back,
+            "-y" => StandardView::Front,
+            "+z" | "z" => StandardView::Top,
+            "-z" => StandardView::Bottom,
+            _ => return None,
+        })
+    }
+
+    /// Where the observer of this view stands, as the tools tell it.
+    pub fn observer(self) -> &'static str {
+        match self {
+            StandardView::Top => "+z (above, looking down; the X axis points right, Y up)",
+            StandardView::Bottom => "-z (below, looking up)",
+            StandardView::Front => "-y (looking along +y; X points right)",
+            StandardView::Back => "+y (looking along -y; X points left)",
+            StandardView::Left => "-x (looking along +x: the +x end of the model is far away)",
+            StandardView::Right => "+x (looking along -x)",
+            StandardView::Isometric => "-y and a little +x, above (the front, slightly from the right)",
+        }
+    }
+}
+
 /// Right-handed view matrix (camera looks down -Z).
 fn look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
     let f = (center - eye).normalize();
@@ -103,6 +131,20 @@ impl Camera {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         self.target + self.distance * Vec3::new(cp * cy, cp * sy, sp)
+    }
+
+    /// Turns the camera about the point it looks at, by angles in degrees. `relative`: the angles are added to the present view (the observer goes counter-clockwise seen from
+    /// above for a positive azimuth, and up for a positive elevation); otherwise they are the position of the observer: azimuth 0 is on the -Y side (the Front view), 90 on the +X
+    /// side, elevation 0 is level with the model.
+    pub fn turn_deg(&mut self, relative: bool, azimuth: Option<f32>, elevation: Option<f32>) {
+        use std::f32::consts::FRAC_PI_2;
+        if let Some(a) = azimuth {
+            self.yaw = if relative { self.yaw } else { -FRAC_PI_2 } + a.to_radians();
+        }
+        if let Some(e) = elevation {
+            self.pitch = if relative { self.pitch } else { 0.0 } + e.to_radians();
+        }
+        self.pitch = self.pitch.clamp(-MAX_PITCH, MAX_PITCH);
     }
 
     pub fn set_view(&mut self, v: StandardView) {

@@ -287,6 +287,7 @@ pub fn render_test_scene(
         scene_radius: 0.0,
         xray: false,
         xray_bodies: Vec::new(),
+        xray_alpha: 0.0,
         hidden_bodies: Vec::new(),
         clip: None,
     };

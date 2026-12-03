@@ -210,6 +210,8 @@ pub struct Frame {
     pub xray: bool,
     /// Bodies (ids) that are drawn half transparent, each one alone (the whole scene when `xray` is set).
     pub xray_bodies: Vec<u64>,
+    /// How much of an X-rayed body shows (0 = take the default, 0.2; the tinted and selected faces show more).
+    pub xray_alpha: f32,
     /// Bodies (ids) that are not drawn but can still be picked (what a tool shows in their place; the pick is the tool's own business).
     pub hidden_bodies: Vec<u64>,
     /// The section: a plane `[nx, ny, nz, d]`; what lies on the side where `n . p + d` is negative is not drawn (and cannot be picked). The inside of the cut bodies is coloured.
@@ -1099,12 +1101,20 @@ impl Renderer {
             opts: [
                 if frame.clip.is_some() { 1.0 } else { 0.0 },
                 if frame.xray || !frame.xray_bodies.is_empty() {
-                    0.26
+                    if frame.xray_alpha > 0.0 {
+                        frame.xray_alpha.clamp(0.02, 1.0)
+                    } else {
+                        0.2
+                    }
                 } else {
                     1.0
                 },
                 if frame.xray || !frame.xray_bodies.is_empty() {
-                    0.62
+                    0.62f32.max(if frame.xray_alpha > 0.0 {
+                        frame.xray_alpha.clamp(0.02, 1.0)
+                    } else {
+                        0.0
+                    })
                 } else {
                     1.0
                 },

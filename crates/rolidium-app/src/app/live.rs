@@ -65,6 +65,8 @@ struct ExecIn {
     tool: String,
     args: serde_json::Value,
     base_rev: u64,
+    /// The section and the X-ray of the window, for `render_view`.
+    view: rolidium_cli::mcp::ViewState,
 }
 
 struct ExecOut {
@@ -142,6 +144,8 @@ pub struct LiveUi {
     user_cam_until: Option<Instant>,
     /// When the camera that followed a step returns to the whole model.
     return_at: Option<Instant>,
+    /// Since when a snapshot waits for the end of a camera move (or a step still being drawn); after 15 s it is taken anyway.
+    snap_wait: Option<Instant>,
     pub client_name: String,
     copied: Option<(&'static str, Instant)>,
     saved: Option<String>,
@@ -172,6 +176,7 @@ impl Default for LiveUi {
             had_conn: false,
             user_cam_until: None,
             return_at: None,
+            snap_wait: None,
             client_name: String::new(),
             copied: None,
             saved: None,
@@ -216,6 +221,7 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
                 let before = job.doc.clone();
                 let depth0 = job.doc.undo_depth();
                 server.runner.doc = job.doc;
+                server.view = job.view;
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     server.call_tool(&job.tool, &job.args)
                 }));
@@ -530,6 +536,15 @@ impl App {
         while let Some(front) = self.live.queue.front() {
             let is_view = VIEW_TOOLS.contains(&front.tool.as_str());
             if is_view {
+                // a picture is taken when the camera has arrived and the last step is drawn (not from the view as it was before the move)
+                if front.tool == "snapshot_view" && (self.view_anim.is_some() || !self.idle()) {
+                    let since = *self.live.snap_wait.get_or_insert_with(Instant::now);
+                    if since.elapsed() < Duration::from_secs(15) {
+                        ctx.request_repaint_after(Duration::from_millis(30));
+                        return;
+                    }
+                }
+                self.live.snap_wait = None;
                 let call = self.live.queue.pop_front().unwrap();
                 crate::logging::log(&format!("live: view tool {}", call.tool));
                 let answer = self.live_view_tool(&call.tool, &call.args, ctx);
@@ -558,6 +573,12 @@ impl App {
                 tool: call.tool.clone(),
                 args: call.args.clone(),
                 base_rev,
+                view: rolidium_cli::mcp::ViewState {
+                    section: self.view_clip(),
+                    xray: self.xray,
+                    xray_bodies: self.xray_bodies.iter().copied().collect(),
+                    xray_transparency: self.xray_transparency,
+                },
             };
             if let Some(c) = &self.live.conn {
                 if c.to_exec.send(job).is_err() {
@@ -804,6 +825,10 @@ impl App {
                     Some("off") => false,
                     _ => return bad("state must be on or off".into()),
                 };
+                if let Some(t) = num("transparency") {
+                    self.xray_transparency = t.clamp(0.0, 0.95) as f32;
+                    self.layers_changed = true;
+                }
                 // `bodies`: only these bodies are half transparent (the others stay solid); without it the whole view
                 if let Some(list) = args.get("bodies").and_then(|v| v.as_array()) {
                     let mut ids = Vec::new();
@@ -875,31 +900,71 @@ impl App {
                 ))
             }
             "camera" => {
-                let mut to = self.camera;
-                if let Some(v) = args.get("view").and_then(|v| v.as_str()) {
+                // the camera is the agent's now: the mode that moves it by itself (follow, orbit) would take the view away again
+                let mode_note = if self.live.cam != CamMode::Fixed {
+                    self.live.cam = CamMode::Fixed;
+                    " The camera mode is now fixed (a manual camera call ends follow and orbit; camera_mode sets it again)."
+                } else {
+                    ""
+                };
+                // an animation that runs is finished first, so that the turn goes from where the view is going
+                let mut to = self.view_anim.map_or(self.camera, |a| a.to);
+                let view = args.get("view").and_then(|v| v.as_str());
+                let from = args.get("from").and_then(|v| v.as_str());
+                if view.is_some() && from.is_some() {
+                    return bad("give `view` or `from`, not both".into());
+                }
+                let mut relative = false;
+                let mut named = String::new();
+                if let Some(side) = from {
+                    let Some(sv) = StandardView::from_side(side) else {
+                        return bad(format!(
+                            "from must be one of +x, -x, +y, -y, +z, -z (not '{side}')"
+                        ));
+                    };
+                    to.set_view(sv);
+                    relative = true;
+                    named = format!("view from {side}");
+                }
+                if let Some(v) = view {
                     match v {
-                        "iso" => to.set_view(StandardView::Isometric),
-                        "top" => to.set_view(StandardView::Top),
-                        "bottom" => to.set_view(StandardView::Bottom),
-                        "front" => to.set_view(StandardView::Front),
-                        "back" => to.set_view(StandardView::Back),
-                        "left" => to.set_view(StandardView::Left),
-                        "right" => to.set_view(StandardView::Right),
+                        "iso" | "top" | "bottom" | "front" | "back" | "left" | "right" => {
+                            let sv = match v {
+                                "top" => StandardView::Top,
+                                "bottom" => StandardView::Bottom,
+                                "front" => StandardView::Front,
+                                "back" => StandardView::Back,
+                                "left" => StandardView::Left,
+                                "right" => StandardView::Right,
+                                _ => StandardView::Isometric,
+                            };
+                            to.set_view(sv);
+                            named = format!("view {v}: the observer stands on {}", sv.observer());
+                        }
                         "overview" => {
                             let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
                             scene_bounds(&self.meshes, &mut lo, &mut hi);
                             if lo.x <= hi.x {
                                 to.fit(lo, hi);
                             }
+                            named = "view overview (the whole model, the direction as it was)".into();
                         }
                         other => return bad(format!("unknown view '{other}'")),
                     }
+                    relative = true;
                 }
-                if let Some(a) = num("azimuth") {
-                    to.yaw = (a as f32).to_radians();
-                }
-                if let Some(e) = num("elevation") {
-                    to.pitch = (e as f32).to_radians();
+                // with a view the angles turn it (azimuth 90 from `front` is the view from +x), without a view they are the place of the observer (azimuth 0 = from -y)
+                if num("azimuth").is_some() || num("elevation").is_some() {
+                    to.turn_deg(
+                        relative,
+                        num("azimuth").map(|a| a as f32),
+                        num("elevation").map(|e| e as f32),
+                    );
+                    if named.is_empty() {
+                        named = "view by angles".into();
+                    } else {
+                        named.push_str(", turned by the angles");
+                    }
                 }
                 if let Some(n) = num("focus") {
                     let Some(b) = self
@@ -922,7 +987,14 @@ impl App {
                 }
                 self.live.return_at = None;
                 self.animate_to(to);
-                ok("camera moved")
+                let eye = to.eye() - to.target;
+                ok(&format!(
+                    "camera moved ({}{}). The observer is at azimuth {:.0}, elevation {:.0} degrees. snapshot_view waits for the move to end.{mode_note}",
+                    if named.is_empty() { "same direction" } else { &named },
+                    if num("focus").is_some() { ", focus on a body" } else { "" },
+                    (eye.y.atan2(eye.x).to_degrees() + 90.0 + 540.0) % 360.0 - 180.0,
+                    to.pitch.to_degrees()
+                ))
             }
             "save_document" => self.live_save(args),
             "snapshot_view" => {
@@ -1035,8 +1107,19 @@ impl App {
         {
             cam.distance *= 1.0;
         }
-        crate::worker::render_png(&gpu, &meshes, Some(cam), [w, h], self.xray)
-            .ok_or_else(|| "the picture could not be drawn".to_string())
+        crate::worker::render_png(
+            &gpu,
+            &meshes,
+            Some(cam),
+            [w, h],
+            &crate::worker::PictureView {
+                xray: self.xray,
+                xray_bodies: self.xray_bodies.iter().copied().collect(),
+                clip: self.view_clip(),
+                xray_alpha: 1.0 - self.xray_transparency,
+            },
+        )
+        .ok_or_else(|| "the picture could not be drawn".to_string())
     }
 
     /// What the live MCP draws over the view: the connection indicator, the outlines of what changed, the red frame of a failed step, the caption and the counter.

@@ -16,7 +16,10 @@ fn call(s: &mut Server, tool: &str, args: Value) -> (bool, String) {
     let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
     let ans: Value = serde_json::from_str(&s.handle(&req.to_string()).unwrap()).unwrap();
     let r = &ans["result"];
-    (r["isError"].as_bool().unwrap_or(false), r["content"][0]["text"].as_str().unwrap_or("").to_string())
+    (
+        r["isError"].as_bool().unwrap_or(false),
+        r["content"][0]["text"].as_str().unwrap_or("").to_string(),
+    )
 }
 
 /// A window: it takes the hello, waits `answer_after`, answers with `hello` ("ok" or "refused"), and then answers every call with "done" (and counts them).
@@ -29,7 +32,11 @@ fn window(sock: &str, hello: &'static str, answer_after: Duration, calls: Arc<At
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         std::thread::sleep(answer_after);
-        let _ = writeln!(w, "{}", json!({"hello": hello, "why": "The person refused the connection in the Rolidium window."}));
+        let _ = writeln!(
+            w,
+            "{}",
+            json!({"hello": hello, "why": "The person refused the connection in the Rolidium window."})
+        );
         if hello != "ok" {
             return;
         }
@@ -63,8 +70,16 @@ fn the_agent_is_told_to_wait_and_nothing_is_done_before_the_permission() {
         assert!(err, "{tool}: {text}");
         assert!(text.contains("Waiting for the permission"), "{text}");
     }
-    assert!(t0.elapsed() < Duration::from_millis(1400), "the answers must come at once: {:?}", t0.elapsed());
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "nothing may be carried out before the permission");
+    assert!(
+        t0.elapsed() < Duration::from_millis(1400),
+        "the answers must come at once: {:?}",
+        t0.elapsed()
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "nothing may be carried out before the permission"
+    );
     // the person allows it: the next call goes through
     std::thread::sleep(Duration::from_millis(1500));
     let (err, text) = call(&mut s, "new_document", json!({}));
@@ -83,7 +98,10 @@ fn the_agent_is_told_to_wait_and_nothing_is_done_before_the_permission() {
     std::thread::sleep(Duration::from_millis(900));
     let (err, text) = call(&mut s2, "add_box", json!({}));
     assert!(err, "{text}");
-    assert!(text.contains("refused") && text.contains("No command was carried out") && text.contains("dropped"), "{text}");
+    assert!(
+        text.contains("refused") && text.contains("No command was carried out") && text.contains("dropped"),
+        "{text}"
+    );
     assert_eq!(calls2.load(Ordering::SeqCst), 0);
     let _ = std::fs::remove_dir_all(dir);
 }

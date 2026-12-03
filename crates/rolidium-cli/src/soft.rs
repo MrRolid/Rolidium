@@ -18,6 +18,8 @@ pub struct SoftBody<'a> {
     pub highlight_edges: HashSet<u32>,
     /// Faces that have a colour of their own (by the number of the face).
     pub face_colors: Vec<(u32, [f32; 3])>,
+    /// Half transparent (the X-ray of this body).
+    pub xray: bool,
 }
 
 /// A mesh with a colour at every point (a map of a result: the stress), drawn with the colours blended over each triangle and a little shading.
@@ -43,6 +45,34 @@ pub struct SoftScene<'a> {
     pub lines: Vec<(Vec<Vec3>, [f32; 3])>,
     /// Texts at 3D points (id labels).
     pub labels: Vec<(Vec3, String)>,
+    /// A section plane (`n . p + d`; what is where this is negative is cut away): the inside of a closed solid that shows through the cut is drawn in the colour of the cut.
+    pub clip: Option<[f32; 4]>,
+    /// X-ray: every body half transparent.
+    pub xray: bool,
+    /// How much of a body shows in the X-ray (0.3 is clear, 1 is solid).
+    pub xray_alpha: f32,
+}
+
+/// The colour of the cut of a section (as the window draws it).
+pub const CAP_COLOR: [f32; 3] = [242.0 / 255.0, 158.0 / 255.0, 64.0 / 255.0];
+
+/// The part of a triangle that is on the kept side of the plane, as a polygon of at most 4 points with their normals.
+fn clip_polygon(ps: [Vec3; 3], ns: [Vec3; 3], plane: [f32; 4]) -> Vec<(Vec3, Vec3)> {
+    let n = Vec3::new(plane[0], plane[1], plane[2]);
+    let dist = |p: Vec3| n.dot(p) + plane[3];
+    let mut out = Vec::with_capacity(4);
+    for i in 0..3 {
+        let (a, b) = ((ps[i], ns[i]), (ps[(i + 1) % 3], ns[(i + 1) % 3]));
+        let (da, db) = (dist(a.0), dist(b.0));
+        if da >= 0.0 {
+            out.push(a);
+        }
+        if (da >= 0.0) != (db >= 0.0) {
+            let t = da / (da - db);
+            out.push((a.0.lerp(b.0, t), a.1.lerp(b.1, t)));
+        }
+    }
+    out
 }
 
 const SS: usize = 2;
@@ -120,6 +150,11 @@ impl Canvas {
     }
 
     fn triangle(&mut self, v: [(f32, f32, f32); 3], shade: impl Fn([f32; 3]) -> [f32; 3]) {
+        self.triangle_a(v, 1.0, shade)
+    }
+
+    /// A triangle with a transparency: with `alpha` below 1 it is blended over what is behind it and writes no depth (the X-ray).
+    fn triangle_a(&mut self, v: [(f32, f32, f32); 3], alpha: f32, shade: impl Fn([f32; 3]) -> [f32; 3]) {
         let min_x = v
             .iter()
             .map(|p| p.0)
@@ -161,8 +196,15 @@ impl Canvas {
                 let z = w0 * v[0].2 + w1 * v[1].2 + w2 * v[2].2;
                 let idx = y as usize * self.w + x as usize;
                 if z < self.depth[idx] && z >= 0.0 {
-                    self.depth[idx] = z;
-                    self.color[idx] = shade([w0, w1, w2]);
+                    let c = shade([w0, w1, w2]);
+                    if alpha >= 1.0 {
+                        self.depth[idx] = z;
+                        self.color[idx] = c;
+                    } else {
+                        for i in 0..3 {
+                            self.color[idx][i] = self.color[idx][i] * (1.0 - alpha) + c[i] * alpha;
+                        }
+                    }
                 }
             }
         }
@@ -295,38 +337,69 @@ pub fn render(scene: &SoftScene, camera: &Camera, w: usize, h: usize) -> Vec<u8>
             });
         }
     }
-    for body in &scene.bodies {
-        let m = body.mesh;
-        for (t, tri) in m.indices.as_chunks::<3>().0.iter().enumerate() {
-            let ids = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
-            let ps = [m.positions[ids[0]], m.positions[ids[1]], m.positions[ids[2]]];
-            let (Some(a), Some(b), Some(c)) = (to_screen(ps[0]), to_screen(ps[1]), to_screen(ps[2])) else {
+    // the bodies that are not transparent first, then the X-rayed ones over them
+    for pass in 0..2 {
+        for body in &scene.bodies {
+            let transparent = scene.xray || body.xray;
+            let alpha = if transparent { scene.xray_alpha } else { 1.0 };
+            if (pass == 0) == transparent {
                 continue;
-            };
-            let highlighted = body.highlight_faces.contains(&m.tri_face[t]);
-            let base = body
-                .face_colors
-                .iter()
-                .find(|(f, _)| *f == m.tri_face[t])
-                .map_or(body.color, |(_, c)| *c);
-            let ns = [m.normals[ids[0]], m.normals[ids[1]], m.normals[ids[2]]];
-            cv.triangle([a, b, c], |bary| {
-                let p = ps[0] * bary[0] + ps[1] * bary[1] + ps[2] * bary[2];
-                let mut n = (ns[0] * bary[0] + ns[1] * bary[1] + ns[2] * bary[2]).normalize_or_zero();
-                let view = (eye - p).normalize_or_zero();
-                if n.dot(view) < 0.0 {
-                    n = -n;
-                }
-                let diffuse = 0.30 + 0.50 * n.dot(view).max(0.0) + 0.25 * n.dot(key).max(0.0);
-                let mut col = [base[0] * diffuse, base[1] * diffuse, base[2] * diffuse];
-                if highlighted {
-                    let o = [1.0, 0.72, 0.25];
-                    for i in 0..3 {
-                        col[i] = col[i] * 0.45 + o[i] * 0.55;
+            }
+            let m = body.mesh;
+            for (t, tri) in m.indices.as_chunks::<3>().0.iter().enumerate() {
+                let ids = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+                let ps0 = [m.positions[ids[0]], m.positions[ids[1]], m.positions[ids[2]]];
+                let ns0 = [m.normals[ids[0]], m.normals[ids[1]], m.normals[ids[2]]];
+                let highlighted = body.highlight_faces.contains(&m.tri_face[t]);
+                let base = body
+                    .face_colors
+                    .iter()
+                    .find(|(f, _)| *f == m.tri_face[t])
+                    .map_or(body.color, |(_, c)| *c);
+                // the pieces to draw: the whole triangle, or the part of it that the section leaves
+                let pieces: Vec<[(Vec3, Vec3); 3]> = match scene.clip {
+                    None => vec![[(ps0[0], ns0[0]), (ps0[1], ns0[1]), (ps0[2], ns0[2])]],
+                    Some(pl) => {
+                        let poly = clip_polygon(ps0, ns0, pl);
+                        (1..poly.len().saturating_sub(1))
+                            .map(|i| [poly[0], poly[i], poly[i + 1]])
+                            .collect()
                     }
+                };
+                // a triangle that looks away from the eye is the inside of the body: through a cut it is the cut
+                let centre = (ps0[0] + ps0[1] + ps0[2]) / 3.0;
+                let inside = scene.clip.is_some() && (ns0[0] + ns0[1] + ns0[2]).dot(eye - centre) < 0.0;
+                for piece in pieces {
+                    let ps = [piece[0].0, piece[1].0, piece[2].0];
+                    let ns = [piece[0].1, piece[1].1, piece[2].1];
+                    let (Some(a), Some(b), Some(c)) = (to_screen(ps[0]), to_screen(ps[1]), to_screen(ps[2]))
+                    else {
+                        continue;
+                    };
+                    cv.triangle_a([a, b, c], alpha, |bary| {
+                        let p = ps[0] * bary[0] + ps[1] * bary[1] + ps[2] * bary[2];
+                        let mut n = (ns[0] * bary[0] + ns[1] * bary[1] + ns[2] * bary[2]).normalize_or_zero();
+                        let view = (eye - p).normalize_or_zero();
+                        if n.dot(view) < 0.0 {
+                            n = -n;
+                        }
+                        let diffuse = 0.30 + 0.50 * n.dot(view).max(0.0) + 0.25 * n.dot(key).max(0.0);
+                        let tint = if inside { CAP_COLOR } else { base };
+                        let mut col = if inside {
+                            [tint[0] * 0.92, tint[1] * 0.92, tint[2] * 0.92]
+                        } else {
+                            [tint[0] * diffuse, tint[1] * diffuse, tint[2] * diffuse]
+                        };
+                        if highlighted {
+                            let o = [1.0, 0.72, 0.25];
+                            for i in 0..3 {
+                                col[i] = col[i] * 0.45 + o[i] * 0.55;
+                            }
+                        }
+                        [col[0].min(1.0), col[1].min(1.0), col[2].min(1.0)]
+                    });
                 }
-                [col[0].min(1.0), col[1].min(1.0), col[2].min(1.0)]
-            });
+            }
         }
     }
     // edges of the bodies
@@ -341,8 +414,14 @@ pub fn render(scene: &SoftScene, camera: &Camera, w: usize, h: usize) -> Vec<u8>
                 ([0.08, 0.09, 0.11], 1.0, 1.2 * SS as f32)
             };
             for seg in e.points.windows(2) {
+                if let Some(pl) = scene.clip {
+                    let n = Vec3::new(pl[0], pl[1], pl[2]);
+                    if n.dot(seg[0]) + pl[3] < 0.0 || n.dot(seg[1]) + pl[3] < 0.0 {
+                        continue;
+                    }
+                }
                 if let (Some(a), Some(b)) = (to_screen(seg[0]), to_screen(seg[1])) {
-                    cv.line(a, b, col, alpha, width, !hl);
+                    cv.line(a, b, col, alpha, width, !hl && !scene.xray && !body.xray);
                 }
             }
         }
