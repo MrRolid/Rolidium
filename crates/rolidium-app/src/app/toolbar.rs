@@ -895,7 +895,7 @@ impl App {
     pub(super) fn left_bottom(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         let row = ui.horizontal(|ui| {
-            if icons::icon_button_why(
+            let settings_btn = icons::icon_button_why(
                 ui,
                 &self.help,
                 "settings",
@@ -904,9 +904,9 @@ impl App {
                 None,
                 62.0,
                 "",
-            )
-            .clicked()
-            {
+            );
+            self.probe_widget("settings_button", settings_btn.rect);
+            if settings_btn.clicked() {
                 self.settings_open = !self.settings_open;
             }
             if icons::icon_button_why(

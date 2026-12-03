@@ -30,7 +30,7 @@ check("mm" in rows.get("Body volume", ""), f"its volume is told: {rows.get('Body
 check("g" in rows.get("Body mass", "") or "kg" in rows.get("Body mass", ""), f"its mass is told: {rows.get('Body mass')}")
 check("select_whole_body" in p["widgets"], "the button Select whole body is there")
 shot("01-face-chosen")
-scroll(-8, 1080, 400)   # the right column scrolls: the rows of the body are below the area of the face
+scroll(-8, 1080, 710)   # the right column scrolls (the pointer is over the Selection panel, not over the list of bodies, which scrolls for itself): the rows of the body are below the area of the face
 p = settle(0.5)
 shot("01b-rows-of-the-body")
 click(*steady("select_whole_body"))

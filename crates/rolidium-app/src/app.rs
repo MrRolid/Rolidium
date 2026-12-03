@@ -5464,10 +5464,9 @@ impl App {
                 }
                 // a tone when a long operation is done: the time it must have taken is chosen here, the volume is the one below
                 ui.horizontal(|ui| {
-                    if ui
-                        .checkbox(&mut self.settings.long_beep, tr("Tone when a long operation is done"))
-                        .changed()
-                    {
+                    let beep = ui.checkbox(&mut self.settings.long_beep, tr("Tone when a long operation is done"));
+                    self.probe_widget("long_beep_checkbox", beep.rect);
+                    if beep.changed() {
                         changed = true;
                     }
                     ui.add_enabled_ui(self.settings.long_beep, |ui| {
