@@ -120,38 +120,144 @@ impl Default for Runner {
     }
 }
 
-/// Finds a planar face by direction word, e.g. `top` (highest face looking up).
-pub fn select_face(solid: &Solid, sel: &str) -> Result<FaceId, String> {
-    if let Some(n) = sel.strip_prefix('#') {
-        let i: u32 = n.parse().map_err(|_| format!("bad face index '{sel}'"))?;
-        return if (i as usize) < solid.face_count() {
-            Ok(FaceId(i))
-        } else {
-            Err(format!("no face #{i}"))
-        };
-    }
-    let dir = match sel {
+/// The direction of a face selector word: `top`, `+z` ... and the unit vector.
+fn selector_direction(word: &str) -> Option<DVec3> {
+    Some(match word {
         "top" | "+z" => DVec3::Z,
         "bottom" | "-z" => -DVec3::Z,
         "right" | "+x" => DVec3::X,
         "left" | "-x" => -DVec3::X,
         "back" | "+y" => DVec3::Y,
         "front" | "-y" => -DVec3::Y,
-        other => return Err(format!("unknown face selector '{other}'")),
+        _ => return None,
+    })
+}
+
+/// The middle of the box around the outline of a face (for choosing a face and for the lists in messages).
+fn face_centre(solid: &Solid, face: FaceId, fallback: DVec3) -> DVec3 {
+    let Ok(loops) = solid.face_outline(face, 1.0) else {
+        return fallback;
     };
-    let mut best: Option<(f64, FaceId)> = None;
+    let Some(outer) = loops.first().filter(|l| !l.is_empty()) else {
+        return fallback;
+    };
+    let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+    for p in outer {
+        let p = p.as_dvec3();
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    (lo + hi) * 0.5
+}
+
+/// A normal as a short text: `+z` for an axis, else the three components.
+fn normal_text(n: DVec3) -> String {
+    for (name, d) in [("+x", DVec3::X), ("-x", -DVec3::X), ("+y", DVec3::Y), ("-y", -DVec3::Y), ("+z", DVec3::Z), ("-z", -DVec3::Z)] {
+        if n.dot(d) > 0.9999 {
+            return name.to_string();
+        }
+    }
+    format!("({:.2}, {:.2}, {:.2})", n.x, n.y, n.z)
+}
+
+/// The flat faces of a body as a list for an error message: the number, the normal, the centre and the area (the largest first, at most `limit`).
+pub fn planar_faces_text(solid: &Solid, limit: usize) -> String {
+    let mut rows: Vec<(f64, String)> = Vec::new();
+    for f in solid.faces() {
+        let Ok(i) = solid.face_info(f) else { continue };
+        if i.kind != FaceKind::Plane {
+            continue;
+        }
+        let c = face_centre(solid, f, i.origin);
+        rows.push((
+            i.area,
+            format!("#{} normal {} centre ({:.2}, {:.2}, {:.2}) area {:.1} mm2", f.0, normal_text(i.normal), c.x, c.y, c.z, i.area),
+        ));
+    }
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let n = rows.len();
+    let mut out: Vec<String> = rows.into_iter().take(limit).map(|r| r.1).collect();
+    if n > limit {
+        out.push(format!("... and {} more flat faces (select_geometry kind=face surface=plane lists them)", n - limit));
+    }
+    if out.is_empty() {
+        "the body has no flat face".to_string()
+    } else {
+        out.join("; ")
+    }
+}
+
+/// Finds a face by a selector. `#N` is the number of a face (as describe_model gives it; the numbers change with every operation, so ask again after one). A planar face by a direction
+/// word (`top`, `bottom`, `front`, `back`, `left`, `right`, or `+x` `-x` `+y` `-y` `+z` `-z`: the outward normal), alone it is the outermost one in that direction; a query narrows it:
+/// `@h` the face lies at the position `h` mm along that axis (`+z@3`), `/largest`, `/smallest`, `/highest`, `/lowest` choose among the faces left, `/near:x,y,z` the one whose centre is
+/// nearest to the point (`+z@3/near:10,20,3`, `-x/largest`).
+pub fn select_face(solid: &Solid, sel: &str) -> Result<FaceId, String> {
+    if let Some(n) = sel.strip_prefix('#') {
+        let i: u32 = n.parse().map_err(|_| format!("bad face index '{sel}'"))?;
+        return if (i as usize) < solid.face_count() {
+            Ok(FaceId(i))
+        } else {
+            Err(format!(
+                "there is no face #{i}: the body has {} faces (#0 to #{}). The numbers of the faces change after an operation (a hole, a pull, a round); ask describe_model again, or pick the face by a query (+z, +z@3, -x/largest, +z/near:10,20,3). The flat faces now: {}",
+                solid.face_count(),
+                solid.face_count().saturating_sub(1),
+                planar_faces_text(solid, 12)
+            ))
+        };
+    }
+    let (head, pick) = match sel.split_once('/') {
+        Some((h, p)) => (h, Some(p)),
+        None => (sel, None),
+    };
+    let (word, at) = match head.split_once('@') {
+        Some((w, a)) => (w, Some(a.parse::<f64>().map_err(|_| format!("bad position '{a}' in the face selector '{sel}' (a number in mm after @)"))?)),
+        None => (head, None),
+    };
+    let dir = selector_direction(word).ok_or_else(|| {
+        format!("unknown face selector '{sel}': use #N, top, bottom, front, back, left, right, +x, -x, +y, -y, +z or -z, with @position and /largest, /smallest, /highest, /lowest or /near:x,y,z (for example +z@3/largest)")
+    })?;
+    // the flat faces that look that way
+    let mut cands: Vec<(FaceId, f64, f64, DVec3)> = Vec::new();
     for f in solid.faces() {
         let Ok(i) = solid.face_info(f) else { continue };
         if i.kind != FaceKind::Plane || i.normal.dot(dir) < 0.99 {
             continue;
         }
-        let h = i.origin.dot(dir);
-        if best.is_none_or(|(bh, _)| h > bh) {
-            best = Some((h, f));
-        }
+        cands.push((f, i.origin.dot(dir), i.area, face_centre(solid, f, i.origin)));
     }
-    best.map(|b| b.1)
-        .ok_or_else(|| format!("no planar face facing '{sel}'"))
+    if cands.is_empty() {
+        return Err(format!("no flat face looks along {} (the normal points out of the body). The flat faces now: {}", sel, planar_faces_text(solid, 12)));
+    }
+    if let Some(h) = at {
+        let tol = 1e-3_f64.max(h.abs() * 1e-6);
+        let here: Vec<_> = cands.iter().copied().filter(|c| (c.1 - h).abs() <= tol).collect();
+        if here.is_empty() {
+            let mut heights: Vec<f64> = cands.iter().map(|c| (c.1 * 1000.0).round() / 1000.0).collect();
+            heights.dedup();
+            return Err(format!(
+                "no flat face looking along {word} lies at {h} mm; the faces that look that way lie at {} mm. The flat faces now: {}",
+                heights.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "),
+                planar_faces_text(solid, 12)
+            ));
+        }
+        cands = here;
+    }
+    let best = match pick {
+        None | Some("outermost") | Some("highest") => cands.iter().max_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2))),
+        Some("lowest") => cands.iter().min_by(|a, b| a.1.total_cmp(&b.1).then(b.2.total_cmp(&a.2))),
+        Some("largest") => cands.iter().max_by(|a, b| a.2.total_cmp(&b.2)),
+        Some("smallest") => cands.iter().min_by(|a, b| a.2.total_cmp(&b.2)),
+        Some(p) if p.starts_with("near:") => {
+            let v: Vec<f64> = p[5..].split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if v.len() != 3 {
+                return Err(format!("near: needs three numbers x,y,z (not '{p}')"));
+            }
+            let q = DVec3::new(v[0], v[1], v[2]);
+            cands.iter().min_by(|a, b| (a.3 - q).length().total_cmp(&(b.3 - q).length()))
+        }
+        Some(p) => return Err(format!("unknown choice '/{p}' in the face selector '{sel}': largest, smallest, highest, lowest or near:x,y,z")),
+    };
+    best.map(|b| b.0).ok_or_else(|| format!("no planar face facing '{sel}'"))
 }
 
 /// Cuts a comment off a script line: a `#` at the start of a word followed by a space or the end (`#3` is a face id).
@@ -1420,7 +1526,11 @@ impl Runner {
                     let face = select_face(solid, sel)?;
                     let info = solid.face_info(face).map_err(|e| e.to_string())?;
                     if info.kind != FaceKind::Plane {
-                        return Err("sketches can only be drawn on flat faces".into());
+                        return Err(format!(
+                            "face {sel} is not flat (it is a {:?}); a sketch can only be drawn on a flat face. The numbers of faces change after every operation: ask describe_model again or pick the face by a query (+z, +z@3, -x/largest). The flat faces now: {}",
+                            info.kind,
+                            planar_faces_text(solid, 12)
+                        ));
                     }
                     self.plane = Some((PlaneDef::from_face(info.origin, info.normal), Some(id)));
                 }

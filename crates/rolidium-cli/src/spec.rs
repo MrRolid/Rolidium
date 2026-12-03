@@ -404,10 +404,10 @@ pub static COMMANDS: &[Cmd] = &[
         "sketch",
         "start_sketch",
         "Choose where the next sketch shapes (line, rect, circle, arc) are drawn: a base plane (xy, xz or yz, optionally moved along its normal) or a flat face of a body \
-(top, bottom, front, back, left, right = the highest planar face looking that way, or #N for the face with id N from describe_model). \
+(top, bottom, front, back, left, right = the highest planar face looking that way, or #N for the face with id N from describe_model; the numbers of faces change after every operation, so also a face query: the outward normal +x -x +y -y +z -z, with a position and a choice: `+z@3` the face looking up at z = 3, `-x/largest` the largest one looking to -x, `+z@3/near:10,20,3` the one nearest the point; the message of a miss lists the flat faces the body has now). \
 Shapes drawn afterwards belong to one sketch until the next start_sketch. Plane coordinates: on xy the sketch x is X and y is Y; on xz x is X and y is Z; on yz x is Y and y is Z.",
         &[
-            p("on", Kind::Text, "xy, xz, yz, top, bottom, front, back, left, right or #N (face id)"),
+            p("on", Kind::Text, "xy, xz, yz, top, bottom, front, back, left, right, #N (face id) or a face query: +z, +z@3, -x/largest, +z/near:x,y,z (the numbers of faces change after every operation; a query does not)"),
             p("offset", Kind::Num, "Distance of the plane from the base plane along its normal (only for xy, xz, yz)")
                 .unit("mm")
                 .opt()
@@ -513,7 +513,7 @@ Mode auto joins the result to a body it touches or makes a new body, add joins, 
         "Push or pull a flat face of a body along its normal by a distance (mm): positive grows the body outwards, negative cuts into it. \
 Mode auto lets the program decide, add forces adding material, cut forces removing it. `faces` (a list of face ids, instead of `face`) pulls several faces of the body by the same distance in one step.",
         &[
-            p("face", Kind::Text, "top, bottom, front, back, left, right or #N (face id from describe_model); or use faces").opt(),
+            p("face", Kind::Text, "top, bottom, front, back, left, right, #N (face id from describe_model) or a face query: +z, +z@3, -x/largest, +z/near:x,y,z; or use faces").opt(),
             p("distance", Kind::Num, "Distance along the outward normal").unit("mm").range(-1.0e5, 1.0e5),
             p("mode", MODE, "auto, add or cut").opt(),
             BODY,
@@ -1023,7 +1023,7 @@ A quick test with the boxes of the bodies comes first, so an assembly of hundred
 To change a hole later: `pull_face` on its round wall changes the diameter, `pull_face` on its bottom the depth, `move_feature` the place; to make the same hole again at other places call add_hole with more points.",
         &[
             p("points", Kind::Nums, "The places of the holes: x y z for each (projected onto the face)").word("points").items(3, 3000),
-            p("face", Kind::Text, "The flat face the holes start in: top, bottom, front, back, left, right or #N (default top)").opt().word("face"),
+            p("face", Kind::Text, "The flat face the holes start in: top, bottom, front, back, left, right, #N or a face query +z@3/largest (default top)").opt().word("face"),
             p("diameter", Kind::Num, "Diameter of the hole (or use thread)").unit("mm").opt().word("diameter").range(0.1, 1000.0),
             p("thread", Kind::Enum(&["M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10"]), "Screw size (instead of diameter)").opt().word("thread"),
             p("fit", Kind::Enum(&["tap", "clearance", "counterbore"]), "With thread: tap (default for a blind hole), clearance (default with through) or counterbore").opt().word("fit"),
@@ -1131,7 +1131,7 @@ or the edges of a face (`kind edge`, `of_face 3`) or all cylindrical faces (`kin
         "Colour one face of a body (a different colour from the rest of the body), or take its colour away with `none`. The face is given as #N (the id of describe_model) or top, bottom, front, back, left, right (the highest planar face looking that way). \
 `faces` colours many faces of the body in one step (a list of face ids). The colours of faces stay when the body is shelled, cut, merged or patterned.",
         &[
-            p("face", Kind::Text, "#N or top, bottom, front, back, left, right (or use faces)").opt(),
+            p("face", Kind::Text, "#N, a face query (+z, +z@3, -x/largest, +z/near:x,y,z) or top, bottom, front, back, left, right (or use faces)").opt(),
             p("color", Kind::Text, "A colour name, #rrggbb, r,g,b or none"),
             BODY,
             p("faces", Kind::Nums, "Ids of several faces (instead of face)").opt().word("faces").items(1, 2000),
