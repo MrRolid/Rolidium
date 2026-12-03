@@ -193,7 +193,7 @@ impl App {
 
     /// The stable number of a body (the one the MCP tools use; the same body keeps it while the document is open), for the lists where two bodies have the same name.
     fn body_number(&mut self, id: BodyId) -> usize {
-        self.checks.numbers.sync(&self.doc);
+        self.checks.numbers.sync(&mut self.doc);
         self.live
             .numbers
             .body_number(id)

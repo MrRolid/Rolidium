@@ -287,7 +287,7 @@ impl Runner {
     /// Gives numbers to the bodies and links that have none (MCP server only).
     pub fn sync_numbers(&mut self) {
         if self.stable_regions {
-            self.numbers.sync(&self.doc);
+            self.numbers.sync(&mut self.doc);
         }
     }
 
