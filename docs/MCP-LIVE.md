@@ -82,7 +82,7 @@ If a **Copy** button seems to do nothing (on some desktops the clipboard of a pr
 
 Paste the command of the window in a terminal, once. It looks like this (the paths are yours):
 
-    claude mcp add rolidium-live -- /home/me/rolidium-0.4.1/rolidium mcp --live --root /home/me/rolidium-models
+    claude mcp add rolidium-live -- /home/me/rolidium-0.4.2/rolidium mcp --live --root /home/me/rolidium-models
 
 `--root` is the only folder the agent may read from and write to. **The folder must exist**: make it first (`mkdir -p ~/rolidium-models`), otherwise the agent cannot save anything. Check that it is registered: `claude mcp list`.
 
@@ -98,7 +98,7 @@ Claude Desktop (Windows and macOS) reads a file with the servers: open **Setting
 {
   "mcpServers": {
     "rolidium-live": {
-      "command": "C:\\Users\\me\\rolidium-0.4.1\\rolidium.exe",
+      "command": "C:\\Users\\me\\rolidium-0.4.2\\rolidium.exe",
       "args": ["mcp", "--live", "--root", "C:\\Users\\me\\rolidium-models"]
     }
   }
