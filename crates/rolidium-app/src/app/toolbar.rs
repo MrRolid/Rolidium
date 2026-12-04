@@ -857,14 +857,16 @@ impl App {
                     ("import_step", "Import STEP", busy, 4),
                     ("import_stl", "Import STL or 3MF", busy, 7),
                     ("export_step", "Export STEP", busy.or(nothing), 5),
-                    ("export_stl", "Export STL", busy.or(nothing), 6),
+                    ("export_stl", "Export STL or 3MF", busy.or(nothing), 6),
                 ];
                 let mut clicked = None;
                 ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
                 for row in items.chunks(per_row) {
                     ui.horizontal(|ui| {
                         for (id, name, why, n) in row {
-                            if icons::file_button(ui, &self.help, id, &tr(name), *why, size).clicked() {
+                            let r = icons::file_button(ui, &self.help, id, &tr(name), *why, size);
+                            self.probe_widget(id, r.rect);
+                            if r.clicked() {
                                 clicked = Some(*n);
                             }
                         }

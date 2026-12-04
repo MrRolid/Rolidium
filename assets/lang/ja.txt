@@ -1784,3 +1784,4 @@ there is nothing to write => 書き込むものがありません
 Export 3MF => 3MFを書き出し
 Exporting 3MF… => 3MFを書き出し中…
 3MF (colours, one object for each body) => 3MF（色、ボディごとに1つのオブジェクト）
+Export STL or 3MF => STLまたは3MFを書き出し

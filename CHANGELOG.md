@@ -8,7 +8,9 @@ features is visible. 0.2.0 is the first public release.
 
 ## [Unreleased] - 0.4.3
 
-(Nothing yet.)
+### Added
+- **3MF in the window:** the Export button of the File block ("Export STL or 3MF") has a format choice, STL or 3MF (one object for each body, the colour of every body and the colour of the faces that have one of their own); a window test (t105) writes a file from the dialog and reads it.
+- The scripted tests of the window can reach the buttons of the File block and the widgets of the export dialog.
 
 ## [0.4.2] - 2026-12-04
 

@@ -2398,7 +2398,11 @@ impl App {
         }
         self.export.extra_triangles = self.visible_meshes().iter().map(|m| m.triangles.len()).sum();
         let recent = self.settings.recent_dirs.clone();
-        match self.export.ui(ctx, busy, &recent) {
+        let action = self.export.ui(ctx, busy, &recent);
+        for (n, r) in std::mem::take(&mut self.export.rects) {
+            self.probe_widget(n, r);
+        }
+        match action {
             DialogAction::None => {}
             DialogAction::NeedStats(p) => {
                 self.stats_ticket += 1;

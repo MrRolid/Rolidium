@@ -1784,3 +1784,4 @@ there is nothing to write => není co zapsat
 Export 3MF => Export 3MF
 Exporting 3MF… => Exportuji 3MF…
 3MF (colours, one object for each body) => 3MF (barvy, každé těleso je objekt)
+Export STL or 3MF => Export STL nebo 3MF

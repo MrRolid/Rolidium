@@ -1784,3 +1784,4 @@ there is nothing to write => il n'y a rien à écrire
 Export 3MF => Exporter 3MF
 Exporting 3MF… => Export 3MF…
 3MF (colours, one object for each body) => 3MF (couleurs, un objet par corps)
+Export STL or 3MF => Exporter STL ou 3MF

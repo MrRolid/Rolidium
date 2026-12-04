@@ -33,6 +33,8 @@ pub struct ExportDialog {
     ascii: bool,
     /// The file is a 3MF file (bodies as objects with their colours) and not an STL file.
     pub three_mf: bool,
+    /// Where the widgets that the scripted tests need were drawn in the last frame.
+    pub rects: Vec<(&'static str, egui::Rect)>,
     /// How many bodies and meshes are selected (the option to export only them is offered when there are some), and whether it is chosen.
     pub selected: usize,
     pub only_selected: bool,
@@ -98,6 +100,7 @@ impl ExportDialog {
             ang_text: format!("{}", s.angle_deg),
             ascii: s.ascii,
             three_mf: false,
+            rects: Vec::new(),
             selected: 0,
             only_selected: false,
             extra_triangles: 0,
@@ -177,6 +180,7 @@ impl ExportDialog {
             ));
         }
         let mut action = DialogAction::None;
+        self.rects.clear();
         let mut open = self.open;
         let mut content_h = 0.0_f32;
         let shown = egui::Window::new(if self.three_mf {
@@ -203,7 +207,10 @@ impl ExportDialog {
             }
             ui.horizontal(|ui| {
                 ui.label(tr("File name:"));
-                ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(ui.available_width() - 10.0));
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut self.name).desired_width(ui.available_width() - 10.0),
+                );
+                self.rects.push(("export_name", r.rect));
             });
             ui.separator();
             ui.label(egui::RichText::new(tr("Fineness")).strong());
@@ -245,11 +252,12 @@ impl ExportDialog {
                 if ui.radio_value(&mut self.three_mf, false, "STL").clicked() {
                     self.stats = None;
                 }
-                ui.radio_value(
+                let r = ui.radio_value(
                     &mut self.three_mf,
                     true,
                     tr("3MF (colours, one object for each body)"),
                 );
+                self.rects.push(("export_3mf", r.rect));
                 if !self.three_mf {
                     ui.separator();
                     ui.radio_value(&mut self.ascii, false, tr("Binary (smaller)"));
@@ -323,7 +331,9 @@ impl ExportDialog {
             ui.separator();
             ui.horizontal(|ui| {
                 let ok = params.is_some() && !self.name.trim().is_empty() && !busy;
-                if ui.add_enabled(ok, egui::Button::new(tr("Export"))).clicked() {
+                let export_button = ui.add_enabled(ok, egui::Button::new(tr("Export")));
+                self.rects.push(("export_do", export_button.rect));
+                if export_button.clicked() {
                     if let Some(p) = params {
                         if path.exists() && !self.confirm {
                             self.confirm = true;
