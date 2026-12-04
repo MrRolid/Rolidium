@@ -313,7 +313,7 @@ pub fn find_collisions_job(
             let made = rolidium_kernel::par::map_groups(
                 &to_mesh,
                 |t| &t.2,
-                |t| match t.2.mesh(t.3, 0.5) {
+                |t| match t.2.mesh_private(t.3, 0.5) {
                     Ok(m) if !m.indices.is_empty() => Some(std::sync::Arc::new((
                         rolidium_kernel::meshdist::MeshTree::new(&m),
                         t.3,
@@ -618,7 +618,7 @@ impl Runner {
                     let (lo, hi) = b.solid.bounding_box().map_err(|e| e.to_string())?;
                     // a mesh fine enough to keep the holes (the size of the body divided by a hundred)
                     let dev = ((hi - lo).length() * 0.005).max(0.01);
-                    let m = b.solid.mesh(dev, 0.5).map_err(|e| e.to_string())?;
+                    let m = b.solid.mesh_private(dev, 0.5).map_err(|e| e.to_string())?;
                     let t = m.topology();
                     rows.push(json!({
                         "number": self.body_label(id),
@@ -666,7 +666,7 @@ impl Runner {
                         .body(*id)
                         .ok_or("the body is gone")?
                         .solid
-                        .mesh(dev, 0.3)
+                        .mesh_private(dev, 0.3)
                         .map_err(|e| e.to_string())?;
                     all.append(&m);
                 }

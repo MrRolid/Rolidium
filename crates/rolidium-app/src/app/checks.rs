@@ -45,7 +45,7 @@ pub struct CheckUi {
 fn shape_of_solid(solid: &rolidium_kernel::Solid) -> Option<ShapeInfo> {
     let (lo, hi) = solid.bounding_box().ok()?;
     let dev = ((hi - lo).length() * 0.005).max(0.01);
-    let mesh = solid.mesh(dev, 0.5).ok()?;
+    let mesh = solid.mesh_private(dev, 0.5).ok()?;
     let topology = mesh.topology();
     let shadow = [
         mesh.projected_area(glam::Vec3::X, 600).0,

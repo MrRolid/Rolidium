@@ -175,6 +175,7 @@ pub mod ffi {
         fn sewer_finish(sewer: Pin<&mut Sewer>) -> Result<SharedPtr<Shape>>;
 
         fn mesh_shape(shape: &Shape, linear: f64, angular: f64) -> Result<MeshData>;
+        fn mesh_shape_private(shape: &Shape, linear: f64, angular: f64) -> Result<MeshData>;
         fn mesh_shape_regions(
             shape: &Shape,
             linear: f64,

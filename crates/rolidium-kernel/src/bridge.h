@@ -129,6 +129,7 @@ void sewer_add(Sewer& sewer, const Shape& shape);
 std::shared_ptr<Shape> sewer_finish(Sewer& sewer);
 
 MeshData mesh_shape(const Shape& shape, double linear, double angular);
+MeshData mesh_shape_private(const Shape& shape, double linear, double angular);
 MeshData mesh_shape_regions(const Shape& shape, double linear, double angular, double min_size, rust::Slice<const uint8_t> fine);
 bool check_shape(const Shape& shape);
 Props props(const Shape& shape);

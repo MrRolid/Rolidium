@@ -2135,6 +2135,16 @@ MeshData mesh_shape(const Shape& sh, double linear, double angular) {
     return mesh_shape_regions(sh, linear, angular, 0.0, rust::Slice<const uint8_t>());
 }
 
+// The same on a private copy of the shape (made here, without its triangles): the meshing writes the triangles into the shape it is given, so a shape that other threads read or mesh (the
+// display meshes of the window, a pull that is being calculated) is never meshed by the check of collisions or by the test whether two bodies are apart.
+MeshData mesh_shape_private(const Shape& sh, double linear, double angular) {
+    std::shared_ptr<Shape> copy = guarded_free("mesh_copy", [&] {
+        BRepBuilderAPI_Copy c(sh.s, true, false);
+        return wrap(c.Shape());
+    });
+    return mesh_shape_regions(*copy, linear, angular, 0.0, rust::Slice<const uint8_t>());
+}
+
 // Faces marked in `fine` (one byte per face) are triangulated with the deflection `linear`; the others are left out (the caller keeps the
 // triangles it has of them), and so are the edges that border no fine face. An empty mask means all faces, with `linear`. (`min_size` is the shortest
 // element the mesher may make, 0 for its default.)

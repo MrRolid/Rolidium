@@ -463,7 +463,7 @@ impl Solid {
         let mesh_of = |s: &Solid| -> Option<(meshdist::MeshTree, f64)> {
             let (lo, hi) = s.bounding_box().ok()?;
             let dev = ((hi - lo).length() * 0.001).clamp(0.01, 0.1);
-            let m = s.mesh(dev, 0.5).ok()?;
+            let m = s.mesh_private(dev, 0.5).ok()?;
             (!m.indices.is_empty()).then(|| (meshdist::MeshTree::new(&m), dev))
         };
         let (a, da) = mesh_of(self)?;
@@ -572,6 +572,14 @@ impl Solid {
     /// Triangulate with the given linear (mm) and angular (rad) deflection.
     pub fn mesh(&self, linear: f64, angular: f64) -> Result<Mesh> {
         let mut m = Mesh::from_native(native::mesh_shape(&self.shape, linear, angular)?);
+        m.deflection = linear;
+        m.face_deflection = vec![linear; self.face_count()];
+        Ok(m)
+    }
+
+    /// The same on a private copy of the shape: nothing that other threads read or mesh is touched (the check of collisions and the tests whether bodies are apart use it).
+    pub fn mesh_private(&self, linear: f64, angular: f64) -> Result<Mesh> {
+        let mut m = Mesh::from_native(native::mesh_shape_private(&self.shape, linear, angular)?);
         m.deflection = linear;
         m.face_deflection = vec![linear; self.face_count()];
         Ok(m)
