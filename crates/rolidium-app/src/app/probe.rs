@@ -194,6 +194,7 @@ impl App {
             "edge_sel": self.edge_sel.iter().map(|(b, e)| json!([b, e])).collect::<Vec<_>>(),
             "entity_sel": self.entity_sel.map(|(s, e)| json!([s, e])),
             "hover": hover,
+            "analysis": self.analysis_probe(),
             "hover_obj": self.hover_obj.map(|o| format!("{o:?}")),
             "link_pick": format!("{:?}", self.link_ui.pick),
             "multi_hint": self.multi_hint(),

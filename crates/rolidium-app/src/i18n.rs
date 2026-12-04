@@ -678,7 +678,7 @@ pub(crate) mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
-        "Pieces", "The inner edges could not be rounded: {}", "The outer edges could not be rounded: {}",
+        "Pieces", "The material is not in the list", "Mark the faces that are held", "Mark the faces that are loaded", "The faces of the analysis must all belong to one body", "The inner edges could not be rounded: {}", "The outer edges could not be rounded: {}",
         "The inner edges could not be rounded with {} mm: the largest radius that works is about {} mm",
         "The outer edges could not be rounded with {} mm: the largest radius that works is about {} mm",
         "The inner edges were rounded with {} mm instead of {} mm (the most that fits)", "The outer edges were rounded with {} mm instead of {} mm (the most that fits)",

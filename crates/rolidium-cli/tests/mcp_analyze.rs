@@ -96,3 +96,26 @@ fn the_refusals_say_what_to_give() {
     );
     assert!(err && t.contains("lie at"), "{t}");
 }
+
+#[test]
+fn the_setup_saved_by_the_window_in_the_document_is_what_analyze_calculates_without_arguments() {
+    let mut s = server();
+    let (e, t, _) = call(&mut s, "add_box", json!({"x": 100, "y": 10, "z": 10}));
+    assert!(!e, "{t}");
+    // no setup anywhere: the refusal says what to give
+    let (err, text, _) = call(&mut s, "analyze", json!({}));
+    assert!(err && text.contains("panel Analysis"), "{text}");
+    // the window saved this (faces by a point on them)
+    s.runner.doc.extras.manifest.insert(
+        "analysis".into(),
+        json!({"version": 1, "material": "steel S235", "size": "2.5",
+               "fixed": [{"body": 1, "point": [0.0, 5.0, 5.0], "label": "Body 1 #5"}],
+               "loads": [{"kind": "force", "face": {"body": 1, "point": [100.0, 5.0, 5.0], "label": "Body 1 #6"}, "newtons": 100.0, "dir": [0.0, 0.0, -1.0]}],
+               "print_axis": 2, "print_percent": 50.0}),
+    );
+    let (err, text, image) = call(&mut s, "analyze", json!({"quick": true}));
+    assert!(!err, "{text}");
+    assert!(image);
+    let movement = number_after(&text, "Largest movement:");
+    assert!((movement - 0.192).abs() < 0.192 * 0.08, "{movement} in {text}");
+}

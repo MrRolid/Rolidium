@@ -179,7 +179,7 @@ pub fn parse_setup(text: &str) -> Result<SetupFile, String> {
 /// The surface of a solid for the mesher, made for elements of `size` mm.
 pub fn surface_of(solid: &rolidium_kernel::Solid, size: f64) -> Result<SurfaceMesh, String> {
     let m = solid
-        .mesh((size * 0.01).max(0.002), 0.05)
+        .mesh_private((size * 0.01).max(0.002), 0.05)
         .map_err(|e| e.to_string())?;
     Ok(SurfaceMesh {
         positions: m
@@ -239,6 +239,12 @@ fn view_of(name: &str) -> StandardView {
 
 /// The picture of the von Mises stress on the surface of the deformed part.
 pub fn stress_image(a: &Analysis, view: &str, w: u32, h: u32) -> Vec<u8> {
+    stress_image_with(a, view, w, h, 1.0)
+}
+
+/// The same with the deformation drawn `exaggeration` times the size that is chosen so that it is seen (0: the part as it was). The colours go up to the stress that can be believed: a peak at the end of a
+/// support is shown in the colour of the top.
+pub fn stress_image_with(a: &Analysis, view: &str, w: u32, h: u32, exaggeration: f64) -> Vec<u8> {
     // the deformation is shown larger than it is, so that it is seen: the largest movement is a twentieth of the size of the part
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];
@@ -250,11 +256,11 @@ pub fn stress_image(a: &Analysis, view: &str, w: u32, h: u32) -> Vec<u8> {
     }
     let diag = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
     let scale = if a.max_displacement > 0.0 {
-        (0.05 * diag / a.max_displacement).min(1000.0)
+        (0.05 * diag / a.max_displacement).min(1000.0) * exaggeration
     } else {
         1.0
     };
-    let max = a.max_von_mises.max(1e-12);
+    let max = believed(a).max(1e-12);
     let mut remap = std::collections::HashMap::new();
     let mut positions = Vec::new();
     let mut colors = Vec::new();
@@ -270,7 +276,7 @@ pub fn stress_image(a: &Analysis, view: &str, w: u32, h: u32) -> Vec<u8> {
                     (p[1] + u[1] * scale) as f32,
                     (p[2] + u[2] * scale) as f32,
                 ));
-                colors.push(colormap(a.von_mises[n as usize] / max));
+                colors.push(colormap((a.von_mises[n as usize] / max).min(1.0)));
                 (positions.len() - 1) as u32
             });
         }
@@ -294,7 +300,11 @@ pub fn stress_image(a: &Analysis, view: &str, w: u32, h: u32) -> Vec<u8> {
         colorbar: Some(ColorBar {
             colors: (0..64).map(|i| colormap(i as f64 / 63.0)).collect(),
             low: "0".into(),
-            high: format!("{:.1}", a.max_von_mises),
+            high: if a.peak_is_singular {
+                format!("{max:.1} MPa+")
+            } else {
+                format!("{max:.1} MPa")
+            },
         }),
         ..Default::default()
     };
@@ -406,7 +416,12 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
 }
 
 /// Solves the setup of `sf` (the material, the supports, the loads, the printing) on `solid` with elements of `size` mm.
-fn solve_at(sf: &SetupFile, solid: &rolidium_kernel::Solid, size: f64) -> Result<(Analysis, Setup), String> {
+fn solve_at(
+    sf: &SetupFile,
+    solid: &rolidium_kernel::Solid,
+    size: f64,
+    stop: &dyn Fn() -> bool,
+) -> Result<(Analysis, Setup), String> {
     let surface = surface_of(solid, size)?;
     let index = SurfaceIndex::new(&surface, size);
     let material = sf
@@ -439,8 +454,7 @@ fn solve_at(sf: &SetupFile, solid: &rolidium_kernel::Solid, size: f64) -> Result
             .collect(),
         print: sf.print.clone(),
     };
-    let stop = || rolidium_kernel::cancel_requested();
-    let a = analyze(&surface, &setup, &stop).map_err(|e| e.to_string())?;
+    let a = analyze(&surface, &setup, stop).map_err(|e| e.to_string())?;
     Ok((a, setup))
 }
 
@@ -457,6 +471,219 @@ fn default_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
 pub const SETTLED_STRESS: f64 = 0.05;
 pub const SETTLED_MOVEMENT: f64 = 0.03;
 
+/// The setup that the window saved in the document (`analysis` in `manifest.json`, docs/FILE-FORMAT.md) as the analysis wants it: the faces are found again by a point on them. The window and the tool
+/// `analyze` of the MCP use the same setup, so what is set in one is calculated by the other.
+pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
+    let point = |f: &serde_json::Value| -> Option<(usize, [f64; 3])> {
+        let p = f.get("point")?.as_array()?;
+        Some((
+            f.get("body")?.as_u64()? as usize,
+            [p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?],
+        ))
+    };
+    let material = v
+        .get("material")
+        .and_then(|m| m.as_str())
+        .and_then(rolidium_fea::material::by_any_name)
+        .ok_or("The material is not in the list")?;
+    let fixed: Vec<(usize, [f64; 3])> = v
+        .get("fixed")
+        .and_then(|f| f.as_array())
+        .map(|a| a.iter().filter_map(point).collect())
+        .unwrap_or_default();
+    let loads = v
+        .get("loads")
+        .and_then(|l| l.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if fixed.is_empty() {
+        return Err("Mark the faces that are held".into());
+    }
+    if loads.is_empty() {
+        return Err("Mark the faces that are loaded".into());
+    }
+    let body = fixed[0].0;
+    let mut sf = SetupFile {
+        body,
+        material: Some(material.clone()),
+        size: v
+            .get("size")
+            .and_then(|s| s.as_str())
+            .and_then(|s| s.replace(',', ".").trim().parse::<f64>().ok())
+            .filter(|s| *s > 0.0),
+        ..Default::default()
+    };
+    for (b, p) in &fixed {
+        if *b != body {
+            return Err("The faces of the analysis must all belong to one body".into());
+        }
+        sf.supports.push((FaceRef::Near(*p), [true, true, true]));
+    }
+    for l in &loads {
+        let (b, p) = l.get("face").and_then(point).ok_or("A load has no face")?;
+        if b != body {
+            return Err("The faces of the analysis must all belong to one body".into());
+        }
+        match l.get("kind").and_then(|k| k.as_str()) {
+            Some("force") => {
+                let n = l.get("newtons").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let d = l
+                    .get("dir")
+                    .and_then(|x| x.as_array())
+                    .ok_or("A force has no direction")?;
+                let c = |i: usize| d.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) * n;
+                sf.loads
+                    .push((FaceRef::Near(p), LoadKind::Force([c(0), c(1), c(2)])));
+            }
+            Some("pressure") => sf.loads.push((
+                FaceRef::Near(p),
+                LoadKind::Pressure(l.get("mpa").and_then(|x| x.as_f64()).unwrap_or(0.0)),
+            )),
+            _ => return Err("A load is neither a force nor a pressure".into()),
+        }
+    }
+    if material.printed {
+        let mut axis = [0.0; 3];
+        axis[v.get("print_axis").and_then(|x| x.as_u64()).unwrap_or(2).min(2) as usize] = 1.0;
+        let percent = v.get("print_percent").and_then(|x| x.as_f64()).unwrap_or(50.0);
+        sf.print = Some(PrintSetup {
+            axis,
+            factor: (percent / 100.0).clamp(0.05, 1.0),
+        });
+    }
+    Ok(sf)
+}
+
+/// The result of a solution on one or more meshes.
+pub struct Settled {
+    /// The size, the analysis and the setup of every mesh, the coarsest first.
+    pub levels: Vec<(f64, Analysis, Setup)>,
+    /// What the meshes gave and whether the result is settled (empty in the quick mode).
+    pub text: String,
+    /// `Some(true)`: settled, `Some(false)`: not settled, `None`: not checked (the quick mode).
+    pub settled: Option<bool>,
+}
+
+/// Solves the setup on `solid` with elements of `size` mm and (unless `quick`) on up to two finer meshes (each a third of the size smaller) until the stress that can be believed changes by
+/// less than 5 % and the movement by less than 3 %. `progress` is told what is being done.
+pub fn solve_settled(
+    sf: &SetupFile,
+    solid: &rolidium_kernel::Solid,
+    size: f64,
+    quick: bool,
+    progress: &dyn Fn(&str),
+    stop: &dyn Fn() -> bool,
+) -> Result<Settled, String> {
+    let started = std::time::Instant::now();
+    progress(&format!("mesh of {size:.2} mm"));
+    let first = solve_at(sf, solid, size, stop)?;
+    let mut levels: Vec<(f64, Analysis, Setup)> = vec![(size, first.0, first.1)];
+    let mut text = String::new();
+    let mut settled_flag = None;
+    if !quick {
+        // the same part on finer and finer meshes (each a third of the size smaller) until the stress that can be believed changes by less than 5 % and the movement by less than 3 %
+        let mut verdict: Option<String> = None;
+        for _ in 0..2 {
+            let (sz, last, _) = levels.last().map(|l| (l.0, &l.1, &l.2)).unwrap();
+            let fine = sz / 1.5;
+            if last.stats.elements as f64 * 3.4 > 150_000.0 {
+                verdict = Some(format!(
+                    "The check with elements of {fine:.3} mm was not made: it would be more than 150 000 elements, which is too slow. The result with {sz:.3} mm is NOT SETTLED (not checked); give `size` a bigger value to be checked, or look at the result as an estimate."
+                ));
+                break;
+            }
+            if started.elapsed().as_secs_f64() > 90.0 {
+                verdict = Some(format!(
+                    "The check with elements of {fine:.3} mm was not made: the first ones took {:.0} s. NOT SETTLED (not checked).",
+                    started.elapsed().as_secs_f64()
+                ));
+                break;
+            }
+            progress(&format!("mesh of {fine:.2} mm"));
+            match solve_at(sf, solid, fine, stop) {
+                Ok((a2, s2)) => levels.push((fine, a2, s2)),
+                Err(e) => {
+                    verdict = Some(format!("The check with elements of {fine:.3} mm could not be made ({e}); the result with {sz:.3} mm is NOT SETTLED (not checked). Try another `size` (the check needs a size and a size 1.5 times smaller that both work)."));
+                    break;
+                }
+            }
+            let n = levels.len();
+            let (p1, p2) = (believed(&levels[n - 2].1), believed(&levels[n - 1].1));
+            let (m1, m2) = (levels[n - 2].1.max_displacement, levels[n - 1].1.max_displacement);
+            let ds = (p2 - p1).abs() / p2.max(1e-12);
+            let dm = (m2 - m1).abs() / m2.max(1e-12);
+            if ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT {
+                settled_flag = Some(true);
+                verdict = Some(format!(
+                    "The result is SETTLED: the last two meshes differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %).",
+                    ds * 100.0,
+                    dm * 100.0
+                ));
+                break;
+            }
+            settled_flag = Some(false);
+            verdict = Some(format!(
+                "The result is NOT SETTLED: the last two meshes differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %). The stress at a sharp corner, a hole or a support changes with the size of the elements. Give `size` a smaller value, round the corner, or read the safety as an estimate.",
+                ds * 100.0,
+                dm * 100.0
+            ));
+        }
+        for (sz, a, _) in &levels {
+            let st = &a.stats;
+            text.push_str(&format!(
+                "MESH {sz:.3} mm: {} elements, stress {:.2} MPa{}, largest movement {:.4} mm, {:.1} s\n",
+                st.elements,
+                believed(a),
+                if a.peak_is_singular {
+                    " (away from the singular places)"
+                } else {
+                    ""
+                },
+                a.max_displacement,
+                st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
+            ));
+        }
+        text.push_str(&format!("SETTLING: {}\n", verdict.unwrap_or_default()));
+    }
+    Ok(Settled {
+        levels,
+        text,
+        settled: settled_flag,
+    })
+}
+
+/// The part of `mcp_analyze` after the setup is known: the meshes, the settling, the text and the picture.
+fn analyze_tail(
+    sf: &SetupFile,
+    solid: &rolidium_kernel::Solid,
+    body_name: &str,
+    args: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(String, Option<Vec<u8>>), String> {
+    let size = sf.size.map_or_else(|| default_size(solid), Ok)?;
+    let quick = args.get("quick").and_then(|v| v.as_bool()).unwrap_or(false);
+    let settled = solve_settled(
+        sf,
+        solid,
+        size,
+        quick,
+        &|_| {},
+        &rolidium_kernel::cancel_requested,
+    )?;
+    let mut text = settled.text;
+    let (size_best, best, setup_best) = settled.levels.into_iter().last().unwrap();
+    text.push_str(&report(&best, &setup_best, body_name, size_best));
+    let image = if args.get("image").and_then(|v| v.as_bool()).unwrap_or(true) {
+        Some(stress_image(&best, "iso", 960, 540))
+    } else {
+        None
+    };
+    let png = match image {
+        Some(rgba) => Some(rolidium_render::encode_png(&rgba, 960, 540).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    Ok((text, png))
+}
+
 /// The tool `analyze` of the MCP: the setup is given as a few arguments, the body is analysed at the element size asked for and (unless `quick`) once more with elements 1.5 times
 /// smaller, and the answer says whether the largest stress and the largest movement changed by less than the limits ("settled") or not. Returns the text and the picture of the stress map
 /// (of the finer run). `selectors` of faces are the ones of `start_sketch` (`#N`, `+z@0`, `-x/largest`).
@@ -470,6 +697,25 @@ pub fn mcp_analyze(
             .map(str::trim)
             .filter(|t| !t.is_empty())
     };
+    // no material, no faces: the setup that the window saved in the document (the panel Analysis), the same that the window calculates
+    if ["material", "fix", "force", "pressure"]
+        .iter()
+        .all(|k| text_arg(k).is_none())
+    {
+        let Some(saved) = runner.doc.extras.manifest.get("analysis") else {
+            return Err("analyze needs `material`, `fix` and `force` (or `pressure`), or a setup saved in the document by the panel Analysis of the window".into());
+        };
+        let mut sf = setup_from_saved(saved)?;
+        if let Some(sz) = args.get("size").and_then(|v| v.as_f64()) {
+            sf.size = Some(sz);
+        }
+        let body = runner
+            .doc
+            .bodies()
+            .get(sf.body.saturating_sub(1))
+            .ok_or("The body of the saved setup is not in the document")?;
+        return analyze_tail(&sf, &body.solid, &body.name, args);
+    }
     let body_n = args.get("body").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
     let id = runner.body_by_number(body_n)?;
     let body = runner.doc.body(id).ok_or("the body is gone")?;
@@ -534,86 +780,7 @@ pub fn mcp_analyze(
     if sf.loads.is_empty() {
         return Err("analyze needs `force` or `pressure`: something that loads the part".into());
     }
-    let size = sf.size.map_or_else(|| default_size(solid), Ok)?;
-    let quick = args.get("quick").and_then(|v| v.as_bool()).unwrap_or(false);
-    let started = std::time::Instant::now();
-    let first = solve_at(&sf, solid, size)?;
-    let mut levels: Vec<(f64, Analysis, Setup)> = vec![(size, first.0, first.1)];
-    let mut text = String::new();
-    if !quick {
-        // the same part on finer and finer meshes (each a third of the size smaller) until the stress that can be believed changes by less than 5 % and the movement by less than 3 %
-        let mut verdict: Option<String> = None;
-        for _ in 0..2 {
-            let (sz, last, _) = levels.last().map(|l| (l.0, &l.1, &l.2)).unwrap();
-            let fine = sz / 1.5;
-            if last.stats.elements as f64 * 3.4 > 150_000.0 {
-                verdict = Some(format!(
-                    "The check with elements of {fine:.3} mm was not made: it would be more than 150 000 elements, which is too slow. The result with {sz:.3} mm is NOT SETTLED (not checked); give `size` a bigger value to be checked, or look at the result as an estimate."
-                ));
-                break;
-            }
-            if started.elapsed().as_secs_f64() > 90.0 {
-                verdict = Some(format!(
-                    "The check with elements of {fine:.3} mm was not made: the first ones took {:.0} s. NOT SETTLED (not checked).",
-                    started.elapsed().as_secs_f64()
-                ));
-                break;
-            }
-            match solve_at(&sf, solid, fine) {
-                Ok((a2, s2)) => levels.push((fine, a2, s2)),
-                Err(e) => {
-                    verdict = Some(format!("The check with elements of {fine:.3} mm could not be made ({e}); the result with {sz:.3} mm is NOT SETTLED (not checked). Try another `size` (the check needs a size and a size 1.5 times smaller that both work)."));
-                    break;
-                }
-            }
-            let n = levels.len();
-            let (p1, p2) = (believed(&levels[n - 2].1), believed(&levels[n - 1].1));
-            let (m1, m2) = (levels[n - 2].1.max_displacement, levels[n - 1].1.max_displacement);
-            let ds = (p2 - p1).abs() / p2.max(1e-12);
-            let dm = (m2 - m1).abs() / m2.max(1e-12);
-            if ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT {
-                verdict = Some(format!(
-                    "The result is SETTLED: the last two meshes differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %).",
-                    ds * 100.0,
-                    dm * 100.0
-                ));
-                break;
-            }
-            verdict = Some(format!(
-                "The result is NOT SETTLED: the last two meshes differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %). The stress at a sharp corner, a hole or a support changes with the size of the elements. Give `size` a smaller value, round the corner, or read the safety as an estimate.",
-                ds * 100.0,
-                dm * 100.0
-            ));
-        }
-        for (sz, a, _) in &levels {
-            let st = &a.stats;
-            text.push_str(&format!(
-                "MESH {sz:.3} mm: {} elements, stress {:.2} MPa{}, largest movement {:.4} mm, {:.1} s\n",
-                st.elements,
-                believed(a),
-                if a.peak_is_singular {
-                    " (away from the singular places)"
-                } else {
-                    ""
-                },
-                a.max_displacement,
-                st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
-            ));
-        }
-        text.push_str(&format!("SETTLING: {}\n", verdict.unwrap_or_default()));
-    }
-    let (size_best, best, setup_best) = levels.pop().unwrap();
-    text.push_str(&report(&best, &setup_best, &body.name, size_best));
-    let image = if args.get("image").and_then(|v| v.as_bool()).unwrap_or(true) {
-        Some(stress_image(&best, "iso", 960, 540))
-    } else {
-        None
-    };
-    let png = match image {
-        Some(rgba) => Some(rolidium_render::encode_png(&rgba, 960, 540).map_err(|e| e.to_string())?),
-        None => None,
-    };
-    Ok((text, png))
+    analyze_tail(&sf, solid, &body.name, args)
 }
 
 /// Runs the analysis of the setup file; `base` is the folder that the paths of the file are counted from. Returns the text of the result and the analysis.
@@ -655,7 +822,7 @@ pub fn run_setup(
             .min(ext.min_element() / 3.0)
             .max(ext.max_element() / 60.0)
     });
-    let (a, setup) = solve_at(&sf, &body.solid, size)?;
+    let (a, setup) = solve_at(&sf, &body.solid, size, &rolidium_kernel::cancel_requested)?;
     let mut text = report(&a, &setup, &body.name, size);
     if let Some((name, view, w, h)) = &sf.image {
         let rgba = stress_image(&a, view, *w, *h);

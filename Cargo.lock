@@ -3277,6 +3277,7 @@ dependencies = [
  "qrcode",
  "rolidium-cli",
  "rolidium-doc",
+ "rolidium-fea",
  "rolidium-kernel",
  "rolidium-materials",
  "rolidium-mesh",

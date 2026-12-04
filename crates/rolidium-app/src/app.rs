@@ -25,6 +25,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+mod analysis_ui;
 mod bench;
 mod bodydims;
 mod boxselect;
@@ -392,6 +393,7 @@ pub struct App {
     edge_sel: Vec<(BodyId, u32)>,
     body_sel: Option<BodyId>,
     checks: checks::CheckUi,
+    analysis: analysis_ui::AnalysisUi,
     /// The body whose row the list on the right was last scrolled to.
     tree_seen: Option<BodyId>,
     update: updates::UpdateState,
@@ -712,6 +714,7 @@ impl App {
             edge_sel: Vec::new(),
             body_sel: None,
             checks: Default::default(),
+            analysis: Default::default(),
             tree_seen: None,
             update: Default::default(),
             feedback: Default::default(),
@@ -5750,6 +5753,7 @@ impl eframe::App for App {
         prof!("poll_worker", self.poll_worker());
         self.live_tick(&ctx);
         self.checks_tick();
+        self.analysis_tick();
         self.replay_tick(&ctx);
         // a result of the worker or an Undo of this frame changed the document: the curves are drawn from it, not from the frame before
         prof!("refresh_curve_cache", self.refresh_curve_cache(&ctx));
@@ -6232,6 +6236,7 @@ impl eframe::App for App {
                                         }
                                     });
                                 self.checks_ui(ui);
+                                self.analysis_ui(ui);
                                 if let Some((cmd, text)) = tree_cmd {
                                     self.run_doc_command(cmd, text);
                                 }
