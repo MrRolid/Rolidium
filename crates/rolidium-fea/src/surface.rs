@@ -238,6 +238,57 @@ impl<'a> SurfaceIndex<'a> {
         best
     }
 
+    /// The first place where the segment from `a` to `b` meets the surface: the part of the way (0 to 1) and the triangle. The triangles of the cells that the box of the segment touches are tried
+    /// (the intersection of a segment and a triangle, the textbook way, with a hair of slack at the edges of the triangle so that a segment through a shared edge is not lost).
+    pub fn first_crossing(&self, a: V3, b: V3) -> Option<(f64, u32)> {
+        let cell_of = |v: f64, k: usize| {
+            (((v - self.lo[k]) / self.cell).floor().max(0.0) as i64).min(self.dims[k] as i64 - 1)
+        };
+        let lo = [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])];
+        let hi = [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])];
+        let d = sub(b, a);
+        let mut best: Option<(f64, u32)> = None;
+        let mut tried: Vec<u32> = Vec::new();
+        for k in cell_of(lo[2], 2)..=cell_of(hi[2], 2) {
+            for j in cell_of(lo[1], 1)..=cell_of(hi[1], 1) {
+                for i in cell_of(lo[0], 0)..=cell_of(hi[0], 0) {
+                    for &t in
+                        &self.cells[i as usize + self.dims[0] * (j as usize + self.dims[1] * k as usize)]
+                    {
+                        if tried.contains(&t) {
+                            continue;
+                        }
+                        tried.push(t);
+                        let [p0, p1, p2] = self.mesh.tri(t as usize);
+                        let (e1, e2) = (sub(p1, p0), sub(p2, p0));
+                        let pv = cross(d, e2);
+                        let det = dot(e1, pv);
+                        if det.abs() < 1e-18 {
+                            continue;
+                        }
+                        let inv = 1.0 / det;
+                        let tv = sub(a, p0);
+                        let u = dot(tv, pv) * inv;
+                        const SLACK: f64 = 1e-9;
+                        if !(-SLACK..=1.0 + SLACK).contains(&u) {
+                            continue;
+                        }
+                        let q = cross(tv, e1);
+                        let v = dot(d, q) * inv;
+                        if v < -SLACK || u + v > 1.0 + SLACK {
+                            continue;
+                        }
+                        let s = dot(e2, q) * inv;
+                        if (0.0..=1.0).contains(&s) && best.is_none_or(|(bs, _)| s < bs) {
+                            best = Some((s, t));
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
     /// The faces of the body that the point lies on (within `tol`): two or more: the point is on an edge or at a corner of the body.
     pub fn faces_at(&self, p: V3, tol: f64) -> Vec<u32> {
         let cell_of = |v: f64, k: usize| {

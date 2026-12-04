@@ -10,9 +10,13 @@ pub mod analysis;
 pub mod gen;
 pub mod material;
 pub mod mesh;
+pub mod netgen_mesh;
+pub mod quality;
+pub mod singular;
 pub mod surface;
 
 pub use analysis::{analyze, Analysis, Load, PrintSetup, Setup, Stats, Support};
 pub use material::Material;
-pub use mesh::{mesh_body, FeaError, TetMesh};
+pub use mesh::{mesh_body, FeaError, MeshQuality, TetMesh};
+pub use netgen_mesh::mesh_body_netgen;
 pub use surface::SurfaceMesh;

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Rolid spol. s r.o.
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The volume mesh of tetrahedra with a node in the middle of every edge (ten nodes, quadratic), made from the surface of a body.
+//! The lattice mesh (the fallback of the mesh by Netgen, `netgen_mesh.rs`) and the ten-node elements. The volume mesh of tetrahedra with a node in the middle of every edge (ten nodes, quadratic), made from the surface of a body.
 //!
 //! The way (D96): a regular lattice of cubes cut into six tetrahedra each, all with the same diagonal so that the neighbours fit (the subdivision of a cube into six
 //! tetrahedra along a diagonal that every textbook of the finite element method shows); the tetrahedra whose centre lies inside the body are kept; the points on the boundary of
@@ -37,6 +37,22 @@ pub struct TetMesh {
     pub boundary: Vec<BoundaryTri>,
     /// What was dropped or left as it was, to be told to the person.
     pub notes: Vec<String>,
+    /// How good the elements are (filled by the mesher that measures it).
+    pub quality: Option<MeshQuality>,
+}
+
+/// The measures of the quality of a mesh of linear tetrahedra (the corners of the elements).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MeshQuality {
+    /// The smallest and the largest angle between two faces of an element (degrees).
+    pub min_dihedral: f64,
+    pub max_dihedral: f64,
+    /// The largest ratio of the longest edge to the diameter of the inscribed sphere over the elements divided by the ratio of the regular tetrahedron (1 is the best).
+    pub worst_aspect: f64,
+    /// The volume of the elements over the volume that the surface encloses (1 is the best: no element was lost at the boundary).
+    pub volume_ratio: f64,
+    /// The largest distance of a node of the boundary from the surface.
+    pub boundary_gap: f64,
 }
 
 /// The four faces of a tetrahedron with a positive volume, turned outwards (the face opposite to corner 0, 1, 2, 3).
@@ -227,6 +243,17 @@ pub fn mesh_body(surface: &SurfaceMesh, size: f64, stop: &dyn Fn() -> bool) -> R
     }
     let mut nodes = compact;
     smooth(&mut nodes, &tets, &index, &compact_faces, size, stop)?;
+    Ok(quadratic(surface, &index, nodes, tets, dropped))
+}
+
+/// The ten-node elements from linear ones: the nodes in the middle of the edges (those of the boundary go to the surface where that keeps the element valid), the boundary with its faces.
+pub(crate) fn quadratic(
+    surface: &SurfaceMesh,
+    index: &SurfaceIndex,
+    nodes: Vec<V3>,
+    tets: Vec<[u32; 4]>,
+    dropped: usize,
+) -> TetMesh {
     let corners = nodes.len();
     // the nodes in the middle of the edges
     let bfaces = boundary_faces(&tets);
@@ -303,13 +330,14 @@ pub fn mesh_body(surface: &SurfaceMesh, size: f64, stop: &dyn Fn() -> bool) -> R
             "{straightened} nodes on curved edges were put back on the straight edge"
         ));
     }
-    Ok(TetMesh {
+    TetMesh {
         nodes: all,
         corners,
         tets: tets10,
         boundary,
         notes,
-    })
+        quality: None,
+    }
 }
 
 /// Where a node of the boundary goes: the closest point of its face; between several faces the place where they meet, when that is within three quarters of an element from it (else the
@@ -425,7 +453,7 @@ fn smooth(
 }
 
 /// The faces of the tetrahedra that only one tetrahedron has, turned outwards, and the tetrahedron.
-fn boundary_faces(tets: &[[u32; 4]]) -> Vec<([u32; 3], usize)> {
+pub(crate) fn boundary_faces(tets: &[[u32; 4]]) -> Vec<([u32; 3], usize)> {
     let mut seen: HashMap<[u32; 3], (u32, [u32; 3], usize)> = HashMap::with_capacity(tets.len() * 2);
     for (ti, t) in tets.iter().enumerate() {
         for f in TET_FACES {

@@ -3337,6 +3337,7 @@ version = "0.4.3"
 dependencies = [
  "faer",
  "rolidium-materials",
+ "rolidium-netgen",
  "thiserror 2.0.21",
 ]
 
@@ -3381,6 +3382,17 @@ dependencies = [
  "rolidium-net",
  "serde_json",
  "ureq",
+]
+
+[[package]]
+name = "rolidium-netgen"
+version = "0.4.3"
+dependencies = [
+ "cc",
+ "flate2",
+ "sha2",
+ "tar",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

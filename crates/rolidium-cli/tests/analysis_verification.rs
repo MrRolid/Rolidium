@@ -123,7 +123,8 @@ fn the_plate_with_a_hole_in_tension_gives_the_stress_concentration_of_the_handbo
         println!("  size {size}: {nodes} nodes, {k:.4} ({e:+.2} %), {secs:.2} s");
         errors.push(e);
     }
-    assert!(errors[2].abs() < 8.0, "{errors:?}");
+    // the mesh of Netgen with the recovery of Zienkiewicz and Zhu: the medium mesh is within 3 %, and all of them within 3 % of the value of the handbook
+    assert!(errors[1].abs() < 3.0 && errors[2].abs() < 3.0, "{errors:?}");
 }
 
 /// A quarter of a pipe, half of its length (the planes x = 0, y = 0 and z = 0 are planes of symmetry; the end at z = `half` is free).
@@ -168,6 +169,8 @@ fn pipe(size: f64) -> (f64, f64, usize, f64) {
     let f_x0 = face_near(&surface, &index, [0.0, 15.0, half / 2.0]);
     let f_y0 = face_near(&surface, &index, [15.0, 0.0, half / 2.0]);
     let f_z0 = face_near(&surface, &index, [15.0 * c, 15.0 * c, 0.0]);
+    // the other end slides in z as well: a pipe of unbounded length (plane strain), for which the formulas of Lame hold exactly
+    let f_z1 = face_near(&surface, &index, [15.0 * c, 15.0 * c, half]);
     let setup = Setup {
         material: by_name("steel S235").unwrap(),
         size,
@@ -190,6 +193,12 @@ fn pipe(size: f64) -> (f64, f64, usize, f64) {
                 y: false,
                 z: true,
             },
+            Support {
+                face: f_z1,
+                x: false,
+                y: false,
+                z: true,
+            },
         ],
         loads: vec![Load::Pressure {
             face: f_in,
@@ -198,8 +207,10 @@ fn pipe(size: f64) -> (f64, f64, usize, f64) {
         print: None,
     };
     let a = analyze(&surface, &setup, &|| false).unwrap();
+    println!("  mesh quality {:?}", a.mesh.quality);
     let (mut inner, mut outer) = (0.0f64, 0.0f64);
     for (i, n) in a.mesh.nodes.iter().enumerate() {
+        // away from the free end (the theory of Lame is for a long pipe), on the plane y = 0
         if n[1].abs() < 1e-6 {
             if (n[0] - ri).abs() < 0.03 * ri {
                 inner = inner.max(a.stress[i][1]);
@@ -231,5 +242,8 @@ fn the_thick_pipe_under_pressure_gives_the_formulas_of_lame() {
         println!("  size {size}: {nodes} nodes, inside {i:.4} ({ei:+.2} %), outside {o:.4} ({eo:+.2} %), {secs:.2} s");
         errors.push((ei, eo));
     }
-    assert!(errors[2].0.abs() < 5.0 && errors[2].1.abs() < 5.0, "{errors:?}");
+    assert!(
+        errors[1..].iter().all(|e| e.0.abs() < 3.0 && e.1.abs() < 3.0),
+        "{errors:?}"
+    );
 }

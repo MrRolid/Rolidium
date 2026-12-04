@@ -179,7 +179,7 @@ pub fn parse_setup(text: &str) -> Result<SetupFile, String> {
 /// The surface of a solid for the mesher, made for elements of `size` mm.
 pub fn surface_of(solid: &rolidium_kernel::Solid, size: f64) -> Result<SurfaceMesh, String> {
     let m = solid
-        .mesh((size * 0.05).max(0.005), 0.15)
+        .mesh((size * 0.01).max(0.002), 0.05)
         .map_err(|e| e.to_string())?;
     Ok(SurfaceMesh {
         positions: m
@@ -307,6 +307,15 @@ fn write_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<(), String> {
 }
 
 /// The text of the result.
+/// The stress that settling follows: the largest one, or when that is at a singularity the largest one away from it.
+fn believed(a: &Analysis) -> f64 {
+    if a.peak_is_singular {
+        a.max_von_mises_away
+    } else {
+        a.max_von_mises
+    }
+}
+
 pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String {
     use std::fmt::Write;
     let m = &setup.material;
@@ -342,11 +351,29 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
         "Largest von Mises stress: {:.2} MPa at ({:.1}, {:.1}, {:.1})",
         a.max_von_mises, p[0], p[1], p[2]
     );
+    if a.peak_is_singular {
+        let p = a.max_von_mises_away_at;
+        let _ = writeln!(
+            t,
+            "Largest von Mises stress away from the ends of the supports and loads and from sharp inner edges: {:.2} MPa at ({:.1}, {:.1}, {:.1}) (the number the safety is worked out on)",
+            a.max_von_mises_away, p[0], p[1], p[2]
+        );
+    }
     let _ = writeln!(
         t,
-        "Smallest safety factor (yield / largest stress): {:.2}",
+        "Smallest safety factor (yield / largest stress that can be believed): {:.2}",
         a.safety
     );
+    if let Some(q) = &a.mesh.quality {
+        let _ = writeln!(
+            t,
+            "Quality of the mesh: the angles between the faces of the elements are {:.1} to {:.1} degrees, the worst shape is {:.1} times that of the regular tetrahedron, the elements fill {:.2} % of the volume of the surface",
+            q.min_dihedral,
+            q.max_dihedral,
+            q.worst_aspect,
+            q.volume_ratio * 100.0
+        );
+    }
     if let Some(sz) = a.safety_across_layers {
         let _ = writeln!(
             t,
@@ -508,38 +535,74 @@ pub fn mcp_analyze(
         return Err("analyze needs `force` or `pressure`: something that loads the part".into());
     }
     let size = sf.size.map_or_else(|| default_size(solid), Ok)?;
-    let (a1, setup1) = solve_at(&sf, solid, size)?;
     let quick = args.get("quick").and_then(|v| v.as_bool()).unwrap_or(false);
+    let started = std::time::Instant::now();
+    let first = solve_at(&sf, solid, size)?;
+    let mut levels: Vec<(f64, Analysis, Setup)> = vec![(size, first.0, first.1)];
     let mut text = String::new();
-    let (best, setup_best, size_best) = if quick {
-        (a1, setup1, size)
-    } else {
-        let fine = size / 1.5;
-        match solve_at(&sf, solid, fine) {
-            Ok((a2, setup2)) => {
-                let ds = (a2.max_von_mises - a1.max_von_mises).abs() / a2.max_von_mises.max(1e-12);
-                let dm = (a2.max_displacement - a1.max_displacement).abs() / a2.max_displacement.max(1e-12);
-                let settled = ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT;
-                text.push_str(&format!(
-                    "SETTLING: with elements of {size:.3} mm the largest stress is {:.2} MPa and the largest movement {:.4} mm; with elements of {fine:.3} mm they are {:.2} MPa and {:.4} mm ({:.1} % and {:.1} % apart). {}\n",
-                    a1.max_von_mises, a1.max_displacement, a2.max_von_mises, a2.max_displacement, ds * 100.0, dm * 100.0,
-                    if settled {
-                        "The result is SETTLED (the largest stress within 5 % and the largest movement within 3 %)."
-                    } else {
-                        "The result is NOT SETTLED: the largest stress still changes with the size of the elements (a peak at a sharp corner, a hole or a support grows as the elements get smaller). Do not trust the number of the stress; give `size` a smaller value, round the corner, or read the safety away from the peak."
-                    }
+    if !quick {
+        // the same part on finer and finer meshes (each a third of the size smaller) until the stress that can be believed changes by less than 5 % and the movement by less than 3 %
+        let mut verdict: Option<String> = None;
+        for _ in 0..2 {
+            let (sz, last, _) = levels.last().map(|l| (l.0, &l.1, &l.2)).unwrap();
+            let fine = sz / 1.5;
+            if last.stats.elements as f64 * 3.4 > 150_000.0 {
+                verdict = Some(format!(
+                    "The check with elements of {fine:.3} mm was not made: it would be more than 150 000 elements, which is too slow. The result with {sz:.3} mm is NOT SETTLED (not checked); give `size` a bigger value to be checked, or look at the result as an estimate."
                 ));
-                (a2, setup2, fine)
+                break;
             }
-            Err(e) => {
-                // the finer mesh could not be solved (a feature smaller than an element, a support that lost its nodes): the first result stands, and it is not checked
-                text.push_str(&format!(
-                    "SETTLING: the check with elements of {fine:.3} mm could not be made ({e}); the result with {size:.3} mm is NOT SETTLED (not checked). Try another `size` (the check needs a size and a size 1.5 times smaller that both work).\n"
+            if started.elapsed().as_secs_f64() > 90.0 {
+                verdict = Some(format!(
+                    "The check with elements of {fine:.3} mm was not made: the first ones took {:.0} s. NOT SETTLED (not checked).",
+                    started.elapsed().as_secs_f64()
                 ));
-                (a1, setup1, size)
+                break;
             }
+            match solve_at(&sf, solid, fine) {
+                Ok((a2, s2)) => levels.push((fine, a2, s2)),
+                Err(e) => {
+                    verdict = Some(format!("The check with elements of {fine:.3} mm could not be made ({e}); the result with {sz:.3} mm is NOT SETTLED (not checked). Try another `size` (the check needs a size and a size 1.5 times smaller that both work)."));
+                    break;
+                }
+            }
+            let n = levels.len();
+            let (p1, p2) = (believed(&levels[n - 2].1), believed(&levels[n - 1].1));
+            let (m1, m2) = (levels[n - 2].1.max_displacement, levels[n - 1].1.max_displacement);
+            let ds = (p2 - p1).abs() / p2.max(1e-12);
+            let dm = (m2 - m1).abs() / m2.max(1e-12);
+            if ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT {
+                verdict = Some(format!(
+                    "The result is SETTLED: the last two meshes differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %).",
+                    ds * 100.0,
+                    dm * 100.0
+                ));
+                break;
+            }
+            verdict = Some(format!(
+                "The result is NOT SETTLED: the last two meshes differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %). The stress at a sharp corner, a hole or a support changes with the size of the elements. Give `size` a smaller value, round the corner, or read the safety as an estimate.",
+                ds * 100.0,
+                dm * 100.0
+            ));
         }
-    };
+        for (sz, a, _) in &levels {
+            let st = &a.stats;
+            text.push_str(&format!(
+                "MESH {sz:.3} mm: {} elements, stress {:.2} MPa{}, largest movement {:.4} mm, {:.1} s\n",
+                st.elements,
+                believed(a),
+                if a.peak_is_singular {
+                    " (away from the singular places)"
+                } else {
+                    ""
+                },
+                a.max_displacement,
+                st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
+            ));
+        }
+        text.push_str(&format!("SETTLING: {}\n", verdict.unwrap_or_default()));
+    }
+    let (size_best, best, setup_best) = levels.pop().unwrap();
     text.push_str(&report(&best, &setup_best, &body.name, size_best));
     let image = if args.get("image").and_then(|v| v.as_bool()).unwrap_or(true) {
         Some(stress_image(&best, "iso", 960, 540))

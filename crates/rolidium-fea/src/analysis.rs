@@ -63,8 +63,15 @@ pub struct Analysis {
     pub stress: Vec<[f64; 6]>,
     /// Von Mises at every node (MPa).
     pub von_mises: Vec<f64>,
+    /// The estimate of the error of the stress in every element (Zienkiewicz and Zhu): large where the mesh is too coarse for the stress.
+    pub element_error: Vec<f64>,
     pub max_von_mises: f64,
     pub max_von_mises_at: V3,
+    /// The largest stress away from the places where it is singular (the ends of the supports and of the loads, the sharp inner edges), and where: the number that the settling check follows.
+    pub max_von_mises_away: f64,
+    pub max_von_mises_away_at: V3,
+    /// True when the largest stress of all is in the zone of a singularity (it grows with every refinement and is not to be believed).
+    pub peak_is_singular: bool,
     pub max_displacement: f64,
     pub max_displacement_at: V3,
     /// Yield strength over the largest von Mises stress.
@@ -177,6 +184,196 @@ fn triangle_area_normal(a: V3, b: V3, c: V3) -> (f64, V3) {
     )
 }
 
+/// The stress at the corner nodes by the recovery of Zienkiewicz and Zhu (the "superconvergent patch recovery", Int. J. Numer. Methods Eng. 33, 1992): for every corner node the stresses at the points of integration of
+/// the elements that share it are fitted by a plane (a linear polynomial in x, y, z, by least squares) and the plane is evaluated at the node; at the boundary it extrapolates from the inside, which the plain average of
+/// the elements does not (and a node of the boundary then has the noise of the few elements it touches). If the patch is too thin to fit a plane the elements of the neighbours are taken in as well. The nodes in the
+/// middle of the edges get the mean of their two ends. Also the error of every element, the root of the integral of the square of the difference of the recovered stress and the stress of the element (the estimate of the
+/// error of Zienkiewicz and Zhu: the elements where it is large are those to make smaller).
+pub fn recover_stress(mesh: &TetMesh, u: &[f64], d: &[[f64; 6]; 6]) -> (Vec<[f64; 6]>, Vec<f64>, Vec<f64>) {
+    let n_nodes = mesh.nodes.len();
+    let corners = mesh.corners;
+    // the stress at the four points of integration of every element, and where they are
+    let mut samples: Vec<[([f64; 3], [f64; 6]); 4]> = Vec::with_capacity(mesh.tets.len());
+    let mut weights: Vec<[f64; 4]> = Vec::with_capacity(mesh.tets.len());
+    for t in &mesh.tets {
+        let mut ue = [0.0f64; 30];
+        for n in 0..10 {
+            for c in 0..3 {
+                ue[3 * n + c] = u[3 * t[n] as usize + c];
+            }
+        }
+        let mut s4 = [([0.0; 3], [0.0; 6]); 4];
+        let mut w4 = [0.0; 4];
+        for gp in 0..4 {
+            let mut l = [GAUSS_A; 4];
+            l[gp] = GAUSS_B;
+            let (b, det) = strain_matrix(&mesh.nodes, t, l);
+            let mut eps = [0.0; 6];
+            for i in 0..6 {
+                for c in 0..30 {
+                    eps[i] += b[i][c] * ue[c];
+                }
+            }
+            let mut sig = [0.0; 6];
+            for i in 0..6 {
+                for j in 0..6 {
+                    sig[i] += d[i][j] * eps[j];
+                }
+            }
+            let mut x = [0.0; 3];
+            for k in 0..4 {
+                for c in 0..3 {
+                    x[c] += l[k] * mesh.nodes[t[k] as usize][c];
+                }
+            }
+            s4[gp] = (x, sig);
+            w4[gp] = det / 24.0;
+        }
+        samples.push(s4);
+        weights.push(w4);
+    }
+    let mut around: Vec<Vec<u32>> = vec![Vec::new(); corners];
+    for (ti, t) in mesh.tets.iter().enumerate() {
+        for v in &t[..4] {
+            around[*v as usize].push(ti as u32);
+        }
+    }
+    let mut stress = vec![[0.0f64; 6]; n_nodes];
+    for v in 0..corners {
+        let xv = mesh.nodes[v];
+        let mut elems: Vec<u32> = around[v].clone();
+        let mut ring = 0;
+        loop {
+            // the least squares fit of a plane to the samples of the elements
+            let mut hmax = 0.0f64;
+            for &e in &elems {
+                for (x, _) in &samples[e as usize] {
+                    hmax = hmax.max(len(sub(*x, xv)));
+                }
+            }
+            let hs = hmax.max(1e-12);
+            let mut a = [[0.0f64; 4]; 4];
+            let mut rhs = [[0.0f64; 6]; 4];
+            for &e in &elems {
+                for (x, sig) in &samples[e as usize] {
+                    let p = [1.0, (x[0] - xv[0]) / hs, (x[1] - xv[1]) / hs, (x[2] - xv[2]) / hs];
+                    for i in 0..4 {
+                        for j in 0..4 {
+                            a[i][j] += p[i] * p[j];
+                        }
+                        for k in 0..6 {
+                            rhs[i][k] += p[i] * sig[k];
+                        }
+                    }
+                }
+            }
+            if let Some(sol) = solve4(a, rhs) {
+                stress[v] = sol;
+                break;
+            }
+            ring += 1;
+            if ring > 3 {
+                // a patch that does not fit a plane even so: the mean of the samples
+                let mut m = [0.0; 6];
+                let mut k = 0.0f64;
+                for &e in &elems {
+                    for (_, sig) in &samples[e as usize] {
+                        for i in 0..6 {
+                            m[i] += sig[i];
+                        }
+                        k += 1.0;
+                    }
+                }
+                for i in 0..6 {
+                    stress[v][i] = m[i] / k.max(1.0);
+                }
+                break;
+            }
+            // the elements of the neighbours as well
+            let mut more: Vec<u32> = Vec::new();
+            for &e in &elems {
+                for w in &mesh.tets[e as usize][..4] {
+                    more.extend(around[*w as usize].iter().copied());
+                }
+            }
+            more.sort_unstable();
+            more.dedup();
+            elems = more;
+        }
+    }
+    // the nodes in the middle of the edges: the mean of the two ends
+    for t in &mesh.tets {
+        for (s, e) in TET_EDGES.iter().enumerate() {
+            let m = t[4 + s] as usize;
+            for k in 0..6 {
+                stress[m][k] = 0.5 * (stress[t[e[0]] as usize][k] + stress[t[e[1]] as usize][k]);
+            }
+        }
+    }
+    let vm: Vec<f64> = stress.iter().map(von_mises).collect();
+    // the error of every element
+    let mut err = vec![0.0f64; mesh.tets.len()];
+    for (ti, t) in mesh.tets.iter().enumerate() {
+        let mut sum = 0.0;
+        for gp in 0..4 {
+            let mut l = [GAUSS_A; 4];
+            l[gp] = GAUSS_B;
+            let mut rec = [0.0; 6];
+            for k in 0..4 {
+                for c in 0..6 {
+                    rec[c] += l[k] * stress[t[k] as usize][c];
+                }
+            }
+            let sig = samples[ti][gp].1;
+            let mut dd = 0.0;
+            for c in 0..6 {
+                let w = if c < 3 { 1.0 } else { 2.0 };
+                dd += w * (rec[c] - sig[c]).powi(2);
+            }
+            sum += weights[ti][gp] * dd;
+        }
+        err[ti] = sum.max(0.0).sqrt();
+    }
+    (stress, vm, err)
+}
+
+/// Solves the 4 x 4 system `a x = rhs` for six right-hand sides; `None` when the matrix is (nearly) singular.
+fn solve4(mut a: [[f64; 4]; 4], mut r: [[f64; 6]; 4]) -> Option<[f64; 6]> {
+    for c in 0..4 {
+        let mut piv = c;
+        for i in c + 1..4 {
+            if a[i][c].abs() > a[piv][c].abs() {
+                piv = i;
+            }
+        }
+        if a[piv][c].abs() < 1e-9 * (a[0][0].max(1e-300)) {
+            return None;
+        }
+        a.swap(c, piv);
+        r.swap(c, piv);
+        for i in c + 1..4 {
+            let f = a[i][c] / a[c][c];
+            for j in c..4 {
+                a[i][j] -= f * a[c][j];
+            }
+            for k in 0..6 {
+                r[i][k] -= f * r[c][k];
+            }
+        }
+    }
+    let mut x = [[0.0f64; 6]; 4];
+    for i in (0..4).rev() {
+        for k in 0..6 {
+            let mut s = r[i][k];
+            for j in i + 1..4 {
+                s -= a[i][j] * x[j][k];
+            }
+            x[i][k] = s / a[i][i];
+        }
+    }
+    Some(x[0])
+}
+
 /// Makes the mesh and solves. `stop` is asked now and then; a `true` ends the work with `Cancelled`.
 pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) -> Result<Analysis, FeaError> {
     if setup.supports.is_empty() {
@@ -209,7 +406,20 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     // had other work to do, and the solution took ten times longer than on one thread (measured: 14 s against 0.9 s for 20 000 unknowns)
     faer::set_global_parallelism(faer::Par::rayon(4));
     let t0 = Instant::now();
-    let mesh = mesh_body(surface, setup.size, stop)?;
+    let mesh = if std::env::var_os("ROLIDIUM_LATTICE_MESH").is_some() {
+        mesh_body(surface, setup.size, stop)?
+    } else {
+        match crate::netgen_mesh::mesh_body_netgen(surface, setup.size, &[], stop) {
+            Ok(m) => m,
+            Err(FeaError::Cancelled) => return Err(FeaError::Cancelled),
+            // what Netgen cannot mesh (a surface with a gap, a sliver of a wall) the lattice may still do
+            Err(e) => {
+                let mut m = mesh_body(surface, setup.size, stop)?;
+                m.notes.push(format!("The mesh generator Netgen did not mesh this surface ({e}); the simpler lattice mesh is used"));
+                m
+            }
+        }
+    };
     let mesh_s = t0.elapsed().as_secs_f64();
     let n_nodes = mesh.nodes.len();
     let ndof = 3 * n_nodes;
@@ -372,54 +582,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     }
     // the stress at the nodes
     let t3 = Instant::now();
-    let mut sum = vec![[0.0f64; 6]; n_nodes];
-    let mut count = vec![0u32; n_nodes];
-    for t in &mesh.tets {
-        let mut ue = [0.0f64; 30];
-        for n in 0..10 {
-            for c in 0..3 {
-                ue[3 * n + c] = u[3 * t[n] as usize + c];
-            }
-        }
-        for n in 0..10 {
-            let mut l = [0.0; 4];
-            if n < 4 {
-                l[n] = 1.0;
-            } else {
-                let e = TET_EDGES[n - 4];
-                l[e[0]] = 0.5;
-                l[e[1]] = 0.5;
-            }
-            let (b, _) = strain_matrix(&mesh.nodes, t, l);
-            let mut eps = [0.0; 6];
-            for i in 0..6 {
-                for c in 0..30 {
-                    eps[i] += b[i][c] * ue[c];
-                }
-            }
-            let mut sig = [0.0; 6];
-            for i in 0..6 {
-                for j in 0..6 {
-                    sig[i] += d[i][j] * eps[j];
-                }
-            }
-            let id = t[n] as usize;
-            for i in 0..6 {
-                sum[id][i] += sig[i];
-            }
-            count[id] += 1;
-        }
-    }
-    let mut stress = vec![[0.0f64; 6]; n_nodes];
-    let mut vm = vec![0.0f64; n_nodes];
-    for i in 0..n_nodes {
-        if count[i] > 0 {
-            for k in 0..6 {
-                stress[i][k] = sum[i][k] / count[i] as f64;
-            }
-        }
-        vm[i] = von_mises(&stress[i]);
-    }
+    let (stress, vm, element_error) = recover_stress(&mesh, &u, &d);
     let recover_s = t3.elapsed().as_secs_f64();
     let (mut max_vm, mut at_vm, mut max_u, mut at_u) = (0.0f64, [0.0; 3], 0.0f64, [0.0; 3]);
     for i in 0..n_nodes {
@@ -456,8 +619,31 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             }
         }
     }
-    let safety = if max_vm > 0.0 {
-        setup.material.yield_strength / max_vm
+    // the largest stress away from the singular places
+    let bc_faces: Vec<u32> = setup
+        .supports
+        .iter()
+        .map(|s| s.face)
+        .chain(setup.loads.iter().map(|l| match l {
+            Load::Force { face, .. } | Load::Pressure { face, .. } => *face,
+        }))
+        .collect();
+    let zone = crate::singular::Zone::new(
+        &crate::singular::singular_curves(surface, &bc_faces, setup.size),
+        2.0 * setup.size,
+    );
+    let (mut away, mut away_at) = (0.0f64, [0.0; 3]);
+    for i in 0..n_nodes {
+        if vm[i] > away && !zone.contains(mesh.nodes[i]) {
+            away = vm[i];
+            away_at = mesh.nodes[i];
+        }
+    }
+    let peak_is_singular = max_vm > 0.0 && away < 0.95 * max_vm;
+    // the safety is measured on the stress that can be believed: where the largest stress is at the end of a support, it grows with every refinement and would give a safety that is too small
+    let basis = if peak_is_singular { away } else { max_vm };
+    let safety = if basis > 0.0 {
+        setup.material.yield_strength / basis
     } else {
         f64::INFINITY
     };
@@ -483,6 +669,11 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         if worst > 1e-9 {
             safety_across = Some(p.factor * setup.material.yield_strength / worst);
         }
+    }
+    if peak_is_singular {
+        warnings.push(format!(
+            "The largest stress of all ({max_vm:.1} MPa) is at the end of a support or a load or at a sharp inner edge, where it grows with every refinement of the mesh and is not to be believed; the safety factor is worked out on the largest stress away from such places ({away:.1} MPa). Round the edge or spread the support over more of the face to see what the part really bears there"
+        ));
     }
     if safety < 1.0 {
         warnings.push("The largest stress is above the strength of the material: the part would yield or break, and the linear result is no longer true".into());
@@ -511,8 +702,12 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         displacement: u,
         stress,
         von_mises: vm,
+        element_error,
         max_von_mises: max_vm,
         max_von_mises_at: at_vm,
+        max_von_mises_away: away,
+        max_von_mises_away_at: away_at,
+        peak_is_singular,
         max_displacement: max_u,
         max_displacement_at: at_u,
         safety,

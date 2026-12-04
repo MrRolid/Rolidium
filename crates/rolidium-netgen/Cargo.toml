@@ -1,0 +1,18 @@
+[package]
+name = "rolidium-netgen"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The mesh generator Netgen (nglib, LGPL-2.1, linked statically) for the volume mesh of the strength analysis: a closed triangle surface in, tetrahedra out"
+
+[dependencies]
+thiserror.workspace = true
+
+[build-dependencies]
+cc = "1"
+flate2 = "1"
+tar = "0.4"
+sha2 = "0.10"
