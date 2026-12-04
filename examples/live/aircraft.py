@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Rolid spol. s r.o.
 # SPDX-License-Identifier: AGPL-3.0-only
-"""A part of a model aircraft, built through the live MCP with the same calls that an AI agent makes (mcpclient.py next to this file): a wing (a symmetric aerofoil pulled along the span)
+"""A part of a model aircraft, built through the live MCP with the same calls that an AI agent makes (mcpclient.py next to this file): a wing (a symmetric aerofoil, lofted between the root and the tip in one call, `loft_sections`)
 with a spar and ribs, and an engine nacelle with a three-bladed propeller. Two mistakes are made on purpose and corrected, so that the replay of the build shows them: the wall of the
 shell of the wing is too thick (the program says what the largest wall is), and a row of ribs goes the wrong way and is taken back with Undo. Usage, with the window open and the Live MCP on:
 
@@ -65,24 +65,18 @@ def largest_in(text):
     return re.findall(r"about ([0-9]+\.?[0-9]*) mm", text)
 
 
-def draw_airfoil(offset, scale=1.0, shift=0.0):
-    """Three calls: the upper side and the lower side, each a smooth curve from the leading edge (it leaves straight up, and straight down) to the trailing edge, and the line that closes the edge.
-    A rib is drawn a little smaller than the skin (`scale`): a face that lies exactly on the face of another body is a boolean that fails."""
+def section_points(scale=1.0, shift=0.0):
+    """The outline of the aerofoil as ONE closed curve for `loft_sections`: the upper side from the leading edge to the trailing edge, then the lower side back (the trailing edge becomes a small
+    round end of 3 mm). A rib is drawn a little smaller than the skin (`scale`): a face that lies exactly on the face of another body is a boolean that fails."""
     up, lo = airfoil(scale=scale)
-    up = [(round(x + shift, 3), y) for x, y in up]
-    lo = [(round(x + shift, 3), y) for x, y in lo]
-    flat = lambda pts: [c for p in pts for c in p]
-    slope = lambda pts: [pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]]
-    a.ok("start_sketch", on="xz", offset=offset)
-    a.ok("sketch_spline", points=flat(up), start_tangent=[0, 1], end_tangent=slope(up))
-    a.ok("sketch_spline", points=flat(lo), start_tangent=[0, -1], end_tangent=slope(lo))
-    a.ok("sketch_line", x1=up[-1][0], y1=1.5, x2=up[-1][0], y2=-1.5)
+    loop = [(round(x + shift, 3), y) for x, y in up] + [(round(x + shift, 3), y) for x, y in reversed(lo[1:])]
+    return [c for p in loop for c in p]
 
 
 # ---- the wing
 say("The wing: a symmetric aerofoil, 160 mm chord, 12 % thick")
-draw_airfoil(0)
-a.ok("pull_region", region=0, distance=SPAN, mode="new", name="Wing skin")
+# ONE call: a loft through two sections (the aerofoil at the root and at the tip, 300 mm apart) is the wing; it was five calls (a sketch plane, two curves, a line, a pull)
+a.ok("loft_sections", axis="y", kind="ruled", name="Wing skin", sections=[{"at": 0, "points": section_points()}, {"at": -SPAN, "points": section_points()}])
 color("Wing skin", "white")
 snap("01-wing")
 bb = json.loads(a.ok("describe_model", body=n("Wing skin"), limit=1))["bodies"][0]["bbox"]
@@ -107,8 +101,7 @@ snap("02-spar")
 
 # ---- ribs: the same aerofoil, 3 mm thick, in a row along the span
 say("A rib: the same aerofoil a little smaller, 3 mm thick")
-draw_airfoil(-(y0 + 12), scale=0.85, shift=10.0)
-a.ok("pull_region", region=0, distance=3, mode="new", name="Rib")
+a.ok("loft_sections", axis="y", kind="ruled", name="Rib", sections=[{"at": y0 + 12, "points": section_points(0.85, 10.0)}, {"at": y0 + 9, "points": section_points(0.85, 10.0)}])
 color("Rib", "orange")
 say("The spar goes through the rib: the rib gets its hole (no two bodies may share volume)")
 a.ok("combine_bodies", op="cut", target=n("Rib"), tools=[n("Main spar")], keep=True)

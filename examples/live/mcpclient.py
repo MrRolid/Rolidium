@@ -86,6 +86,9 @@ class Mcp:
             if tool == "new_document" or tool == "open_document":
                 names.clear()
             m = re.search(r"Changed: (.*?)(?:\. Deleted:|\. Now |$)", text, re.S)
+            if not m and text.startswith("body "):
+                # a tool that makes a body starts with the body: "body 3 'Box' new (...). Now ..."
+                m = re.match(r"(.*?)(?:\. Deleted:|\. Now |$)", text, re.S)
             if m:
                 for num, name in re.findall(r"body (\d+) '([^']*)' ", m.group(1)):
                     names[int(num)] = name

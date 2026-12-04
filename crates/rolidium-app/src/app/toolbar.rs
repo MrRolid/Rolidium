@@ -702,14 +702,20 @@ impl App {
         ui.label(egui::RichText::new(tr("View")).strong());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            for (id, name, from, v) in [
-                ("view_top", "Top", "view from +Z", StandardView::Top),
-                ("view_front", "Front", "view from -Y", StandardView::Front),
-                ("view_right", "Right", "view from +X", StandardView::Right),
-                ("view_iso", "Isometric", "view from -Y, +X, +Z", StandardView::Isometric),
+            for (id, name, v) in [
+                ("view_top", "Top", StandardView::Top),
+                ("view_front", "Front", StandardView::Front),
+                ("view_right", "Right", StandardView::Right),
+                ("view_iso", "Isometric", StandardView::Isometric),
             ] {
                 // the name says where the observer stands (the same words as the tool `camera` of the live MCP)
-                let title = format!("{} ({})", tr(name), tr(from));
+                let from = match v {
+                    StandardView::Top => tr("view from +Z"),
+                    StandardView::Front => tr("view from -Y"),
+                    StandardView::Right => tr("view from +X"),
+                    _ => tr("view from -Y, +X, +Z"),
+                };
+                let title = format!("{} ({})", tr(name), from);
                 if icons::icon_button_why(ui, &self.help, id, &title, false, None, 34.0, "").clicked() {
                     self.animate_standard_view(v);
                 }
