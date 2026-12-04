@@ -2563,7 +2563,7 @@ impl Job {
                         {
                             // it does not touch what is in yet: it may touch a body that comes later
                             put_off += 1;
-                            queue.push_back((tool_id_v.clone(), tool_v.clone()));
+                            queue.push_back((tool_id_v, tool_v.clone()));
                             continue;
                         }
                         Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))

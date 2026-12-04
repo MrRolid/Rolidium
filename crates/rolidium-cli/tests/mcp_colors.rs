@@ -277,8 +277,7 @@ fn the_colours_of_a_pattern_that_adds_survive_for_free_and_for_a_link() {
             args["free"] = json!(true);
         }
         ok(&mut s, "circular_pattern", args);
-        let n = if free { 1 } else { 1 };
-        let own = own_colours(&s, n);
+        let own = own_colours(&s, 1);
         let orange = own
             .iter()
             .filter(|c| c[0] > 0.9 && c[1] > 0.4 && c[1] < 0.7 && c[2] < 0.2)

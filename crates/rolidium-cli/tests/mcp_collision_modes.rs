@@ -38,7 +38,7 @@ fn pairs(s: &mut Server, mode: &str) -> Vec<(u64, u64, String, f64)> {
             )
         })
         .collect();
-    v.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    v.sort_by_key(|a| (a.0, a.1));
     v
 }
 

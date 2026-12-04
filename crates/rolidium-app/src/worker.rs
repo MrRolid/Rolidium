@@ -233,7 +233,7 @@ pub fn render_png(
     };
     let mut rgba = r.render_to_rgba(&gpu.device, &gpu.queue, &frame).ok()?;
     // a picture is opaque: the alpha that the X-ray writes into the target (for the blending) must not make the solid bodies see-through in the file
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
     // the gradient and the shadow of the recording mode are in the picture too

@@ -414,20 +414,15 @@ impl Server {
         let watchdog = std::thread::spawn(move || {
             // the limit counts from the last step that a long operation reported (rolidium_kernel::report_progress)
             let mut seen = rolidium_kernel::progress_count();
-            loop {
-                match rx.recv_timeout(timeout) {
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        let now = rolidium_kernel::progress_count();
-                        if now != seen {
-                            seen = now;
-                            continue;
-                        }
-                        fired2.store(true, std::sync::atomic::Ordering::SeqCst);
-                        rolidium_kernel::request_cancel();
-                        break;
-                    }
-                    _ => break,
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(timeout) {
+                let now = rolidium_kernel::progress_count();
+                if now != seen {
+                    seen = now;
+                    continue;
                 }
+                fired2.store(true, std::sync::atomic::Ordering::SeqCst);
+                rolidium_kernel::request_cancel();
+                break;
             }
         });
         let r = f(&mut self.runner);

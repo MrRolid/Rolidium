@@ -201,8 +201,8 @@ impl Canvas {
                         self.depth[idx] = z;
                         self.color[idx] = c;
                     } else {
-                        for i in 0..3 {
-                            self.color[idx][i] = self.color[idx][i] * (1.0 - alpha) + c[i] * alpha;
+                        for (dst, src) in self.color[idx].iter_mut().zip(c) {
+                            *dst = *dst * (1.0 - alpha) + src * alpha;
                         }
                     }
                 }
@@ -392,8 +392,8 @@ pub fn render(scene: &SoftScene, camera: &Camera, w: usize, h: usize) -> Vec<u8>
                         };
                         if highlighted {
                             let o = [1.0, 0.72, 0.25];
-                            for i in 0..3 {
-                                col[i] = col[i] * 0.45 + o[i] * 0.55;
+                            for (c, ov) in col.iter_mut().zip(o) {
+                                *c = *c * 0.45 + ov * 0.55;
                             }
                         }
                         [col[0].min(1.0), col[1].min(1.0), col[2].min(1.0)]
