@@ -1780,3 +1780,4 @@ view from +Z => +Z から見る
 view from -Y => -Y から見る
 view from +X => +X から見る
 view from -Y, +X, +Z => -Y, +X, +Z から見る
+there is nothing to write => 書き込むものがありません

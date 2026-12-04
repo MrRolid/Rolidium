@@ -1780,3 +1780,4 @@ view from +Z => vista desde +Z
 view from -Y => vista desde -Y
 view from +X => vista desde +X
 view from -Y, +X, +Z => vista desde -Y, +X, +Z
+there is nothing to write => no hay nada que escribir

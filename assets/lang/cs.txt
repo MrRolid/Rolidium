@@ -1780,3 +1780,4 @@ view from +Z => pohled ze +Z
 view from -Y => pohled z -Y
 view from +X => pohled z +X
 view from -Y, +X, +Z => pohled z -Y, +X, +Z
+there is nothing to write => není co zapsat
