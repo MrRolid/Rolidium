@@ -714,7 +714,7 @@ pub(crate) mod coverage {
         "The result of the operation does not add up (its volume is impossible for these bodies), so nothing was changed. Try moving one body by a hundredth of a millimetre, or combine the bodies in another order",
         "Select", "Pull", "Sketch", "Line", "Rectangle", "Circle", "Plan view", "3D mode", "Edges", "Round",
         "Chamfer", "Edit", "Undo", "Redo", "View", "Top", "Front", "Right", "Isometric", "Fit all", "File",
-        "Export STL", "Settings", "Draft", "Standard", "Fine", "Custom", "Auto", "Add", "Cut", "Radius",
+        "Export STL", "Export STL or 3MF", "Settings", "Draft", "Standard", "Fine", "Custom", "Auto", "Add", "Cut", "Radius",
         "Distance", "Size", "Diameter", "Width", "Height", "Length", "Plane", "Cylinder", "Cone", "Sphere",
         "Torus", "Other", "quadrant", "on curve", "endpoint", "midpoint", "center", "face vertex", "on face edge", "grid",
         "Pull {} mm done", "Exported {} ({} triangles)", "Top view", "Front view", "Right view",
