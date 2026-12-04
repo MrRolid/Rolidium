@@ -390,6 +390,8 @@ static thread_local std::vector<std::pair<std::string, double>> g_stages;
 // Number of threads Open CASCADE may use inside one operation (0: its default, one per core). 1 turns the parallel modes off.
 static std::atomic<int> g_threads{0};
 static bool run_parallel() { return g_threads.load() != 1; }
+// The mesher runs on one thread for the calling thread while this is set (a mesh that came out with holes is made again so: the parallel mesher of the kernel can leave a hole between faces on some machines).
+static thread_local bool t_mesh_serial = false;
 
 struct StageTimer {
     const char* name;
@@ -2149,7 +2151,7 @@ MeshData mesh_shape_regions(const Shape& sh, double linear, double angular, doub
         mp.Relative = false;
         // the shortest element (0: the default of the mesher)
         if (min_size > 0.0) mp.MinSize = min_size;
-        mp.InParallel = run_parallel();
+        mp.InParallel = run_parallel() && !t_mesh_serial;
         StageTimer st("mesh");
         if (!partial) {
             BRepMesh_IncrementalMesh im(sh.s, mp, ind->Start());
@@ -2716,6 +2718,8 @@ void provoke_fault(int32_t kind) {
         }
     });
 }
+
+void set_mesh_serial(bool on) { t_mesh_serial = on; }
 
 void set_threads(int32_t n) {
     g_threads.store(n);

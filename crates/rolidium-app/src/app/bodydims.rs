@@ -22,6 +22,8 @@ pub struct BodyDimsUi {
     cache: Option<BoxCache>,
     /// The sizes shown, for the scripted tests.
     pub shown: Option<[f64; 3]>,
+    /// The rectangles of the three labels as they were drawn (x, y, w, h), for the scripted tests.
+    pub rects: [Option<[f32; 4]>; 3],
 }
 
 /// The key of a box that was made (which bodies, which version of each), and the box.
@@ -171,6 +173,7 @@ impl App {
     /// The sizes, the lines and the fields: once a frame, after the 3D view.
     pub(super) fn body_dims_ui(&mut self, ctx: &egui::Context, rect: Rect) {
         let bodies = self.dims_bodies();
+        self.body_dims.rects = [None; 3];
         if bodies.is_empty() {
             self.body_dims.editing = None;
             self.body_dims.shown = None;
@@ -232,11 +235,47 @@ impl App {
         let mut start_edit: Option<usize> = None;
         let mut apply: Option<(usize, f64)> = None;
         let mut cancel = false;
+        // where each label stands: its size is known (the text is never broken into pieces), a label of a short dimension line goes out beside the body, and the labels do not lie on
+        // each other or on the field that is typed into
+        let centre = self.project(p((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0), rect);
+        let mut placed: [Option<Rect>; 3] = [None; 3];
+        let mut taken: Vec<Rect> = Vec::new();
         for a in 0..3 {
             let Some(at) = label_pos[a] else { continue };
             let editing = self.body_dims.editing == Some(a);
+            let text = format!("{} mm", fmt_size(sizes[a]));
+            let galley = ctx.fonts_mut(|f| f.layout_no_wrap(text, egui::FontId::proportional(14.0), col));
+            // the frame of the label: the margins of the popup and its border
+            let (w, h) = if editing { (160.0, 28.0) } else { (galley.size().x + 14.0, galley.size().y + 8.0) };
+            let mut c = at;
+            // the dimension line is shorter than its label: the label stands away from the body
+            let run = match (self.project(lines[a].0, rect), self.project(lines[a].1, rect)) {
+                (Some(s0), Some(s1)) => (s1 - s0).length(),
+                _ => 0.0,
+            };
+            if run < w + 8.0 {
+                if let Some(ctr) = centre {
+                    let away = (at - ctr).normalized();
+                    let away = if away.length() < 0.5 { Vec2::new(0.0, -1.0) } else { away };
+                    c += away * (w * 0.5 + 12.0);
+                }
+            }
+            let mut r = Rect::from_center_size(c, Vec2::new(w, h));
+            r = crate::viewlabel::clear_of(r, &taken);
+            // inside the view
+            let dx = (rect.min.x + 2.0 - r.min.x).max(0.0) - (r.max.x - rect.max.x + 2.0).max(0.0);
+            let dy = (rect.min.y + 2.0 - r.min.y).max(0.0) - (r.max.y - rect.max.y + 2.0).max(0.0);
+            r = r.translate(Vec2::new(dx, dy));
+            taken.push(r.expand(2.0));
+            placed[a] = Some(r);
+        }
+        for a in 0..3 {
+            let Some(at) = label_pos[a] else { continue };
+            let Some(pos) = placed[a].map(|r| r.min) else { continue };
+            let _ = at;
+            let editing = self.body_dims.editing == Some(a);
             egui::Area::new(egui::Id::new(("body_dim", a)))
-                .fixed_pos(at - Vec2::new(36.0, 11.0))
+                .fixed_pos(pos)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style())
@@ -270,9 +309,11 @@ impl App {
                                     egui::Label::new(
                                         egui::RichText::new(format!("{} mm", fmt_size(sizes[a]))).color(col),
                                     )
+                                    .wrap_mode(egui::TextWrapMode::Extend)
                                     .sense(Sense::click()),
                                 );
                                 self.probe_widget(&format!("body_dim_{}", names[a]), r.rect);
+                                self.body_dims.rects[a] = Some([r.rect.min.x, r.rect.min.y, r.rect.width(), r.rect.height()]);
                                 let r = r.on_hover_text(tr("Click to type a new size"));
                                 if r.clicked() {
                                     start_edit = Some(a);
@@ -282,12 +323,12 @@ impl App {
                 });
         }
         if let Some(a) = self.body_dims.editing {
-            if let Some(at) = label_pos[a] {
+            if let Some(r0) = placed[a] {
                 let single = bodies.len() == 1;
                 let wall = single && self.dims_end_wall(bodies[0], a, lo, hi, true).is_some();
                 let round = self.dims_have_round(&bodies);
                 egui::Area::new(egui::Id::new("body_dim_options"))
-                    .fixed_pos(at + Vec2::new(-36.0, 18.0))
+                    .fixed_pos(r0.left_bottom() + Vec2::new(0.0, 4.0))
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {

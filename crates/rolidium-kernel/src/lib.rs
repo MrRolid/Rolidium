@@ -543,6 +543,14 @@ impl Solid {
         Ok(m)
     }
 
+    /// The same on one thread (for the thread that calls): a mesh that has holes between faces is made again so before a coarser deviation is tried.
+    pub fn mesh_serial(&self, linear: f64, angular: f64) -> Result<Mesh> {
+        native::set_mesh_serial(true);
+        let m = self.mesh(linear, angular);
+        native::set_mesh_serial(false);
+        m
+    }
+
     /// A triangulation for a file: the mesh must be closed (no edge that only one triangle has), because a hole in an STL file is not seen until the file is printed or opened again.
     /// When the mesh at `linear` has holes it is made again with a coarser deviation (twice, four times, eight times, at most 0.5 mm), which is told with the third value.
     /// Returns the mesh, the deviation it was made with, and the number of open edges left (0 when it is closed; when no deviation gave a closed mesh the one with the fewest is returned).
@@ -553,6 +561,17 @@ impl Solid {
             return Ok((first, linear, 0));
         }
         let mut best = (first, linear, open);
+        // the same deviation again with the mesher on one thread: the parallel mesher can leave a hole between two faces (it did so on some machines, at 0.01 mm), and the one that is
+        // not parallel does not; only when that has holes too is the deviation made coarser
+        if let Ok(m) = self.mesh_serial(linear, angular) {
+            let o = m.open_edges();
+            if o < best.2 {
+                best = (m, linear, o);
+            }
+            if o == 0 {
+                return Ok(best);
+            }
+        }
         for k in [2.0, 4.0, 8.0] {
             let dev = (linear * k).min(0.5);
             if dev <= best.1 {
