@@ -42,10 +42,10 @@ a.ok("add_box", x=T, y=D, z=H + T, name="Wall")
 a.ok("combine_bodies", op="merge", target=n("Bracket"), tools=[n("Wall")])
 a.ok("set_color", color="aluminium", body=n("Bracket"))
 
-SETUP = dict(material="aluminium 6061-T6", fix="-z@0", force=f"+x@{T} -150 0 0", size=3)
+SETUP = dict(material="aluminium 6061-T6", fix="-z@0", force=f"+x@{T} -1200 0 0", size=3)
 rib = 0.0
 for attempt in range(5):
-    say(f"Analysis: 150 N sideways on the wall, held by the bottom of the plate (rib {rib:g} mm)")
+    say(f"Analysis: 1200 N sideways on the wall, held by the bottom of the plate (rib {rib:g} mm)")
     text, err, png = a.call("analyze", **SETUP)
     if err:
         raise RuntimeError(text)
