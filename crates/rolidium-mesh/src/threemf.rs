@@ -122,12 +122,19 @@ fn read_model(xml: &str) -> Result<Model, String> {
     // the colours of the file: `basematerials` (id -> the colours of its entries) and the colour groups of the materials extension
     let mut palettes: HashMap<String, Vec<Option<[u8; 3]>>> = HashMap::new();
     for res in root.children().filter(|n| n.has_tag_name("resources")) {
-        for g in res.children().filter(|n| n.has_tag_name("basematerials") || n.has_tag_name("colorgroup")) {
+        for g in res
+            .children()
+            .filter(|n| n.has_tag_name("basematerials") || n.has_tag_name("colorgroup"))
+        {
             let Some(id) = attr(&g, "id") else { continue };
             let list = g
                 .children()
                 .filter(|n| n.has_tag_name("base") || n.has_tag_name("color"))
-                .map(|b| attr(&b, "displaycolor").or(attr(&b, "color")).and_then(parse_color))
+                .map(|b| {
+                    attr(&b, "displaycolor")
+                        .or(attr(&b, "color"))
+                        .and_then(parse_color)
+                })
                 .collect();
             palettes.insert(id.to_string(), list);
         }
@@ -150,7 +157,11 @@ fn read_model(xml: &str) -> Result<Model, String> {
                     }
                 }
                 let pick = |pid: Option<&str>, idx: Option<&str>| -> Option<[u8; 3]> {
-                    palettes.get(pid?)?.get(idx?.parse::<usize>().ok()?).copied().flatten()
+                    palettes
+                        .get(pid?)?
+                        .get(idx?.parse::<usize>().ok()?)
+                        .copied()
+                        .flatten()
                 };
                 let color = pick(attr(&o, "pid"), attr(&o, "pindex"));
                 let mut triangle_colors: Vec<Option<[u8; 3]>> = Vec::new();
@@ -418,7 +429,12 @@ pub fn write(parts: &[OutPart]) -> Result<Vec<u8>, String> {
             xml_escape(part.name)
         ));
         for v in &vertices {
-            objects.push_str(&format!("     <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>\n", number(v[0]), number(v[1]), number(v[2])));
+            objects.push_str(&format!(
+                "     <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>\n",
+                number(v[0]),
+                number(v[1]),
+                number(v[2])
+            ));
         }
         objects.push_str("    </vertices>\n    <triangles>\n");
         for (t, tri) in part.triangles.iter().enumerate() {
@@ -426,13 +442,23 @@ pub fn write(parts: &[OutPart]) -> Result<Vec<u8>, String> {
             if a == b || b == tri_c || a == tri_c {
                 continue;
             }
-            let own = part.triangle_colors.get(t).copied().flatten().filter(|c| *c != part.color);
+            let own = part
+                .triangle_colors
+                .get(t)
+                .copied()
+                .flatten()
+                .filter(|c| *c != part.color);
             match own {
                 Some(col) => {
                     let p = index_of(col, &mut palette);
-                    objects.push_str(&format!("     <triangle v1=\"{a}\" v2=\"{b}\" v3=\"{v3}\" pid=\"1\" p1=\"{p}\"/>\n", v3 = tri_c));
+                    objects.push_str(&format!(
+                        "     <triangle v1=\"{a}\" v2=\"{b}\" v3=\"{v3}\" pid=\"1\" p1=\"{p}\"/>\n",
+                        v3 = tri_c
+                    ));
                 }
-                None => objects.push_str(&format!("     <triangle v1=\"{a}\" v2=\"{b}\" v3=\"{tri_c}\"/>\n")),
+                None => objects.push_str(&format!(
+                    "     <triangle v1=\"{a}\" v2=\"{b}\" v3=\"{tri_c}\"/>\n"
+                )),
             }
         }
         objects.push_str("    </triangles>\n   </mesh>\n  </object>\n");
@@ -441,9 +467,17 @@ pub fn write(parts: &[OutPart]) -> Result<Vec<u8>, String> {
     let mut model = String::new();
     model.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     model.push_str("<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n");
-    model.push_str(" <metadata name=\"Application\">Rolidium</metadata>\n <resources>\n  <basematerials id=\"1\">\n");
+    model.push_str(
+        " <metadata name=\"Application\">Rolidium</metadata>\n <resources>\n  <basematerials id=\"1\">\n",
+    );
     for (i, c) in palette.iter().enumerate() {
-        model.push_str(&format!("   <base name=\"Colour {}\" displaycolor=\"#{:02X}{:02X}{:02X}\"/>\n", i + 1, c[0], c[1], c[2]));
+        model.push_str(&format!(
+            "   <base name=\"Colour {}\" displaycolor=\"#{:02X}{:02X}{:02X}\"/>\n",
+            i + 1,
+            c[0],
+            c[1],
+            c[2]
+        ));
     }
     model.push_str("  </basematerials>\n");
     model.push_str(&objects);
@@ -455,8 +489,13 @@ pub fn write(parts: &[OutPart]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut out));
-        let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        for (name, body) in [("[Content_Types].xml", types), ("_rels/.rels", rels), ("3D/3dmodel.model", model.as_str())] {
+        let opt =
+            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, body) in [
+            ("[Content_Types].xml", types),
+            ("_rels/.rels", rels),
+            ("3D/3dmodel.model", model.as_str()),
+        ] {
             z.start_file(name, opt).map_err(|e| e.to_string())?;
             z.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
         }
@@ -500,8 +539,20 @@ mod write_tests {
         own[2] = Some([255, 0, 0]);
         own[3] = Some([255, 0, 0]);
         let bytes = write(&[
-            OutPart { name: "A & B", positions: &p1, triangles: &t1, color: [10, 120, 200], triangle_colors: &own },
-            OutPart { name: "Second", positions: &p2, triangles: &t2, color: [0, 200, 0], triangle_colors: &[] },
+            OutPart {
+                name: "A & B",
+                positions: &p1,
+                triangles: &t1,
+                color: [10, 120, 200],
+                triangle_colors: &own,
+            },
+            OutPart {
+                name: "Second",
+                positions: &p2,
+                triangles: &t2,
+                color: [0, 200, 0],
+                triangle_colors: &[],
+            },
         ])
         .unwrap();
         let back = parse(&bytes).unwrap();
@@ -509,11 +560,23 @@ mod write_tests {
         assert_eq!(back[0].name, "A & B");
         assert_eq!(back[0].color, Some([10, 120, 200]));
         assert_eq!(back[1].color, Some([0, 200, 0]));
-        assert_eq!(back[0].mesh.positions.len(), 8, "the vertices at the same place are joined");
+        assert_eq!(
+            back[0].mesh.positions.len(),
+            8,
+            "the vertices at the same place are joined"
+        );
         assert_eq!(back[0].mesh.triangles.len(), 12);
-        let red = back[0].triangle_colors.iter().filter(|c| **c == Some([255, 0, 0])).count();
+        let red = back[0]
+            .triangle_colors
+            .iter()
+            .filter(|c| **c == Some([255, 0, 0]))
+            .count();
         assert_eq!(red, 2, "the two triangles of the coloured face");
-        assert!((back[0].mesh.signed_volume() - 1000.0).abs() < 1e-3, "{}", back[0].mesh.signed_volume());
+        assert!(
+            (back[0].mesh.signed_volume() - 1000.0).abs() < 1e-3,
+            "{}",
+            back[0].mesh.signed_volume()
+        );
         assert!(back[1].triangle_colors.is_empty());
     }
 }

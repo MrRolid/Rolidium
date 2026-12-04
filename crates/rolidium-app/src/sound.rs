@@ -74,9 +74,11 @@ fn play(wav: Vec<u8>, volume: f64) {
     // Windows: the sound system of the system (winmm), on a thread of its own so that the window is not held
     #[cfg(windows)]
     {
-        let _ = std::thread::Builder::new().name("error-tone".into()).spawn(move || {
-            crate::winsys::play_wav(&wav);
-        });
+        let _ = std::thread::Builder::new()
+            .name("error-tone".into())
+            .spawn(move || {
+                crate::winsys::play_wav(&wav);
+            });
         return;
     }
     #[allow(unreachable_code)]

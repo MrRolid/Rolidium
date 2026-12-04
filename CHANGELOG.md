@@ -34,6 +34,11 @@ features is visible. 0.2.0 is the first public release.
 - **The answers of tools that make a body** begin with "body N 'name' new".
 - **The sizes of a small selected body** are one line each, beside the body, not on each other. **The package script** deletes only its own packages in `dist/dev/`. **Windows plays the tones** through the system (winmm; not tried on a real Windows computer).
 
+### Also in this version, from the plan of 0.4.3 and 0.5
+- **`export_3mf`** (MCP; not in the window yet): the bodies as objects of a 3MF file with their colours and the colours of single faces, for a multicolour print; the 3MF reader of the program reads the colours too.
+- **The shadow** of a measured body (the area seen along X, Y and Z) in the panel of the Measure tool.
+- **`analyze`** (MCP): the strength analysis of one body from arguments, with a check of settling (two element sizes) that says NOT SETTLED when the largest stress still changes with the size of the elements (D119); the example `examples/live/bracket.py`.
+
 ### Added
 - **A prototype of the strength analysis for the command line** (`rolidium analyze <setup.txt>`, D95 to D98, `docs/SIMULATION.md`): a volume mesh of tetrahedra with ten nodes made from the surface of a body, linear
   elasticity, the supports (a fixed face, or a face that only slides) and the loads (a force over a face, a pressure on a face), a sparse Cholesky solution, the stress by von Mises at the nodes, the largest movement and stress

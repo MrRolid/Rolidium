@@ -237,7 +237,14 @@ impl App {
         let mut cancel = false;
         // where each label stands: its size is known (the text is never broken into pieces), a label of a short dimension line goes out beside the body, and the labels do not lie on
         // each other or on the field that is typed into
-        let centre = self.project(p((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0), rect);
+        let centre = self.project(
+            p(
+                (lo[0] + hi[0]) / 2.0,
+                (lo[1] + hi[1]) / 2.0,
+                (lo[2] + hi[2]) / 2.0,
+            ),
+            rect,
+        );
         let mut placed: [Option<Rect>; 3] = [None; 3];
         let mut taken: Vec<Rect> = Vec::new();
         for a in 0..3 {
@@ -246,7 +253,11 @@ impl App {
             let text = format!("{} mm", fmt_size(sizes[a]));
             let galley = ctx.fonts_mut(|f| f.layout_no_wrap(text, egui::FontId::proportional(14.0), col));
             // the frame of the label: the margins of the popup and its border
-            let (w, h) = if editing { (160.0, 28.0) } else { (galley.size().x + 14.0, galley.size().y + 8.0) };
+            let (w, h) = if editing {
+                (160.0, 28.0)
+            } else {
+                (galley.size().x + 14.0, galley.size().y + 8.0)
+            };
             let mut c = at;
             // the dimension line is shorter than its label: the label stands away from the body
             let run = match (self.project(lines[a].0, rect), self.project(lines[a].1, rect)) {
@@ -256,7 +267,11 @@ impl App {
             if run < w + 8.0 {
                 if let Some(ctr) = centre {
                     let away = (at - ctr).normalized();
-                    let away = if away.length() < 0.5 { Vec2::new(0.0, -1.0) } else { away };
+                    let away = if away.length() < 0.5 {
+                        Vec2::new(0.0, -1.0)
+                    } else {
+                        away
+                    };
                     c += away * (w * 0.5 + 12.0);
                 }
             }
@@ -271,7 +286,9 @@ impl App {
         }
         for a in 0..3 {
             let Some(at) = label_pos[a] else { continue };
-            let Some(pos) = placed[a].map(|r| r.min) else { continue };
+            let Some(pos) = placed[a].map(|r| r.min) else {
+                continue;
+            };
             let _ = at;
             let editing = self.body_dims.editing == Some(a);
             egui::Area::new(egui::Id::new(("body_dim", a)))
@@ -313,7 +330,8 @@ impl App {
                                     .sense(Sense::click()),
                                 );
                                 self.probe_widget(&format!("body_dim_{}", names[a]), r.rect);
-                                self.body_dims.rects[a] = Some([r.rect.min.x, r.rect.min.y, r.rect.width(), r.rect.height()]);
+                                self.body_dims.rects[a] =
+                                    Some([r.rect.min.x, r.rect.min.y, r.rect.width(), r.rect.height()]);
                                 let r = r.on_hover_text(tr("Click to type a new size"));
                                 if r.clicked() {
                                     start_edit = Some(a);

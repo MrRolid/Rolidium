@@ -419,7 +419,11 @@ impl Solid {
             }
         };
         let first = self.boolean(other, op);
-        lap(if first.is_ok() { "first boolean done (ok)" } else { "first boolean done (failed)" });
+        lap(if first.is_ok() {
+            "first boolean done (ok)"
+        } else {
+            "first boolean done (failed)"
+        });
         if matches!(first, Err(KernelError::Cancelled)) {
             return first;
         }

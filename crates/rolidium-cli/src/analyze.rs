@@ -421,7 +421,9 @@ fn solve_at(sf: &SetupFile, solid: &rolidium_kernel::Solid, size: f64) -> Result
 fn default_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
     let p = solid.props().map_err(|e| e.to_string())?;
     let ext = p.max - p.min;
-    Ok((ext.max_element() / 20.0).min(ext.min_element() / 3.0).max(ext.max_element() / 60.0))
+    Ok((ext.max_element() / 20.0)
+        .min(ext.min_element() / 3.0)
+        .max(ext.max_element() / 60.0))
 }
 
 /// How much two results may differ for the result to count as settled (the largest stress, 5 %; the largest movement, 3 %).
@@ -435,7 +437,12 @@ pub fn mcp_analyze(
     runner: &Runner,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(String, Option<Vec<u8>>), String> {
-    let text_arg = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|t| !t.is_empty());
+    let text_arg = |k: &str| {
+        args.get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+    };
     let body_n = args.get("body").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
     let id = runner.body_by_number(body_n)?;
     let body = runner.doc.body(id).ok_or("the body is gone")?;
@@ -448,7 +455,12 @@ pub fn mcp_analyze(
     let face_of = |sel: &str| -> Result<u32, String> { crate::select_face(solid, sel.trim()).map(|f| f.0) };
     let items = |k: &str| -> Vec<String> {
         text_arg(k)
-            .map(|t| t.split(';').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+            .map(|t| {
+                t.split(';')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect()
+            })
             .unwrap_or_default()
     };
     for it in items("fix") {
@@ -456,21 +468,33 @@ pub fn mcp_analyze(
         let mut w = it.split_whitespace();
         let sel = w.next().ok_or("an item of `fix` is empty")?;
         let dofs: Vec<&str> = w.collect();
-        lines.push(format!("fix face {}{}", face_of(sel)?, if dofs.is_empty() { String::new() } else { format!(" {}", dofs.join(" ")) }));
+        lines.push(format!(
+            "fix face {}{}",
+            face_of(sel)?,
+            if dofs.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", dofs.join(" "))
+            }
+        ));
     }
     for it in items("force") {
         let mut w = it.split_whitespace();
         let sel = w.next().ok_or("an item of `force` is empty")?;
         let v: Vec<&str> = w.collect();
         if v.len() != 3 {
-            return Err(format!("`force` items are `<face> fx fy fz` in newtons (not '{it}')"));
+            return Err(format!(
+                "`force` items are `<face> fx fy fz` in newtons (not '{it}')"
+            ));
         }
         lines.push(format!("force face {} {} {} {}", face_of(sel)?, v[0], v[1], v[2]));
     }
     for it in items("pressure") {
         let mut w = it.split_whitespace();
         let sel = w.next().ok_or("an item of `pressure` is empty")?;
-        let p = w.next().ok_or_else(|| format!("`pressure` items are `<face> MPa` (not '{it}')"))?;
+        let p = w
+            .next()
+            .ok_or_else(|| format!("`pressure` items are `<face> MPa` (not '{it}')"))?;
         lines.push(format!("pressure face {} {p}", face_of(sel)?));
     }
     if let Some(p) = text_arg("print") {

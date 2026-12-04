@@ -412,11 +412,10 @@ pub fn find_collisions_job(
                         let near_contact = !lies_in && (m.crossing || m.distance <= tol);
                         let in_each_other = near_contact && {
                             let inward = 2.0 * tol + 0.01;
-                            let a_in_b = ta
-                                .0
-                                .contact_samples(&tb.0, tol, 12)
-                                .into_iter()
-                                .any(|(c, n)| tb.0.contains(c - n * inward));
+                            let a_in_b =
+                                ta.0.contact_samples(&tb.0, tol, 12)
+                                    .into_iter()
+                                    .any(|(c, n)| tb.0.contains(c - n * inward));
                             a_in_b
                                 || tb
                                     .0

@@ -404,12 +404,21 @@ impl App {
                     for (name, s) in &shadows {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(format!("{name}:")).weak());
-                            let text = format!("{} / {} / {}", fmt_area(s[0]), fmt_area(s[1]), fmt_area(s[2]));
+                            let text =
+                                format!("{} / {} / {}", fmt_area(s[0]), fmt_area(s[1]), fmt_area(s[2]));
                             let resp = ui
-                                .add(egui::Label::new(egui::RichText::new(&text).monospace()).sense(Sense::click()))
+                                .add(
+                                    egui::Label::new(egui::RichText::new(&text).monospace())
+                                        .sense(Sense::click()),
+                                )
                                 .on_hover_text(tr("Click to copy the value"));
                             if resp.clicked() {
-                                ui.ctx().copy_text(format!("{} {} {}", fmt_n(s[0]), fmt_n(s[1]), fmt_n(s[2])));
+                                ui.ctx().copy_text(format!(
+                                    "{} {} {}",
+                                    fmt_n(s[0]),
+                                    fmt_n(s[1]),
+                                    fmt_n(s[2])
+                                ));
                             }
                         });
                     }

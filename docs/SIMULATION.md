@@ -189,6 +189,8 @@ machine (5.6 s in the release build); the largest movement 0.223 mm at the top o
 
 ## 7. What the window needs (D98)
 
+**State after the step 0.4.2 (D119):** the tool `analyze` of the MCP runs the analysis from a setup given as arguments and checks the settling (two element sizes: the largest stress within 5 % and the largest movement within 3 %, else the answer says NOT SETTLED and what to do); the example `examples/live/bracket.py` strengthens an L-bracket with a rib until the safety factor is 2. **Not done:** the mesher that follows the surface and gets finer at holes, fillets and thin walls (the peak of the bracket at an inner corner still depends on the size), the panel Analysis in the window, the setup in the file. See D119 for the weighing of isosurface stuffing and Netgen.
+
 A panel *Analysis* (the material, the faces to hold and to load by a click, the size, Run with progress and Cancel on a thread of its own), the map on the part in the view with a bar of colours, the deformation with a scale, a
 section; the setup saved in the file; a robust mesher; the time; the translations; a tool of the MCP; the list of refusals with a next step. And the check by a person: a part that was tested in a real way, compared with the result.
 

@@ -220,6 +220,8 @@ its bottom (the depth), `move_feature` (the place). `sketch_spline` draws a smoo
 - *Answers.* A tool that makes a body answers "body N 'name' new (...)" first.
 - *Collisions.* `check_collisions` decides by meshes with a tree of boxes; `mode` mesh (default), exact (the kernel, slow for lofted bodies) or boxes (only the boxes) (D118).
 - *Numbers in the file.* A body keeps its number after save and open (D115).
+- *3MF.* `export_3mf` writes the bodies (all the visible ones, or `bodies`) as objects of a 3MF file with their names, colours and the colours of single faces (`basematerials`, per-triangle `pid`/`p1`; units mm; the vertices at one place are joined), for the multicolour print of a slicer; a test writes a file and reads it with Rolidium's own reader.
+- *Strength analysis.* `analyze` (a prototype, D95 to D98 and D119): `material`, `fix` (faces by a selector), `force` / `pressure`, `size`, `print`; the answer gives the largest stress and movement and where, the smallest safety factor, the check of the forces, **and whether the result is settled** (the body is solved at two element sizes; 5 % for the stress and 3 % for the movement), and a picture of the stress map. `examples/live/bracket.py`: an L-bracket that the agent strengthens with a rib until the safety factor is 2.
 
 ## Errors
 
