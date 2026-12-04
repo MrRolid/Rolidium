@@ -54,7 +54,10 @@ impl Bvh {
                     hi = hi.max(p);
                 }
             }
-            (lo, hi)
+            // a box of a flat face (a plane parallel to an axis) has no thickness: the slab test of a ray through it then depends on the rounding of one number
+            // and a ray that hits the triangle near the border of the box is lost; every box is a hair thicker than its triangles
+            let pad = Vec3::splat(1e-4) + (hi - lo) * 1e-5;
+            (lo - pad, hi + pad)
         };
         let mut order: Vec<u32> = (0..n as u32).collect();
         let mut nodes: Vec<Node> = Vec::new();
@@ -198,11 +201,16 @@ pub struct PickCache {
 }
 
 impl PickCache {
+    /// Forgets what belongs to meshes that are not shown any more. A model of hundreds of bodies keeps one entry for each of them: a fixed small limit that cleared
+    /// everything made every hierarchy start again at every pick, so none was ever ready (the edges that lie behind a surface were then taken for visible, and a
+    /// face looked like going out while the pointer moved over it).
+    pub fn retain(&mut self, live: &std::collections::HashSet<u64>) {
+        self.bvh.retain(|k, _| live.contains(k));
+        self.boxes.retain(|k, _| live.contains(k));
+    }
+
     /// The BVH of the mesh if it is ready; otherwise its making is started (on another thread) and `None` is returned.
     pub fn bvh(&mut self, stamp: u64, mesh: &Arc<Mesh>) -> Option<Arc<OnceLock<Bvh>>> {
-        if self.bvh.len() > 64 {
-            self.bvh.clear();
-        }
         let slot = self
             .bvh
             .entry(stamp)
@@ -226,9 +234,6 @@ impl PickCache {
 
     /// The box round every edge of the mesh.
     pub fn edge_boxes(&mut self, stamp: u64, mesh: &Mesh) -> Arc<Vec<(Vec3, Vec3)>> {
-        if self.boxes.len() > 64 {
-            self.boxes.clear();
-        }
         self.boxes
             .entry(stamp)
             .or_insert_with(|| {
@@ -267,6 +272,92 @@ mod tests {
             tri_face: vec![0, 0],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn hundreds_of_meshes_all_get_their_hierarchy() {
+        // a model of 300 bodies: every hierarchy is made once and stays (a limit that cleared the cache when it grew over 64 entries made none of them ready)
+        let mesh = Arc::new(quad_mesh(0.0));
+        let mut cache = PickCache::default();
+        let live: std::collections::HashSet<u64> = (0..300).collect();
+        let t0 = std::time::Instant::now();
+        loop {
+            let ready = (0..300u64).filter(|s| cache.bvh(*s, &mesh).is_some()).count();
+            if ready == 300 {
+                break;
+            }
+            assert!(
+                t0.elapsed().as_secs() < 20,
+                "only {ready} of 300 hierarchies are ready"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        cache.retain(&live);
+        assert!(
+            (0..300u64).all(|s| cache.bvh(s, &mesh).is_some()),
+            "retain kept what is shown"
+        );
+        let half: std::collections::HashSet<u64> = (0..150).collect();
+        cache.retain(&half);
+        assert_eq!(cache.bvh.len(), 150);
+    }
+
+    #[test]
+    fn a_ray_that_meets_the_shared_edge_of_two_triangles_hits_one_of_them() {
+        // long thin triangles of a plane, rays at many places along and across their common edge, far from the eye (large numbers in single precision)
+        let a = Vec3::new(1200.0, 900.0, 268.0);
+        let b = Vec3::new(1700.0, 905.5, 268.0);
+        let c = Vec3::new(1250.0, 903.0, 268.0);
+        let d4 = Vec3::new(1710.0, 910.0, 268.0);
+        let mut misses = 0;
+        for i in 0..4000 {
+            let t = i as f32 / 4000.0;
+            // on the common edge b-c (or a pixel's width beside it)
+            for off in [0.0f32, 1e-5, -1e-5] {
+                let on = b.lerp(c, t) + Vec3::new(0.0, off, 0.0);
+                let eye = Vec3::new(1000.0, 400.0, 2600.0);
+                let dir = (on - eye).normalize();
+                let hit = super::super::pick::ray_triangle(eye, dir, a, b, c)
+                    .or(super::super::pick::ray_triangle(eye, dir, b, d4, c));
+                if hit.is_none() {
+                    misses += 1;
+                }
+            }
+        }
+        assert_eq!(misses, 0, "rays fell through the common edge");
+    }
+
+    #[test]
+    fn a_flat_box_in_a_hierarchy_does_not_lose_the_rays_near_its_border() {
+        let mut m = Mesh::default();
+        // a plane z = 5 of 2 x 200 thin triangles in a row, the leaves of four triangles have flat boxes
+        for k in 0..200 {
+            let x0 = k as f32 * 0.5;
+            let base = m.positions.len() as u32;
+            m.positions.extend([
+                Vec3::new(x0, 0.0, 5.0),
+                Vec3::new(x0 + 0.5, 0.0, 5.0),
+                Vec3::new(x0 + 0.5, 40.0, 5.0),
+                Vec3::new(x0, 40.0, 5.0),
+            ]);
+            m.normals.extend([Vec3::Z; 4]);
+            m.indices
+                .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            m.tri_face.extend([0, 0]);
+        }
+        let bvh = Bvh::build(Arc::new(m));
+        let mut lost = 0;
+        for i in 0..2000 {
+            let x = i as f32 * 0.05 + 0.0123;
+            for tilt in [0.0f32, 0.3] {
+                let o = Vec3::new(x - tilt * 50.0, 20.3, 55.0);
+                let d = (Vec3::new(x, 20.3, 5.0) - o).normalize();
+                if bvh.nearest(o, d).is_none() {
+                    lost += 1;
+                }
+            }
+        }
+        assert_eq!(lost, 0);
     }
 
     #[test]

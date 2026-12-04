@@ -348,6 +348,8 @@ pub struct App {
     edit_bench: Option<editbench::EditBench>,
     viewport_rect: Rect,
     hover_obj: Option<Obj>,
+    /// `ROLIDIUM_HOVER_TRACE`: the file the window test of the highlight reads.
+    hover_trace: Option<std::path::PathBuf>,
     /// A hole or a pin that is being dragged on its face (Select tool), with its live distances to the edges.
     hole_drag: Option<edgeedit::HoleDrag>,
     /// `ROLIDIUM_ASYNC_PICK=1`: what is under the pointer comes only from the read-back of the graphics card, as it did before 0.2.2 (a diagnostic switch for the tests).
@@ -684,6 +686,7 @@ impl App {
             edit_bench: None,
             viewport_rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)),
             hover_obj: None,
+            hover_trace: std::env::var_os("ROLIDIUM_HOVER_TRACE").map(Into::into),
             hole_drag: None,
             async_pick_only: std::env::var_os("ROLIDIUM_ASYNC_PICK").is_some(),
             click_log: Vec::new(),
@@ -1009,7 +1012,15 @@ impl App {
                 .collect();
             self.meshes = Arc::new(v);
             self.meshes_changed = true;
+            self.prune_pick_caches();
         }
+    }
+
+    /// The caches of the picking keep only what belongs to the meshes that are shown.
+    fn prune_pick_caches(&self) {
+        let live: std::collections::HashSet<u64> = self.meshes.iter().map(|m| m.stamp).collect();
+        self.pick_cache.borrow_mut().retain(&live);
+        self.edge_screen.borrow_mut().retain(|k, _| live.contains(k));
     }
 
     fn poll_worker(&mut self) {
@@ -1196,6 +1207,7 @@ impl App {
         }
         self.meshes = Arc::new(meshes);
         self.meshes_changed = true;
+        self.prune_pick_caches();
         self.hover_id = ID_NONE;
         if !self.fitted && !self.meshes.is_empty() {
             self.fit_all();
@@ -1432,6 +1444,46 @@ impl App {
         self.doc
             .body(body)
             .is_some_and(|b| b.features.iter().any(|f| f.faces.contains(&FaceId(face))))
+    }
+
+    /// The pick ID that the picture lights up (the face under the pointer), `ID_NONE` when nothing is lit: a tool, an edge or a region under the pointer
+    /// takes the place of the face.
+    fn hover_highlight(&self) -> u32 {
+        if self.sk.is_some()
+            || matches!(self.tool, Tool::Move | Tool::Combine)
+            || self.hover_region.is_some()
+            || self.hover_obj.is_some()
+            || self.pull.is_some()
+            || self.hovered_face().is_none()
+        {
+            ID_NONE
+        } else if self.hovered_face().is_some_and(|(b, f)| self.is_mesh_rest(b, f)) {
+            // what no wall or hole covers is not lit by itself (it would be the whole mesh)
+            ID_NONE
+        } else {
+            self.hover_id
+        }
+    }
+
+    /// For the window test of the highlight: with `ROLIDIUM_HOVER_TRACE=<file>` every frame appends a line (the pointer, what is lit, what the pointer is on).
+    fn trace_hover(&self, pointer: Option<Pos2>, lit: u32) {
+        let Some(path) = &self.hover_trace else { return };
+        use std::io::Write;
+        let lit_face =
+            decode_pick(lit).and_then(|(slot, face)| self.meshes.get(slot as usize).map(|m| (m.id, face)));
+        let line = serde_json::json!({
+            "t": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_secs_f64()),
+            "pointer": pointer.map(|p| [p.x, p.y]),
+            "lit": lit_face,
+            "edge": self.hover_obj.map(|o| format!("{o:?}")),
+            "region": self.hover_region.is_some(),
+            "face": self.hovered_face(),
+        });
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{line}");
+        }
     }
 
     fn hovered_face(&self) -> Option<(BodyId, u32)> {
@@ -4013,23 +4065,12 @@ impl App {
         self.last_cam = self.camera;
         self.last_size = size_px;
         let scene_radius = self.scene_radius();
+        let hover_shown = self.hover_highlight();
+        self.trace_hover(pointer, hover_shown);
         let cb = ViewportCb {
             frame: Frame {
                 camera: self.camera,
-                hover: if self.sk.is_some()
-                    || matches!(self.tool, Tool::Move | Tool::Combine)
-                    || self.hover_region.is_some()
-                    || self.hover_obj.is_some()
-                    || self.pull.is_some()
-                    || self.hovered_face().is_none()
-                {
-                    ID_NONE
-                } else if self.hovered_face().is_some_and(|(b, f)| self.is_mesh_rest(b, f)) {
-                    // what no wall or hole covers is not lit by itself (it would be the whole mesh)
-                    ID_NONE
-                } else {
-                    self.hover_id
-                },
+                hover: hover_shown,
                 selected: self.selected_ids(),
                 body_marks: self.body_marks(),
                 size: size_px,

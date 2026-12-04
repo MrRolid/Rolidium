@@ -101,8 +101,11 @@ pub(super) fn first_visible_hit(
     None
 }
 
-/// Möller–Trumbore: distance along the ray to the triangle, if hit.
+/// Möller–Trumbore: distance along the ray to the triangle, if hit. The barycentric coordinates may be a hair outside the triangle (`SLACK`): the same
+/// number is computed from two triangles that share an edge with different rounding, and with none the ray that meets the shared edge fell through
+/// between them (to the face behind, or to nothing): a face looked like going out for a pixel. A ray that hits two triangles takes the nearer one.
 pub(super) fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    const SLACK: f32 = 2e-5;
     let (e1, e2) = (b - a, c - a);
     let p = d.cross(e2);
     let det = e1.dot(p);
@@ -112,12 +115,12 @@ pub(super) fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Optio
     let inv = 1.0 / det;
     let t = o - a;
     let u = t.dot(p) * inv;
-    if !(0.0..=1.0).contains(&u) {
+    if !(-SLACK..=1.0 + SLACK).contains(&u) {
         return None;
     }
     let q = t.cross(e1);
     let v = d.dot(q) * inv;
-    if v < 0.0 || u + v > 1.0 {
+    if v < -SLACK || u + v > 1.0 + SLACK {
         return None;
     }
     let dist = e2.dot(q) * inv;
@@ -341,11 +344,7 @@ impl App {
             })
             .collect();
         let v = Arc::new(v);
-        let mut c = self.edge_screen.borrow_mut();
-        if c.len() > 16 {
-            c.clear();
-        }
-        c.insert(stamp, (key, v.clone()));
+        self.edge_screen.borrow_mut().insert(stamp, (key, v.clone()));
         v
     }
 
