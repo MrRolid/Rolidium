@@ -98,6 +98,7 @@ rust::Vec<double> face_scales(const Shape& shape);
 rust::String take_stages();
 void set_threads(int32_t n);
 void set_mesh_serial(bool on);
+void set_fuzzy(double v);
 void journal_path(rust::Str path);
 void journal_line(rust::Str line, bool context);
 int32_t crash_count();

@@ -113,6 +113,11 @@ pub(crate) fn set_native_threads(n: usize) {
     native::set_threads(n.min(256) as i32);
 }
 
+/// A fuzzy value (mm) for the boolean operations that the calling thread makes (0 takes it away again).
+pub(crate) fn set_fuzzy_value(v: f64) {
+    native::set_fuzzy(v);
+}
+
 /// Asks the running operation (on any thread) to stop as soon as it can. The flag stays set until [`reset_cancel`].
 pub fn request_cancel() {
     native::set_cancel(true);
@@ -449,6 +454,35 @@ impl Solid {
             (Ok((a0, a1)), Ok((b0, b1))) => (0..3).all(|k| a0[k] <= b1[k] + gap && b0[k] <= a1[k] + gap),
             _ => true,
         }
+    }
+
+    /// The distance of two solids from their meshes (a tree of boxes, deviation 0.01 to 0.1 mm), when they are clearly apart: `Some(distance)` when it is more than the two deviations, `None`
+    /// when they touch, cut each other or the meshes cannot be made (then the exact distance is the way). It takes milliseconds where the exact distance of two lofted bodies takes
+    /// tens of seconds.
+    pub fn quick_distance(&self, other: &Solid) -> Option<f64> {
+        let mesh_of = |s: &Solid| -> Option<(meshdist::MeshTree, f64)> {
+            let (lo, hi) = s.bounding_box().ok()?;
+            let dev = ((hi - lo).length() * 0.001).clamp(0.01, 0.1);
+            let m = s.mesh(dev, 0.5).ok()?;
+            (!m.indices.is_empty()).then(|| (meshdist::MeshTree::new(&m), dev))
+        };
+        let (a, da) = mesh_of(self)?;
+        let (b, db) = mesh_of(other)?;
+        let tol = da + db;
+        let r = a.pair(&b, f64::MAX / 4.0, tol);
+        (!r.crossing && r.distance > tol).then_some(r.distance)
+    }
+
+    /// The solids are apart by more than 1e-6 mm: by the meshes when they say so clearly; a touch or a cut that the meshes see is not measured exactly (the exact distance of two touching
+    /// lofted bodies takes tens of seconds); the exact distance only when the meshes cannot be made.
+    pub fn is_apart(&self, other: &Solid) -> bool {
+        if self.quick_distance(other).is_some() {
+            return true;
+        }
+        if self.bounding_box().is_err() || other.bounding_box().is_err() {
+            return self.distance_to(other).map(|d| d > 1e-6).unwrap_or(false);
+        }
+        false
     }
 
     /// Smallest distance to another solid in mm; 0 when they touch, overlap or one lies inside the other.

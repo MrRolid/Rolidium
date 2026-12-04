@@ -215,6 +215,7 @@ pub mod ffi {
         fn take_stages() -> String;
         fn set_threads(n: i32);
         fn set_mesh_serial(on: bool);
+        fn set_fuzzy(v: f64);
         fn journal_path(path: &str);
         fn journal_line(line: &str, context: bool);
         fn crash_count() -> i32;

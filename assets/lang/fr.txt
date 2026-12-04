@@ -1781,3 +1781,6 @@ view from -Y => vue depuis -Y
 view from +X => vue depuis +X
 view from -Y, +X, +Z => vue depuis -Y, +X, +Z
 there is nothing to write => il n'y a rien à écrire
+Export 3MF => Exporter 3MF
+Exporting 3MF… => Export 3MF…
+3MF (colours, one object for each body) => 3MF (couleurs, un objet par corps)

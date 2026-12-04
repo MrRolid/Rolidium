@@ -392,6 +392,8 @@ static std::atomic<int> g_threads{0};
 static bool run_parallel() { return g_threads.load() != 1; }
 // The mesher runs on one thread for the calling thread while this is set (a mesh that came out with holes is made again so: the parallel mesher of the kernel can leave a hole between faces on some machines).
 static thread_local bool t_mesh_serial = false;
+// A fuzzy value (mm) for the boolean operations of the calling thread: faces that lie on each other within it are taken as one (0: none). The other way of a boolean operation that failed because faces coincide.
+static thread_local double t_fuzzy = 0.0;
 
 struct StageTimer {
     const char* name;
@@ -1535,6 +1537,7 @@ OpResult boolean_op(const Shape& a, const Shape& b, uint32_t op, bool unify) {
         alg->SetArguments(args);
         alg->SetTools(tools);
         alg->SetRunParallel(run_parallel());
+        if (t_fuzzy > 0.0) alg->SetFuzzyValue(t_fuzzy);
         {
             StageTimer st("boolean");
             alg->Build(progress());
@@ -2720,6 +2723,7 @@ void provoke_fault(int32_t kind) {
 }
 
 void set_mesh_serial(bool on) { t_mesh_serial = on; }
+void set_fuzzy(double v) { t_fuzzy = v; }
 
 void set_threads(int32_t n) {
     g_threads.store(n);

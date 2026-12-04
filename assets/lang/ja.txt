@@ -1781,3 +1781,6 @@ view from -Y => -Y から見る
 view from +X => +X から見る
 view from -Y, +X, +Z => -Y, +X, +Z から見る
 there is nothing to write => 書き込むものがありません
+Export 3MF => 3MFを書き出し
+Exporting 3MF… => 3MFを書き出し中…
+3MF (colours, one object for each body) => 3MF（色、ボディごとに1つのオブジェクト）

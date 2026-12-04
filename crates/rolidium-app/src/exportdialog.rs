@@ -31,6 +31,8 @@ pub struct ExportDialog {
     dev_text: String,
     ang_text: String,
     ascii: bool,
+    /// The file is a 3MF file (bodies as objects with their colours) and not an STL file.
+    pub three_mf: bool,
     /// How many bodies and meshes are selected (the option to export only them is offered when there are some), and whether it is chosen.
     pub selected: usize,
     pub only_selected: bool,
@@ -95,6 +97,7 @@ impl ExportDialog {
             dev_text: format!("{}", s.deviation),
             ang_text: format!("{}", s.angle_deg),
             ascii: s.ascii,
+            three_mf: false,
             selected: 0,
             only_selected: false,
             extra_triangles: 0,
@@ -143,8 +146,15 @@ impl ExportDialog {
 
     pub fn full_path(&self) -> PathBuf {
         let mut name = self.name.trim().to_string();
-        if !name.to_lowercase().ends_with(".stl") {
-            name.push_str(".stl");
+        let ext = if self.three_mf { ".3mf" } else { ".stl" };
+        // the other ending of the two is replaced, so that a name taken from the list follows the format that is chosen
+        for other in [".stl", ".3mf"] {
+            if other != ext && name.to_lowercase().ends_with(other) {
+                name.truncate(name.len() - other.len());
+            }
+        }
+        if !name.to_lowercase().ends_with(ext) {
+            name.push_str(ext);
         }
         let dir = self
             .browser
@@ -169,7 +179,7 @@ impl ExportDialog {
         let mut action = DialogAction::None;
         let mut open = self.open;
         let mut content_h = 0.0_f32;
-        let shown = egui::Window::new(tr("Export STL"))
+        let shown = egui::Window::new(if self.three_mf { tr("Export 3MF") } else { tr("Export STL") })
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -230,8 +240,15 @@ impl ExportDialog {
                 });
                 ui.horizontal(|ui| {
                     ui.label(tr("Format:"));
-                    ui.radio_value(&mut self.ascii, false, tr("Binary (smaller)"));
-                    ui.radio_value(&mut self.ascii, true, tr("ASCII (readable)"));
+                    if ui.radio_value(&mut self.three_mf, false, "STL").clicked() {
+                        self.stats = None;
+                    }
+                    ui.radio_value(&mut self.three_mf, true, tr("3MF (colours, one object for each body)"));
+                    if !self.three_mf {
+                        ui.separator();
+                        ui.radio_value(&mut self.ascii, false, tr("Binary (smaller)"));
+                        ui.radio_value(&mut self.ascii, true, tr("ASCII (readable)"));
+                    }
                 });
                 if self.selected > 0 {
                     let before = self.only_selected;

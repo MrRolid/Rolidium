@@ -66,6 +66,8 @@ pub enum Work {
         bodies: Vec<RemeshBody>,
     },
     ExportStl {
+        /// For a 3MF file: the name, the colour and the colours of the faces of each solid (as long as `solids`); `None` for an STL file.
+        three_mf: Option<Vec<ThreeMfBody>>,
         solids: Vec<Solid>,
         /// The meshes (STL) of the document that are exported with the solids as they are.
         meshes: Vec<Arc<rolidium_mesh::TriMesh>>,
@@ -92,6 +94,15 @@ pub enum Work {
         angle_deg: f64,
         flip: bool,
     },
+}
+
+/// What a 3MF file keeps of a body besides its shape.
+#[derive(Clone, Debug)]
+pub struct ThreeMfBody {
+    pub name: String,
+    pub color: [f32; 3],
+    /// The faces that have a colour of their own (face number, colour).
+    pub faces: Vec<(u32, [f32; 3])>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -494,11 +505,15 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
                 .collect()
         })),
         Work::ExportStl {
+            three_mf,
             solids,
             meshes,
             path,
             params,
         } => Done::Export((|| {
+            if let Some(infos) = &three_mf {
+                return write_3mf(&solids, infos, &path, params);
+            }
             let mut tris = 0;
             let mut all = Mesh::default();
             for (k, s) in solids.iter().enumerate() {
@@ -542,6 +557,55 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
             Ok((path, tris))
         })()),
     }
+}
+
+/// A 3MF file: every solid is an object with its name, its colour and the colours of its faces (a mesh with holes is refused, as for an STL file).
+fn write_3mf(solids: &[Solid], infos: &[ThreeMfBody], path: &std::path::Path, params: StlParams) -> Result<(PathBuf, usize), String> {
+    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let rgb = |c: [f32; 3]| [byte(c[0]), byte(c[1]), byte(c[2])];
+    struct Made {
+        name: String,
+        positions: Vec<[f32; 3]>,
+        triangles: Vec<[u32; 3]>,
+        color: [u8; 3],
+        tri_colors: Vec<Option<[u8; 3]>>,
+    }
+    let mut made = Vec::new();
+    for (k, (s, info)) in solids.iter().zip(infos).enumerate() {
+        let (m, used, open) = s
+            .mesh_closed(params.deviation, params.angle_deg.to_radians())
+            .map_err(|e| e.to_string())?;
+        if open > 0 {
+            return Err(crate::i18n::trf(
+                "The mesh of body {} has {} open edges even at the deviation {} mm, so no file was written (a file with holes would not print). Try a deviation of 0.02 to 0.1 mm.",
+                &[(k + 1).to_string(), open.to_string(), used.to_string()],
+            ));
+        }
+        made.push(Made {
+            name: info.name.clone(),
+            positions: m.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
+            triangles: m.indices.as_chunks::<3>().0.to_vec(),
+            color: rgb(info.color),
+            tri_colors: m
+                .tri_face
+                .iter()
+                .map(|f| info.faces.iter().find(|(x, _)| x == f).map(|(_, c)| rgb(*c)))
+                .collect(),
+        });
+    }
+    let parts: Vec<rolidium_mesh::threemf::OutPart> = made
+        .iter()
+        .map(|m| rolidium_mesh::threemf::OutPart {
+            name: &m.name,
+            positions: &m.positions,
+            triangles: &m.triangles,
+            color: m.color,
+            triangle_colors: if m.tri_colors.iter().any(|c| c.is_some()) { &m.tri_colors } else { &[] },
+        })
+        .collect();
+    let bytes = rolidium_mesh::threemf::write(&parts)?;
+    std::fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok((path.to_path_buf(), made.iter().map(|m| m.triangles.len()).sum()))
 }
 
 fn worker_loop(wrx: Receiver<Work>, wtx: Sender<(Done, f32)>, ctx: eframe::egui::Context) {

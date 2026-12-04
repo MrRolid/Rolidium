@@ -156,6 +156,11 @@ impl Alternatives {
         Alternatives { done, fired }
     }
 
+    /// The time is up (the alternatives that are left are not tried).
+    fn expired(&self) -> bool {
+        self.fired.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Stops the timer; true when it had cancelled the kernel (the cancel is taken back).
     fn finish(&self) -> bool {
         use std::sync::atomic::Ordering;
@@ -450,28 +455,34 @@ impl Solid {
         }
         if first.is_err() {
             // a cut that falls into pieces is the caller's business; bodies that are really apart have nothing to check
-            let apart = !self.may_be_within(other, 1e-6)
-                || self.distance_to(other).map(|d| d > 1e-6).unwrap_or(false);
+            let apart = !self.may_be_within(other, 1e-6) || self.is_apart(other);
             lap(&format!("apart={apart}"));
             if apart || (op == BooleanOp::Cut && matches!(first, Err(KernelError::SplitResult))) {
                 return first;
             }
         }
         // a slow operation is not repeated: only the plausibility of the volume is checked
-        if t0.elapsed() > std::time::Duration::from_millis(1500) {
-            return match v1 {
-                Some(v) if plausible(implied(v)) && op_volume_ok(op, va, vb, v, tol) => first,
-                _ => Err(KernelError::InvalidResult),
-            };
+        // a slow operation is not repeated: a plausible result stands; one that is not goes to the fuzzy alternatives only
+        let slow = t0.elapsed() > std::time::Duration::from_millis(1500);
+        if slow {
+            if let Some(v) = v1 {
+                if plausible(implied(v)) && op_volume_ok(op, va, vb, v, tol) {
+                    return first;
+                }
+            }
         }
         lap("before the independent value");
         // an independent value of the common part
-        let x_other: Option<f64> = match op {
-            BooleanOp::Common => self
-                .boolean_pieces(other, BooleanOp::Cut)
-                .ok()
-                .map(|p| va - p.iter().filter_map(|s| s.volume().ok()).sum::<f64>()),
-            _ => vol(&self.boolean(other, BooleanOp::Common)),
+        let x_other: Option<f64> = if slow {
+            None
+        } else {
+            match op {
+                BooleanOp::Common => self
+                    .boolean_pieces(other, BooleanOp::Cut)
+                    .ok()
+                    .map(|p| va - p.iter().filter_map(|s| s.volume().ok()).sum::<f64>()),
+                _ => vol(&self.boolean(other, BooleanOp::Common)),
+            }
         }
         .filter(|x| plausible(*x));
         lap("independent value done");
@@ -484,11 +495,11 @@ impl Solid {
                 return first;
             }
         }
-        if first.is_err() && x_other.is_none() {
+        if first.is_err() && x_other.is_none() && !slow {
             // nothing to compare with and the first way failed: the bodies probably do not meet; the caller explains
             return first;
         }
-        if x1.is_some() && x_other.is_none() {
+        if x1.is_some() && x_other.is_none() && !slow {
             // no second opinion (the independent operation failed, e.g. the bodies do not overlap): the plausible result stands
             if !matches!(op, BooleanOp::Fuse)
                 || v1.is_some_and(|v| v > va.max(vb) + tol || self.fully_contains(other))
@@ -506,7 +517,26 @@ impl Solid {
                 .unwrap_or(20),
         ));
         let mut alts: Vec<(Option<f64>, Result<OpResult>)> = Vec::new();
-        let cut_pieces = self.boolean(other, BooleanOp::Cut);
+        // faces that lie on each other (two bodies that touch with a face, a part cut to the shape of its neighbour) make the exact operation fail or give a wrong volume: the same operation with
+        // a fuzzy value, so that faces that are within a ten thousandth or a thousandth of a millimetre of each other are taken as one
+        for fuzzy in [1e-4, 1e-3] {
+            if budget.expired() {
+                break;
+            }
+            crate::set_fuzzy_value(fuzzy);
+            let r = self.boolean(other, op);
+            crate::set_fuzzy_value(0.0);
+            if log {
+                eprintln!(
+                    "boolean_checked: fuzzy {fuzzy}: {} at {:.1} s, volume {:?} (volumes {va:.1} and {vb:.1})",
+                    if r.is_ok() { "ok" } else { "failed" },
+                    t0.elapsed().as_secs_f64(),
+                    r.as_ref().ok().and_then(|x| x.solid.volume().ok())
+                );
+            }
+            alts.push((Some(fuzzy), r));
+        }
+        let cut_pieces = if slow { Err(KernelError::InvalidResult) } else { self.boolean(other, BooleanOp::Cut) };
         match op {
             BooleanOp::Fuse => {
                 if let Ok(c) = &cut_pieces {
@@ -536,13 +566,16 @@ impl Solid {
         if let Some(x) = x_other {
             candidates.push((x, None));
         }
-        for (_, a) in alts {
+        for (fuzzy, a) in alts {
             if let Ok(mut r) = a {
                 if let Ok(v) = r.solid.volume() {
+                    // a fuzzy result may have a little more volume than the exact one would (the faces that were taken as one leave a sliver): ten times the tolerance
+                    let tol_here = if fuzzy.is_some() { 10.0 * tol } else { tol };
                     let x = implied(v);
-                    if plausible(x) && op_volume_ok(op, va, vb, v, tol) {
+                    let ok_here = x.is_finite() && x >= -tol_here && x <= va.min(vb) + tol_here;
+                    if ok_here && op_volume_ok(op, va, vb, v, tol_here) {
                         r.history = History::default();
-                        candidates.push((x, Some(r)));
+                        candidates.push((x.max(0.0), Some(r)));
                     }
                 }
             }

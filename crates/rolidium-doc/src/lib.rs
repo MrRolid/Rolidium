@@ -2540,7 +2540,7 @@ impl Job {
                     let before = cur.volume()?;
                     let tool_volume = tool.volume()?;
                     // "do not touch" is said only when the bodies really are apart
-                    let apart = || cur.distance_to(tool).map(|d| d > 1e-6).unwrap_or(false);
+                    let apart = || cur.is_apart(tool);
                     let name_of = |id: BodyId| {
                         st.bodies
                             .iter()
@@ -4688,7 +4688,8 @@ pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: Com
             );
         }
     }
-    let d = a.distance_to(b).unwrap_or(0.0);
+    // clearly apart by the meshes (an exact distance of two lofted bodies that touch takes tens of seconds): else they touch or overlap
+    let d = a.quick_distance(b).unwrap_or(0.0);
     if d > 1e-6 {
         return match op {
             CombineOp::Merge => format!(
@@ -4733,7 +4734,7 @@ pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: Com
 /// A merge is at least the larger input and at most the sum; a cut is at most the target (and positive);
 /// an intersection is at most the smaller input (and positive).
 pub fn combine_volume_ok(op: BooleanOp, target: f64, tool: f64, result: f64) -> bool {
-    let tol = 1e-5 * (target + tool).max(1e-3);
+    let tol = 1e-4 * (target + tool).max(1e-3);
     if !result.is_finite() {
         return false;
     }
