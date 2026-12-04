@@ -334,6 +334,25 @@ impl App {
         if !self.measure_active() {
             return;
         }
+        // the shadow of every body that is measured (the area seen along X, Y and Z), from the shape check that runs on a thread of its own
+        let mut body_ids: Vec<BodyId> = Vec::new();
+        for r in &self.measure.results {
+            for e in [&r.a, &r.b] {
+                if let MElem::Edge(b, _) | MElem::Face(b, _) = e {
+                    if !body_ids.contains(b) {
+                        body_ids.push(*b);
+                    }
+                }
+            }
+        }
+        let shadows: Vec<(String, [f64; 3])> = body_ids
+            .into_iter()
+            .filter_map(|id| {
+                let name = self.doc.body(id)?.name.clone();
+                self.shape_info(id).map(|i| (name, i.shadow))
+            })
+            .collect();
+        self.measure_shadows = shadows.len();
         let mut clear = false;
         let mut docks = std::mem::take(&mut self.docks);
         docks.panel(
@@ -375,6 +394,22 @@ impl App {
                             if resp.clicked() {
                                 let v = p.value.trim_end_matches('°').trim_end_matches(" mm").to_string();
                                 ui.ctx().copy_text(v);
+                            }
+                        });
+                    }
+                }
+                if !shadows.is_empty() {
+                    ui.separator();
+                    ui.label(egui::RichText::new(tr("Shadow X / Y / Z")).strong());
+                    for (name, s) in &shadows {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(format!("{name}:")).weak());
+                            let text = format!("{} / {} / {}", fmt_area(s[0]), fmt_area(s[1]), fmt_area(s[2]));
+                            let resp = ui
+                                .add(egui::Label::new(egui::RichText::new(&text).monospace()).sense(Sense::click()))
+                                .on_hover_text(tr("Click to copy the value"));
+                            if resp.clicked() {
+                                ui.ctx().copy_text(format!("{} {} {}", fmt_n(s[0]), fmt_n(s[1]), fmt_n(s[2])));
                             }
                         });
                     }

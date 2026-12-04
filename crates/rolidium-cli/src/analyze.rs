@@ -378,6 +378,147 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
     t
 }
 
+/// Solves the setup of `sf` (the material, the supports, the loads, the printing) on `solid` with elements of `size` mm.
+fn solve_at(sf: &SetupFile, solid: &rolidium_kernel::Solid, size: f64) -> Result<(Analysis, Setup), String> {
+    let surface = surface_of(solid, size)?;
+    let index = SurfaceIndex::new(&surface, size);
+    let material = sf
+        .material
+        .clone()
+        .ok_or("The setup names no material (material steel S235, PLA, ...)")?;
+    let setup = Setup {
+        material,
+        size,
+        supports: sf
+            .supports
+            .iter()
+            .map(|(f, d)| Support {
+                face: resolve_face(&surface, &index, f),
+                x: d[0],
+                y: d[1],
+                z: d[2],
+            })
+            .collect(),
+        loads: sf
+            .loads
+            .iter()
+            .map(|(f, k)| {
+                let face = resolve_face(&surface, &index, f);
+                match k {
+                    LoadKind::Force(v) => Load::Force { face, force: *v },
+                    LoadKind::Pressure(p) => Load::Pressure { face, pressure: *p },
+                }
+            })
+            .collect(),
+        print: sf.print.clone(),
+    };
+    let stop = || rolidium_kernel::cancel_requested();
+    let a = analyze(&surface, &setup, &stop).map_err(|e| e.to_string())?;
+    Ok((a, setup))
+}
+
+/// The default size of the elements for a body: a twentieth of its longest side, at most a third of its thinnest, at least a sixtieth of the longest.
+fn default_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
+    let p = solid.props().map_err(|e| e.to_string())?;
+    let ext = p.max - p.min;
+    Ok((ext.max_element() / 20.0).min(ext.min_element() / 3.0).max(ext.max_element() / 60.0))
+}
+
+/// How much two results may differ for the result to count as settled (the largest stress, 5 %; the largest movement, 3 %).
+pub const SETTLED_STRESS: f64 = 0.05;
+pub const SETTLED_MOVEMENT: f64 = 0.03;
+
+/// The tool `analyze` of the MCP: the setup is given as a few arguments, the body is analysed at the element size asked for and (unless `quick`) once more with elements 1.5 times
+/// smaller, and the answer says whether the largest stress and the largest movement changed by less than the limits ("settled") or not. Returns the text and the picture of the stress map
+/// (of the finer run). `selectors` of faces are the ones of `start_sketch` (`#N`, `+z@0`, `-x/largest`).
+pub fn mcp_analyze(
+    runner: &Runner,
+    args: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(String, Option<Vec<u8>>), String> {
+    let text_arg = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|t| !t.is_empty());
+    let body_n = args.get("body").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+    let id = runner.body_by_number(body_n)?;
+    let body = runner.doc.body(id).ok_or("the body is gone")?;
+    let solid = &body.solid;
+    let material = text_arg("material").ok_or("analyze needs `material` (a name of the table: `rolidium analyze --materials`, for example \"steel S235\" or PLA)")?;
+    let mut lines: Vec<String> = vec![format!("material {material}")];
+    if let Some(sz) = args.get("size").and_then(|v| v.as_f64()) {
+        lines.push(format!("size {sz}"));
+    }
+    let face_of = |sel: &str| -> Result<u32, String> { crate::select_face(solid, sel.trim()).map(|f| f.0) };
+    let items = |k: &str| -> Vec<String> {
+        text_arg(k)
+            .map(|t| t.split(';').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+            .unwrap_or_default()
+    };
+    for it in items("fix") {
+        // `<selector> [x] [y] [z]`: the directions that are held (all when none is named)
+        let mut w = it.split_whitespace();
+        let sel = w.next().ok_or("an item of `fix` is empty")?;
+        let dofs: Vec<&str> = w.collect();
+        lines.push(format!("fix face {}{}", face_of(sel)?, if dofs.is_empty() { String::new() } else { format!(" {}", dofs.join(" ")) }));
+    }
+    for it in items("force") {
+        let mut w = it.split_whitespace();
+        let sel = w.next().ok_or("an item of `force` is empty")?;
+        let v: Vec<&str> = w.collect();
+        if v.len() != 3 {
+            return Err(format!("`force` items are `<face> fx fy fz` in newtons (not '{it}')"));
+        }
+        lines.push(format!("force face {} {} {} {}", face_of(sel)?, v[0], v[1], v[2]));
+    }
+    for it in items("pressure") {
+        let mut w = it.split_whitespace();
+        let sel = w.next().ok_or("an item of `pressure` is empty")?;
+        let p = w.next().ok_or_else(|| format!("`pressure` items are `<face> MPa` (not '{it}')"))?;
+        lines.push(format!("pressure face {} {p}", face_of(sel)?));
+    }
+    if let Some(p) = text_arg("print") {
+        lines.push(format!("print {p}"));
+    }
+    let sf = parse_setup(&lines.join("\n"))?;
+    if sf.supports.is_empty() {
+        return Err("analyze needs `fix`: at least one face that is held (for example \"-z@0\"); without a support the part would fly away".into());
+    }
+    if sf.loads.is_empty() {
+        return Err("analyze needs `force` or `pressure`: something that loads the part".into());
+    }
+    let size = sf.size.map_or_else(|| default_size(solid), Ok)?;
+    let (a1, setup1) = solve_at(&sf, solid, size)?;
+    let quick = args.get("quick").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut text = String::new();
+    let (best, setup_best, size_best) = if quick {
+        (a1, setup1, size)
+    } else {
+        let fine = size / 1.5;
+        let (a2, setup2) = solve_at(&sf, solid, fine)?;
+        let ds = (a2.max_von_mises - a1.max_von_mises).abs() / a2.max_von_mises.max(1e-12);
+        let dm = (a2.max_displacement - a1.max_displacement).abs() / a2.max_displacement.max(1e-12);
+        let settled = ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT;
+        text.push_str(&format!(
+            "SETTLING: with elements of {size:.3} mm the largest stress is {:.2} MPa and the largest movement {:.4} mm; with elements of {fine:.3} mm they are {:.2} MPa and {:.4} mm ({:.1} % and {:.1} % apart). {}\n",
+            a1.max_von_mises, a1.max_displacement, a2.max_von_mises, a2.max_displacement, ds * 100.0, dm * 100.0,
+            if settled {
+                "The result is SETTLED (the largest stress within 5 % and the largest movement within 3 %)."
+            } else {
+                "The result is NOT SETTLED: the largest stress still changes with the size of the elements (a peak at a sharp corner, a hole or a support grows as the elements get smaller). Do not trust the number of the stress; give `size` a smaller value, round the corner, or read the movement and the stress away from the peak."
+            }
+        ));
+        (a2, setup2, fine)
+    };
+    text.push_str(&report(&best, &setup_best, &body.name, size_best));
+    let image = if args.get("image").and_then(|v| v.as_bool()).unwrap_or(true) {
+        Some(stress_image(&best, "iso", 960, 540))
+    } else {
+        None
+    };
+    let png = match image {
+        Some(rgba) => Some(rolidium_render::encode_png(&rgba, 960, 540).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    Ok((text, png))
+}
+
 /// Runs the analysis of the setup file; `base` is the folder that the paths of the file are counted from. Returns the text of the result and the analysis.
 pub fn run_setup(
     setup_text: &str,
@@ -417,40 +558,7 @@ pub fn run_setup(
             .min(ext.min_element() / 3.0)
             .max(ext.max_element() / 60.0)
     });
-    let surface = surface_of(&body.solid, size)?;
-    let index = SurfaceIndex::new(&surface, size);
-    let material = sf
-        .material
-        .clone()
-        .ok_or("The setup names no material (material steel S235, PLA, ...)")?;
-    let setup = Setup {
-        material,
-        size,
-        supports: sf
-            .supports
-            .iter()
-            .map(|(f, d)| Support {
-                face: resolve_face(&surface, &index, f),
-                x: d[0],
-                y: d[1],
-                z: d[2],
-            })
-            .collect(),
-        loads: sf
-            .loads
-            .iter()
-            .map(|(f, k)| {
-                let face = resolve_face(&surface, &index, f);
-                match k {
-                    LoadKind::Force(v) => Load::Force { face, force: *v },
-                    LoadKind::Pressure(p) => Load::Pressure { face, pressure: *p },
-                }
-            })
-            .collect(),
-        print: sf.print.clone(),
-    };
-    let stop = || rolidium_kernel::cancel_requested();
-    let a = analyze(&surface, &setup, &stop).map_err(|e| e.to_string())?;
+    let (a, setup) = solve_at(&sf, &body.solid, size)?;
     let mut text = report(&a, &setup, &body.name, size);
     if let Some((name, view, w, h)) = &sf.image {
         let rgba = stress_image(&a, view, *w, *h);

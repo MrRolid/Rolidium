@@ -289,6 +289,8 @@ pub struct App {
     xray: bool,
     /// Bodies that are shown half transparent, each one alone (the right button menu of a body).
     xray_bodies: std::collections::BTreeSet<BodyId>,
+    /// How many bodies the Measure tool shows a shadow for (the scripted tests read it).
+    measure_shadows: usize,
     /// How clear the X-ray is: 0 solid, 1 invisible (0.8 by default; the right button menu and the tool `set_xray` change it).
     xray_transparency: f32,
     section: viewmodes::SectionUi,
@@ -634,6 +636,7 @@ impl App {
             shell: Default::default(),
             xray: false,
             xray_bodies: Default::default(),
+            measure_shadows: 0,
             xray_transparency: DEFAULT_XRAY_TRANSPARENCY,
             section: Default::default(),
             text: Default::default(),

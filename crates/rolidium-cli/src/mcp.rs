@@ -465,6 +465,9 @@ impl Server {
             return Ok(self.call_live(tool, args));
         }
         if cmd.exec == Exec::Special {
+            if cmd.name == "analyze" {
+                return Ok(self.analyze_tool(args));
+            }
             return Ok(self.render_tool(cmd, args));
         }
         let mut path_error: Option<String> = None;
@@ -658,6 +661,36 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
             text: "The live window is not connected.".into(),
             image: None,
             is_error: true,
+        }
+    }
+
+    /// The tool `analyze`: the strength analysis of one body of the document (the document is not changed).
+    fn analyze_tool(&mut self, args: &Value) -> ToolOutput {
+        let empty = Map::new();
+        let obj = args.as_object().unwrap_or(&empty);
+        self.runner.sync_numbers();
+        let (result, timed_out) = {
+            let obj = obj.clone();
+            self.with_limit(move |r| crate::analyze::mcp_analyze(&*r, &obj))
+        };
+        match result {
+            Ok((text, png)) => ToolOutput {
+                text,
+                image: png,
+                is_error: false,
+            },
+            Err(e) => ToolOutput {
+                text: if timed_out || e.to_lowercase().contains("cancelled") {
+                    format!(
+                        "The analysis took longer than the time limit ({:.0} s) and was cancelled. Make the elements larger (`size`) or use `quick`.",
+                        self.timeout.as_secs_f64()
+                    )
+                } else {
+                    e
+                },
+                image: None,
+                is_error: true,
+            },
         }
     }
 

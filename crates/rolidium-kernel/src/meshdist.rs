@@ -137,6 +137,39 @@ impl MeshTree {
         self.tris.first().map(|t| t[0])
     }
 
+    /// Whether a point lies inside this closed mesh: a ray from it in a direction that no face is square to, and the number of triangles it passes through (odd: inside). The meshes of
+    /// solids are closed and outward; a point that is within a few thousandths of the surface is not reliable, the callers keep a distance.
+    pub fn contains(&self, p: DVec3) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        let d = DVec3::new(0.577_350_3, 0.580_189_4, 0.573_219_1).normalize();
+        let inv = DVec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+        let mut hits = 0u32;
+        let mut stack = vec![0usize];
+        while let Some(i) = stack.pop() {
+            let n = self.nodes[i];
+            // the slab test of the ray with the box of the node
+            let t1 = (n.lo - p) * inv;
+            let t2 = (n.hi - p) * inv;
+            let (tmin, tmax) = (t1.min(t2).max_element(), t1.max(t2).min_element());
+            if tmax < 0.0 || tmin > tmax {
+                continue;
+            }
+            if n.count > 0 {
+                for t in &self.order[n.start as usize..(n.start + n.count) as usize] {
+                    if ray_hits(p, d, &self.tris[*t as usize]) {
+                        hits += 1;
+                    }
+                }
+            } else {
+                stack.push(n.start as usize);
+                stack.push(n.right as usize);
+            }
+        }
+        hits % 2 == 1
+    }
+
     /// The distance of a point to the surface of this mesh.
     pub fn point_distance(&self, p: DVec3) -> f64 {
         if self.nodes.is_empty() {
@@ -167,6 +200,68 @@ impl MeshTree {
             }
         }
         best2.sqrt()
+    }
+
+    /// Points of this surface that are in contact with the other mesh (within `within` mm of it), each with the outward normal of its triangle: the centre of the triangle and the normal, at
+    /// most `max` of them, taken evenly from all that there are. A body whose surface lies on the surface of another one touches it, or lies in it: a point a little inside (the centre
+    /// less the normal times a small distance) tells which (it is in the other body only when the two share volume).
+    pub fn contact_samples(&self, other: &MeshTree, within: f64, max: usize) -> Vec<(DVec3, DVec3)> {
+        let mut found: Vec<u32> = Vec::new();
+        if self.is_empty() || other.is_empty() {
+            return Vec::new();
+        }
+        let w2 = within * within;
+        let mut stack: Vec<(usize, usize)> = vec![(0, 0)];
+        while let Some((a, b)) = stack.pop() {
+            let (na, nb) = (self.nodes[a], other.nodes[b]);
+            if box_distance2(&na, &nb) > w2 {
+                continue;
+            }
+            match (na.count > 0, nb.count > 0) {
+                (true, true) => {
+                    for i in &self.order[na.start as usize..(na.start + na.count) as usize] {
+                        let t1 = &self.tris[*i as usize];
+                        let hit = other.order[nb.start as usize..(nb.start + nb.count) as usize]
+                            .iter()
+                            .any(|j| tri_distance2(t1, &other.tris[*j as usize]) <= w2);
+                        if hit {
+                            found.push(*i);
+                        }
+                    }
+                }
+                (false, true) => {
+                    stack.push((na.start as usize, b));
+                    stack.push((na.right as usize, b));
+                }
+                (true, false) => {
+                    stack.push((a, nb.start as usize));
+                    stack.push((a, nb.right as usize));
+                }
+                (false, false) => {
+                    if size(&na) >= size(&nb) {
+                        stack.push((na.start as usize, b));
+                        stack.push((na.right as usize, b));
+                    } else {
+                        stack.push((a, nb.start as usize));
+                        stack.push((a, nb.right as usize));
+                    }
+                }
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        let step = (found.len() as f64 / max.max(1) as f64).max(1.0);
+        let mut out = Vec::new();
+        let mut at = 0.0;
+        while (at as usize) < found.len() && out.len() < max {
+            let t = &self.tris[found[at as usize] as usize];
+            let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+            if n != DVec3::ZERO {
+                out.push(((t[0] + t[1] + t[2]) / 3.0, n));
+            }
+            at += step;
+        }
+        out
     }
 
     /// The least distance to the other mesh (see [`MeshPair`]); the search stops as soon as a distance of at most `stop_at` is found, or two triangles cross.
@@ -243,6 +338,29 @@ impl MeshTree {
         }
         best
     }
+}
+
+/// A ray from `o` in the direction `d` (forward only) passes through the triangle (Moller and Trumbore).
+fn ray_hits(o: DVec3, d: DVec3, t: &[DVec3; 3]) -> bool {
+    let e1 = t[1] - t[0];
+    let e2 = t[2] - t[0];
+    let h = d.cross(e2);
+    let a = e1.dot(h);
+    if a.abs() < 1e-14 {
+        return false;
+    }
+    let f = 1.0 / a;
+    let s = o - t[0];
+    let u = f * s.dot(h);
+    if !(0.0..=1.0).contains(&u) {
+        return false;
+    }
+    let q = s.cross(e1);
+    let v = f * d.dot(q);
+    if v < 0.0 || u + v > 1.0 {
+        return false;
+    }
+    f * e2.dot(q) > 1e-9
 }
 
 /// The ends of the edges of `t` that cut through `other` and lie behind it (on the inner side of the outward triangle).
@@ -378,7 +496,7 @@ fn tri_distance2(t1: &[DVec3; 3], t2: &[DVec3; 3]) -> f64 {
     best
 }
 
-/// A segment `p`-`q` cuts through the inside of the triangle (not along its plane, and not at its ends or edges within a small margin).
+/// A segment `p`-`q` cuts through the triangle (not along its plane, and not only with its ends).
 fn segment_crosses_tri(p: DVec3, q: DVec3, t: &[DVec3; 3]) -> bool {
     let dir = q - p;
     let e1 = t[1] - t[0];
@@ -392,16 +510,18 @@ fn segment_crosses_tri(p: DVec3, q: DVec3, t: &[DVec3; 3]) -> bool {
     let f = 1.0 / a;
     let s = p - t[0];
     let u = f * s.dot(h);
-    let margin = 1e-6;
-    if u < margin || u > 1.0 - margin {
+    // the edge may hit the triangle on its own edge (the diagonal of a face that two boxes share the middle of): the hit counts; the ends of the segment do not (a segment that only reaches the plane touches)
+    let inside = 1e-9;
+    if u < -inside || u > 1.0 + inside {
         return false;
     }
     let qv = s.cross(e1);
     let v = f * dir.dot(qv);
-    if v < margin || u + v > 1.0 - margin {
+    if v < -inside || u + v > 1.0 + inside {
         return false;
     }
     let tt = f * e2.dot(qv);
+    let margin = 1e-6;
     tt > margin && tt < 1.0 - margin
 }
 
@@ -463,6 +583,15 @@ mod tests {
         assert!(r.crossing && r.distance == 0.0, "{r:?}");
         // a cube that cuts 5 mm into the other: the depth is about that
         assert!(r.depth > 4.0 && r.depth < 12.0, "{r:?}");
+    }
+
+    #[test]
+    fn a_point_is_inside_a_closed_mesh_or_not() {
+        let a = MeshTree::new(&cube(Vec3::ZERO, 5.0));
+        assert!(a.contains(DVec3::new(0.3, 0.2, 0.1)));
+        assert!(a.contains(DVec3::new(4.9, -4.9, 4.9)));
+        assert!(!a.contains(DVec3::new(5.1, 0.0, 0.0)));
+        assert!(!a.contains(DVec3::new(0.0, 0.0, 9.0)));
     }
 
     #[test]

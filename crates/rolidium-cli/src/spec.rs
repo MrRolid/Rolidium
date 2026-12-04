@@ -362,6 +362,28 @@ pub static COMMANDS: &[Cmd] = &[
         "",
     )),
     files(c(
+        "export-3mf",
+        "export_3mf",
+        "Write the bodies as a 3MF file (the format of the 3MF Consortium that slicers read; units mm): every body is an object of its own with its name, its colour and the colours of the faces that have a colour of their own, so a multicolour print can be set up in the slicer. Without `body` or `bodies` all the visible bodies go into one file; with `bodies` (a list of numbers) only those. A body whose mesh has holes is refused (a coarser deviation is tried first and told).",
+        &[
+            p("path", Kind::Path, "File to write, for example part.3mf"),
+            p("deviation", Kind::Num, "Largest distance of the triangles from the true surface (default 0.02)")
+                .unit("mm")
+                .opt()
+                .word("--deviation")
+                .range(0.001, 10.0),
+            p("angle", Kind::Num, "Largest angle between neighbouring triangles (default 10)")
+                .unit("degrees")
+                .opt()
+                .word("--angle")
+                .range(1.0, 90.0),
+            BODY,
+            BODIES,
+        ],
+        false,
+        "",
+    )),
+    files(c(
         "export-step",
         "export_step",
         "Write a body as a STEP file (for other CAD programs). Without `body` or `bodies` all the bodies go into one file; with `bodies` (a list of numbers) only those.",
@@ -1238,6 +1260,28 @@ Where the observer stands: top = +z (above, X to the right, Y up); bottom = -z; 
         false,
         "",
     ),
+    Cmd {
+        name: "analyze",
+        tool: "analyze",
+        summary: "Strength analysis of one body (a prototype, D95 to D98, docs/SIMULATION.md): linear elasticity on a mesh of tetrahedra with ten nodes, one material, ideal connections: an ESTIMATE. Give the `material` (a name of the table: steel S235, aluminium 6061-T6, PLA, PETG ...), what is held (`fix`: faces by a selector, `-z@0`, `#5`, or `-x/largest`, several separated by `;`, each with the directions that are held, `-x x y`, default all), and the load (`force`: `<face> fx fy fz` in newtons spread over the face, several separated by `;`; `pressure`: `<face> MPa`). \
+Answers with the largest stress (von Mises) and movement and where they are, the smallest safety factor (yield strength / largest stress), the check of the forces, **and whether the result is settled**: the body is solved twice (elements of `size` mm and 1.5 times smaller), and when the largest stress or movement changes by more than 5 % or 3 % the answer says NOT SETTLED (a stress at a sharp corner, a hole or a support grows without limit as the elements get smaller): then do not trust the stress, make `size` smaller, round the corner, or read the safety away from the peak. A picture of the stress map on the deformed part comes with the answer. \
+`print` (the direction of printing and the strength across the layers as a part of the strength along them, for example \"z 0.5\") adds a second safety factor for a printed part; a printed part is an estimate that a real print may not reach: test one. Use it in a loop: analyze, change the model (a rib, a thicker wall, a round), analyze again, until the safety factor is enough (2 or more for a part that carries a load). Example: {\"material\":\"aluminium 6061-T6\",\"fix\":\"-z@0\",\"force\":\"+x@2.5 200 0 0\"}.",
+        params: &[
+            BODY,
+            p("material", Kind::Name, "A material of the table (steel S235, aluminium 6061-T6, PLA, ...) or custom E=3500 nu=0.36 yield=50 density=1.24e-9"),
+            p("fix", Kind::Name, "The faces that are held: selectors (#N, -z@0, -x/largest) with optional directions, separated by ;"),
+            p("force", Kind::Name, "<face> fx fy fz in newtons, several separated by ;").opt(),
+            p("pressure", Kind::Name, "<face> MPa (presses on the face), several separated by ;").opt(),
+            p("size", Kind::Num, "Size of the elements (default a twentieth of the longest side)").unit("mm").opt().range(0.05, 1.0e4),
+            p("print", Kind::Name, "A printed part: the direction of printing (x, y, z) and the strength across the layers as a part of the strength along them, for example z 0.5").opt(),
+            p("quick", Kind::Flag, "Solve once, without the check of settling").opt(),
+            p("image", Kind::Flag, "Return the picture of the stress map (default true; send false to skip it)").opt(),
+        ],
+        changes: false,
+        files: false,
+        exec: Exec::Special,
+        example: "",
+    },
     Cmd {
         name: "render",
         tool: "render_view",

@@ -406,8 +406,25 @@ pub fn find_collisions_job(
                         if slow_log {
                             eprintln!("mesh pair {} | {}: distance {:.4}, crossing {}, depth {:.4}, tol {:.4}, lies_in {}", a.name, b.name, m.distance, m.crossing, m.depth, tol, lies_in);
                         }
-                        // surfaces that cross by no more than the deviation of the meshes only touch (the meshes of two coincident faces cut each other a little): no volume to measure
-                        if (m.crossing && m.depth > 1.5 * tol + 0.02) || lies_in {
+                        // surfaces that touch or cross may be the surfaces of two bodies that only touch (the meshes of two coincident faces cut each other a little) or of two that share volume (two aligned
+                        // boxes whose faces coincide have no crossing at all): a point a little inside the surface of one, where it is in contact with the other, that lies in the other says that they
+                        // share volume; only then the kernel measures it
+                        let near_contact = !lies_in && (m.crossing || m.distance <= tol);
+                        let in_each_other = near_contact && {
+                            let inward = 2.0 * tol + 0.01;
+                            let a_in_b = ta
+                                .0
+                                .contact_samples(&tb.0, tol, 12)
+                                .into_iter()
+                                .any(|(c, n)| tb.0.contains(c - n * inward));
+                            a_in_b
+                                || tb
+                                    .0
+                                    .contact_samples(&ta.0, tol, 12)
+                                    .into_iter()
+                                    .any(|(c, n)| ta.0.contains(c - n * inward))
+                        };
+                        if lies_in || in_each_other {
                             a.solid.shared_volume(&b.solid).map(|sh| (0.0, sh))
                         } else if m.distance <= tol {
                             Ok((0.0, 0.0))

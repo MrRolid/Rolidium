@@ -2190,6 +2190,99 @@ Try a deviation of 0.02 to 0.1 mm, or a larger angle, or check the body (describ
                 f.flush().map_err(|e| e.to_string())?;
                 self.say(format!("wrote {path} ({} triangles)", mesh.triangle_count()));
             }
+            "export-3mf" => {
+                let path = w.get(1).ok_or("export-3mf needs a file name")?;
+                // `body N` or `bodies N M ...` export those, else all the bodies go into one file as objects of their own
+                let ids: Vec<BodyId> = if self.target_body.is_some() {
+                    self.scope_bodies()?
+                } else {
+                    self.doc.bodies().iter().filter(|b| b.visible).map(|b| b.id).collect()
+                };
+                if ids.is_empty() {
+                    self.first_body()?;
+                }
+                let (mut dev, mut ang) = (0.02_f64, 10.0_f64);
+                let mut k = 2;
+                while k < w.len() {
+                    match w[k] {
+                        "--deviation" => {
+                            dev = w.get(k + 1).and_then(|v| v.parse().ok()).ok_or("--deviation needs a number (mm)")?;
+                            k += 1;
+                        }
+                        "--angle" => {
+                            ang = w.get(k + 1).and_then(|v| v.parse().ok()).ok_or("--angle needs a number (degrees)")?;
+                            k += 1;
+                        }
+                        other => return Err(format!("unknown option '{other}'")),
+                    }
+                    k += 1;
+                }
+                if !(0.001..=10.0).contains(&dev) || !(1.0..=90.0).contains(&ang) {
+                    return Err("deviation must be 0.001..10 mm and angle 1..90 degrees".into());
+                }
+                let to_byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let rgb = |c: [f32; 3]| [to_byte(c[0]), to_byte(c[1]), to_byte(c[2])];
+                struct Made {
+                    name: String,
+                    positions: Vec<[f32; 3]>,
+                    triangles: Vec<[u32; 3]>,
+                    color: [u8; 3],
+                    tri_colors: Vec<Option<[u8; 3]>>,
+                }
+                let mut made: Vec<Made> = Vec::new();
+                let mut coarser: Vec<String> = Vec::new();
+                for id in &ids {
+                    let b = self.doc.body(*id).unwrap();
+                    let (m, used, open) = b.solid.mesh_closed(dev, ang.to_radians()).map_err(|e| e.to_string())?;
+                    if open > 0 {
+                        return Err(format!(
+                            "The mesh of body {} '{}' has {open} open edge(s) at the deviation {dev} mm and at the coarser ones up to {used} mm, so no file was written (a file with holes would not print). \
+Try a deviation of 0.02 to 0.1 mm, or check the body (describe_model shows valid=false for a broken body).",
+                            self.body_label(*id),
+                            b.name
+                        ));
+                    }
+                    if used > dev {
+                        coarser.push(format!("body {} '{}': {used} mm", self.body_label(*id), b.name));
+                    }
+                    let faces = self.doc.face_colors_of(*id);
+                    let tri_colors: Vec<Option<[u8; 3]>> = m
+                        .tri_face
+                        .iter()
+                        .map(|f| faces.iter().find(|(x, _)| x == f).map(|(_, c)| rgb(*c)))
+                        .collect();
+                    made.push(Made {
+                        name: b.name.clone(),
+                        positions: m.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
+                        triangles: m.indices.as_chunks::<3>().0.to_vec(),
+                        color: rgb(b.color),
+                        tri_colors,
+                    });
+                }
+                if !coarser.is_empty() {
+                    self.say(format!("the mesh at {dev} mm had holes, so a coarser deviation was used: {}", coarser.join("; ")));
+                }
+                let parts: Vec<rolidium_mesh::threemf::OutPart> = made
+                    .iter()
+                    .map(|m| rolidium_mesh::threemf::OutPart {
+                        name: &m.name,
+                        positions: &m.positions,
+                        triangles: &m.triangles,
+                        color: m.color,
+                        triangle_colors: if m.tri_colors.iter().any(|c| c.is_some()) { &m.tri_colors } else { &[] },
+                    })
+                    .collect();
+                let bytes = rolidium_mesh::threemf::write(&parts)?;
+                std::fs::write(path, &bytes).map_err(|e| e.to_string())?;
+                let coloured: usize = made.iter().map(|m| m.tri_colors.iter().filter(|c| c.is_some()).count()).sum();
+                self.say(format!(
+                    "wrote {path}: {} object(s), {} triangles, {} bytes{}",
+                    made.len(),
+                    made.iter().map(|m| m.triangles.len()).sum::<usize>(),
+                    bytes.len(),
+                    if coloured > 0 { format!(", {coloured} triangles with a colour of their own") } else { String::new() }
+                ));
+            }
             "export-step" => {
                 let path = w.get(1).ok_or("export-step needs a file name")?;
                 // `body N` exports that body, else all bodies go into one file

@@ -331,6 +331,7 @@ impl App {
             "sketch_entities": self.doc.sketches().iter().map(|s| s.sketch.entities().iter().map(|(_, e)| format!("{e:?}")).collect::<Vec<_>>()).collect::<Vec<_>>(),
             "shell_ui": json!({"closed": self.shell.closed, "round_fit": self.shell.round_fit, "thicken": self.shell.thicken, "saved_view": self.tool_view_saved.is_some()}),
             "body_dim_rects": self.body_dims.rects,
+            "measure_shadows": self.measure_shadows,
             "view": json!({"xray": self.xray, "xray_transparency": self.xray_transparency, "xray_bodies": self.xray_bodies.iter().collect::<Vec<_>>(), "section": {"on": self.section.on, "axis": self.section.axis, "pos": round3(self.section.pos), "flip": self.section.flip, "lo": round3(self.section.lo), "hi": round3(self.section.hi), "by_tool": self.section.by_tool}}),
             "entities_selected": self.entity_multi.len().max(usize::from(self.entity_sel.is_some())),
             "pieces": self.sk.as_ref().map(|s| json!({"available": s.pieces_available(), "editing": s.pieces_edit, "text": s.pieces_text, "n": s.pieces()})),
