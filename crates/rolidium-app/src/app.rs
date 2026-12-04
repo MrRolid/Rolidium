@@ -6236,7 +6236,6 @@ impl eframe::App for App {
                                         }
                                     });
                                 self.checks_ui(ui);
-                                self.analysis_ui(ui);
                                 if let Some((cmd, text)) = tree_cmd {
                                     self.run_doc_command(cmd, text);
                                 }
@@ -6387,6 +6386,8 @@ impl eframe::App for App {
                                         ui.label(trf("Holes: {}", &[r.holes.len().to_string()]));
                                     }
                                 }
+                                // under the selection: the faces that are marked there are the ones that the analysis holds and loads
+                                self.analysis_ui(ui);
                             });
                     }
                 });

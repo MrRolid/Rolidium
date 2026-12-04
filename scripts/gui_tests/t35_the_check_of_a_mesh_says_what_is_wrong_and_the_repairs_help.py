@@ -5,6 +5,7 @@
 work at once (the scale); a mesh with a loose joint and a turned triangle offers "Join the loose joints", then "Turn them outwards", each result is one sentence that is
 no error, and at the end "The mesh is fine for printing"; a mesh whose two parts touch along an edge says what that is and offers to separate them (since 0.3.2); the repair makes it two pieces."""
 # FIXTURE: box 5 5 5
+# SCREEN: 1280x960
 from guitest import *
 
 W = os.environ["ROLIDIUM_WORK"]
@@ -35,10 +36,10 @@ check("mesh_check" in p["widgets"] and "mesh_merge" in p["widgets"], "the button
 check("mesh_orient" not in p["widgets"], "the turning is not offered while there are joints to join")
 shot("01-check")
 # the other buttons work at once: a scale of 2 in x
-click(*screen(p, "mesh_scale_x"))
+click(*steady("mesh_scale_x"))
 key("a", ctrl=True)
 type_text("2")
-click(*screen(p, "mesh_scale_apply"))
+click(*steady("mesh_scale_apply"))
 p = wait_for(lambda q: q["status"] != "" and close(q["meshes"][0]["bbox"][3] - q["meshes"][0]["bbox"][0], 20.0, 0.01), "the scale worked without selecting the body again", 30)
 # the mesh stays selected after the scale: its panel goes on working (checking again needs no new click on the body)
 p = settle(0.6)
