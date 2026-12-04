@@ -101,6 +101,8 @@ that was of no use.) The largest stress of all is at the end of the held face (a
 | 2.2 mm | 15 466 | 51.38 MPa | 0.2226 mm | 19.7 s | 23.2 degrees |
 | 1.6 mm | 21 477 | 52.04 MPa | 0.2232 mm | 24.5 s | 18.0 degrees |
 
+Finer meshes of the same bracket in the packaged program (a machine of a load of 17 to 26): at 1.3 mm 31 295 elements, 34 s (mesh 6.7 s, solution 26.9 s); at 1.1 mm 64 886 elements, 87 s (mesh 12.4 s, solution 72.0 s), and the stress that can be believed is then 57.4 MPa: **the peak at the bend still rises by 10 % between 1.6 and 1.1 mm**, so the check of settling over three meshes of 3.0, 2.0 and 1.3 mm would say what it should: the two finest differ by more than 5 % when the start is that fine. The goal of 50 000 elements in under a minute is not shown here (65 000 took 87 s, the solution is four fifths of it); it was not measured on the computer of the person.
+
 The quality of the meshes: the angles between the faces 11 to 28 degrees at the smallest and 135 to 158 at the largest, the elements fill 99.7 to 100.2 % of the volume of the surface (nothing is lost at the boundary), the nodes of the boundary lie on the surface within 1e-6 mm.
 
 ### Time and size
