@@ -515,20 +515,30 @@ pub fn mcp_analyze(
         (a1, setup1, size)
     } else {
         let fine = size / 1.5;
-        let (a2, setup2) = solve_at(&sf, solid, fine)?;
-        let ds = (a2.max_von_mises - a1.max_von_mises).abs() / a2.max_von_mises.max(1e-12);
-        let dm = (a2.max_displacement - a1.max_displacement).abs() / a2.max_displacement.max(1e-12);
-        let settled = ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT;
-        text.push_str(&format!(
-            "SETTLING: with elements of {size:.3} mm the largest stress is {:.2} MPa and the largest movement {:.4} mm; with elements of {fine:.3} mm they are {:.2} MPa and {:.4} mm ({:.1} % and {:.1} % apart). {}\n",
-            a1.max_von_mises, a1.max_displacement, a2.max_von_mises, a2.max_displacement, ds * 100.0, dm * 100.0,
-            if settled {
-                "The result is SETTLED (the largest stress within 5 % and the largest movement within 3 %)."
-            } else {
-                "The result is NOT SETTLED: the largest stress still changes with the size of the elements (a peak at a sharp corner, a hole or a support grows as the elements get smaller). Do not trust the number of the stress; give `size` a smaller value, round the corner, or read the movement and the stress away from the peak."
+        match solve_at(&sf, solid, fine) {
+            Ok((a2, setup2)) => {
+                let ds = (a2.max_von_mises - a1.max_von_mises).abs() / a2.max_von_mises.max(1e-12);
+                let dm = (a2.max_displacement - a1.max_displacement).abs() / a2.max_displacement.max(1e-12);
+                let settled = ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT;
+                text.push_str(&format!(
+                    "SETTLING: with elements of {size:.3} mm the largest stress is {:.2} MPa and the largest movement {:.4} mm; with elements of {fine:.3} mm they are {:.2} MPa and {:.4} mm ({:.1} % and {:.1} % apart). {}\n",
+                    a1.max_von_mises, a1.max_displacement, a2.max_von_mises, a2.max_displacement, ds * 100.0, dm * 100.0,
+                    if settled {
+                        "The result is SETTLED (the largest stress within 5 % and the largest movement within 3 %)."
+                    } else {
+                        "The result is NOT SETTLED: the largest stress still changes with the size of the elements (a peak at a sharp corner, a hole or a support grows as the elements get smaller). Do not trust the number of the stress; give `size` a smaller value, round the corner, or read the safety away from the peak."
+                    }
+                ));
+                (a2, setup2, fine)
             }
-        ));
-        (a2, setup2, fine)
+            Err(e) => {
+                // the finer mesh could not be solved (a feature smaller than an element, a support that lost its nodes): the first result stands, and it is not checked
+                text.push_str(&format!(
+                    "SETTLING: the check with elements of {fine:.3} mm could not be made ({e}); the result with {size:.3} mm is NOT SETTLED (not checked). Try another `size` (the check needs a size and a size 1.5 times smaller that both work).\n"
+                ));
+                (a1, setup1, size)
+            }
+        }
     };
     text.push_str(&report(&best, &setup_best, &body.name, size_best));
     let image = if args.get("image").and_then(|v| v.as_bool()).unwrap_or(true) {
