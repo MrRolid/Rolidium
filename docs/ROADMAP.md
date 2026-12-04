@@ -301,3 +301,7 @@ What is finished is listed in the [changelog](../CHANGELOG.md). Items that were 
   browser: the program downloads and starts nothing) and *Skip this version*. `rolidium cli`, `rolidium mcp`, `--selftest`, `--bench`, `--diagnose` and `ROLIDIUM_OFFLINE=1` never do it. See [PRIVACY.md](PRIVACY.md).
 * **Sending diagnostics** (0.2.0), only when the person asks: they see what is sent (every file with a check box, the picture of the window first), can add a note and an e-mail, and nothing leaves before they confirm.
 * **Packages for Linux** (0.2.0): a `.deb`, an `.AppImage` and the tar.gz, made by `scripts/package.sh` together with the Windows zip.
+
+## State after the step 0.4.3 (development)
+
+Done: the strength analysis has a mesher that follows the surface (Netgen, D121), the recovery of the stress over patches, a check of settling over three meshes, the panel Analysis in the window with the setup in the file (D122) and a verification table (the beam, the plate with a hole, the thick pipe, the bracket). Open: the map of the stress on the part in the 3D view, the adaptive refinement by the error of the elements, the spline tool and the Hole tool in the window (parameters kept as a link), the face numbers through the history of the kernel, a long operation of the MCP as a background job, the merge of many bodies by a tree.

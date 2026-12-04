@@ -240,3 +240,17 @@ as it was saved (a later recalculation by the older program does not do the tool
 The keys are the ids of the bodies (and links) in the file, the values their numbers (from 1, none twice). `next_body` and `next_link` are the next numbers to give: a number that was handed out is never given to another body, also not when the body
 with the highest number was deleted before the file was saved. A file without `numbers` (made before 0.4.2) gets the numbers 1, 2, 3 ... in the order of its bodies when it is opened, and writes `numbers` when it is saved. A damaged entry (a number twice, a body that is not in the file) is ignored.
 Rolidium 0.4.1 and older ignore the key and write it back unchanged (the unknown keys of the manifest are kept), so a file that passes through them keeps its numbers as long as no body is added or removed there; the format version stays 2.
+
+## The setup of the strength analysis (0.4.3, D122)
+
+`manifest.json` may contain `"analysis"`: what the panel Analysis of the window was given, so that the file keeps it and the MCP tool `analyze` calculates the same. 0.4.2 and earlier ignore it (unknown fields of the manifest are kept).
+
+```
+"analysis": {"version": 1, "material": "aluminium 6061-T6", "size": "",
+  "fixed": [{"body": 1, "point": [40.0, -20.0, 5.0], "label": "Body 1 #5"}],
+  "loads": [{"kind": "force", "face": {"body": 1, "point": [2.5, -20.0, 45.0], "label": "Body 1 #6"}, "newtons": 200.0, "dir": [1.0, 0.0, 0.0]},
+            {"kind": "pressure", "face": {"body": 1, "point": [...], "label": "..."}, "mpa": 2.5}],
+  "print_axis": 2, "print_percent": 50.0}
+```
+
+`body` is the position of the body in the document (from 1); a face is given by a point on it (the numbers of faces change with every operation): it is the face of the body that is closest to the point. `material` is a name of the table of the materials, `size` the size of the elements in mm (empty: automatic), `print_axis` the direction of printing (0, 1, 2 for X, Y, Z) and `print_percent` the strength across the layers in per cent of the strength along them (used for a printed material).

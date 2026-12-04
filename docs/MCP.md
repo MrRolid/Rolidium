@@ -251,3 +251,7 @@ An angle bracket with a hole, from an empty document to an STL file and a pictur
 ## Later
 
 Connecting the server to a **running window**, so that the user sees the changes live, is planned (see `docs/ROADMAP.md`).
+
+## `analyze` in 0.4.3
+
+The mesh is made by Netgen (a graded mesh that follows the curvature, the quality of it is in the answer), the stress is recovered over patches, and the check of settling goes over up to three meshes until the stress that can be believed changes by less than 5 % and the movement by less than 3 %; the stress at the end of a support or a load and at a sharp inner edge is a singularity and is left out of it (the answer says so). With no `material`, no `fix` and no `force` or `pressure` the tool calculates the setup that the panel Analysis of the window saved in the document. Example: `examples/live/bracket.py` (the bracket without a rib: safety 1.44; with a rib of 4 mm: 3.6).

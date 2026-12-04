@@ -64,6 +64,10 @@ screenshots) and, if `target/` is still over 25 GB, the Windows and debug builds
 lavapipe is enough), and one that runs the real window in a virtual X server: it needs `xvfb-run` (`sudo apt install xvfb`) and fails
 on purpose when it is missing.
 
+## Where Netgen comes from (0.4.3)
+
+The volume mesh of the strength analysis is made by Netgen (the library nglib 6.2.2608, LGPL-2.1), linked statically. `crates/rolidium-netgen/build.rs` looks for it in this order: **`ROLIDIUM_NETGEN_ROOT`** (a directory with `include/nglib.h` and `lib/libnglib.a`, `libngcore.a`, `libz.a`), then the archive `netgen-6_2_2608-x86_64_unknown_linux_gnu.tar.gz` (or `...x86_64_pc_windows_gnu.tar.gz` for the Windows build) in `$ROLIDIUM_VENDOR_DIR` or `~/rolidium-vendor/`, whose SHA-256 is checked against `third_party/netgen/SHA256SUMS`. Nothing is downloaded by `cargo`. To make the archives: `third_party/netgen/build-netgen.sh` (git, cmake, ninja, g++, curl; for Windows `x86_64-w64-mingw32-g++-posix`): it clones the tag, applies `third_party/netgen/netgen-mingw.patch` and builds both (about 8 minutes on 12 cores); the checksums it prints go to `SHA256SUMS`.
+
 ## Where Open CASCADE comes from
 
 Rolidium uses [Open CASCADE Technology](https://dev.opencascade.org/) (OCCT) 8.0.1 as its geometry kernel, linked **statically**. You do

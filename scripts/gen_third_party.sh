@@ -67,6 +67,29 @@ cat third_party/manifold/LICENSE
 cat <<'EOF'
 
 
+PART 2A. NETGEN (volume mesh of the strength analysis)
+------------------------------------------------------
+
+The program contains the library nglib of the mesh generator Netgen, linked statically, and zlib.
+
+  Version:   Netgen 6.2.2608 (git tag v6.2.2608)
+  Licence:   GNU Lesser General Public License version 2.1 (the text follows)
+  Copyright: Joachim Schoeberl and the Netgen authors
+  Website:   https://ngsolve.org and https://github.com/NGSolve/netgen
+  Source:    the tag above of that repository; the changes of the build files that a cross build for Windows
+             needs are in third_party/netgen/netgen-mingw.patch, the way to build the static libraries is
+             third_party/netgen/build-netgen.sh of the Rolidium source code (BUILDING.md). With the source
+             code of Rolidium you can build the programs with a modified Netgen (variable ROLIDIUM_NETGEN_ROOT)
+             and so relink them, as the licence asks.
+  zlib 1.3.1, Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler, the zlib licence (https://zlib.net/zlib_license.html).
+
+----- GNU Lesser General Public License, version 2.1 (Netgen) -----
+
+EOF
+cat assets/legal/LICENSE_LGPL_21.txt
+cat <<'EOF'
+
+
 PART 3. FONTS
 -------------
 
