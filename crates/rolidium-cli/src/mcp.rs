@@ -526,9 +526,9 @@ impl Server {
                 if cmd.changes {
                     let summary = self.change_summary(&snap);
                     // a tool that makes a body starts its answer with that body: "body 3 'Box' new (...)", so that the number is the first thing an agent reads
-                    let makes = summary
-                        .strip_prefix("Changed: ")
-                        .filter(|r| r.starts_with("body ") && r.split(';').next().is_some_and(|f| f.contains("' new")));
+                    let makes = summary.strip_prefix("Changed: ").filter(|r| {
+                        r.starts_with("body ") && r.split(';').next().is_some_and(|f| f.contains("' new"))
+                    });
                     match makes {
                         Some(rest) if cmd.name != "open" => {
                             let mut out = rest.to_string();

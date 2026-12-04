@@ -127,6 +127,47 @@ impl Profile {
     }
 }
 
+/// The time that the other ways of a boolean operation may take: a helper thread cancels the kernel when it is used up.
+struct Alternatives {
+    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    fired: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Alternatives {
+    fn start(limit: std::time::Duration) -> Alternatives {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let fired = std::sync::Arc::new(AtomicBool::new(false));
+        let (d, f) = (done.clone(), fired.clone());
+        let already = crate::cancel_requested();
+        std::thread::spawn(move || {
+            let t0 = std::time::Instant::now();
+            while t0.elapsed() < limit {
+                if d.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if !d.load(Ordering::SeqCst) && !already {
+                f.store(true, Ordering::SeqCst);
+                crate::request_cancel();
+            }
+        });
+        Alternatives { done, fired }
+    }
+
+    /// Stops the timer; true when it had cancelled the kernel (the cancel is taken back).
+    fn finish(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        self.done.store(true, Ordering::SeqCst);
+        let fired = self.fired.load(Ordering::SeqCst);
+        if fired {
+            crate::reset_cancel();
+        }
+        fired
+    }
+}
+
 impl Solid {
     /// Extrudes a planar profile lying on the plane `(origin, normal, x_dir)` by `distance` along the normal.
     pub fn extrude_profile(
@@ -452,7 +493,14 @@ impl Solid {
             }
         }
         lap("other ways");
-        // other ways to the same result
+        // other ways to the same result. Bodies whose faces lie on each other can keep the kernel busy for minutes in these, so the other ways have a time of their own: when it is up
+        // they are cancelled (the cancel of the whole call is not touched) and the operation is refused with the explanation
+        let budget = Alternatives::start(std::time::Duration::from_secs(
+            std::env::var("ROLIDIUM_ALTERNATIVES_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(20),
+        ));
         let mut alts: Vec<(Option<f64>, Result<OpResult>)> = Vec::new();
         let cut_pieces = self.boolean(other, BooleanOp::Cut);
         match op {
@@ -471,6 +519,11 @@ impl Solid {
                     alts.push((None, self.boolean(&c.solid, BooleanOp::Cut)));
                 }
             }
+        }
+        lap("the other ways are done");
+        if budget.finish() {
+            lap("the other ways ran out of time");
+            return Err(KernelError::InvalidResult);
         }
         let mut candidates: Vec<(f64, Option<OpResult>)> = Vec::new();
         if let (Some(x), Ok(r)) = (x1, first) {

@@ -272,6 +272,7 @@ impl App {
                             CollisionKind::Overlap => 0,
                             CollisionKind::Touch => 1,
                             CollisionKind::Near => 2,
+                            CollisionKind::Boxes => 3,
                         },
                         p.a.min(p.b),
                         p.a.max(p.b),
@@ -289,6 +290,7 @@ impl App {
                         CollisionKind::Overlap => trf("{} and {}: overlap {} mm³", &[na, nb, format!("{:.1}", p.value)]),
                         CollisionKind::Touch => trf("{} and {}: touch", &[na, nb]),
                         CollisionKind::Near => trf("{} and {}: {} mm apart", &[na, nb, format!("{:.2}", p.value)]),
+                        CollisionKind::Boxes => trf("{} and {}: touch", &[na, nb]),
                     };
                     let r = ui.selectable_label(false, egui::RichText::new(text).color(colour));
                     app.probe_widget(&format!("collision_row_{i}"), r.rect);

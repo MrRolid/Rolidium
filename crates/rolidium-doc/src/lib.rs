@@ -2529,7 +2529,8 @@ impl Job {
                 let mut pieces: Vec<Solid> = Vec::new();
                 // the colours of the faces of the tools that stay on the result (a merge, an intersection) go with them
                 let mut tool_colors: Vec<(BodyId, FaceAnchor, [f32; 3])> = Vec::new();
-                let mut queue: std::collections::VecDeque<(BodyId, Solid)> = tool_solids.iter().cloned().collect();
+                let mut queue: std::collections::VecDeque<(BodyId, Solid)> =
+                    tool_solids.iter().cloned().collect();
                 let mut put_off = 0usize;
                 let mut i = usize::MAX;
                 while let Some((tool_id_v, tool_v)) = queue.pop_front() {
@@ -2547,7 +2548,14 @@ impl Job {
                             .map(|b| b.name.clone())
                             .unwrap_or_default()
                     };
-                    let explain = || explain_combine(&cur, tool, &name_of(*target), &name_of(*tool_id), *op);
+                    let explain = || {
+                        let t = std::time::Instant::now();
+                        let text = explain_combine(&cur, tool, &name_of(*target), &name_of(*tool_id), *op);
+                        if std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some() {
+                            eprintln!("explain_combine took {:.1} s", t.elapsed().as_secs_f64());
+                        }
+                        text
+                    };
                     let r = match cur.boolean_checked(tool, bop) {
                         Ok(r) => r,
                         Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))
@@ -2623,7 +2631,12 @@ impl Job {
                     }
                     cur = r.solid;
                     if std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some() {
-                        eprintln!("combine step {}: tool {} took {:.1} s", i + 1, tool_id, step_t0.elapsed().as_secs_f64());
+                        eprintln!(
+                            "combine step {}: tool {} took {:.1} s",
+                            i + 1,
+                            tool_id,
+                            step_t0.elapsed().as_secs_f64()
+                        );
                     }
                     rolidium_kernel::report_progress();
                     log_tool(*target, tool, bop);

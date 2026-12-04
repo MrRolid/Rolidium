@@ -194,7 +194,10 @@ impl App {
                 let r = ui
                     .add_enabled(
                         self.combine.op == CombineOp::Merge,
-                        egui::Checkbox::new(&mut self.combine.source_colors, tr("Keep the colours of the bodies")),
+                        egui::Checkbox::new(
+                            &mut self.combine.source_colors,
+                            tr("Keep the colours of the bodies"),
+                        ),
                     )
                     .on_hover_text(tr("The faces that come from a body keep the colour of that body"));
                 self.probe_widget("combine_source_colors", r.rect);

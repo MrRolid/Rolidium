@@ -245,7 +245,11 @@ fn colours_survive_shells_of_all_kinds() {
 /// The number of the faces of body `n` that have a colour of their own and the set of their colours.
 fn own_colours(s: &Server, n: usize) -> Vec<[f32; 3]> {
     let doc = &s.runner.doc;
-    let b = doc.bodies().iter().find(|b| s.runner.body_label(b.id) == n).unwrap_or_else(|| panic!("no body {n}"));
+    let b = doc
+        .bodies()
+        .iter()
+        .find(|b| s.runner.body_label(b.id) == n)
+        .unwrap_or_else(|| panic!("no body {n}"));
     let mut c: Vec<[f32; 3]> = doc.face_colors_of(b.id).into_iter().map(|(_, c)| c).collect();
     c.dedup();
     c
@@ -257,9 +261,17 @@ fn the_colours_of_a_pattern_that_adds_survive_for_free_and_for_a_link() {
     for free in [true, false] {
         let mut s = server();
         ok(&mut s, "add_box", json!({"x": 100, "y": 100, "z": 4}));
-        ok(&mut s, "add_cylinder", json!({"radius": 6, "height": 10, "at": [20, 20, 0]}));
+        ok(
+            &mut s,
+            "add_cylinder",
+            json!({"radius": 6, "height": 10, "at": [20, 20, 0]}),
+        );
         ok(&mut s, "set_color", json!({"color": "orange", "body": 2}));
-        ok(&mut s, "set_face_color", json!({"face": "top", "color": "red", "body": 2}));
+        ok(
+            &mut s,
+            "set_face_color",
+            json!({"face": "top", "color": "red", "body": 2}),
+        );
         let mut args = json!({"count": 4, "angle": "full", "ax": 0, "ay": 0, "az": 1, "through": [50, 50, 0], "add": 1, "from": [2]});
         if free {
             args["free"] = json!(true);
@@ -267,12 +279,21 @@ fn the_colours_of_a_pattern_that_adds_survive_for_free_and_for_a_link() {
         ok(&mut s, "circular_pattern", args);
         let n = if free { 1 } else { 1 };
         let own = own_colours(&s, n);
-        let orange = own.iter().filter(|c| c[0] > 0.9 && c[1] > 0.4 && c[1] < 0.7 && c[2] < 0.2).count();
+        let orange = own
+            .iter()
+            .filter(|c| c[0] > 0.9 && c[1] > 0.4 && c[1] < 0.7 && c[2] < 0.2)
+            .count();
         let red = own.iter().filter(|c| c[0] > 0.7 && c[1] < 0.2).count();
-        assert!(orange >= 1 && red >= 1, "free={free}: the colours of the faces of the added pieces are kept: {own:?}");
+        assert!(
+            orange >= 1 && red >= 1,
+            "free={free}: the colours of the faces of the added pieces are kept: {own:?}"
+        );
         let faces = s.runner.doc.face_colors_of(s.runner.doc.bodies()[0].id).len();
         // four copies: each has a side face and a red top, so at least 8 coloured faces
-        assert!(faces >= 8, "free={free}: {faces} faces with a colour of their own");
+        assert!(
+            faces >= 8,
+            "free={free}: {faces} faces with a colour of their own"
+        );
     }
 }
 
@@ -282,19 +303,42 @@ fn a_merge_keeps_the_colour_of_each_body_on_its_faces() {
     let mut s = server();
     ok(&mut s, "add_box", json!({"x": 40, "y": 40, "z": 10}));
     ok(&mut s, "set_color", json!({"color": "#336699", "body": 1}));
-    ok(&mut s, "add_cylinder", json!({"radius": 5, "height": 20, "at": [20, 20, 5]}));
+    ok(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": 5, "height": 20, "at": [20, 20, 5]}),
+    );
     ok(&mut s, "set_color", json!({"color": "green", "body": 2}));
-    ok(&mut s, "combine_bodies", json!({"op": "merge", "target": 1, "tools": [2]}));
+    ok(
+        &mut s,
+        "combine_bodies",
+        json!({"op": "merge", "target": 1, "tools": [2]}),
+    );
     let own = own_colours(&s, 1);
-    assert!(own.iter().any(|c| c[1] > 0.4 && c[0] < 0.2), "the faces of the green cylinder are green: {own:?}");
+    assert!(
+        own.iter().any(|c| c[1] > 0.4 && c[0] < 0.2),
+        "the faces of the green cylinder are green: {own:?}"
+    );
     // the target colour stays the body colour, the box faces are not coloured on their own
-    assert!(colours(&s, 1).1 >= 2, "the side and the top of the cylinder: {:?}", colours(&s, 1));
+    assert!(
+        colours(&s, 1).1 >= 2,
+        "the side and the top of the cylinder: {:?}",
+        colours(&s, 1)
+    );
     // the other choice: every face the colour of the target
     let mut s = server();
     ok(&mut s, "add_box", json!({"x": 40, "y": 40, "z": 10}));
-    ok(&mut s, "add_cylinder", json!({"radius": 5, "height": 20, "at": [20, 20, 5]}));
+    ok(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": 5, "height": 20, "at": [20, 20, 5]}),
+    );
     ok(&mut s, "set_color", json!({"color": "green", "body": 2}));
-    ok(&mut s, "combine_bodies", json!({"op": "merge", "target": 1, "tools": [2], "target_colors": true}));
+    ok(
+        &mut s,
+        "combine_bodies",
+        json!({"op": "merge", "target": 1, "tools": [2], "target_colors": true}),
+    );
     assert_eq!(colours(&s, 1).1, 0);
 }
 
@@ -303,12 +347,23 @@ fn a_merge_keeps_the_colour_of_each_body_on_its_faces() {
 fn a_mirror_that_merges_keeps_the_colours_of_the_faces() {
     let mut s = server();
     ok(&mut s, "add_box", json!({"x": 20, "y": 20, "z": 10}));
-    ok(&mut s, "set_face_color", json!({"face": "top", "color": "red", "body": 1}));
+    ok(
+        &mut s,
+        "set_face_color",
+        json!({"face": "top", "color": "red", "body": 1}),
+    );
     ok(&mut s, "set_color", json!({"color": "orange", "body": 1}));
     let before = colours(&s, 1).1;
-    ok(&mut s, "mirror_body", json!({"plane": "x", "at": 20, "merge": true, "from": [1]}));
+    ok(
+        &mut s,
+        "mirror_body",
+        json!({"plane": "x", "at": 20, "merge": true, "from": [1]}),
+    );
     let after = colours(&s, 1).1;
-    assert!(after >= before, "the red top is on the merged body: {before} then {after}");
+    assert!(
+        after >= before,
+        "the red top is on the merged body: {before} then {after}"
+    );
     let own = own_colours(&s, 1);
     assert!(own.iter().any(|c| c[0] > 0.7 && c[1] < 0.2), "red kept: {own:?}");
 }

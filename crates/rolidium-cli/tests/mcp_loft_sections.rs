@@ -16,7 +16,10 @@ fn call(s: &mut Server, tool: &str, args: Value) -> (bool, String) {
     let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
     let ans: Value = serde_json::from_str(&s.handle(&req.to_string()).unwrap()).unwrap();
     let r = &ans["result"];
-    (r["isError"].as_bool().unwrap_or(false), r["content"][0]["text"].as_str().unwrap_or("").to_string())
+    (
+        r["isError"].as_bool().unwrap_or(false),
+        r["content"][0]["text"].as_str().unwrap_or("").to_string(),
+    )
 }
 
 fn ok(s: &mut Server, tool: &str, args: Value) -> String {
@@ -36,7 +39,10 @@ fn round(r: f64, n: usize) -> Vec<f64> {
 
 fn volume(s: &mut Server) -> f64 {
     let d: Value = serde_json::from_str(&ok(s, "describe_model", json!({}))).unwrap();
-    d["bodies"][0]["volume_mm3"].as_f64().or(d["bodies"][0]["volume"].as_f64()).unwrap()
+    d["bodies"][0]["volume_mm3"]
+        .as_f64()
+        .or(d["bodies"][0]["volume"].as_f64())
+        .unwrap()
 }
 
 #[test]
@@ -57,7 +63,11 @@ fn a_body_from_three_sections_is_one_call() {
     assert_eq!(d["sketches"].as_array().map_or(0, |a| a.len()), 0, "{d}");
     ok(&mut s, "undo", json!({}));
     let d: Value = serde_json::from_str(&ok(&mut s, "describe_model", json!({}))).unwrap();
-    assert_eq!(d["bodies"].as_array().map_or(0, |a| a.len()), 0, "one Undo takes the whole call back");
+    assert_eq!(
+        d["bodies"].as_array().map_or(0, |a| a.len()),
+        0,
+        "one Undo takes the whole call back"
+    );
 }
 
 #[test]
@@ -91,12 +101,20 @@ fn half_sections_closed_by_a_line_are_lofted_and_mirrored() {
 #[test]
 fn an_open_section_and_a_failed_loft_leave_the_model_as_it_was() {
     let mut s = server();
-    let (err, t) = call(&mut s, "loft_sections", json!({"axis": "x", "sections": [{"at": 0, "points": round(5.0, 8), "closed": false}, {"at": 10, "points": round(5.0, 8)}]}));
+    let (err, t) = call(
+        &mut s,
+        "loft_sections",
+        json!({"axis": "x", "sections": [{"at": 0, "points": round(5.0, 8), "closed": false}, {"at": 10, "points": round(5.0, 8)}]}),
+    );
     assert!(err && t.contains("open curve"), "{t}");
     let d: Value = serde_json::from_str(&ok(&mut s, "describe_model", json!({}))).unwrap();
     assert_eq!(d["sketches"].as_array().map_or(0, |a| a.len()), 0, "{d}");
     // too few points
-    let (err, t) = call(&mut s, "loft_sections", json!({"axis": "z", "sections": [{"at": 0, "points": [0, 0, 1, 1]}, {"at": 10, "points": round(5.0, 8)}]}));
+    let (err, t) = call(
+        &mut s,
+        "loft_sections",
+        json!({"axis": "z", "sections": [{"at": 0, "points": [0, 0, 1, 1]}, {"at": 10, "points": round(5.0, 8)}]}),
+    );
     assert!(err, "{t}");
 }
 
@@ -104,7 +122,11 @@ fn an_open_section_and_a_failed_loft_leave_the_model_as_it_was() {
 fn close_to_axis_closes_an_open_spline_with_a_line() {
     let mut s = server();
     ok(&mut s, "start_sketch", json!({"on": "xy"}));
-    ok(&mut s, "sketch_spline", json!({"points": [0, 10, 8, 6, 8, -6, 0, -10], "close_to_axis": true}));
+    ok(
+        &mut s,
+        "sketch_spline",
+        json!({"points": [0, 10, 8, 6, 8, -6, 0, -10], "close_to_axis": true}),
+    );
     let t = ok(&mut s, "list_regions", json!({}));
     assert!(t.contains("region") || t.contains("0"), "{t}");
     ok(&mut s, "pull_region", json!({"region": 0, "distance": 5}));

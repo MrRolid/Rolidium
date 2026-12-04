@@ -14,7 +14,11 @@ struct Section {
 }
 
 fn parse(w: &[&str]) -> Result<(String, Vec<Section>), String> {
-    let axis = w.get(1).copied().ok_or("loft-sections needs the axis x, y or z")?.to_string();
+    let axis = w
+        .get(1)
+        .copied()
+        .ok_or("loft-sections needs the axis x, y or z")?
+        .to_string();
     if !matches!(axis.as_str(), "x" | "y" | "z") {
         return Err(format!("the axis must be x, y or z (not '{axis}')"));
     }
@@ -25,9 +29,18 @@ fn parse(w: &[&str]) -> Result<(String, Vec<Section>), String> {
             i += 1;
             continue;
         }
-        let at: f64 = w.get(i + 1).and_then(|t| t.replace(',', ".").parse().ok()).ok_or("a section needs its place `at`")?;
-        let mode = w.get(i + 2).ok_or("a section needs closed, chord or open")?.to_string();
-        let n: usize = w.get(i + 3).and_then(|t| t.parse().ok()).ok_or("a section needs the count of its numbers")?;
+        let at: f64 = w
+            .get(i + 1)
+            .and_then(|t| t.replace(',', ".").parse().ok())
+            .ok_or("a section needs its place `at`")?;
+        let mode = w
+            .get(i + 2)
+            .ok_or("a section needs closed, chord or open")?
+            .to_string();
+        let n: usize = w
+            .get(i + 3)
+            .and_then(|t| t.parse().ok())
+            .ok_or("a section needs the count of its numbers")?;
         let mut points = Vec::with_capacity(n);
         for k in 0..n {
             points.push(
@@ -52,9 +65,23 @@ impl Runner {
             return Ok(false);
         }
         let (axis, sections) = parse(w)?;
-        let kind = w.iter().position(|t| *t == "kind").and_then(|i| w.get(i + 1)).copied().unwrap_or("smooth");
-        let mode = w.iter().position(|t| *t == "mode").and_then(|i| w.get(i + 1)).copied().unwrap_or("new");
-        let name = w.iter().position(|t| *t == "name").and_then(|i| w.get(i + 1)).map(|s| s.to_string());
+        let kind = w
+            .iter()
+            .position(|t| *t == "kind")
+            .and_then(|i| w.get(i + 1))
+            .copied()
+            .unwrap_or("smooth");
+        let mode = w
+            .iter()
+            .position(|t| *t == "mode")
+            .and_then(|i| w.get(i + 1))
+            .copied()
+            .unwrap_or("new");
+        let name = w
+            .iter()
+            .position(|t| *t == "name")
+            .and_then(|i| w.get(i + 1))
+            .map(|s| s.to_string());
         if let Some(bad) = sections.iter().position(|s| s.mode == "open") {
             return Err(format!("section {} is an open curve: a loft needs closed shapes. Use closed (the default) or close_to_axis for a half section", bad + 1));
         }
@@ -83,13 +110,27 @@ impl Runner {
         let result = (|| -> Result<(), String> {
             for (k, s) in sections.iter().enumerate() {
                 let tag = |e: String| format!("section {}: {e}", k + 1);
-                self.run_line_tokens(vec!["sketch".into(), plane.into(), format!("{}", s.at * sign)]).map_err(tag)?;
+                self.run_line_tokens(vec!["sketch".into(), plane.into(), format!("{}", s.at * sign)])
+                    .map_err(tag)?;
                 let mut line = vec!["spline".to_string(), "points".to_string()];
                 line.extend(s.points.iter().map(|f| format!("{f}")));
-                line.push(if s.mode == "chord" { "close_to_axis" } else { "closed" }.to_string());
-                self.run_line_tokens(line).map_err(|e| format!("section {}: {e}", k + 1))?;
+                line.push(
+                    if s.mode == "chord" {
+                        "close_to_axis"
+                    } else {
+                        "closed"
+                    }
+                    .to_string(),
+                );
+                self.run_line_tokens(line)
+                    .map_err(|e| format!("section {}: {e}", k + 1))?;
             }
-            let mut loft = vec!["loft".to_string(), kind.to_string(), mode.to_string(), "sketches".to_string()];
+            let mut loft = vec![
+                "loft".to_string(),
+                kind.to_string(),
+                mode.to_string(),
+                "sketches".to_string(),
+            ];
             loft.extend((0..sections.len()).map(|k| (before_sketches + k + 1).to_string()));
             if let Some(n) = &name {
                 loft.push("name".into());
@@ -110,7 +151,10 @@ impl Runner {
         if grown >= 2 {
             self.doc.merge_undo_steps(grown);
         }
-        self.say(format!("loft-sections: {} sections lofted ({kind})", sections.len()));
+        self.say(format!(
+            "loft-sections: {} sections lofted ({kind})",
+            sections.len()
+        ));
         Ok(true)
     }
 }

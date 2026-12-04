@@ -2447,6 +2447,33 @@ rust::Vec<double> pair_relation(const Shape& a, const Shape& b, bool want_shared
     });
 }
 
+// The volume that two solids share, without the distance (the check of collisions has found by the meshes that they cut through each other or lie one in the other). Private copies, no lock.
+double pair_shared(const Shape& a, const Shape& b) {
+    return guarded_free("pair_shared", [&] {
+        check_cancelled();
+        auto t0 = std::chrono::steady_clock::now();
+        BRepBuilderAPI_Copy ca(a.s, true, false), cb(b.s, true, false);
+        TopoDS_Shape sa = ca.Shape(), sb = cb.Shape();
+        if (std::getenv("ROLIDIUM_COLLISION_LOG")) fprintf(stderr, "pair_shared: copy %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        BRepAlgoAPI_Common alg;
+        TopTools_ListOfShape args, tools;
+        args.Append(sa);
+        tools.Append(sb);
+        alg.SetArguments(args);
+        alg.SetTools(tools);
+        alg.SetRunParallel(false);
+        alg.Build(progress());
+        check_cancelled();
+        double shared = 0.0;
+        if (alg.IsDone() && !alg.HasErrors() && !alg.Shape().IsNull()) {
+            GProp_GProps g;
+            BRepGProp::VolumeProperties(alg.Shape(), g);
+            shared = g.Mass();
+        }
+        return shared;
+    });
+}
+
 rust::String shape_diag(const Shape& sh) {
     return guarded("shape_diag", [&] {
         double te = 0, tv = 0, tf = 0;

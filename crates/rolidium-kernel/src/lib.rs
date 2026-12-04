@@ -17,6 +17,7 @@ pub mod journal;
 mod looptool;
 mod measure;
 mod mesh;
+pub mod meshdist;
 mod occt;
 mod ops;
 mod rounds;
@@ -460,6 +461,11 @@ impl Solid {
     pub fn relation(&self, other: &Solid, want_shared: bool) -> Result<(f64, f64)> {
         let v = native::pair_relation(&self.shape, &other.shape, want_shared)?;
         Ok((v[0], v[1]))
+    }
+
+    /// The volume that two solids share (0 when they only touch), without measuring the distance first; private copies, no lock (many pairs at once on many threads).
+    pub fn shared_volume(&self, other: &Solid) -> Result<f64> {
+        Ok(native::pair_shared(&self.shape, &other.shape)?)
     }
 
     pub fn volume(&self) -> Result<f64> {

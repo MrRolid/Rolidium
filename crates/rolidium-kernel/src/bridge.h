@@ -92,6 +92,7 @@ double volume_of(const Shape& shape);
 rust::String shape_diag(const Shape& shape);
 double solid_distance(const Shape& a, const Shape& b);
 rust::Vec<double> pair_relation(const Shape& a, const Shape& b, bool want_shared);
+double pair_shared(const Shape& a, const Shape& b);
 rust::Vec<double> bounds_of(const Shape& shape);
 rust::Vec<double> face_scales(const Shape& shape);
 rust::String take_stages();

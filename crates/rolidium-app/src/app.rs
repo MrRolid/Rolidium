@@ -5915,14 +5915,13 @@ impl eframe::App for App {
                                                                 ));
                                                                 ui.close();
                                                             }
-                                                            if ui
-                                                                .button(tr(if b.visible {
-                                                                    "Hide"
-                                                                } else {
-                                                                    "Show"
-                                                                }))
-                                                                .clicked()
-                                                            {
+                                                            let hide_btn = ui.button(tr(if b.visible {
+                                                                "Hide"
+                                                            } else {
+                                                                "Show"
+                                                            }));
+                                                            self.probe_widget("tree_hide_body", hide_btn.rect);
+                                                            if hide_btn.clicked() {
                                                                 // one of several marked bodies: all of them are hidden or shown in one step
                                                                 let many: Vec<BodyId> = if marked.len() > 1 && marked.contains(&b.id) {
                                                                     bodies.iter().map(|x| x.id).filter(|id| marked.contains(id)).collect()
@@ -5983,6 +5982,16 @@ impl eframe::App for App {
                                             let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
                                             if self.tool == Tool::Move && add {
                                                 self.move_toggle(id);
+                                            } else if add {
+                                                // Ctrl or Shift + a click on a row marks one more body (or takes the mark away): the right button menu then works on all of them
+                                                let mut v = self.marked_bodies();
+                                                if let Some(i) = v.iter().position(|b| *b == id) {
+                                                    v.remove(i);
+                                                } else {
+                                                    v.push(id);
+                                                }
+                                                self.clear_selection();
+                                                self.move_sel = v;
                                             } else {
                                                 self.clear_selection();
                                                 self.body_sel = Some(id);

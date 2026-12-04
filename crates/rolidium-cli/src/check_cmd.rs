@@ -47,7 +47,15 @@ pub enum CollisionKind {
     Touch,
     /// They do not meet but are closer than the clearance.
     Near,
+    /// Only the boxes of the two bodies meet (the fast mode `boxes`: nothing was measured).
+    Boxes,
 }
+
+/// How the pairs are measured: by the meshes of the bodies with a tree of boxes (the exact kernel only for the volume that two bodies share), exactly by the kernel (slow on lofted
+/// bodies), or only by the boxes of the bodies (nothing is measured: the pairs whose boxes meet are listed).
+pub const MODE_MESH: u8 = 0;
+pub const MODE_EXACT: u8 = 1;
+pub const MODE_BOXES: u8 = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CollisionPair {
@@ -90,12 +98,18 @@ pub struct CollisionJob {
     pub done: AtomicUsize,
     /// The pairs that overlap, touch or are near, as they are found.
     pub found: Mutex<Vec<CollisionPair>>,
+    /// MODE_MESH (default), MODE_EXACT or MODE_BOXES.
+    pub mode: std::sync::atomic::AtomicU8,
 }
 
 /// The results of the last check, so that a check repeated after a change measures only the pairs of the bodies that changed (a body is the same when its solid is the same one).
 #[derive(Default)]
 pub struct CollisionCache {
     pairs: HashMap<(BodyId, BodyId), CachedPair>,
+    /// The mode of the check that made the pairs (another mode measures again).
+    mode: u8,
+    /// The trees over the meshes of the bodies, by the identity of the shape: a body that did not change is not meshed again.
+    trees: HashMap<usize, std::sync::Arc<(rolidium_kernel::meshdist::MeshTree, f64)>>,
 }
 
 struct CachedPair {
@@ -182,10 +196,36 @@ pub fn find_collisions_job(
         let (a, b) = (boxes[i].0, boxes[j].0);
         (a.min(b), a.max(b))
     };
+    let mode = job.mode.load(Ordering::Relaxed);
+    // the fast mode: the pairs whose boxes meet, nothing measured
+    if mode == MODE_BOXES {
+        job.total.store(0, Ordering::Relaxed);
+        job.done.store(0, Ordering::Relaxed);
+        let mut found = job.found.lock().map_err(|_| "the check is damaged".to_string())?;
+        found.clear();
+        for (i, j) in &candidates {
+            let (Some(a), Some(b)) = (doc.body(boxes[*i].0), doc.body(boxes[*j].0)) else {
+                continue;
+            };
+            found.push(CollisionPair {
+                a: a.id,
+                b: b.id,
+                kind: CollisionKind::Boxes,
+                value: 0.0,
+            });
+        }
+        report.pairs = found.clone();
+        report.millis = t0.elapsed().as_millis() as u64;
+        return Ok(report);
+    }
     // what is known from the last check
     let mut results: Vec<Option<(f64, f64)>> = vec![None; candidates.len()];
     if let Some(c) = cache {
-        let c = c.lock().map_err(|_| "the cache is damaged".to_string())?;
+        let mut c = c.lock().map_err(|_| "the cache is damaged".to_string())?;
+        if c.mode != mode {
+            c.pairs.clear();
+            c.mode = mode;
+        }
         for (n, (i, j)) in candidates.iter().enumerate() {
             let (Some(a), Some(b)) = (doc.body(boxes[*i].0), doc.body(boxes[*j].0)) else {
                 continue;
@@ -239,6 +279,67 @@ pub fn find_collisions_job(
             push_found(n, d, sh);
         }
     }
+    // the meshes of the bodies that are in the pairs to measure, with a tree of boxes over each (made once, kept for the next check while the body is the same)
+    let mut trees: HashMap<usize, std::sync::Arc<(rolidium_kernel::meshdist::MeshTree, f64)>> =
+        HashMap::new();
+    if mode == MODE_MESH {
+        let mut wanted: Vec<usize> = todo
+            .iter()
+            .flat_map(|n| [candidates[*n].0, candidates[*n].1])
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        for k in wanted {
+            if job.cancel.load(Ordering::Relaxed)
+                || rolidium_kernel::cancel_requested()
+                || t0.elapsed() > budget
+            {
+                break;
+            }
+            let Some(b) = doc.body(boxes[k].0) else { continue };
+            let key = b.solid.shape_id();
+            let cached = cache
+                .and_then(|c| c.lock().ok())
+                .and_then(|c| c.trees.get(&key).cloned());
+            let tree = match cached {
+                Some(t) => Some(t),
+                None => {
+                    // the deviation of the mesh follows the size of the body: a screw is meshed finely, an aircraft not so finely
+                    let diag = (boxes[k].2 - boxes[k].1).length();
+                    let dev = (diag * 0.001).clamp(0.01, 0.1);
+                    match b.solid.mesh(dev, 0.5) {
+                        Ok(m) if !m.indices.is_empty() => {
+                            let t = std::sync::Arc::new((rolidium_kernel::meshdist::MeshTree::new(&m), dev));
+                            if let Some(mut c) = cache.and_then(|c| c.lock().ok()) {
+                                c.trees.insert(key, t.clone());
+                            }
+                            Some(t)
+                        }
+                        _ => None,
+                    }
+                }
+            };
+            if let Some(t) = tree {
+                trees.insert(k, t);
+            }
+        }
+        // the trees of the bodies that are gone are forgotten
+        if let Some(mut c) = cache.and_then(|c| c.lock().ok()) {
+            let alive: std::collections::HashSet<usize> = ids
+                .iter()
+                .filter_map(|id| doc.body(*id))
+                .map(|b| b.solid.shape_id())
+                .collect();
+            c.trees.retain(|k, _| alive.contains(k));
+        }
+    }
+    if std::env::var_os("ROLIDIUM_COLLISION_LOG").is_some() {
+        eprintln!(
+            "collisions: {} trees ready at {:.2} s",
+            trees.len(),
+            t0.elapsed().as_secs_f64()
+        );
+    }
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let failure: Mutex<Option<String>> = Mutex::new(None);
@@ -275,8 +376,49 @@ pub fn find_collisions_job(
                 if let Some(p) = pause {
                     std::thread::sleep(p);
                 }
-                // the kernel measures the distance first and the shared volume only when they meet
-                match a.solid.relation(&b.solid, true) {
+                let measured_pair: Result<(f64, f64), rolidium_kernel::KernelError> = match (
+                    mode,
+                    trees.get(&i),
+                    trees.get(&j),
+                ) {
+                    (MODE_MESH, Some(ta), Some(tb)) => {
+                        // the meshes decide touch and nearness; the kernel is asked only for the volume that two bodies share
+                        let tol = ta.1 + tb.1;
+                        let cutoff = clearance + tol + 1e-3;
+                        let m = ta.0.pair(&tb.0, cutoff, 0.0);
+                        let (bi, bj) = (&boxes[i], &boxes[j]);
+                        let inside = |inner: &(DVec3, DVec3), outer: &(DVec3, DVec3)| {
+                            (0..3).all(|k| inner.0[k] >= outer.0[k] - tol && inner.1[k] <= outer.1[k] + tol)
+                        };
+                        let nested = |x: &(DVec3, DVec3),
+                                      tree_x: &(rolidium_kernel::meshdist::MeshTree, f64),
+                                      other: &Solid,
+                                      y: &(DVec3, DVec3)| {
+                            inside(x, y)
+                                && tree_x
+                                    .0
+                                    .sample_point()
+                                    .is_some_and(|p| other.contains_point(p).unwrap_or(false))
+                        };
+                        let lies_in = m.distance > tol
+                            && (nested(&(bi.1, bi.2), ta, &b.solid, &(bj.1, bj.2))
+                                || nested(&(bj.1, bj.2), tb, &a.solid, &(bi.1, bi.2)));
+                        if slow_log {
+                            eprintln!("mesh pair {} | {}: distance {:.4}, crossing {}, depth {:.4}, tol {:.4}, lies_in {}", a.name, b.name, m.distance, m.crossing, m.depth, tol, lies_in);
+                        }
+                        // surfaces that cross by no more than the deviation of the meshes only touch (the meshes of two coincident faces cut each other a little): no volume to measure
+                        if (m.crossing && m.depth > 1.5 * tol + 0.02) || lies_in {
+                            a.solid.shared_volume(&b.solid).map(|sh| (0.0, sh))
+                        } else if m.distance <= tol {
+                            Ok((0.0, 0.0))
+                        } else {
+                            Ok((m.distance, 0.0))
+                        }
+                    }
+                    // exactly: the kernel measures the distance first and the shared volume only when they meet
+                    _ => a.solid.relation(&b.solid, true),
+                };
+                match measured_pair {
                     Ok((d, sh)) => {
                         if slow_log {
                             eprintln!(
@@ -369,6 +511,16 @@ impl Runner {
                     self.scope_bodies()?
                 };
                 let limit_s = after("time_limit")?.unwrap_or(60.0).clamp(1.0, 3600.0);
+                let job = CollisionJob::default();
+                if let Some(i) = w.iter().position(|t| *t == "mode") {
+                    let m = match w.get(i + 1).copied() {
+                        Some("mesh") => MODE_MESH,
+                        Some("exact") => MODE_EXACT,
+                        Some("boxes") => MODE_BOXES,
+                        _ => return Err("mode must be mesh, exact or boxes".into()),
+                    };
+                    job.mode.store(m, Ordering::Relaxed);
+                }
                 // the pairs of bodies that did not change since the last call are not measured again
                 let r = find_collisions_job(
                     &self.doc,
@@ -376,7 +528,7 @@ impl Runner {
                     clearance,
                     std::time::Duration::from_secs_f64(limit_s),
                     Some(&self.collision_cache),
-                    &CollisionJob::default(),
+                    &job,
                 )?;
                 let mut pairs: Vec<Value> = Vec::new();
                 for p in &r.pairs {
@@ -390,6 +542,7 @@ impl Runner {
                         CollisionKind::Near => {
                             json!({"a": na, "b": nb, "kind": "near", "distance_mm": round(p.value)})
                         }
+                        CollisionKind::Boxes => json!({"a": na, "b": nb, "kind": "boxes_meet"}),
                     });
                 }
                 pairs.sort_by(|x, y| {
@@ -400,8 +553,10 @@ impl Runner {
                                     0
                                 } else if k == "touch" {
                                     1
-                                } else {
+                                } else if k == "near" {
                                     2
+                                } else {
+                                    3
                                 }
                             }),
                             v["a"].as_u64(),

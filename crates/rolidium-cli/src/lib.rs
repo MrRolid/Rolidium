@@ -58,6 +58,7 @@ mod scene_cmd;
 pub use scene_cmd::parse_color;
 pub mod check_cmd;
 pub mod hole_cmd;
+pub mod loft_cmd;
 pub mod mcp;
 pub mod mesh_cmd;
 pub mod numbers;
@@ -65,7 +66,6 @@ pub mod phases;
 pub mod regions;
 pub mod soft;
 pub mod spec;
-pub mod loft_cmd;
 pub mod spline_cmd;
 pub mod stl_scale;
 
@@ -125,7 +125,12 @@ impl Default for Runner {
 /// list of bodies.
 pub fn document_with_only(doc: &Document, keep: &[BodyId]) -> Result<Document, String> {
     let mut d = doc.clone();
-    let others: Vec<BodyId> = d.bodies().iter().map(|b| b.id).filter(|id| !keep.contains(id)).collect();
+    let others: Vec<BodyId> = d
+        .bodies()
+        .iter()
+        .map(|b| b.id)
+        .filter(|id| !keep.contains(id))
+        .collect();
     let links: Vec<_> = d
         .state()
         .links
@@ -138,7 +143,8 @@ pub fn document_with_only(doc: &Document, keep: &[BodyId]) -> Result<Document, S
     }
     for id in others {
         if d.body(id).is_some() {
-            d.apply(Command::DeleteBody { body: id }).map_err(|e| e.to_string())?;
+            d.apply(Command::DeleteBody { body: id })
+                .map_err(|e| e.to_string())?;
         }
     }
     Ok(d)
@@ -176,7 +182,14 @@ fn face_centre(solid: &Solid, face: FaceId, fallback: DVec3) -> DVec3 {
 
 /// A normal as a short text: `+z` for an axis, else the three components.
 fn normal_text(n: DVec3) -> String {
-    for (name, d) in [("+x", DVec3::X), ("-x", -DVec3::X), ("+y", DVec3::Y), ("-y", -DVec3::Y), ("+z", DVec3::Z), ("-z", -DVec3::Z)] {
+    for (name, d) in [
+        ("+x", DVec3::X),
+        ("-x", -DVec3::X),
+        ("+y", DVec3::Y),
+        ("-y", -DVec3::Y),
+        ("+z", DVec3::Z),
+        ("-z", -DVec3::Z),
+    ] {
         if n.dot(d) > 0.9999 {
             return name.to_string();
         }
@@ -195,14 +208,25 @@ pub fn planar_faces_text(solid: &Solid, limit: usize) -> String {
         let c = face_centre(solid, f, i.origin);
         rows.push((
             i.area,
-            format!("#{} normal {} centre ({:.2}, {:.2}, {:.2}) area {:.1} mm2", f.0, normal_text(i.normal), c.x, c.y, c.z, i.area),
+            format!(
+                "#{} normal {} centre ({:.2}, {:.2}, {:.2}) area {:.1} mm2",
+                f.0,
+                normal_text(i.normal),
+                c.x,
+                c.y,
+                c.z,
+                i.area
+            ),
         ));
     }
     rows.sort_by(|a, b| b.0.total_cmp(&a.0));
     let n = rows.len();
     let mut out: Vec<String> = rows.into_iter().take(limit).map(|r| r.1).collect();
     if n > limit {
-        out.push(format!("... and {} more flat faces (select_geometry kind=face surface=plane lists them)", n - limit));
+        out.push(format!(
+            "... and {} more flat faces (select_geometry kind=face surface=plane lists them)",
+            n - limit
+        ));
     }
     if out.is_empty() {
         "the body has no flat face".to_string()
@@ -234,7 +258,12 @@ pub fn select_face(solid: &Solid, sel: &str) -> Result<FaceId, String> {
         None => (sel, None),
     };
     let (word, at) = match head.split_once('@') {
-        Some((w, a)) => (w, Some(a.parse::<f64>().map_err(|_| format!("bad position '{a}' in the face selector '{sel}' (a number in mm after @)"))?)),
+        Some((w, a)) => (
+            w,
+            Some(a.parse::<f64>().map_err(|_| {
+                format!("bad position '{a}' in the face selector '{sel}' (a number in mm after @)")
+            })?),
+        ),
         None => (head, None),
     };
     let dir = selector_direction(word).ok_or_else(|| {
@@ -250,7 +279,11 @@ pub fn select_face(solid: &Solid, sel: &str) -> Result<FaceId, String> {
         cands.push((f, i.origin.dot(dir), i.area, face_centre(solid, f, i.origin)));
     }
     if cands.is_empty() {
-        return Err(format!("no flat face looks along {} (the normal points out of the body). The flat faces now: {}", sel, planar_faces_text(solid, 12)));
+        return Err(format!(
+            "no flat face looks along {} (the normal points out of the body). The flat faces now: {}",
+            sel,
+            planar_faces_text(solid, 12)
+        ));
     }
     if let Some(h) = at {
         let tol = 1e-3_f64.max(h.abs() * 1e-6);
@@ -281,7 +314,8 @@ pub fn select_face(solid: &Solid, sel: &str) -> Result<FaceId, String> {
         }
         Some(p) => return Err(format!("unknown choice '/{p}' in the face selector '{sel}': largest, smallest, highest, lowest or near:x,y,z")),
     };
-    best.map(|b| b.0).ok_or_else(|| format!("no planar face facing '{sel}'"))
+    best.map(|b| b.0)
+        .ok_or_else(|| format!("no planar face facing '{sel}'"))
 }
 
 /// Cuts a comment off a script line: a `#` at the start of a word followed by a space or the end (`#3` is a face id).
@@ -1016,10 +1050,9 @@ impl Runner {
                         lists.push((k, Vec::new()));
                         continue;
                     }
-                    let n = t
-                        .replace(',', ".")
-                        .parse::<f64>()
-                        .map_err(|_| format!("'{t}' is not a number (delete: body, sketch, curve or link, then numbers)"))? as usize;
+                    let n = t.replace(',', ".").parse::<f64>().map_err(|_| {
+                        format!("'{t}' is not a number (delete: body, sketch, curve or link, then numbers)")
+                    })? as usize;
                     lists
                         .last_mut()
                         .ok_or("delete needs body, sketch, curve or link and a number")?
@@ -1853,8 +1886,14 @@ impl Runner {
                     // only the bodies of the list are written; the document and its file name stay as they are
                     let keep = self.scope_bodies()?;
                     let part = document_with_only(&self.doc, &keep)?;
-                    rolidium_doc::file::save_file(&part, &path, None, env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
-                    self.say(format!("saved {} with {} of {} bodies (the document in the window is not changed)", path.display(), keep.len(), self.doc.bodies().len()));
+                    rolidium_doc::file::save_file(&part, &path, None, env!("CARGO_PKG_VERSION"))
+                        .map_err(|e| e.to_string())?;
+                    self.say(format!(
+                        "saved {} with {} of {} bodies (the document in the window is not changed)",
+                        path.display(),
+                        keep.len(),
+                        self.doc.bodies().len()
+                    ));
                     return Ok(());
                 }
                 rolidium_doc::file::save_file(&self.doc, &path, None, env!("CARGO_PKG_VERSION"))

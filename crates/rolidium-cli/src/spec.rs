@@ -993,11 +993,12 @@ Without a flag the body itself is mirrored. `keep` leaves the original and adds 
         "collisions",
         "check_collisions",
         "Find the bodies that collide, without changing anything. Returns the pairs (by body number) with kind `overlap` (they share volume: overlap_mm3), `touch` (they meet with faces or edges and share none) and, with `clearance`, `near` (the gap is closer than the clearance: distance_mm). \
-A quick test with the boxes of the bodies comes first, so an assembly of hundreds of bodies is checked in a moment; only the pairs whose boxes meet are measured exactly. Without `bodies` all the bodies are checked against each other; with `bodies` only those.",
+A quick test with the boxes of the bodies comes first, so an assembly of hundreds of bodies is checked in a moment; only the pairs whose boxes meet are measured: by default by the meshes of the bodies (a tree of boxes over the triangles: touch and nearness to within the deviation of the mesh, 0.01 to 0.1 mm) and the exact kernel only for the volume of an overlap, so even lofted bodies take seconds, not minutes. `mode` exact measures everything by the kernel, `boxes` only compares boxes (the fastest, every pair listed is a pair whose boxes meet). Without `bodies` all the bodies are checked against each other; with `bodies` only those.",
         &[
             p("clearance", Kind::Num, "Also report the pairs that are closer than this (default 0: only overlaps and touching)").unit("mm").opt().word("clearance").range(0.0, 1.0e4),
             p("limit", Kind::Int, "Most pairs listed (default 100, overlaps first)").opt().word("limit").range(1.0, 5000.0),
             p("time_limit", Kind::Num, "Seconds the exact measuring may take (default 60); a result that is cut short says how many pairs were not measured").unit("s").opt().word("time_limit").range(1.0, 3600.0),
+            p("mode", Kind::Enum(&["mesh", "exact", "boxes"]), "mesh (default): the meshes of the bodies with a tree of boxes decide touch and nearness (to within the deviation of the mesh, 0.01 to 0.1 mm) and the kernel measures only the volume of an overlap; exact: the kernel measures every pair (slow for lofted bodies); boxes: only the boxes are compared, the pairs whose boxes meet are listed as boxes_meet").opt().word("mode"),
             BODIES,
         ],
         false,
@@ -1574,17 +1575,23 @@ pub fn to_line(
                         .get("at")
                         .and_then(Value::as_f64)
                         .filter(|a| a.is_finite() && a.abs() <= 1.0e6)
-                        .ok_or_else(|| format!("section {} needs a number 'at' (its place along the axis)", i + 1))?;
-                    let pts = x
-                        .get("points")
-                        .and_then(Value::as_array)
-                        .ok_or_else(|| format!("section {} needs a list 'points' (x y for every point)", i + 1))?;
+                        .ok_or_else(|| {
+                            format!("section {} needs a number 'at' (its place along the axis)", i + 1)
+                        })?;
+                    let pts = x.get("points").and_then(Value::as_array).ok_or_else(|| {
+                        format!("section {} needs a list 'points' (x y for every point)", i + 1)
+                    })?;
                     if pts.len() < 6 || pts.len() % 2 != 0 || pts.len() > 2000 {
                         return Err(format!("section {}: 'points' needs x y for at least three points (an even number of numbers, at most 1000 points)", i + 1));
                     }
                     let flag = |k: &str| x.get(k).and_then(Value::as_bool);
                     let mode = match (flag("closed"), flag("close_to_axis")) {
-                        (Some(true), Some(true)) => return Err(format!("section {}: closed and close_to_axis cannot both be true", i + 1)),
+                        (Some(true), Some(true)) => {
+                            return Err(format!(
+                                "section {}: closed and close_to_axis cannot both be true",
+                                i + 1
+                            ))
+                        }
                         (_, Some(true)) => "chord",
                         (Some(false), _) => "open",
                         _ => "closed",

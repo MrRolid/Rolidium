@@ -27,7 +27,11 @@ impl Numbers {
         let map = |m: &HashMap<u64, usize>| {
             let mut v: Vec<(&u64, &usize)> = m.iter().collect();
             v.sort();
-            serde_json::Value::Object(v.into_iter().map(|(k, n)| (k.to_string(), serde_json::json!(n))).collect())
+            serde_json::Value::Object(
+                v.into_iter()
+                    .map(|(k, n)| (k.to_string(), serde_json::json!(n)))
+                    .collect(),
+            )
         };
         serde_json::json!({"version": 1, "bodies": map(&self.bodies), "next_body": self.next_body, "links": map(&self.links), "next_link": self.next_link})
     }
@@ -54,7 +58,11 @@ impl Numbers {
         self.bodies = read("bodies", doc.bodies().iter().map(|b| b.id).collect());
         self.links = read("links", doc.state().links.iter().map(|l| l.id).collect());
         let top = |key: &str, m: &HashMap<u64, usize>| {
-            saved.get(key).and_then(|v| v.as_u64()).unwrap_or(0).max(m.values().copied().max().unwrap_or(0) as u64) as usize
+            saved
+                .get(key)
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                .max(m.values().copied().max().unwrap_or(0) as u64) as usize
         };
         self.next_body = top("next_body", &self.bodies);
         self.next_link = top("next_link", &self.links);

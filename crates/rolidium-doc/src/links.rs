@@ -761,7 +761,10 @@ fn calculate(st: &State, link: &Link) -> Result<Outcome, DocError> {
                                 continue;
                             }
                             if let Ok(a) = crate::FaceAnchor::of(&r.solid, nf) {
-                                if !colors.iter().any(|(x, _): &(crate::FaceAnchor, [f32; 3])| *x == a) {
+                                if !colors
+                                    .iter()
+                                    .any(|(x, _): &(crate::FaceAnchor, [f32; 3])| *x == a)
+                                {
                                     colors.push((a, color));
                                 }
                             }
