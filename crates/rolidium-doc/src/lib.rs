@@ -2507,7 +2507,8 @@ impl Job {
                     CombineOp::Cut => BooleanOp::Cut,
                     CombineOp::Intersect => BooleanOp::Common,
                 };
-                // a merge of several tools: the order is the one in which each tool touches the target or a tool that is already in (a chain of bodies is merged whatever the order of the list)
+                // a merge of several tools: the tools go in the order in which their boxes meet the target or a tool that is already in (the exact distance of two lofted bodies takes seconds, the
+                // boxes take nothing); a tool that turns out not to touch yet is put off until the ones it may touch are in (a chain of bodies is merged whatever the order of the list)
                 if bop == BooleanOp::Fuse && tool_solids.len() > 1 {
                     let mut joined: Vec<Solid> = vec![st.bodies[tpos].solid.clone()];
                     let mut rest = std::mem::take(&mut tool_solids);
@@ -2515,11 +2516,7 @@ impl Job {
                     while !rest.is_empty() {
                         let k = rest
                             .iter()
-                            .position(|(_, t)| {
-                                joined
-                                    .iter()
-                                    .any(|j| j.distance_to(t).map(|d| d <= 1e-6).unwrap_or(true))
-                            })
+                            .position(|(_, t)| joined.iter().any(|j| j.may_be_within(t, 1e-6)))
                             .unwrap_or(0);
                         let item = rest.remove(k);
                         joined.push(item.1.clone());
@@ -2532,7 +2529,13 @@ impl Job {
                 let mut pieces: Vec<Solid> = Vec::new();
                 // the colours of the faces of the tools that stay on the result (a merge, an intersection) go with them
                 let mut tool_colors: Vec<(BodyId, FaceAnchor, [f32; 3])> = Vec::new();
-                for (i, (tool_id, tool)) in tool_solids.iter().enumerate() {
+                let mut queue: std::collections::VecDeque<(BodyId, Solid)> = tool_solids.iter().cloned().collect();
+                let mut put_off = 0usize;
+                let mut i = usize::MAX;
+                while let Some((tool_id_v, tool_v)) = queue.pop_front() {
+                    i = i.wrapping_add(1);
+                    let (tool_id, tool) = (&tool_id_v, &tool_v);
+                    let step_t0 = std::time::Instant::now();
                     let before = cur.volume()?;
                     let tool_volume = tool.volume()?;
                     // "do not touch" is said only when the bodies really are apart
@@ -2548,6 +2551,14 @@ impl Job {
                     let r = match cur.boolean_checked(tool, bop) {
                         Ok(r) => r,
                         Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))
+                            if bop != BooleanOp::Cut && apart() && !queue.is_empty() && put_off < tool_solids.len() =>
+                        {
+                            // it does not touch what is in yet: it may touch a body that comes later
+                            put_off += 1;
+                            queue.push_back((tool_id_v.clone(), tool_v.clone()));
+                            continue;
+                        }
+                        Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))
                             if bop != BooleanOp::Cut && apart() =>
                         {
                             return Err(KernelError::Invalid(explain()).into());
@@ -2557,7 +2568,7 @@ impl Job {
                         {
                             return Err(KernelError::Invalid(explain()).into())
                         }
-                        Err(KernelError::SplitResult) if bop == BooleanOp::Cut && i + 1 == tool_solids.len() => {
+                        Err(KernelError::SplitResult) if bop == BooleanOp::Cut && queue.is_empty() => {
                             pieces = cur.boolean_pieces(tool, bop)?;
                             break;
                         }
@@ -2611,6 +2622,10 @@ impl Job {
                         }
                     }
                     cur = r.solid;
+                    if std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some() {
+                        eprintln!("combine step {}: tool {} took {:.1} s", i + 1, tool_id, step_t0.elapsed().as_secs_f64());
+                    }
+                    rolidium_kernel::report_progress();
                     log_tool(*target, tool, bop);
                 }
                 let consumed = |id: &BodyId| {

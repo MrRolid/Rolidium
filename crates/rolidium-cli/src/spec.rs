@@ -31,6 +31,8 @@ pub enum Kind {
     Words,
     /// A list of pairs {body, name}.
     Pairs,
+    /// The sections of a loft: a list of {at, points, closed | close_to_axis}.
+    Sections,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -199,8 +201,8 @@ pub static COMMANDS: &[Cmd] = &[
     files(c(
         "save",
         "save_document",
-        "Save the document as a .rolidium file under the root directory. Without a path the file it was opened from or last saved to is used.",
-        &[p("path", Kind::Path, "File to write, for example part.rolidium").opt()],
+        "Save the document as a .rolidium file under the root directory. Without a path the file it was opened from or last saved to is used. With `bodies` (a list of body numbers) only those bodies are written, to the file you name (the document in the window and its file name stay as they are): save a part of a model, for example {\"path\":\"wing.rolidium\",\"bodies\":[6,7]}.",
+        &[p("path", Kind::Path, "File to write, for example part.rolidium").opt(), BODIES],
         false,
         "",
     )),
@@ -339,7 +341,7 @@ pub static COMMANDS: &[Cmd] = &[
     files(c(
         "export-stl",
         "export_stl",
-        "Write a body as a binary STL file (for 3D printing). Units are mm.",
+        "Write a body as a binary STL file (for 3D printing). Units are mm. Without `body` or `bodies` all the bodies go into one file; with `bodies` (a list of numbers) only those.",
         &[
             p("path", Kind::Path, "File to write, for example part.stl"),
             p("deviation", Kind::Num, "Largest distance of the triangles from the true surface")
@@ -354,6 +356,7 @@ pub static COMMANDS: &[Cmd] = &[
                 .range(1.0, 90.0),
             p("ascii", Kind::Flag, "Write text STL instead of binary").opt().word("--ascii"),
             BODY,
+            BODIES,
         ],
         false,
         "",
@@ -361,8 +364,8 @@ pub static COMMANDS: &[Cmd] = &[
     files(c(
         "export-step",
         "export_step",
-        "Write a body as a STEP file (for other CAD programs).",
-        &[p("path", Kind::Path, "File to write, for example part.step"), BODY],
+        "Write a body as a STEP file (for other CAD programs). Without `body` or `bodies` all the bodies go into one file; with `bodies` (a list of numbers) only those.",
+        &[p("path", Kind::Path, "File to write, for example part.step"), BODY, BODIES],
         false,
         "",
     )),
@@ -634,11 +637,15 @@ Bodies are numbered from 1 as in describe_model. Refused with an explanation whe
     c(
         "delete",
         "delete_item",
-        "Delete a body, a sketch or a curve by its number (as listed by describe_model), or several at once with `numbers`. The numbers of bodies do not change when another body is deleted. Undo brings them back.",
+        "Delete bodies, sketches, curves and links by their numbers (as listed by describe_model), in one step of Undo. One kind: `what` and `number` or `numbers`. Several kinds at once: `bodies`, `sketches`, `curves`, `links` (lists of numbers), for example {\"bodies\":[3,5,7],\"sketches\":[1,2],\"links\":[4]}. The step is all or nothing: a number that does not exist refuses all of it. The numbers of bodies and links do not change when another is deleted. Deleting a link deletes the bodies it made.",
         &[
-            p("what", Kind::Enum(&["body", "sketch", "curve"]), "body, sketch or curve"),
+            p("what", Kind::Enum(&["body", "sketch", "curve", "link"]), "body, sketch, curve or link (with number or numbers)").opt(),
             p("number", Kind::Int, "Its number, from 1 (or use numbers)").opt().range(1.0, 100000.0),
             p("numbers", Kind::Nums, "Several numbers to delete in one step (instead of number)").opt().items(1, 1000),
+            p("bodies", Kind::Nums, "Numbers of bodies to delete").opt().word("bodies").items(1, 1000),
+            p("sketches", Kind::Nums, "Numbers of sketches to delete").opt().word("sketches").items(1, 1000),
+            p("curves", Kind::Nums, "Numbers of curves to delete").opt().word("curves").items(1, 1000),
+            p("links", Kind::Nums, "Numbers of links to delete").opt().word("links").items(1, 1000),
         ],
         true,
         "",
@@ -1045,11 +1052,29 @@ The curve is made of circular arcs that meet with the same tangent at every poin
         &[
             p("points", Kind::Nums, "x y for each point, in the order along the curve").word("points").items(4, 2000),
             p("closed", Kind::Flag, "Join the last point to the first (at least three points)").opt().word("closed"),
+            p("close_to_axis", Kind::Flag, "An open curve whose two ends lie on the plane of symmetry (the half of a symmetric section, for example the half of a fuselage): a straight line between the ends closes the shape, ready to be mirrored or lofted").opt().word("close_to_axis"),
             p("start_tangent", Kind::Nums, "Direction x y of the curve at the first point (open curve)").opt().word("start_tangent").items(2, 2),
             p("end_tangent", Kind::Nums, "Direction x y of the curve at the last point (open curve)").opt().word("end_tangent").items(2, 2),
         ],
         true,
         "sketch xy\nspline points 0 0 10 8 25 10 40 0 closed",
+    ),
+    c(
+        "loft-sections",
+        "loft_sections",
+        "Make a body by a loft through sections that are given as rows of points, in ONE call (a fuselage of 11 sections is one call instead of 33). `axis` is the direction the sections are spread along (x, y or z): every section lies in the plane square to that axis at its place `at` (mm). \
+A section's `points` are x y of each point in the coordinates of that plane (axis x: x is Y and y is Z; axis y: x is X and y is Z; axis z: x is X and y is Y), and the curve through them is smooth (the same as sketch_spline). A section is a closed curve (default), an open curve with `close_to_axis` true (the two ends lie on the plane of symmetry and a straight line between them closes the shape: draw half a fuselage and mirror it with mirror_body merge), or an open curve (closed: false) that cannot be lofted. \
+All sections need the same number of points for a clean loft (the first point of each lies at the same place of the outline, for example the top). `kind` smooth (default) gives a smooth surface, ruled straight pieces between the sections. The sections are used up as a sketch is; the answer names the new body. \
+Example, a body from three round sections: {\"axis\":\"x\",\"sections\":[{\"at\":0,\"points\":[0,5,5,0,0,-5,-5,0]},{\"at\":50,\"points\":[0,10,10,0,0,-10,-10,0]},{\"at\":100,\"points\":[0,4,4,0,0,-4,-4,0]}]}. A half fuselage: sections with `close_to_axis` true and the points from the top (on the plane of symmetry) over the side to the bottom (on it).",
+        &[
+            p("axis", Kind::Enum(&["x", "y", "z"]), "The sections are spread along this axis"),
+            p("sections", Kind::Sections, "The sections in order along the axis: {at, points, closed | close_to_axis}").word("sections"),
+            p("kind", Kind::Enum(&["smooth", "ruled"]), "smooth (default) or ruled").opt().word("kind"),
+            p("mode", Kind::Enum(&["new", "add", "cut"]), "new (default), add or cut").opt().word("mode"),
+            NAME,
+        ],
+        true,
+        "",
     ),
     c("undo", "undo", "Undo the last change of the model.", &[], true, ""),
     c("redo", "redo", "Redo the change that was undone.", &[], true, ""),
@@ -1301,6 +1326,21 @@ fn kind_schema(p: &Param) -> Value {
             o.insert("minItems".into(), json!(1));
             o.insert("maxItems".into(), json!(500));
         }
+        Kind::Sections => {
+            o.insert("type".into(), json!("array"));
+            o.insert(
+                "items".into(),
+                json!({"type": "object",
+                       "properties": {
+                           "at": {"type": "number", "description": "Where the section lies along the axis (mm)"},
+                           "points": {"type": "array", "items": {"type": "number"}, "minItems": 6, "maxItems": 2000, "description": "x y for each point, in the coordinates of the plane of the section (axis x: x is Y and y is Z; axis y: x is X and y is Z; axis z: x is X and y is Y)"},
+                           "closed": {"type": "boolean", "description": "The curve joins its last point to the first (default true unless close_to_axis)"},
+                           "close_to_axis": {"type": "boolean", "description": "An open curve closed by a straight line between its ends, which lie on the plane of symmetry"}},
+                       "required": ["at", "points"], "additionalProperties": false}),
+            );
+            o.insert("minItems".into(), json!(2));
+            o.insert("maxItems".into(), json!(200));
+        }
         Kind::Nums => {
             o.insert("type".into(), json!("array"));
             o.insert("items".into(), json!({"type": "number"}));
@@ -1339,7 +1379,7 @@ pub fn usage(cmd: &Cmd) -> String {
     for p in cmd.params {
         let body = match p.kind {
             Kind::Flag => p.word.unwrap_or(p.name).to_string(),
-            Kind::Nums | Kind::Pairs => format!(
+            Kind::Nums | Kind::Pairs | Kind::Sections => format!(
                 "{}<{}...>",
                 p.word.map(|w| format!("{w} ")).unwrap_or_default(),
                 p.name
@@ -1519,6 +1559,47 @@ pub fn to_line(
                     }
                     words.push(n.to_string());
                     words.push(format!("\"{name}\""));
+                }
+            }
+            Kind::Sections => {
+                let arr = v
+                    .as_array()
+                    .ok_or_else(|| format!("'{}' must be a list of {{at, points}}", p.name))?;
+                if arr.len() < 2 || arr.len() > 200 {
+                    return Err(format!("'{}' needs 2 to 200 sections", p.name));
+                }
+                words.extend(p.word.map(String::from));
+                for (i, x) in arr.iter().enumerate() {
+                    let at = x
+                        .get("at")
+                        .and_then(Value::as_f64)
+                        .filter(|a| a.is_finite() && a.abs() <= 1.0e6)
+                        .ok_or_else(|| format!("section {} needs a number 'at' (its place along the axis)", i + 1))?;
+                    let pts = x
+                        .get("points")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| format!("section {} needs a list 'points' (x y for every point)", i + 1))?;
+                    if pts.len() < 6 || pts.len() % 2 != 0 || pts.len() > 2000 {
+                        return Err(format!("section {}: 'points' needs x y for at least three points (an even number of numbers, at most 1000 points)", i + 1));
+                    }
+                    let flag = |k: &str| x.get(k).and_then(Value::as_bool);
+                    let mode = match (flag("closed"), flag("close_to_axis")) {
+                        (Some(true), Some(true)) => return Err(format!("section {}: closed and close_to_axis cannot both be true", i + 1)),
+                        (_, Some(true)) => "chord",
+                        (Some(false), _) => "open",
+                        _ => "closed",
+                    };
+                    words.push("section".into());
+                    words.push(format!("{at}"));
+                    words.push(mode.into());
+                    words.push(pts.len().to_string());
+                    for n in pts {
+                        let f = n
+                            .as_f64()
+                            .filter(|f| f.is_finite() && f.abs() <= 1.0e6)
+                            .ok_or_else(|| format!("section {}: a point is not a number", i + 1))?;
+                        words.push(format!("{f}"));
+                    }
                 }
             }
             Kind::Nums => {

@@ -65,6 +65,7 @@ pub mod phases;
 pub mod regions;
 pub mod soft;
 pub mod spec;
+pub mod loft_cmd;
 pub mod spline_cmd;
 pub mod stl_scale;
 
@@ -118,6 +119,29 @@ impl Default for Runner {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// A copy of the document with only the bodies `keep` (the others, and the links that made them, are taken away; sketches and curves stay): what `save_document` writes for a
+/// list of bodies.
+pub fn document_with_only(doc: &Document, keep: &[BodyId]) -> Result<Document, String> {
+    let mut d = doc.clone();
+    let others: Vec<BodyId> = d.bodies().iter().map(|b| b.id).filter(|id| !keep.contains(id)).collect();
+    let links: Vec<_> = d
+        .state()
+        .links
+        .iter()
+        .filter(|l| l.results.iter().any(|r| others.contains(r)))
+        .map(|l| l.id)
+        .collect();
+    for l in links {
+        let _ = d.apply(Command::Unlink { link: l });
+    }
+    for id in others {
+        if d.body(id).is_some() {
+            d.apply(Command::DeleteBody { body: id }).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(d)
 }
 
 /// The direction of a face selector word: `top`, `+z` ... and the unit vector.
@@ -978,64 +1002,87 @@ impl Runner {
                 self.say("new document");
             }
             "delete" => {
-                // `delete body 3` or a list `delete body 3 5 7` (the numbers are resolved first: the step is all or nothing)
-                let what = *w
-                    .get(1)
-                    .ok_or("delete needs body, sketch or curve and a number")?;
-                let mut ns: Vec<usize> = Vec::new();
-                for t in &w[2..] {
-                    ns.push(
-                        t.replace(',', ".")
-                            .parse::<f64>()
-                            .map_err(|_| format!("'{t}' is not a number"))? as usize,
-                    );
+                // `delete body 3`, a list `delete body 3 5 7`, or several kinds at once: `delete bodies 3 5 sketches 1 2 links 4 curves 1` (the numbers are resolved first: the step is all or nothing)
+                let mut lists: Vec<(&str, Vec<usize>)> = Vec::new();
+                for t in &w[1..] {
+                    let kind = match *t {
+                        "body" | "bodies" => Some("body"),
+                        "sketch" | "sketches" => Some("sketch"),
+                        "curve" | "curves" => Some("curve"),
+                        "link" | "links" => Some("link"),
+                        _ => None,
+                    };
+                    if let Some(k) = kind {
+                        lists.push((k, Vec::new()));
+                        continue;
+                    }
+                    let n = t
+                        .replace(',', ".")
+                        .parse::<f64>()
+                        .map_err(|_| format!("'{t}' is not a number (delete: body, sketch, curve or link, then numbers)"))? as usize;
+                    lists
+                        .last_mut()
+                        .ok_or("delete needs body, sketch, curve or link and a number")?
+                        .1
+                        .push(n);
                 }
-                if ns.is_empty() {
+                if lists.iter().all(|(_, v)| v.is_empty()) {
                     return Err("delete needs the number (or numbers) of what to delete".into());
                 }
                 let mut cmds = Vec::new();
-                for n in &ns {
-                    let n = *n;
-                    let cmd = match what {
-                        "body" => Command::DeleteBody {
-                            body: self.body_by_number(n)?,
-                        },
-                        "sketch" => {
-                            let id = self
-                                .doc
-                                .sketches()
-                                .get(n.wrapping_sub(1))
-                                .map(|s| s.id)
-                                .ok_or(format!("there is no sketch {n}"))?;
-                            if self.sketch == Some(id) {
-                                self.sketch = None;
+                let mut said: Vec<String> = Vec::new();
+                for (what, ns) in &lists {
+                    for n in ns {
+                        let n = *n;
+                        let cmd = match *what {
+                            "body" => Command::DeleteBody {
+                                body: self.body_by_number(n)?,
+                            },
+                            "sketch" => {
+                                let id = self
+                                    .doc
+                                    .sketches()
+                                    .get(n.wrapping_sub(1))
+                                    .map(|s| s.id)
+                                    .ok_or(format!("there is no sketch {n}"))?;
+                                if self.sketch == Some(id) {
+                                    self.sketch = None;
+                                }
+                                Command::DeleteSketch { sketch: id }
                             }
-                            Command::DeleteSketch { sketch: id }
-                        }
-                        "curve" => Command::DeleteCurve {
-                            curve: self
-                                .doc
-                                .curves()
-                                .get(n.wrapping_sub(1))
-                                .map(|c| c.id)
-                                .ok_or(format!("there is no curve {n}"))?,
-                        },
-                        o => return Err(format!("cannot delete '{o}' (body, sketch or curve)")),
-                    };
-                    cmds.push(cmd);
+                            "curve" => Command::DeleteCurve {
+                                curve: self
+                                    .doc
+                                    .curves()
+                                    .get(n.wrapping_sub(1))
+                                    .map(|c| c.id)
+                                    .ok_or(format!("there is no curve {n}"))?,
+                            },
+                            _ => Command::DeleteLink {
+                                link: self.link_by_number(n)?,
+                            },
+                        };
+                        cmds.push(cmd);
+                    }
+                    if !ns.is_empty() {
+                        said.push(format!(
+                            "{} {what}{}: {}",
+                            ns.len(),
+                            if ns.len() == 1 { "" } else { "s" },
+                            ns.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")
+                        ));
+                    }
                 }
+                // one step of Undo for everything that was deleted
+                let depth0 = self.doc.undo_depth();
                 for cmd in cmds {
                     self.doc.apply(cmd).map_err(|e| e.to_string())?;
                 }
-                if ns.len() == 1 {
-                    self.say(format!("deleted {what} {}", ns[0]));
-                } else {
-                    self.say(format!(
-                        "deleted {} {what}s: {}",
-                        ns.len(),
-                        ns.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")
-                    ));
+                let grown = self.doc.undo_depth().saturating_sub(depth0);
+                if grown >= 2 {
+                    self.doc.merge_undo_steps(grown);
                 }
+                self.say(format!("deleted {}", said.join("; ")));
             }
             "describe" => {
                 let detail = if w.contains(&"full") {
@@ -1802,6 +1849,14 @@ impl Runner {
                     .map(PathBuf::from)
                     .or_else(|| self.file.clone())
                     .ok_or("save needs a file name")?;
+                if !self.target_bodies.is_empty() {
+                    // only the bodies of the list are written; the document and its file name stay as they are
+                    let keep = self.scope_bodies()?;
+                    let part = document_with_only(&self.doc, &keep)?;
+                    rolidium_doc::file::save_file(&part, &path, None, env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
+                    self.say(format!("saved {} with {} of {} bodies (the document in the window is not changed)", path.display(), keep.len(), self.doc.bodies().len()));
+                    return Ok(());
+                }
                 rolidium_doc::file::save_file(&self.doc, &path, None, env!("CARGO_PKG_VERSION"))
                     .map_err(|e| e.to_string())?;
                 self.doc.mark_saved();
@@ -2010,7 +2065,7 @@ impl Runner {
                 let path = w.get(1).ok_or("export-stl needs a file name")?;
                 // `body N` exports that body, else all bodies go into one file
                 let ids: Vec<BodyId> = if self.target_body.is_some() {
-                    vec![self.first_body()?]
+                    self.scope_bodies()?
                 } else {
                     self.doc.bodies().iter().map(|b| b.id).collect()
                 };
@@ -2100,8 +2155,11 @@ Try a deviation of 0.02 to 0.1 mm, or a larger angle, or check the body (describ
                 let path = w.get(1).ok_or("export-step needs a file name")?;
                 // `body N` exports that body, else all bodies go into one file
                 let solids: Vec<(Solid, String)> = if self.target_body.is_some() {
-                    let b = self.doc.body(self.first_body()?).unwrap();
-                    vec![(b.solid.clone(), b.name.clone())]
+                    self.scope_bodies()?
+                        .iter()
+                        .filter_map(|id| self.doc.body(*id))
+                        .map(|b| (b.solid.clone(), b.name.clone()))
+                        .collect()
                 } else {
                     self.doc
                         .bodies()
@@ -2205,6 +2263,9 @@ Try a deviation of 0.02 to 0.1 mm, or a larger angle, or check the body (describ
             }
             "spline" => {
                 self.run_spline_command(&w)?;
+            }
+            "loft-sections" => {
+                self.run_loft_sections(&w)?;
             }
             other => return Err(format!("unknown command '{other}'")),
         }

@@ -227,8 +227,20 @@ impl Runner {
             }
         };
         let closed = w.contains(&"closed");
-        let (entities, lines) =
+        let close_to_axis = w.contains(&"close_to_axis");
+        if closed && close_to_axis {
+            return Err("give `closed` (the curve joins its own first point) or `close_to_axis` (an open curve closed by a straight line between its ends, which lie on the plane of symmetry), not both".into());
+        }
+        let (mut entities, lines) =
             spline_entities(&points, closed, pair("start_tangent")?, pair("end_tangent")?)?;
+        if close_to_axis {
+            // an open curve whose two ends lie on the axis of symmetry: the straight line between them closes it
+            let (a, b) = (points[points.len() - 1], points[0]);
+            if (a - b).length() < 1e-9 {
+                return Err("close_to_axis: the first and the last point are the same point; give the two ends of the curve".into());
+            }
+            entities.push(Entity::Line { a, b });
+        }
         let target = match (self.sketch, self.plane) {
             (Some(id), _) if self.doc.sketch(id).is_some() => SketchTarget::Existing(id),
             (_, Some((plane, body))) => SketchTarget::New { plane, body },
@@ -244,7 +256,13 @@ impl Runner {
         }
         self.say(format!(
             "spline: {} through {} points, {n} arcs that meet with the same tangent{}",
-            if closed { "a closed curve" } else { "a curve" },
+            if closed {
+                "a closed curve"
+            } else if close_to_axis {
+                "a curve closed by a straight line between its ends"
+            } else {
+                "a curve"
+            },
             points.len(),
             if lines > 0 {
                 format!("; {lines} span(s) could not be made smooth and are straight lines (the points fold the curve back)")

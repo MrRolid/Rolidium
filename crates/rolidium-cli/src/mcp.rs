@@ -412,9 +412,22 @@ impl Server {
         let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let fired2 = fired.clone();
         let watchdog = std::thread::spawn(move || {
-            if rx.recv_timeout(timeout).is_err() {
-                fired2.store(true, std::sync::atomic::Ordering::SeqCst);
-                rolidium_kernel::request_cancel();
+            // the limit counts from the last step that a long operation reported (rolidium_kernel::report_progress)
+            let mut seen = rolidium_kernel::progress_count();
+            loop {
+                match rx.recv_timeout(timeout) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let now = rolidium_kernel::progress_count();
+                        if now != seen {
+                            seen = now;
+                            continue;
+                        }
+                        fired2.store(true, std::sync::atomic::Ordering::SeqCst);
+                        rolidium_kernel::request_cancel();
+                        break;
+                    }
+                    _ => break,
+                }
             }
         });
         let r = f(&mut self.runner);
@@ -511,10 +524,27 @@ impl Server {
             Ok(()) => {
                 let mut text = new_lines.join("\n");
                 if cmd.changes {
-                    if !text.is_empty() {
-                        text.push('\n');
+                    let summary = self.change_summary(&snap);
+                    // a tool that makes a body starts its answer with that body: "body 3 'Box' new (...)", so that the number is the first thing an agent reads
+                    let makes = summary
+                        .strip_prefix("Changed: ")
+                        .filter(|r| r.starts_with("body ") && r.split(';').next().is_some_and(|f| f.contains("' new")));
+                    match makes {
+                        Some(rest) if cmd.name != "open" => {
+                            let mut out = rest.to_string();
+                            if !text.is_empty() {
+                                out.push('\n');
+                                out.push_str(&text);
+                            }
+                            text = out;
+                        }
+                        _ => {
+                            if !text.is_empty() {
+                                text.push('\n');
+                            }
+                            text.push_str(&summary);
+                        }
                     }
-                    text.push_str(&self.change_summary(&snap));
                 }
                 Ok(ToolOutput {
                     text,

@@ -1060,8 +1060,26 @@ impl App {
         if !ok_parent {
             return bad("The path leaves the folder of the agent.".into());
         }
-        let mut doc = self.doc.clone();
-        self.put_history_in(&mut doc);
+        // `bodies`: only these bodies are written (the document and its file name stay as they are)
+        let part = if let Some(list) = args.get("bodies").and_then(|v| v.as_array()) {
+            let mut keep = Vec::new();
+            for n in list.iter().filter_map(|v| v.as_u64()) {
+                match self.live_body(n as usize) {
+                    Some(id) => keep.push(id),
+                    None => return bad(format!("there is no body {n}")),
+                }
+            }
+            match rolidium_cli::document_with_only(&self.doc, &keep) {
+                Ok(d) => Some((d, keep.len())),
+                Err(e) => return bad(e),
+            }
+        } else {
+            None
+        };
+        let mut doc = part.as_ref().map_or_else(|| self.doc.clone(), |p| p.0.clone());
+        if part.is_none() {
+            self.put_history_in(&mut doc);
+        }
         let png = self.live_snapshot(320, 240).ok();
         match rolidium_doc::file::save_to_bytes(&doc, png.as_deref(), env!("CARGO_PKG_VERSION"))
             .map_err(|e| e.to_string())
@@ -1070,6 +1088,17 @@ impl App {
                     .map_err(|e| e.to_string())
                     .map(|_| b.len())
             }) {
+            Ok(n) if part.is_some() => Answer {
+                text: format!(
+                    "saved {} with {} of {} bodies ({} bytes; the document in the window is not changed)",
+                    name,
+                    part.as_ref().map_or(0, |p| p.1),
+                    self.doc.bodies().len(),
+                    n
+                ),
+                is_error: false,
+                image: None,
+            },
             Ok(n) => {
                 self.doc.mark_saved_state(self.doc.state().clone());
                 self.file_path = Some(full.clone());

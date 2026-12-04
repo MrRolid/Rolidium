@@ -371,11 +371,19 @@ impl Solid {
     /// `history` of a result got by an other way is empty (the rounds and chamfers of the target are then not kept).
     pub fn boolean_checked(&self, other: &Solid, op: BooleanOp) -> Result<OpResult> {
         let t0 = std::time::Instant::now();
+        let log = std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some();
+        let lap = |what: &str| {
+            if log {
+                eprintln!("boolean_checked: {what} at {:.1} s", t0.elapsed().as_secs_f64());
+            }
+        };
         let first = self.boolean(other, op);
+        lap(&format!("first boolean done, ok={}", first.is_ok()));
         if matches!(first, Err(KernelError::Cancelled)) {
             return first;
         }
         let (va, vb) = (self.volume()?, other.volume()?);
+        lap("volumes");
         let tol = 1e-5 * (va + vb).max(1e-3) + 1e-6;
         let max_common = va.min(vb) + tol;
         // the volume of the common part that a result implies
@@ -399,6 +407,7 @@ impl Solid {
             // a cut that falls into pieces is the caller's business; bodies that are really apart have nothing to check
             let apart = !self.may_be_within(other, 1e-6)
                 || self.distance_to(other).map(|d| d > 1e-6).unwrap_or(false);
+            lap(&format!("apart={apart}"));
             if apart || (op == BooleanOp::Cut && matches!(first, Err(KernelError::SplitResult))) {
                 return first;
             }
@@ -410,6 +419,7 @@ impl Solid {
                 _ => Err(KernelError::InvalidResult),
             };
         }
+        lap("before the independent value");
         // an independent value of the common part
         let x_other: Option<f64> = match op {
             BooleanOp::Common => self
@@ -419,6 +429,7 @@ impl Solid {
             _ => vol(&self.boolean(other, BooleanOp::Common)),
         }
         .filter(|x| plausible(*x));
+        lap("independent value done");
         let x1 = v1
             .map(implied)
             .filter(|x| plausible(*x) && op_volume_ok(op, va, vb, v1.unwrap_or(0.0), tol));
@@ -440,6 +451,7 @@ impl Solid {
                 return first;
             }
         }
+        lap("other ways");
         // other ways to the same result
         let mut alts: Vec<(Option<f64>, Result<OpResult>)> = Vec::new();
         let cut_pieces = self.boolean(other, BooleanOp::Cut);

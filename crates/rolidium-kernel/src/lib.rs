@@ -117,6 +117,19 @@ pub fn request_cancel() {
     native::set_cancel(true);
 }
 
+static PROGRESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A long operation made of steps (a merge of many bodies) calls this after every step: the time limit of a call counts from the last step, not from the start of the call, so a call
+/// that goes on step by step is not cancelled while it makes progress.
+pub fn report_progress() {
+    PROGRESS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// How many steps have been reported so far (the watchdog of a call compares it between two looks).
+pub fn progress_count() -> u64 {
+    PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Clears the flag; every job calls this before it starts.
 pub fn reset_cancel() {
     native::set_cancel(false);
