@@ -289,38 +289,40 @@ pub fn find_collisions_job(
             .collect();
         wanted.sort_unstable();
         wanted.dedup();
+        // the bodies that have no tree yet (a body that did not change keeps the one of the last check)
+        let mut to_mesh: Vec<(usize, usize, Solid, f64)> = Vec::new();
         for k in wanted {
-            if job.cancel.load(Ordering::Relaxed)
-                || rolidium_kernel::cancel_requested()
-                || t0.elapsed() > budget
-            {
-                break;
-            }
             let Some(b) = doc.body(boxes[k].0) else { continue };
             let key = b.solid.shape_id();
-            let cached = cache
-                .and_then(|c| c.lock().ok())
-                .and_then(|c| c.trees.get(&key).cloned());
-            let tree = match cached {
-                Some(t) => Some(t),
+            let cached = cache.and_then(|c| c.lock().ok()).and_then(|c| c.trees.get(&key).cloned());
+            match cached {
+                Some(t) => {
+                    trees.insert(k, t);
+                }
                 None => {
                     // the deviation of the mesh follows the size of the body: a screw is meshed finely, an aircraft not so finely
                     let diag = (boxes[k].2 - boxes[k].1).length();
-                    let dev = (diag * 0.001).clamp(0.01, 0.1);
-                    match b.solid.mesh(dev, 0.5) {
-                        Ok(m) if !m.indices.is_empty() => {
-                            let t = std::sync::Arc::new((rolidium_kernel::meshdist::MeshTree::new(&m), dev));
-                            if let Some(mut c) = cache.and_then(|c| c.lock().ok()) {
-                                c.trees.insert(key, t.clone());
-                            }
-                            Some(t)
-                        }
-                        _ => None,
-                    }
+                    to_mesh.push((k, key, b.solid.clone(), (diag * 0.001).clamp(0.01, 0.1)));
                 }
-            };
-            if let Some(t) = tree {
-                trees.insert(k, t);
+            }
+        }
+        // the meshes are made on all the threads (bodies that share a part of the kernel shape one after the other)
+        if !job.cancel.load(Ordering::Relaxed) && !rolidium_kernel::cancel_requested() {
+            let made = rolidium_kernel::par::map_groups(
+                &to_mesh,
+                |t| &t.2,
+                |t| match t.2.mesh(t.3, 0.5) {
+                    Ok(m) if !m.indices.is_empty() => Some(std::sync::Arc::new((rolidium_kernel::meshdist::MeshTree::new(&m), t.3))),
+                    _ => None,
+                },
+            );
+            for (t, tree) in to_mesh.iter().zip(made) {
+                if let Some(tree) = tree {
+                    if let Some(mut c) = cache.and_then(|c| c.lock().ok()) {
+                        c.trees.insert(t.1, tree.clone());
+                    }
+                    trees.insert(t.0, tree);
+                }
             }
         }
         // the trees of the bodies that are gone are forgotten
