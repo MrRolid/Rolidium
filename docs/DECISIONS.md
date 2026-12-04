@@ -959,3 +959,44 @@ A language file has entries like `{} overlaps => form one | form two | form thre
 ## D112. The examples have no two bodies that share volume (0.4.2)
 
 The router lost its five overlaps (the screws that went through the nut holder, a carriage and the portal plate without holes: the holes are cut with the screws as tools, `keep`), a test checks it (`the_machine_file_has_no_overlap`, 10 s), and the examples of the live MCP (`examples/live/*.py`, their files made again through the window) are built so that nothing overlaps: a part that another goes through gets its hole **before** the pattern or the mirror makes its copies, and what is cut by a body that lies in it must be cut in the order that does not leave a core (the tyre by the rim first, then the rim by the hub). A body that a cut splits into two pieces makes a body of the second piece (Body N): the example deletes the piece it does not want. Files that were hand-made are not changed other than by these holes.
+
+
+## D113. The live MCP does not queue calls before the person has allowed it (0.4.2)
+
+The first call of an agent starts the connection in a thread (it may start the window and the window may ask "may the agent connect?"). A call waits for it at most 2.5 s (`ROLIDIUM_LIVE_PATIENCE_MS`), then the agent is
+told "Waiting for the permission in the Rolidium window ... No command was carried out and none is kept". While the connection is pending no call is carried out, so a series that begins with `new_document` is never done in part;
+a refusal or an expiry (180 s) ends the pending connection and the next call tells the agent so ("No command was carried out. Every call made while waiting was dropped; make the whole series again"). Test: `mcp_live_queue.rs` (a window played by a socket).
+
+## D114. What the agent sees is what the window shows (0.4.2)
+
+`snapshot_view` waits until the camera has arrived (and the last step is drawn, at most 15 s) and draws the section, the X-ray of single bodies and its transparency like the window does (they were missing in the picture: that was the
+"section that cannot be seen", and the bodies that were "only a little transparent"). `render_view` (the software renderer) gets the section and the X-ray of the window (the window hands them to the thread that carries out the call) and can
+be asked for them (`section_axis`, `section_position`, `section_flip`, `xray`); the inside that shows through a cut is orange, as in the window. `camera`: `view` or `from` (+x ... -z, where the observer stands) and then `azimuth` and `elevation`
+**turn** that view; without them they are the place of the observer (azimuth 0 on the -y side, as `render_view` always had it; the live camera took the azimuth as the angle of the camera itself, 90 degrees off from what the text said). A manual `camera`
+call makes the camera mode fixed (follow and orbit moved the view away again) and says so. The reply says where the observer stands. The names of the views keep the convention (left looks along +x); the description of the tool says where the
+observer stands for each, and the buttons of the window say it in their names. X-ray: `transparency` 0 to 1 (0.8 by default, clearer than the 0.74 before), in the tool `set_xray` and in the right-button menu.
+
+## D115. The numbers of bodies and links are in the file (0.4.2)
+
+`manifest.json` gets `"numbers": {"version": 1, "bodies": {"<id>": n}, "next_body": n, "links": {...}, "next_link": n}` (see FILE-FORMAT.md): a body keeps its number after save and open, and a number that was handed out is not given again. A file without
+it (0.4.1 and older) is numbered 1, 2, 3 in its order when it is opened; 0.4.1 keeps the unknown key and ignores it. The numbers are put into the document by the server after every step and by the window when it checks collisions, so every way of saving writes them.
+
+## D116. A face is found by a query, not only by a number that goes stale (0.4.2)
+
+The numbers of faces change with every operation of the kernel. A face selector can be a query: the outward normal (`+z`, `top` ...), `@h` the position along that axis, `/largest`, `/smallest`, `/highest`, `/lowest`, `/near:x,y,z`
+(`+z@3/largest`); every tool that takes a face (start_sketch, pull_face, set_face_color, add_hole, ...) takes it. A number that is not there, or a face that is not flat for a sketch, is answered with the flat faces the body has now (number, normal, centre,
+area). **Not done:** following the numbers of faces through the history of the kernel so that unchanged faces keep their number (it would touch every place that prints or takes a face id); the queries answer the same need.
+
+## D117. A merge keeps the colours of the bodies; patterns that add keep the colours of the pieces (0.4.2)
+
+Combine (merge) gives the faces that come from a tool body the colour of that body when it differs from the target's (`source_colors`, on by default; the checkbox "Keep the colours of the bodies" in the tool of the window, `target_colors` in the MCP turns it
+off); a face of the tool that grew into a face of the target (a coplanar top) stays the target's. A pattern link that adds pieces to a body carries the colours of the faces of the pieces (explicit face colours by the history of the copy, else the colour of the source body)
+to the result, for `free` and for a link. A merge of several tools goes in the order of the boxes (the exact distance of two lofted bodies took minutes), a tool that does not touch yet is put off, the time limit of a call counts from the last step that reported
+progress (`rolidium_kernel::report_progress`), and the other ways of a boolean operation that failed its check have a time of their own (20 s, `ROLIDIUM_ALTERNATIVES_SECS`).
+
+## D118. The check of collisions decides by meshes (0.4.2)
+
+`check_collisions` makes a mesh of each body of the pairs whose boxes meet (the deviation follows the size of the body, 0.01 to 0.1 mm), a tree of boxes over the triangles (`rolidium_kernel::meshdist`), and the traversal of pairs of nodes gives the least
+distance and whether the surfaces cross and how deep. Touching is a distance within the two deviations; nearness is the distance itself; only a pair whose surfaces cross deeper than the deviations (or one that lies in the other) is given to the kernel
+for the volume it shares (`Solid::shared_volume`, private copies, no lock). `mode` exact measures everything by the kernel as before, `boxes` lists the pairs whose boxes meet. The meshes are kept for the next check while the body is the same. Measured:
+the 11 bodies of an aircraft with lofted bodies 22 s before, 5 s now; the 17 bodies of a drone 2.7 s before, 1.5 s.

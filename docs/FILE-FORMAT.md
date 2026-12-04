@@ -228,3 +228,15 @@ made it, in order, which the link does again after every calculation:
 
 `add: true` is a fuse with the body, `false` a cut. The entries are zip entries that an older program does not know: it ignores `"after"` and keeps the entries; the body in the file is what the link and the tools made, so it opens
 as it was saved (a later recalculation by the older program does not do the tools again).
+
+## Stable numbers of bodies and links (0.4.2, D115)
+
+`manifest.json` may contain `"numbers"`: the numbers that the tools of the live MCP and the check of collisions give to bodies and links, so that a body keeps its number when the file is saved and opened again.
+
+```json
+"numbers": {"version": 1, "bodies": {"3": 1, "5": 2, "9": 4}, "next_body": 4, "links": {"2": 1}, "next_link": 2}
+```
+
+The keys are the ids of the bodies (and links) in the file, the values their numbers (from 1, none twice). `next_body` and `next_link` are the next numbers to give: a number that was handed out is never given to another body, also not when the body
+with the highest number was deleted before the file was saved. A file without `numbers` (made before 0.4.2) gets the numbers 1, 2, 3 ... in the order of its bodies when it is opened, and writes `numbers` when it is saved. A damaged entry (a number twice, a body that is not in the file) is ignored.
+Rolidium 0.4.1 and older ignore the key and write it back unchanged (the unknown keys of the manifest are kept), so a file that passes through them keeps its numbers as long as no body is added or removed there; the format version stays 2.

@@ -74,6 +74,11 @@ extern "system" {
     ) -> i32;
 }
 
+#[link(name = "winmm")]
+extern "system" {
+    fn PlaySoundW(sound: *const u16, module: isize, flags: u32) -> i32;
+}
+
 #[link(name = "ntdll")]
 extern "system" {
     fn RtlGetVersion(info: *mut OsVersionInfo) -> i32;
@@ -228,4 +233,16 @@ pub fn version() -> Option<(u32, u32, u32)> {
     // SAFETY: `i` is a valid structure with its size set.
     let status = unsafe { RtlGetVersion(&mut i) };
     (status >= 0 && i.major > 0).then_some((i.major, i.minor, i.build))
+}
+
+/// Plays a WAV file that is in memory, through the sound system of Windows (winmm), and returns when it has been played; false when it could not be played (no sound device).
+/// Called on a thread of its own by `sound.rs`. SND_MEMORY (the sound is the bytes of a file), SND_NODEFAULT (no beep of the system when it cannot be played).
+pub fn play_wav(wav: &[u8]) -> bool {
+    const SND_NODEFAULT: u32 = 0x0002;
+    const SND_MEMORY: u32 = 0x0004;
+    if wav.len() < 44 {
+        return false;
+    }
+    // SAFETY: with SND_MEMORY the first argument points at the bytes of a WAV file; the call is synchronous (no SND_ASYNC), so `wav` lives through it.
+    unsafe { PlaySoundW(wav.as_ptr().cast(), 0, SND_MEMORY | SND_NODEFAULT) != 0 }
 }

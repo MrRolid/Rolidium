@@ -209,6 +209,18 @@ its bottom (the depth), `move_feature` (the place). `sketch_spline` draws a smoo
 **Files.** `export_stl` never writes a mesh with holes: the mesh of each body is checked (no edge that only one triangle has); when it has holes it is made again with a coarser deviation
 (twice, four times, eight times, at most 0.5 mm), which the answer tells, and when that does not help the call fails with the number of open edges. (Rolidium does not write 3MF files; it only reads them.)
 
+**The second round of 0.4.2 (D113 to D118).**
+- *The connection.* While the person has not yet allowed the agent in the window, a call is answered at once ("Waiting for the permission ...") and nothing is carried out; a refusal drops the whole series (D113).
+- *The camera.* `camera` takes `view` or `from` (+x, -x, +y, -y, +z, -z: the side where the observer stands) and `azimuth` / `elevation` that turn it; the reply says where the observer stands, and the camera mode becomes fixed. `snapshot_view` waits for the camera and shows the section, the X-ray
+  and its transparency like the window. `render_view` takes `from`, `section_axis`, `section_position`, `section_flip` and `xray` (and uses the section and the X-ray of the window). `set_xray` takes `transparency` (0 solid, 1 invisible, 0.8 by default) (D114).
+- *Faces by a query.* Wherever a face is wanted: `+z`, `+z@3` (at 3 mm along z), `-x/largest`, `+z@3/near:10,20,3`, also `/smallest`, `/highest`, `/lowest`. A face that is not there is answered with the flat faces the body has now (D116).
+- *Many at once.* `delete_item` takes `bodies`, `sketches`, `curves` and `links` in one call and one step of Undo; `save_document`, `export_step` and `export_stl` take `bodies` (only those are written).
+- *Merging.* `combine_bodies` merge keeps the colour of every source body on its faces (`target_colors` turns it off); many tools are merged one after another in the order in which they touch, the time limit counts from the last finished step; patterns that add keep the colours of the pieces (D117).
+- *Lofts from rows of points.* `loft_sections`: `axis` and `sections` (a list of `{at, points, closed | close_to_axis}`), the sections are splines through the points, one call makes the body (a fuselage of 11 sections was 33 calls). `sketch_spline` takes `close_to_axis` (an open curve whose ends lie on the plane of symmetry is closed by a line).
+- *Answers.* A tool that makes a body answers "body N 'name' new (...)" first.
+- *Collisions.* `check_collisions` decides by meshes with a tree of boxes; `mode` mesh (default), exact (the kernel, slow for lofted bodies) or boxes (only the boxes) (D118).
+- *Numbers in the file.* A body keeps its number after save and open (D115).
+
 ## Errors
 
 Every failure leaves the model unchanged and says what to try, for example: *"The radius of 50 mm does not fit these edges … What to try: A radius or chamfer of

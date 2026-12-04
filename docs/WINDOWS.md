@@ -25,7 +25,7 @@ names the `-posix` variants of the compiler and the linker explicitly; no `updat
 ## What differs from Linux
 
 * Settings in `%APPDATA%\rolidium`, autosave and the log in `%LOCALAPPDATA%\rolidium` (`crates/rolidium-app/src/dirs.rs`).
-* The error tone is silent (a native player is not written yet).
+* The error tone and the tone of a long operation play through the Windows sound system (winmm, 0.4.2; not tried on a real Windows computer yet).
 * The file dialog lists the drive letters (`A:` to `Z:`) and the user's folders; time stamps use the local time zone.
 * The window needs a DirectX 12 or Vulkan capable GPU driver. With the setting `auto` the backends are tried one after another, each in
   an instance of its own: DirectX 12 with a real graphics card, then Vulkan with a real card, then OpenGL, and software adapters last. The

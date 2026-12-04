@@ -71,7 +71,7 @@ server to an AI client, with the real path of this folder. The button "Live MCP"
 No extra DLLs are needed. The window needs a GPU driver with Vulkan or DirectX 12.
 If something is not drawn: About > Save diagnostics (or "rolidium.exe --diagnose") and send the zip.
 Another graphics system: Settings > Graphics backend, or "rolidium.exe --backend vulkan" / "gl" / "dx12".
-Settings: %APPDATA%\\rolidium, autosave and log: %LOCALAPPDATA%\\rolidium. The error tone is silent.
+Settings: %APPDATA%\\rolidium, autosave and log: %LOCALAPPDATA%\\rolidium. The error tone and the tone of a long operation play through the Windows sound system.
 Bug reports and ideas: https://github.com/MrRolid/Rolidium/issues
 EOF
 # ---- archives (python: symlinks in the tar, plain files in the zip)
