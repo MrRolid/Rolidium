@@ -294,7 +294,9 @@ pub fn find_collisions_job(
         for k in wanted {
             let Some(b) = doc.body(boxes[k].0) else { continue };
             let key = b.solid.shape_id();
-            let cached = cache.and_then(|c| c.lock().ok()).and_then(|c| c.trees.get(&key).cloned());
+            let cached = cache
+                .and_then(|c| c.lock().ok())
+                .and_then(|c| c.trees.get(&key).cloned());
             match cached {
                 Some(t) => {
                     trees.insert(k, t);
@@ -312,7 +314,10 @@ pub fn find_collisions_job(
                 &to_mesh,
                 |t| &t.2,
                 |t| match t.2.mesh(t.3, 0.5) {
-                    Ok(m) if !m.indices.is_empty() => Some(std::sync::Arc::new((rolidium_kernel::meshdist::MeshTree::new(&m), t.3))),
+                    Ok(m) if !m.indices.is_empty() => Some(std::sync::Arc::new((
+                        rolidium_kernel::meshdist::MeshTree::new(&m),
+                        t.3,
+                    ))),
                     _ => None,
                 },
             );

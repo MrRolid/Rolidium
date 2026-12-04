@@ -2356,19 +2356,22 @@ impl App {
         }
         let solids = self.visible_solids();
         let meshes = self.visible_meshes();
-        let three_mf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf")).then(|| {
-            let only = self.export_only();
-            self.doc
-                .bodies()
-                .iter()
-                .filter(|b| b.visible && only.as_ref().is_none_or(|ids| ids.contains(&b.id)))
-                .map(|b| crate::worker::ThreeMfBody {
-                    name: b.name.clone(),
-                    color: b.color,
-                    faces: self.doc.face_colors_of(b.id),
-                })
-                .collect::<Vec<_>>()
-        });
+        let three_mf = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
+            .then(|| {
+                let only = self.export_only();
+                self.doc
+                    .bodies()
+                    .iter()
+                    .filter(|b| b.visible && only.as_ref().is_none_or(|ids| ids.contains(&b.id)))
+                    .map(|b| crate::worker::ThreeMfBody {
+                        name: b.name.clone(),
+                        color: b.color,
+                        faces: self.doc.face_colors_of(b.id),
+                    })
+                    .collect::<Vec<_>>()
+            });
         let is_3mf = three_mf.is_some();
         if self.worker.send(Work::ExportStl {
             three_mf,
@@ -2378,7 +2381,14 @@ impl App {
             params,
         }) {
             self.busy = Busy::Export;
-            self.set_status(if is_3mf { "Exporting 3MF…" } else { "Exporting STL…" }, false);
+            self.set_status(
+                if is_3mf {
+                    "Exporting 3MF…"
+                } else {
+                    "Exporting STL…"
+                },
+                false,
+            );
         }
     }
 

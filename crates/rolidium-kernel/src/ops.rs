@@ -536,7 +536,11 @@ impl Solid {
             }
             alts.push((Some(fuzzy), r));
         }
-        let cut_pieces = if slow { Err(KernelError::InvalidResult) } else { self.boolean(other, BooleanOp::Cut) };
+        let cut_pieces = if slow {
+            Err(KernelError::InvalidResult)
+        } else {
+            self.boolean(other, BooleanOp::Cut)
+        };
         match op {
             BooleanOp::Fuse => {
                 if let Ok(c) = &cut_pieces {

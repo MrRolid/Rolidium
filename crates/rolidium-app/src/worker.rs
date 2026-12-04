@@ -560,7 +560,12 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
 }
 
 /// A 3MF file: every solid is an object with its name, its colour and the colours of its faces (a mesh with holes is refused, as for an STL file).
-fn write_3mf(solids: &[Solid], infos: &[ThreeMfBody], path: &std::path::Path, params: StlParams) -> Result<(PathBuf, usize), String> {
+fn write_3mf(
+    solids: &[Solid],
+    infos: &[ThreeMfBody],
+    path: &std::path::Path,
+    params: StlParams,
+) -> Result<(PathBuf, usize), String> {
     let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
     let rgb = |c: [f32; 3]| [byte(c[0]), byte(c[1]), byte(c[2])];
     struct Made {
@@ -600,7 +605,11 @@ fn write_3mf(solids: &[Solid], infos: &[ThreeMfBody], path: &std::path::Path, pa
             positions: &m.positions,
             triangles: &m.triangles,
             color: m.color,
-            triangle_colors: if m.tri_colors.iter().any(|c| c.is_some()) { &m.tri_colors } else { &[] },
+            triangle_colors: if m.tri_colors.iter().any(|c| c.is_some()) {
+                &m.tri_colors
+            } else {
+                &[]
+            },
         })
         .collect();
     let bytes = rolidium_mesh::threemf::write(&parts)?;
