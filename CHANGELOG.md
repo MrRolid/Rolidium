@@ -6,6 +6,10 @@ version numbers follow [Semantic Versioning](https://semver.org/) (before 1.0, a
 Versions 0.0.0 to 0.1.13 were internal development versions and were not published; they are summarised so that the history of the
 features is visible. 0.2.0 is the first public release.
 
+## [Unreleased] - 0.4.3
+
+(Nothing yet.)
+
 ## [0.4.2] - 2026-12-04
 
 (The series 0.4.x goes on until the goals in `docs/ROADMAP.md` are met, D92. **Simulation is the main direction of the project and the first usable strength analysis is the main novelty of 0.5**, D95.)
