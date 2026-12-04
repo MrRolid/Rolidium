@@ -2381,14 +2381,11 @@ impl App {
             params,
         }) {
             self.busy = Busy::Export;
-            self.set_status(
-                if is_3mf {
-                    "Exporting 3MF…"
-                } else {
-                    "Exporting STL…"
-                },
-                false,
-            );
+            if is_3mf {
+                self.set_status("Exporting 3MF…", false);
+            } else {
+                self.set_status("Exporting STL…", false);
+            }
         }
     }
 
