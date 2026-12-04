@@ -27,7 +27,7 @@ The theme of the next releases (0.2.1 and following, numbered in small steps): *
    * Recalculation: when a joint is made, the removed material is stored; when the joint changes, it is given back and the new hole is cut. If the body was changed by hand at the place of the hole in the meantime and the
      recalculation does not work, a message says why and offers to remove the joint and make it again.
 4. **Printing through slicers.** Rolidium does not get a slicer of its own (D43).
-   * *Export 3MF*: with units, several bodies at once, their names, and later colours.
+   * *Export 3MF*: with units, several bodies at once, their names, and colours. **Done in the MCP and in the export dialog (0.4.2, D120): every body is an object with its colour and the colours of its faces; read back by the reader of the program in a test.**
    * *Open in a slicer*: the program finds an installed PrusaSlicer, OrcaSlicer, Cura or Bambu Studio and hands the model over as a 3MF placed on the bed, and reads the print time
      and the filament use back from the slicer. An estimate of the mass and of the print time in the status bar.
    * *Print from Rolidium*: the slicer is called from the command line with the user's profile, and the G-code is sent to the printer through OctoPrint, Moonraker or PrusaLink.
@@ -260,6 +260,7 @@ brings it to the window. Each goal is a test that can be run, not a feeling:
   an axis and a range; moving it moves the bodies after it. Needs the stable numbers (D99) and a record of the axes in the file.
 - **A sweep along a path with a profile that changes** (a duct, a channel with a cross-section that changes along its length): today a loft through many sections (a smooth loft of `sketch_spline` sections is the way); a sweep with a profile given at several
   places of the path and the rule between them.
+- **The state after 0.4.2:** `loft_sections` (a loft from rows of points in one call), `close_to_axis`, faces by a query, bulk delete/save/export, a merge of many lofted bodies in one call, the collision check by meshes, the tool `analyze` of the MCP with the check of settling (D119), `export_3mf`, the shadow in the Measure tool. **Still open from this list:** the spline tool and the Hole tool in the window with their parameters kept as a link (D104, D105), the numbers of faces followed through the history of the kernel, the mesher for the strength analysis (D119) and the panel Analysis.
 - A spline in a sketch that keeps its points (D104), the tool in the window with the tangents at the ends and the move of the points; a hole as a feature that keeps its parameters (D105), with the panel in the window; bodies of several parts (D101).
 
 ## Simulation
