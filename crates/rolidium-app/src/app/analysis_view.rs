@@ -463,7 +463,9 @@ impl App {
             .map(|m| {
                 let min = m.kind == MarkerKind::MinSafety;
                 let write = min || std::mem::take(&mut first);
-                (pos(m.vertex), min, m.text.clone(), write)
+                // the short name for a picture (the long sentence is for the view of the window)
+                let short = m.text.split(':').next().unwrap_or(&m.text).trim().to_string();
+                (pos(m.vertex), min, if min { m.text.clone() } else { short }, write)
             })
             .collect();
         Some(crate::worker::ResultNotes {

@@ -224,6 +224,10 @@ pub fn draw_result_notes(rgba: &mut [u8], w: i32, h: i32, colors: &[[f32; 3]], t
             (x + r, y + 2 * r),
         ];
         let mut pick = cands[0];
+        // none is free: the first that is inside the picture, though it touches something
+        if let Some(c) = cands.iter().find(|c| c.0 >= 0 && c.1 >= 0 && c.0 + tw <= w && c.1 + th <= h) {
+            pick = *c;
+        }
         for c in cands {
             let rect = (c.0, c.1, c.0 + tw, c.1 + th);
             let inside = rect.0 >= 0 && rect.1 >= 0 && rect.2 <= w && rect.3 <= h;

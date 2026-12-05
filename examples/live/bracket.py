@@ -55,6 +55,13 @@ for attempt in range(5):
     print(f"rib {rib:g} mm: safety factor {s}, peak stress {peak.group(1) if peak else '?'} MPa, settled: {settled}", flush=True)
     if shots and png:
         open(os.path.join(shots, f"bracket-{attempt}.png"), "wb").write(png)
+    if os.environ.get("LIVE", "1") != "0":
+        # the map of the stress is on the body in the view (with its scale and the marks): the audience has time to read it; the picture of the view is saved too
+        time.sleep(max(pace, 2.0))
+        if shots:
+            snap, serr, spng = a.call("snapshot_view")
+            if spng and not serr:
+                open(os.path.join(shots, f"bracket-view-{attempt}.png"), "wb").write(spng)
     if s >= 2.0:
         break
     rib += 4.0
