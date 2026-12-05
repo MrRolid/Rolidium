@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """An L-bracket that the agent strengthens until the analysis says it is strong enough, through the live MCP with the same calls that an AI agent makes (mcpclient.py next to this file):
 a plate with a wall, held by the bottom of the plate and loaded sideways on the wall; `analyze` gives the stress, the movement, the smallest safety factor and whether the result is settled; the agent
-adds a rib (a gusset of a triangle, pulled to its thickness) that is thicker each time, and calls `analyze` again, until the safety factor is 2 or more. Usage, with the window open and the Live MCP on
+adds a rib (a gusset of a triangle, pulled to its thickness) that is thicker each time, and calls `analyze` again, until the safety factor is 2 or more. With the window open the map of the von Mises stress is on the body in the view after every `analyze` (the scale, the mark of the smallest safety, the yellow marks of the singular places). Usage, with the window open and the Live MCP on
 (or started by the first call; `LIVE=0` runs it without a window):
 
     python3 examples/live/bracket.py /path/to/rolidium /path/to/models-folder [pace-seconds]

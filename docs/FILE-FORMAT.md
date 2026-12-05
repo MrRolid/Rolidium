@@ -253,4 +253,7 @@ Rolidium 0.4.1 and older ignore the key and write it back unchanged (the unknown
   "print_axis": 2, "print_percent": 50.0}
 ```
 
+A held face may have `"dofs": [true, true, false]` (the directions that are held; missing: all three; a face that is held in fewer slides in the others). A load of the kind `"force_near"` is a force on an edge or at a point: `{"kind": "force_near", "body": 1, "curve": [[0,-20,45],[0,0,45]], "newtons": 100.0, "dir": [1,0,0], "width": 4.0, "label": "..."}`
+(`curve` is the polyline of the edge, one point for a point; `width` the width of the contact in mm, 0: the elements next to it and the place is not believed). `dir` of a force is any vector of length 1.
+
 `body` is the position of the body in the document (from 1); a face is given by a point on it (the numbers of faces change with every operation): it is the face of the body that is closest to the point. `material` is a name of the table of the materials, `size` the size of the elements in mm (empty: automatic), `print_axis` the direction of printing (0, 1, 2 for X, Y, Z) and `print_percent` the strength across the layers in per cent of the strength along them (used for a printed material).

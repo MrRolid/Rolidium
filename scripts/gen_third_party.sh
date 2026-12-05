@@ -90,6 +90,20 @@ cat assets/legal/LICENSE_LGPL_21.txt
 cat <<'EOF'
 
 
+PART 2B. METIS (the order of the unknowns of the strength analysis)
+-------------------------------------------------------------------
+
+The program contains the graph partitioner and fill-reducing orderer METIS and its library GKlib, linked statically (built from their C source by the Rust crate metis-sys, MIT OR Apache-2.0).
+
+  Version:   METIS 5.1 with GKlib (as bundled by metis-sys 0.3)
+  Licence:   Apache License 2.0 (the text of the licence is the one printed with Manifold above)
+  Copyright: 1995-2013 Regents of the University of Minnesota (George Karypis and others)
+  Website:   http://glaros.dtc.umn.edu/gkhome/metis/metis/overview
+
+EOF
+cat <<'EOF'
+
+
 PART 3. FONTS
 -------------
 

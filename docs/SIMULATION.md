@@ -204,12 +204,48 @@ machine (5.6 s in the release build); the largest movement 0.223 mm at the top o
 
 **State after the step 0.4.3 (D121, D122):** the mesher is Netgen (above), the stress is recovered over patches, the settling follows the stress that can be believed over up to three meshes, and the quality of the mesh is told. The window has the panel *Analysis* in the document column: the material from the list of the materials (for a printed one the direction of printing and the strength across the layers), *Hold the marked faces*, *Force on the marked faces* (newtons and one of the six directions of the axes) and *Pressure on the marked faces*, the size of the elements, *Calculate* on a thread of its own with the progress and *Cancel* (the factorisation itself cannot be stopped: the cancel takes effect between the meshes), then the map of the von Mises stress with a bar of colours, the deformation with a slider (the picture is made again when the slider is let go), the largest stress and movement, the smallest safety factor with its place, the state of the settling (the meshes in the hint), the warning about the singular peak and for a printed part the warning that the numbers are an estimate. The setup is saved in the file (`analysis` in `manifest.json`, docs/FILE-FORMAT.md; 0.4.2 ignores it) and is what the tool `analyze` of the MCP calculates when it is given no material and no faces. **Not done:** the map on the part in the 3D view (it is a picture in the panel), the faces held in one or two directions only (a symmetry) in the window (the CLI and the MCP have them), several bodies as one, a stop of the factorisation, and the check by a person: a part that was tested in a real way, compared with the result.
 
+**State after the step 0.5 (D123, D124):** the map of the stress is on the body in the view (the renderer draws a result surface: colours by the von Mises stress, the movement as a scale, the section cuts it), with the scale, the value under the pointer, the ring of the smallest safety, the yellow marks of the singular places, the blue cones of the holds, the arrows of the forces and of the pressures; the setup has forces on a face, on an edge or at a point (with a width) in an axis, square to the face, a vector or any direction aimed with the mouse; a face may be held in one or two directions; a printed part has the safety along and across the layers; the settling refines the mesh where the error is (up to four rounds) and the example bracket is SETTLED; Cancel works in the middle of the solution; the order of the unknowns is METIS. **Not done:** the stress map inside a section (the cut is one colour), the several bodies as one, hole and spline as links, the check by a person with a part that was tested in a real way.
+
+### New checks (the tests `analysis_loads.rs`)
+
+| example | by hand | result | error |
+|---|---|---|---|
+| cantilever 100 x 10 x 10 mm, steel, even pressure 1 MPa on the top, deflection q L^4 / 8EI + shear | 0.7217 mm | 0.7145 (elements 4 mm), 0.7162 (2.5 mm) | -0.99 %, -0.77 % |
+| the same, a force of 100 N on the edge of the end (width 5 mm), deflection F L^3 / 3EI | 0.1905 mm | 0.1887 mm | -0.94 % |
+| a printed bar 10 x 10 x 40 mm pulled along the axis of printing (10 MPa, the strength across the layers 50 %): safety across / safety along | 0.50 | 0.497 (11.57 / 23.27) | -0.6 % |
+| the same bar printed so that the layers lie along the pull: the safety across the layers | far above the safety along | 150.6 against 23.3 | - |
+| a force of 100 N at a point of the end with no width | the peak is not believed | the place is listed (a force at a point), the warning is given, the deflection is that of the beam (within 6 %) | - |
+
+### Speed of the solution (the bracket of the examples, the factorisation is 80 % of the time; a computer with a load of 20 on 20 cores, so the times are the times of a busy machine; gandalf was not measured)
+
+| elements | unknowns | before (approximate minimum degree, 4 threads): time, memory | after (METIS, threads by the load): time, memory |
+|---|---|---|---|
+| 10 757 | 55 416 | 9.0 s, 307 MB | 8.4 s, 287 MB |
+| 24 282 | 125 415 | 25.7 s, 770 MB | 17.7 s, 673 MB |
+| 57 951 | 274 803 | 69.3 s, 2 311 MB | 48.9 s, 1 799 MB |
+| 84 756 | 405 327 | 109.9 s, 3 805 MB | 86.0 s, 2 860 MB |
+
+(100 000 elements were not measured: the mesh of 0.95 mm gives 84 756 elements. The time of the mesher, 2.5 s to 19 s, is in the totals.) The cases with 50 000 elements need about 49 s on this computer.
+
+### The bracket: the settling by the error of the elements (the bottom of the plate held, 100 N along +X on the wall, aluminium 6061-T6)
+
+| mesh | elements | the stress that can be believed | the movement |
+|---|---|---|---|
+| 1.33 mm | 29 988 | 26.05 MPa | 0.1129 mm |
+| finer where the error is, round 1 | 37 077 | 29.12 MPa | 0.1134 mm |
+| round 2 | 56 719 | 28.89 MPa | 0.1135 mm |
+| (the verdict) | | SETTLED: 0.8 % and 0.2 % between the last two | |
+
+Started at 1.1 mm (64 886 elements: 28.69 MPa at (7.4, -18.1, 5.3) mm; the refinement gives 29.43 MPa with 80 944 elements) the check ends with NOT SETTLED (not checked) because the first mesh took 52 s: the check is limited to 90 s.
+The example `examples/live/bracket.py` (1200 N sideways, the bracket with a rib that the agent makes thicker): with no rib the safety factor is 1.73 (SETTLED), with a rib of 4 mm 4.84 (SETTLED).
+
 ## References (textbooks and papers; no source code of other programs was read)
 
 * O. C. Zienkiewicz, J. Z. Zhu, *A simple error estimator and adaptive procedure for practical engineering analysis*, Int. J. Numer. Methods Eng. 24 (1987), and *The superconvergent patch recovery and a posteriori error estimates*, Int. J. Numer. Methods Eng. 33 (1992).
 * P. Labelle, J. R. Shewchuk, *Isosurface stuffing: fast tetrahedral meshes with good dihedral angles*, ACM Trans. Graphics 26 (2007) (weighed and tried, D121).
 * Netgen: the documentation and the public header `nglib.h` of the library (J. Schoeberl, *NETGEN, an advancing front 2D/3D-mesh generator based on abstract rules*, Comput. Visual. Sci. 1 (1997)).
 * O. C. Zienkiewicz, R. L. Taylor, *The Finite Element Method*, vol. 1 (the isoparametric elements, the tetrahedron with ten nodes, the integration).
+* G. Karypis, V. Kumar, *A fast and high quality multilevel scheme for partitioning irregular graphs*, SIAM J. Sci. Comput. 20 (1998) (METIS: the order of the unknowns); A. George, *Nested dissection of a regular finite element mesh*, SIAM J. Numer. Anal. 10 (1973); T. A. Davis, *Direct Methods for Sparse Linear Systems* (SIAM, 2006).
 * K.-J. Bathe, *Finite Element Procedures* (the formulation, the solution of the systems, the checks).
 * T. J. R. Hughes, *The Finite Element Method: Linear Static and Dynamic Finite Element Analysis* (the elements, the stress at nodes).
 * S. P. Timoshenko, J. N. Goodier, *Theory of Elasticity* (the thick-walled cylinder of Lame, the plate with a hole of Kirsch); W. D. Pilkey, D. F. Pilkey, *Peterson's Stress Concentration Factors* (the plate with a hole of a finite width).
