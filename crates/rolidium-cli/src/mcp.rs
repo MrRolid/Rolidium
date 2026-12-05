@@ -89,6 +89,17 @@ pub struct Server {
     /// The section and X-ray of the live window (empty without a window).
     pub view: ViewState,
     live_connecting: Option<std::sync::mpsc::Receiver<Result<crate::live::LiveClient, String>>>,
+    /// The job that runs in the background (the work of this server is on a thread of its own meanwhile; `job_status` asks, and at its end the server is given back).
+    bg: Option<BgJob>,
+    /// The answer of the last job that is done and was not asked for yet.
+    bg_done: Option<(String, f64, ToolOutput)>,
+}
+
+/// A tool call that runs in the background (D125).
+struct BgJob {
+    tool: String,
+    started: std::time::Instant,
+    rx: std::sync::mpsc::Receiver<(Server, ToolOutput)>,
 }
 
 /// The bytes of a base64 text (`None` when it is not one).
@@ -196,6 +207,8 @@ impl Server {
             runner,
             root,
             timeout,
+            bg: None,
+            bg_done: None,
             live: None,
             live_wanted: false,
             view: ViewState {
@@ -404,6 +417,50 @@ impl Server {
         out
     }
 
+    /// When the job in the background is done, the server comes back from its thread (with the document as the job left it) and the answer is kept for `job_status`.
+    fn bg_poll(&mut self) {
+        let done = match &self.bg {
+            Some(job) => job.rx.try_recv().ok().map(|r| (job.tool.clone(), job.started.elapsed().as_secs_f64(), r)),
+            None => None,
+        };
+        if let Some((tool, secs, (server, out))) = done {
+            *self = server;
+            self.bg = None;
+            self.bg_done = Some((tool, secs, out));
+        }
+    }
+
+    fn job_status(&mut self) -> ToolOutput {
+        if let Some(job) = &self.bg {
+            let progress = crate::analyze::progress_now();
+            return ToolOutput {
+                text: format!(
+                    "running: '{}' for {:.0} s{}",
+                    job.tool,
+                    job.started.elapsed().as_secs_f64(),
+                    if progress.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; {progress}")
+                    }
+                ),
+                image: None,
+                is_error: false,
+            };
+        }
+        match self.bg_done.take() {
+            Some((tool, secs, mut out)) => {
+                out.text = format!("done: '{tool}' took {secs:.0} s\n{}", out.text);
+                out
+            }
+            None => ToolOutput {
+                text: "no job".into(),
+                image: None,
+                is_error: false,
+            },
+        }
+    }
+
     /// Runs `f` with a time limit: after it, the calculation is cancelled through the kernel (the model stays unchanged).
     fn with_limit<R>(&mut self, f: impl FnOnce(&mut Runner) -> R) -> (R, bool) {
         let timeout = self.timeout;
@@ -458,6 +515,71 @@ impl Server {
         let cmd = spec::find_by_tool(tool).ok_or_else(|| format!("Unknown tool: {tool}"))?;
         if self.live_wanted {
             return Ok(self.call_live(tool, args));
+        }
+        // a job that is done gives the server back
+        self.bg_poll();
+        let note = |m: String, is_error: bool| ToolOutput {
+            text: m,
+            image: None,
+            is_error,
+        };
+        match tool {
+            "job_status" => return Ok(self.job_status()),
+            "job_cancel" => {
+                return Ok(if self.bg.is_some() {
+                    rolidium_kernel::request_cancel();
+                    crate::analyze::request_analysis_cancel();
+                    note("Cancel asked: call job_status in a moment".into(), false)
+                } else {
+                    note("no job".into(), false)
+                })
+            }
+            _ => {}
+        }
+        if let Some(job) = &self.bg {
+            return Ok(note(
+                format!(
+                    "The job '{}' runs in the background (for {:.0} s): no other tool is carried out meanwhile. Call job_status to see how far it is, or job_cancel.",
+                    job.tool,
+                    job.started.elapsed().as_secs_f64()
+                ),
+                true,
+            ));
+        }
+        // `background`: the work goes to a thread of its own and the answer is at once
+        if args.get("background").and_then(Value::as_bool).unwrap_or(false) {
+            let mut clean = args.clone();
+            if let Some(o) = clean.as_object_mut() {
+                o.remove("background");
+            }
+            let mut inner = std::mem::replace(self, Server::new(self.root.as_deref(), self.timeout)?);
+            // a job may take long: the limit of a call that is cancelled counts from the last step that it reported, and a job has an hour
+            inner.timeout = inner.timeout.max(Duration::from_secs(3600));
+            crate::analyze::clear_progress();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let name = tool.to_string();
+            let name2 = name.clone();
+            std::thread::Builder::new()
+                .name("rolidium-job".into())
+                .stack_size(256 << 20)
+                .spawn(move || {
+                    let out = inner.call_tool(&name2, &clean).unwrap_or_else(|e| ToolOutput {
+                        text: e,
+                        image: None,
+                        is_error: true,
+                    });
+                    let _ = tx.send((inner, out));
+                })
+                .map_err(|e| e.to_string())?;
+            self.bg = Some(BgJob {
+                tool: name.clone(),
+                started: std::time::Instant::now(),
+                rx,
+            });
+            return Ok(note(
+                format!("Started '{name}' in the background. Call job_status to see how far it is and to get the answer; job_cancel stops it. No other tool is carried out while it runs."),
+                false,
+            ));
         }
         if cmd.exec == Exec::Special {
             if cmd.name == "analyze" {

@@ -1261,6 +1261,26 @@ Where the observer stands: top = +z (above, X to the right, Y up); bottom = -z; 
         "",
     ),
     Cmd {
+        name: "job-status",
+        tool: "job_status",
+        summary: "The state of the job that was started in the background (a tool called with `background` true): how long it has been running and how far it is (for `analyze`: the mesh and the round of the check of the settling), and when it is done its answer, as if the tool had been called without `background`. Answers `no job` when none runs.",
+        params: &[],
+        changes: false,
+        files: false,
+        exec: Exec::Special,
+        example: "",
+    },
+    Cmd {
+        name: "job-cancel",
+        tool: "job_cancel",
+        summary: "Stops the job that runs in the background (the model stays as it was before the job started; the answer of the job is `cancelled`).",
+        params: &[],
+        changes: false,
+        files: false,
+        exec: Exec::Special,
+        example: "",
+    },
+    Cmd {
         name: "analyze",
         tool: "analyze",
         summary: "Strength analysis of one body (a prototype, D95 to D98, docs/SIMULATION.md): linear elasticity on a mesh of tetrahedra with ten nodes, one material, ideal connections: an ESTIMATE. Give the `material` (a name of the table: steel S235, aluminium 6061-T6, PLA, PETG ...), what is held (`fix`: faces by a selector, `-z@0`, `#5`, or `-x/largest`, several separated by `;`, each with the directions that are held, `-x x y`, default all), and the load (`force`: `<face> fx fy fz` in newtons spread over the face, several separated by `;`; `pressure`: `<face> MPa`). \
@@ -1416,6 +1436,13 @@ pub fn input_schema(cmd: &Cmd) -> Value {
         if p.required {
             required.push(p.name);
         }
+    }
+    // every tool can run as a job in the background (the answer is at once, `job_status` gives the progress and the result); the tools of the jobs themselves cannot
+    if !matches!(cmd.name, "job-status" | "job-cancel") {
+        props.insert(
+            "background".into(),
+            json!({"type": "boolean", "description": "Run it as a job in the background: the answer comes at once, call job_status to see how far it is and to get the result (job_cancel stops it). Use it for what takes minutes (analyze, combine_bodies of many bodies, check_collisions, big imports). No other tool is carried out while a job runs."}),
+        );
     }
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }

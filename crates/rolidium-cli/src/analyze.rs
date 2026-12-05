@@ -1281,6 +1281,26 @@ pub struct LastResult {
 
 static LAST_RESULT: std::sync::Mutex<Option<LastResult>> = std::sync::Mutex::new(None);
 
+/// What the analysis that runs now (in a job of the MCP) is doing, for `job_status`.
+static PROGRESS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn clear_progress() {
+    if let Ok(mut g) = PROGRESS.lock() {
+        g.clear();
+    }
+    CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn progress_now() -> String {
+    PROGRESS.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// Asks the analysis of a job to stop (the kernel flag does not reach it).
+pub fn request_analysis_cancel() {
+    CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// A copy of the analysis of the last `analyze` (the finest mesh), for `render_view` with `result` (it stays: the window takes its own with `take_last_result`).
 pub fn last_analysis() -> Option<Analysis> {
     LAST_RESULT
@@ -1314,8 +1334,21 @@ fn analyze_tail(
         size,
         quick,
         &options,
-        &|_| {},
-        &rolidium_kernel::cancel_requested,
+        &|m| {
+            if let Ok(mut g) = PROGRESS.lock() {
+                *g = progress_text(m, &|t, a| {
+                    let mut out = String::new();
+                    for (i, piece) in t.split("{}").enumerate() {
+                        if i > 0 {
+                            out.push_str(a.get(i - 1).map_or("", |s| s.as_str()));
+                        }
+                        out.push_str(piece);
+                    }
+                    out
+                });
+            }
+        },
+        &|| rolidium_kernel::cancel_requested() || CANCEL.load(std::sync::atomic::Ordering::SeqCst),
     )?;
     let mut text = settled.text.clone();
     if let Ok(mut g) = LAST_RESULT.lock() {
