@@ -20,6 +20,8 @@ pub struct FaceSpec {
     pub body: usize,
     pub point: [f64; 3],
     pub label: String,
+    /// For a face that is held: the directions that are held (all three: it does not move; fewer: it slides in the others, a symmetry or a guide).
+    pub dofs: [bool; 3],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +35,15 @@ pub enum LoadSpec {
     Pressure {
         face: FaceSpec,
         mpa: f64,
+    },
+    /// A force on an edge (the points of its polyline) or at a point (one point), spread over `width` mm (0: over the elements next to it, and the place is not believed).
+    Near {
+        body: usize,
+        curve: Vec<[f64; 3]>,
+        newtons: f64,
+        dir: [f64; 3],
+        width: f64,
+        label: String,
     },
 }
 
@@ -62,7 +73,11 @@ impl Default for Saved {
 }
 
 fn face_json(f: &FaceSpec) -> Value {
-    json!({"body": f.body, "point": f.point, "label": f.label})
+    if f.dofs == [true; 3] {
+        json!({"body": f.body, "point": f.point, "label": f.label})
+    } else {
+        json!({"body": f.body, "point": f.point, "label": f.label, "dofs": f.dofs})
+    }
 }
 
 fn face_from(v: &Value) -> Option<FaceSpec> {
@@ -71,7 +86,17 @@ fn face_from(v: &Value) -> Option<FaceSpec> {
         body: v.get("body")?.as_u64()? as usize,
         point: [p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?],
         label: v.get("label").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        dofs: {
+            let d = v.get("dofs").and_then(|d| d.as_array());
+            let on = |i: usize| d.and_then(|d| d.get(i)).and_then(|x| x.as_bool()).unwrap_or(true);
+            [on(0), on(1), on(2)]
+        },
     })
+}
+
+fn vec3_from(v: Option<&Value>) -> Option<[f64; 3]> {
+    let a = v?.as_array()?;
+    Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?])
 }
 
 impl Saved {
@@ -84,6 +109,7 @@ impl Saved {
             "loads": self.loads.iter().map(|l| match l {
                 LoadSpec::Force { face, newtons, dir } => json!({"kind": "force", "face": face_json(face), "newtons": newtons, "dir": dir}),
                 LoadSpec::Pressure { face, mpa } => json!({"kind": "pressure", "face": face_json(face), "mpa": mpa}),
+                LoadSpec::Near { body, curve, newtons, dir, width, label } => json!({"kind": "force_near", "body": body, "curve": curve, "newtons": newtons, "dir": dir, "width": width, "label": label}),
             }).collect::<Vec<_>>(),
             "print_axis": self.print_axis,
             "print_percent": self.print_percent,
@@ -98,6 +124,22 @@ impl Saved {
             .as_array()?
             .iter()
             .filter_map(|l| {
+                if l.get("kind")?.as_str()? == "force_near" {
+                    let curve: Vec<[f64; 3]> = l
+                        .get("curve")?
+                        .as_array()?
+                        .iter()
+                        .filter_map(|p| vec3_from(Some(p)))
+                        .collect();
+                    return Some(LoadSpec::Near {
+                        body: l.get("body")?.as_u64()? as usize,
+                        curve,
+                        newtons: l.get("newtons")?.as_f64()?,
+                        dir: vec3_from(l.get("dir"))?,
+                        width: l.get("width").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                        label: l.get("label").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    });
+                }
                 let face = face_from(l.get("face")?)?;
                 match l.get("kind")?.as_str()? {
                     "force" => {
@@ -143,22 +185,43 @@ impl Saved {
 }
 
 /// A calculation that is running on its thread.
-struct Job {
+pub(super) struct Job {
     rx: Receiver<Result<Settled, String>>,
     progress: Arc<Mutex<String>>,
     cancel: Arc<AtomicBool>,
     started: std::time::Instant,
+    body: BodyId,
 }
 
 /// What is shown of the last result.
-struct Shown {
-    settled: Settled,
+pub(super) struct Shown {
+    pub(super) settled: Settled,
     body_name: String,
     seconds: f64,
     /// How much larger than the natural size the deformation is drawn (1: the size chosen so that it is seen; 0: the part as it was).
-    exaggeration: f32,
+    pub(super) exaggeration: f32,
     drawn: f32,
     texture: Option<egui::TextureHandle>,
+}
+
+/// How the direction of a new force is given.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum DirMode {
+    Axis(usize),
+    /// Square to the face, pointing into the part (the way a load presses).
+    Normal,
+    /// By the three numbers of a vector, or the two angles.
+    Vector,
+}
+
+/// What a force is put on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Place {
+    Faces,
+    Edges,
+    EdgeStart,
+    EdgeEnd,
+    EdgeMiddle,
 }
 
 pub struct AnalysisUi {
@@ -166,13 +229,33 @@ pub struct AnalysisUi {
     /// The document the setup was read from (a new or opened document is read again).
     lineage: Option<u64>,
     force_newtons: String,
-    force_dir: usize,
+    pub(super) dir_mode: DirMode,
+    /// The vector of a force by components, and by two angles (the direction in the plane XY from +X, and the elevation from that plane; degrees).
+    pub(super) vector: [f64; 3],
+    pub(super) angles: [f64; 2],
+    pub(super) place: Place,
+    /// The width of the contact of a force on an edge or at a point (mm; empty: not given).
+    pub(super) width: String,
+    /// The directions that a new hold takes away.
+    pub(super) hold_dofs: [bool; 3],
     pressure_mpa: String,
     job: Option<Job>,
-    shown: Option<Shown>,
+    pub(super) shown: Option<Shown>,
     error: Option<String>,
     /// The setup that was last written into the document.
     written: Option<Saved>,
+    // the view (analysis_view.rs)
+    pub(super) view: Option<super::analysis_view::ResultView>,
+    pub(super) show_result: bool,
+    pub(super) swing: bool,
+    pub(super) show_marks: bool,
+    pub(super) sent_serial: u64,
+    pub(super) next_serial: u64,
+    pub(super) hover_value: Option<f32>,
+    /// The force whose arrow is being aimed with the mouse.
+    pub(super) aim: Option<usize>,
+    pub(super) labels: std::cell::RefCell<Vec<(Vec3, String, [f32; 4])>>,
+    pub(super) handles: std::cell::RefCell<Vec<super::analysis_view::AimHandle>>,
 }
 
 impl Default for AnalysisUi {
@@ -181,12 +264,27 @@ impl Default for AnalysisUi {
             saved: Saved::default(),
             lineage: None,
             force_newtons: "100".into(),
-            force_dir: 0,
+            dir_mode: DirMode::Axis(0),
+            vector: [1.0, 0.0, 0.0],
+            angles: [0.0, 0.0],
+            place: Place::Faces,
+            width: String::new(),
+            hold_dofs: [true; 3],
             pressure_mpa: "1".into(),
             job: None,
             shown: None,
             error: None,
             written: None,
+            view: None,
+            show_result: true,
+            swing: false,
+            show_marks: true,
+            sent_serial: 0,
+            next_serial: 0,
+            hover_value: None,
+            aim: None,
+            labels: Default::default(),
+            handles: Default::default(),
         }
     }
 }
@@ -200,6 +298,17 @@ const DIRECTIONS: [(&str, [f64; 3]); 6] = [
     ("-Z", [0.0, 0.0, -1.0]),
 ];
 
+/// The direction of a force for the list: the name of the axis, or the vector.
+fn dir_text(d: &[f64; 3]) -> String {
+    match DIRECTIONS
+        .iter()
+        .find(|x| (0..3).all(|k| (x.1[k] - d[k]).abs() < 1e-9))
+    {
+        Some(x) => x.0.to_string(),
+        None => format!("({:.2}, {:.2}, {:.2})", d[0], d[1], d[2]),
+    }
+}
+
 const IMAGE_W: usize = 560;
 const IMAGE_H: usize = 320;
 
@@ -210,6 +319,9 @@ impl App {
         if self.analysis.lineage != Some(lineage) {
             self.analysis.lineage = Some(lineage);
             self.analysis.shown = None;
+            self.analysis.view = None;
+            self.analysis.aim = None;
+            self.layers_changed = true;
             self.analysis.error = None;
             self.analysis.saved = self
                 .doc
@@ -230,6 +342,7 @@ impl App {
                     .insert("analysis".into(), self.analysis.saved.to_json());
             }
             self.analysis.written = Some(self.analysis.saved.clone());
+            self.layers_changed = true;
         }
     }
 
@@ -245,6 +358,7 @@ impl App {
             body: index + 1,
             point: [f64::from(c.x), f64::from(c.y), f64::from(c.z)],
             label: format!("{} #{}", self.doc.bodies()[index].name, face),
+            dofs: [true; 3],
         })
     }
 
@@ -271,7 +385,7 @@ impl App {
             self.analysis.error = Some(tr("The body of the analysis is not in the document"));
             return;
         };
-        let (solid, name) = (body.solid.clone(), body.name.clone());
+        let (solid, name, body_id) = (body.solid.clone(), body.name.clone(), body.id);
         let size = match sf.size {
             Some(s) => s,
             None => {
@@ -310,6 +424,7 @@ impl App {
             progress,
             cancel,
             started,
+            body: body_id,
         });
         self.analysis.shown = Some(Shown {
             settled: Settled {
@@ -334,7 +449,12 @@ impl App {
         match job.rx.try_recv() {
             Ok(Ok(settled)) => {
                 let secs = job.started.elapsed().as_secs_f64();
+                let body = job.body;
                 self.analysis.job = None;
+                if let Some((_, a, _)) = settled.levels.last() {
+                    let a = a.clone();
+                    self.analysis_make_view(body, &a);
+                }
                 if let Some(s) = &mut self.analysis.shown {
                     s.settled = settled;
                     s.seconds = secs;
@@ -385,7 +505,20 @@ impl App {
             "fixed" => {
                 for (i, f) in self.analysis.saved.fixed.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        ui.label(format!("{} {}", tr("Held:"), f.label));
+                        let held = if f.dofs == [true; 3] {
+                            String::new()
+                        } else {
+                            format!(
+                                " ({})",
+                                ["X", "Y", "Z"]
+                                    .iter()
+                                    .zip(f.dofs)
+                                    .filter(|(_, on)| *on)
+                                    .map(|(n, _)| *n)
+                                    .collect::<String>()
+                            )
+                        };
+                        ui.label(format!("{} {}{held}", tr("Held:"), f.label));
                         if ui.small_button("x").clicked() {
                             remove = Some(i);
                         }
@@ -396,28 +529,229 @@ impl App {
                 }
             }
             _ => {
+                let mut aim = self.analysis.aim;
                 for (i, l) in self.analysis.saved.loads.iter().enumerate() {
                     ui.horizontal(|ui| {
                         let text = match l {
                             LoadSpec::Force { face, newtons, dir } => {
-                                let d = DIRECTIONS.iter().find(|d| d.1 == *dir).map_or("", |d| d.0);
-                                format!("{} {newtons} N {d} - {}", tr("Force"), face.label)
+                                format!("{} {newtons} N {} - {}", tr("Force"), dir_text(dir), face.label)
                             }
                             LoadSpec::Pressure { face, mpa } => {
                                 format!("{} {mpa} MPa - {}", tr("Pressure"), face.label)
                             }
+                            LoadSpec::Near {
+                                newtons,
+                                dir,
+                                width,
+                                label,
+                                ..
+                            } => {
+                                let w = if *width > 0.0 {
+                                    format!(", {} {width} mm", tr("width"))
+                                } else {
+                                    String::new()
+                                };
+                                format!("{} {newtons} N {}{w} - {label}", tr("Force"), dir_text(dir))
+                            }
                         };
                         ui.label(text);
+                        if !matches!(l, LoadSpec::Pressure { .. }) {
+                            let on = aim == Some(i);
+                            let r = ui.selectable_label(on, tr("Aim")).on_hover_text(tr(
+                                "Turn the arrow of this force in the view by dragging its end with the mouse",
+                            ));
+                            self.probe_widget(&format!("analysis_aim_{i}"), r.rect);
+                            if r.clicked() {
+                                aim = if on { None } else { Some(i) };
+                            }
+                        }
                         if ui.small_button("x").clicked() {
                             remove = Some(i);
                         }
                     });
                 }
+                self.analysis.aim = aim;
                 if let Some(i) = remove {
                     self.analysis.saved.loads.remove(i);
+                    self.analysis.aim = None;
                 }
             }
         }
+    }
+
+    /// The direction of the next force: an axis, square to the face, or by a vector or two angles.
+    fn analysis_direction_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(tr("Direction"));
+            let text = match self.analysis.dir_mode {
+                DirMode::Axis(i) => DIRECTIONS[i].0.to_string(),
+                DirMode::Normal => tr("into the face"),
+                DirMode::Vector => tr("vector"),
+            };
+            let r = egui::ComboBox::from_id_salt("analysis_dir")
+                .width(90.0)
+                .selected_text(text)
+                .show_ui(ui, |ui| {
+                    for (i, d) in DIRECTIONS.iter().enumerate() {
+                        ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Axis(i), d.0);
+                    }
+                    ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Normal, tr("into the face"));
+                    ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Vector, tr("vector"));
+                });
+            self.probe_widget("analysis_dir", r.response.rect);
+        });
+        if self.analysis.dir_mode == DirMode::Vector {
+            ui.horizontal(|ui| {
+                let mut changed = false;
+                for (i, n) in ["x", "y", "z"].iter().enumerate() {
+                    ui.label(*n);
+                    let r = ui.add(egui::DragValue::new(&mut self.analysis.vector[i]).speed(0.02));
+                    self.probe_widget(&format!("analysis_vec_{n}"), r.rect);
+                    changed |= r.changed();
+                }
+                if changed {
+                    let v = self.analysis.vector;
+                    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    if l > 1e-9 {
+                        self.analysis.angles =
+                            [v[1].atan2(v[0]).to_degrees(), (v[2] / l).asin().to_degrees()];
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                let mut changed = false;
+                ui.label(tr("angle"));
+                let r1 = ui.add(
+                    egui::DragValue::new(&mut self.analysis.angles[0])
+                        .speed(1.0)
+                        .suffix(" deg"),
+                );
+                ui.label(tr("elevation"));
+                let r2 = ui.add(
+                    egui::DragValue::new(&mut self.analysis.angles[1])
+                        .speed(1.0)
+                        .range(-90.0..=90.0)
+                        .suffix(" deg"),
+                );
+                self.probe_widget("analysis_angle", r1.rect);
+                self.probe_widget("analysis_elevation", r2.rect);
+                changed |= r1.changed() || r2.changed();
+                if changed {
+                    let (az, el) = (
+                        self.analysis.angles[0].to_radians(),
+                        self.analysis.angles[1].to_radians(),
+                    );
+                    self.analysis.vector = [el.cos() * az.cos(), el.cos() * az.sin(), el.sin()];
+                }
+            });
+        }
+    }
+
+    /// The direction of the next force for a point of application with the outward normal `n` (None: a vector of length zero).
+    fn analysis_new_direction(&self, n: Vec3) -> Option<[f64; 3]> {
+        let d = match self.analysis.dir_mode {
+            DirMode::Axis(i) => DIRECTIONS[i].1,
+            DirMode::Normal => [-f64::from(n.x), -f64::from(n.y), -f64::from(n.z)],
+            DirMode::Vector => self.analysis.vector,
+        };
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        (l > 1e-9).then(|| [d[0] / l, d[1] / l, d[2] / l])
+    }
+
+    /// Puts the force that is set in the fields on the marked faces or on the marked edge (the whole edge, its start, its end or its middle).
+    fn analysis_add_force(&mut self, place: Place) {
+        let n = self
+            .analysis
+            .force_newtons
+            .replace(',', ".")
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(0.0);
+        if n == 0.0 {
+            self.set_status("Give the force in newtons", true);
+            return;
+        }
+        if place == Place::Faces {
+            let faces = self.analysis_selected_faces();
+            if faces.is_empty() {
+                self.set_status("Mark a face and give the force in newtons", true);
+                return;
+            }
+            for f in faces {
+                let normal = self.analysis_face_at(f.body, f.point).map_or(Vec3::Z, |x| x.1);
+                let Some(dir) = self.analysis_new_direction(normal) else {
+                    self.set_status("The direction of the force has length zero", true);
+                    return;
+                };
+                self.analysis.saved.loads.push(LoadSpec::Force {
+                    face: f,
+                    newtons: n,
+                    dir,
+                });
+            }
+            return;
+        }
+        let Some(&(body, edge)) = self.edge_sel.first() else {
+            self.set_status("Mark an edge of the body in the view first", true);
+            return;
+        };
+        let Some(index) = self.doc.bodies().iter().position(|b| b.id == body) else {
+            return;
+        };
+        let Some(poly) = self
+            .entry(body)
+            .and_then(|e| e.mesh.edges.iter().find(|p| p.edge.0 == edge))
+            .map(|p| p.points.clone())
+        else {
+            self.set_status("The edge has no line to put the force on", true);
+            return;
+        };
+        if poly.len() < 2 {
+            return;
+        }
+        let pts: Vec<[f64; 3]> = match place {
+            Place::EdgeStart => vec![[f64::from(poly[0].x), f64::from(poly[0].y), f64::from(poly[0].z)]],
+            Place::EdgeEnd => {
+                let p = poly[poly.len() - 1];
+                vec![[f64::from(p.x), f64::from(p.y), f64::from(p.z)]]
+            }
+            Place::EdgeMiddle => {
+                let p = poly[poly.len() / 2];
+                vec![[f64::from(p.x), f64::from(p.y), f64::from(p.z)]]
+            }
+            _ => poly
+                .iter()
+                .map(|p| [f64::from(p.x), f64::from(p.y), f64::from(p.z)])
+                .collect(),
+        };
+        let mid = pts[pts.len() / 2];
+        let normal = self.analysis_face_at(index + 1, mid).map_or(Vec3::Z, |x| x.1);
+        let Some(dir) = self.analysis_new_direction(normal) else {
+            self.set_status("The direction of the force has length zero", true);
+            return;
+        };
+        let width = self
+            .analysis
+            .width
+            .replace(',', ".")
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(0.0)
+            .max(0.0);
+        let label = format!(
+            "{} {} #{}",
+            self.doc.bodies()[index].name,
+            if pts.len() == 1 { tr("point") } else { tr("edge") },
+            edge
+        );
+        self.analysis.saved.loads.push(LoadSpec::Near {
+            body: index + 1,
+            curve: pts,
+            newtons: n,
+            dir,
+            width,
+            label,
+        });
     }
 
     /// What the probe of the window tests says about the analysis.
@@ -431,7 +765,23 @@ impl App {
             "error": a.error,
             "levels": a.shown.as_ref().map_or(0, |s| s.settled.levels.len()),
             "settled": a.shown.as_ref().and_then(|s| s.settled.settled),
-            "has_image": a.shown.as_ref().is_some_and(|s| s.texture.is_some()),
+            "has_image": a.view.is_some(),
+            "has_view": a.view.is_some(),
+            "view_active": self.analysis_active(),
+            "stale": self.analysis_stale(),
+            "swing": a.swing,
+            "markers": a.view.as_ref().map_or(0, |v| v.markers.len()),
+            "hover_value": a.hover_value,
+            "show_marks": a.show_marks,
+            "singular": result.map_or(0, |(_, an, _)| an.singular.len()),
+            "safety_across": result.and_then(|(_, an, _)| an.safety_across_layers),
+            "aim": a.aim,
+            "loads_list": a.saved.loads.iter().map(|l| match l {
+                LoadSpec::Force { newtons, dir, .. } => json!({"kind": "force", "newtons": newtons, "dir": dir}),
+                LoadSpec::Pressure { mpa, .. } => json!({"kind": "pressure", "mpa": mpa}),
+                LoadSpec::Near { newtons, dir, width, curve, .. } => json!({"kind": "force_near", "newtons": newtons, "dir": dir, "width": width, "points": curve.len()}),
+            }).collect::<Vec<_>>(),
+            "fixed_dofs": a.saved.fixed.iter().map(|f| f.dofs).collect::<Vec<_>>(),
             "peak": result.map(|(_, an, _)| if an.peak_is_singular { an.max_von_mises_away } else { an.max_von_mises }),
             "safety": result.map(|(_, an, _)| an.safety),
             "movement": result.map(|(_, an, _)| an.max_displacement),
@@ -487,59 +837,82 @@ impl App {
                 }
                 // the faces that are held
                 self.face_rows(ui, "fixed");
-                let r = ui
-                    .add_enabled(!busy, egui::Button::new(tr("Hold the marked faces")))
-                    .on_hover_text(tr("The faces that are marked in the view will not move"));
-                self.probe_widget("analysis_hold", r.rect);
-                if r.clicked() {
-                    let faces = self.analysis_selected_faces();
-                    if faces.is_empty() {
-                        self.set_status("Mark a face of the body in the view first", true);
+                ui.horizontal(|ui| {
+                    let r = ui
+                        .add_enabled(!busy, egui::Button::new(tr("Hold the marked faces")))
+                        .on_hover_text(tr("The faces that are marked in the view will not move; held in all three directions the face does not move at all, held in fewer it slides in the others (a plane of symmetry, a guide)"));
+                    self.probe_widget("analysis_hold", r.rect);
+                    for (i, n) in ["X", "Y", "Z"].iter().enumerate() {
+                        let c = ui.checkbox(&mut self.analysis.hold_dofs[i], *n);
+                        self.probe_widget(&format!("analysis_hold_{}", n.to_lowercase()), c.rect);
                     }
-                    for f in faces {
-                        if !self.analysis.saved.fixed.contains(&f) {
-                            self.analysis.saved.fixed.push(f);
+                    if r.clicked() {
+                        let faces = self.analysis_selected_faces();
+                        if faces.is_empty() {
+                            self.set_status("Mark a face of the body in the view first", true);
+                        } else if !self.analysis.hold_dofs.iter().any(|d| *d) {
+                            self.set_status("Hold the face in at least one direction", true);
+                        }
+                        for mut f in faces {
+                            f.dofs = self.analysis.hold_dofs;
+                            if self.analysis.hold_dofs.iter().any(|d| *d) && !self.analysis.saved.fixed.contains(&f) {
+                                self.analysis.saved.fixed.push(f);
+                            }
                         }
                     }
-                }
+                });
                 // the loads
                 self.face_rows(ui, "loads");
+                self.analysis_direction_ui(ui);
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.analysis.force_newtons).desired_width(46.0));
                     ui.label("N");
-                    egui::ComboBox::from_id_salt("analysis_dir")
-                        .width(48.0)
-                        .selected_text(DIRECTIONS[self.analysis.force_dir].0)
-                        .show_ui(ui, |ui| {
-                            for (i, d) in DIRECTIONS.iter().enumerate() {
-                                ui.selectable_value(&mut self.analysis.force_dir, i, d.0);
-                            }
-                        });
                     let r = ui
                         .add_enabled(!busy, egui::Button::new(tr("Force on the marked faces")))
                         .on_hover_text(tr(
-                            "The force is spread over the marked faces, in the direction of the axis",
+                            "The force is spread over the marked faces, in the direction that is set above",
                         ));
                     self.probe_widget("analysis_force", r.rect);
                     if r.clicked() {
-                        let faces = self.analysis_selected_faces();
-                        let n = self
-                            .analysis
-                            .force_newtons
-                            .replace(',', ".")
-                            .trim()
-                            .parse::<f64>()
-                            .unwrap_or(0.0);
-                        if faces.is_empty() || n == 0.0 {
-                            self.set_status("Mark a face and give the force in newtons", true);
-                        }
-                        for f in faces.into_iter().filter(|_| n != 0.0) {
-                            self.analysis.saved.loads.push(LoadSpec::Force {
-                                face: f,
-                                newtons: n,
-                                dir: DIRECTIONS[self.analysis.force_dir].1,
-                            });
-                        }
+                        self.analysis_add_force(Place::Faces);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let r = ui
+                        .add_enabled(!busy, egui::Button::new(tr("Force on the marked edge")))
+                        .on_hover_text(tr(
+                            "A force on a line is infinite in the theory: give the width of the contact, or the place is left out of the stress that is believed",
+                        ));
+                    self.probe_widget("analysis_force_edge", r.rect);
+                    egui::ComboBox::from_id_salt("analysis_place")
+                        .width(70.0)
+                        .selected_text(match self.analysis.place {
+                            Place::EdgeStart => tr("start"),
+                            Place::EdgeEnd => tr("end"),
+                            Place::EdgeMiddle => tr("middle"),
+                            _ => tr("whole edge"),
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.analysis.place, Place::Edges, tr("whole edge"));
+                            ui.selectable_value(&mut self.analysis.place, Place::EdgeStart, tr("start"));
+                            ui.selectable_value(&mut self.analysis.place, Place::EdgeEnd, tr("end"));
+                            ui.selectable_value(&mut self.analysis.place, Place::EdgeMiddle, tr("middle"));
+                        });
+                    ui.label(tr("width"));
+                    let w = ui.add(
+                        egui::TextEdit::singleline(&mut self.analysis.width)
+                            .desired_width(34.0)
+                            .hint_text("-"),
+                    );
+                    self.probe_widget("analysis_width", w.rect);
+                    ui.label("mm");
+                    if r.clicked() {
+                        let place = if self.analysis.place == Place::Faces {
+                            Place::Edges
+                        } else {
+                            self.analysis.place
+                        };
+                        self.analysis_add_force(place);
                     }
                 });
                 ui.horizontal(|ui| {
@@ -575,7 +948,7 @@ impl App {
                     ui.label(tr("Size of the elements"));
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.analysis.saved.size)
-                            .desired_width(40.0)
+                            .desired_width(52.0)
                             .hint_text(tr("auto")),
                     );
                     self.probe_widget("analysis_size", r.rect);
@@ -609,23 +982,22 @@ impl App {
     }
 
     fn analysis_result(&mut self, ui: &mut egui::Ui) {
+        let stale = self.analysis_stale();
         let Some(s) = &mut self.analysis.shown else { return };
-        let Some((size, a, setup)) = s.settled.levels.last() else {
+        let Some((_, a, _)) = s.settled.levels.last() else {
             return;
         };
-        if let Some(tex) = &s.texture {
-            ui.image((tex.id(), egui::vec2(IMAGE_W as f32 * 0.5, IMAGE_H as f32 * 0.5)));
+        let mut slider: Option<Rect> = None;
+        if stale {
+            ui.colored_label(
+                crate::theme::rgb(240, 200, 110),
+                tr("The model changed after the calculation: calculate again"),
+            );
         }
         ui.horizontal(|ui| {
             ui.label(tr("Deformation"));
             let r = ui.add(egui::Slider::new(&mut s.exaggeration, 0.0..=3.0).show_value(false));
-            // the picture is made again when the slider is let go
-            if r.dragged() {
-                s.drawn = s.drawn.max(s.exaggeration);
-            }
-            if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                s.drawn = -1.0;
-            }
+            slider = Some(r.rect);
         });
         let believed = if a.peak_is_singular {
             a.max_von_mises_away
@@ -636,21 +1008,62 @@ impl App {
             "Largest stress {} MPa, largest movement {} mm",
             &[format!("{believed:.1}"), format!("{:.3}", a.max_displacement)],
         ));
-        let p = a.max_von_mises_at;
         let q = if a.peak_is_singular {
             a.max_von_mises_away_at
         } else {
-            p
+            a.max_von_mises_at
         };
-        ui.label(trf(
-            "Smallest safety factor {} at ({}, {}, {}) mm",
-            &[
-                format!("{:.2}", a.safety),
-                format!("{:.1}", q[0]),
-                format!("{:.1}", q[1]),
-                format!("{:.1}", q[2]),
-            ],
-        ));
+        let place = [
+            format!("{:.1}", q[0]),
+            format!("{:.1}", q[1]),
+            format!("{:.1}", q[2]),
+        ];
+        match a.safety_across_layers {
+            None => {
+                ui.label(trf(
+                    "Smallest safety factor {} at ({}, {}, {}) mm",
+                    &[
+                        format!("{:.2}", a.safety),
+                        place[0].clone(),
+                        place[1].clone(),
+                        place[2].clone(),
+                    ],
+                ));
+            }
+            Some(across) => {
+                let c = a.safety_across_at;
+                let (word, color) = if across < a.safety {
+                    (
+                        tr("The strength across the layers decides"),
+                        crate::theme::rgb(240, 200, 110),
+                    )
+                } else {
+                    (
+                        tr("The strength along the layers decides"),
+                        crate::theme::rgb(220, 220, 220),
+                    )
+                };
+                ui.label(trf(
+                    "Safety along the layers {} at ({}, {}, {}) mm",
+                    &[
+                        format!("{:.2}", a.safety),
+                        place[0].clone(),
+                        place[1].clone(),
+                        place[2].clone(),
+                    ],
+                ));
+                ui.label(trf(
+                    "Safety across the layers {} at ({}, {}, {}) mm",
+                    &[
+                        format!("{across:.2}"),
+                        format!("{:.1}", c[0]),
+                        format!("{:.1}", c[1]),
+                        format!("{:.1}", c[2]),
+                    ],
+                ));
+                ui.colored_label(color, word);
+            }
+        }
         let (word, color) = match s.settled.settled {
             Some(true) => (tr("SETTLED"), crate::theme::rgb(120, 220, 130)),
             Some(false) => (tr("NOT SETTLED"), crate::theme::rgb(240, 200, 110)),
@@ -682,8 +1095,44 @@ impl App {
             .to_string();
         ui.colored_label(color, word)
             .on_hover_text(format!("{}\n{verdict}", levels.join("\n")));
+        let singular_header = if a.singular.is_empty() {
+            None
+        } else {
+            Some(a.singular.clone())
+        };
+        if let Some(r) = slider {
+            self.probe_widget("analysis_slider", r);
+        }
+        if let Some(list) = singular_header {
+            let r = ui.collapsing(tr("Places where the stress is not believed"), |ui| {
+                for p in &list {
+                    ui.label(format!(
+                        "! {} ({:.1}, {:.1}, {:.1}) mm: {} {:.0} MPa",
+                        tr(p.kind.name()),
+                        p.at[0],
+                        p.at[1],
+                        p.at[2],
+                        tr("the calculation gives"),
+                        p.stress
+                    ));
+                    ui.weak(tr(p.kind.advice()));
+                }
+            });
+            self.probe_widget("analysis_singular", r.header_response.rect);
+        }
+        let Some(s) = &self.analysis.shown else { return };
+        let Some((size, a, setup)) = s.settled.levels.last().map(|l| (&l.0, &l.1, &l.2)) else {
+            return;
+        };
         if a.peak_is_singular {
-            ui.weak(tr("The largest stress is at the end of a support or a load: it grows with every refinement and is not counted"));
+            let (kind, at) = a
+                .singular
+                .first()
+                .map_or(("", [0.0; 3]), |p| (p.kind.name(), p.at));
+            ui.weak(trf(
+                "The largest stress is at {} near ({}, {}, {}) mm (the yellow mark in the view). It grows with every smaller element because in the theory it is infinite there; in the real part it is set by the rounding. It is not counted. Round the corner or spread the support or the load over a larger face",
+                &[tr(kind), format!("{:.0}", at[0]), format!("{:.0}", at[1]), format!("{:.0}", at[2])],
+            ));
         }
         for w in &a.warnings {
             if w.contains("thinnest") {

@@ -186,6 +186,11 @@ pub struct PictureView {
     pub clip: Option<[f32; 4]>,
     /// How much of an X-rayed body shows (0: the default).
     pub xray_alpha: f32,
+    /// The surface of the result of the strength analysis, drawn in place of the bodies in `hidden`, and the scale of its movement.
+    pub result: Option<(std::sync::Arc<rolidium_cli::analyze::ResultSurface>, f32)>,
+    pub hidden: Vec<rolidium_doc::BodyId>,
+    /// The overlay layers (arrows of the loads, outlines of the holds).
+    pub layers: Vec<rolidium_render::PreviewDraw>,
 }
 
 /// A picture of the meshes as the window draws them: from `camera` (None: the isometric view of the whole model), `size` pixels, with the X-ray view when asked.
@@ -226,6 +231,13 @@ pub fn render_png(
         })
         .collect();
     r.set_bodies(&gpu.device, &draws);
+    if let Some((surface, scale)) = &view.result {
+        r.set_result(&gpu.device, Some(&surface.draw));
+        r.set_result_scale(*scale);
+    }
+    if !view.layers.is_empty() {
+        r.set_layers(&gpu.device, &view.layers);
+    }
     let frame = Frame {
         camera,
         hover: rolidium_render::ID_NONE,
@@ -239,7 +251,7 @@ pub fn render_png(
         xray: view.xray,
         xray_bodies: view.xray_bodies.clone(),
         xray_alpha: view.xray_alpha,
-        hidden_bodies: Vec::new(),
+        hidden_bodies: view.hidden.clone(),
         clip: view.clip,
     };
     let mut rgba = r.render_to_rgba(&gpu.device, &gpu.queue, &frame).ok()?;

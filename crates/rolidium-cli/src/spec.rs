@@ -1270,7 +1270,7 @@ Answers with the largest stress (von Mises) and movement and where they are, the
             BODY,
             p("material", Kind::Name, "A material of the table (steel S235, aluminium 6061-T6, PLA, ...) or custom E=3500 nu=0.36 yield=50 density=1.24e-9. With no material, no fix and no force or pressure the setup saved in the document by the panel Analysis of the window is used").opt(),
             p("fix", Kind::Name, "The faces that are held: selectors (#N, -z@0, -x/largest) with optional directions, separated by ;").opt(),
-            p("force", Kind::Name, "<face> fx fy fz in newtons, several separated by ;").opt(),
+            p("force", Kind::Name, "<face> fx fy fz in newtons, several separated by ;. A force on a point or a straight edge: `point x y z fx fy fz [width w]` or `edge x1 y1 z1 x2 y2 z2 fx fy fz [width w]` (w: the width of the contact in mm; without it the force is spread over the elements next to the place and the place is left out of the stress that is believed, and the answer says so)").opt(),
             p("pressure", Kind::Name, "<face> MPa (presses on the face), several separated by ;").opt(),
             p("size", Kind::Num, "Size of the elements (default a twentieth of the longest side)").unit("mm").opt().range(0.05, 1.0e4),
             p("print", Kind::Name, "A printed part: the direction of printing (x, y, z) and the strength across the layers as a part of the strength along them, for example z 0.5").opt(),

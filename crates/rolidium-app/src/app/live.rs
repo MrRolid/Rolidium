@@ -1146,6 +1146,16 @@ impl App {
                 xray_bodies: self.xray_bodies.iter().copied().collect(),
                 clip: self.view_clip(),
                 xray_alpha: 1.0 - self.xray_transparency,
+                result: if self.analysis_active() {
+                    self.analysis
+                        .view
+                        .as_ref()
+                        .map(|v| (v.surface.clone(), self.analysis_scale(&self.egui_ctx)))
+                } else {
+                    None
+                },
+                hidden: self.analysis_hidden(),
+                layers: self.analysis_layers(),
             },
         )
         .ok_or_else(|| "the picture could not be drawn".to_string())

@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 mod analysis_ui;
+mod analysis_view;
 mod bench;
 mod bodydims;
 mod boxselect;
@@ -1582,6 +1583,7 @@ impl App {
         self.doc.revision().hash(&mut h);
         self.doc.sketches().len().hash(&mut h);
         self.doc.bodies().len().hash(&mut h);
+        self.analysis_signature().hash(&mut h);
         h.finish()
     }
 
@@ -1706,6 +1708,7 @@ impl App {
         layers.extend(self.shape_drag_layers());
         layers.extend(self.loft_layers());
         layers.extend(self.curve_layers());
+        layers.extend(self.analysis_layers());
         if let Some(l) = self.revolve_layer() {
             layers.push(l);
         }
@@ -4068,6 +4071,7 @@ impl App {
         self.last_cam = self.camera;
         self.last_size = size_px;
         let scene_radius = self.scene_radius();
+        let (result, result_scale) = self.analysis_scene(&ctx);
         let hover_shown = self.hover_highlight();
         self.trace_hover(pointer, hover_shown);
         let cb = ViewportCb {
@@ -4088,7 +4092,11 @@ impl App {
                 xray: self.xray,
                 xray_bodies: self.xray_bodies.iter().copied().collect(),
                 xray_alpha: 1.0 - self.xray_transparency,
-                hidden_bodies: self.hidden_bodies(),
+                hidden_bodies: {
+                    let mut h = self.hidden_bodies();
+                    h.extend(self.analysis_hidden());
+                    h
+                },
                 clip: self.view_clip(),
             },
             pick_at,
@@ -4103,9 +4111,12 @@ impl App {
                 None
             },
             layers,
+            result,
+            result_scale,
         };
         ui.painter()
             .add(egui_wgpu::Callback::new_paint_callback(rect, cb));
+        self.analysis_overlay(&ctx, ui, rect, pointer);
 
         // Pull numeric label near the cursor
         if let (Some(p), Some(cur)) = (&self.pull, pointer) {

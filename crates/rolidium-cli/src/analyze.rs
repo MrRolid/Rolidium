@@ -10,6 +10,8 @@
 //! size 2                        the size of the elements in mm (default: a twentieth of the longest side of the body, at most a third of the thinnest)
 //! fix face 5                    a face that is held; `fix face 5 x y` only takes away the movement in x and y (a symmetry plane)
 //! force face 3 0 0 -100         newtons, spread over the face; `face near x y z` names the face that is closest to the point
+//! force point x y z fx fy fz [width w]            a force at a point of the surface, spread over a width w mm (without it: over the elements next to it, and the place is left out of the stress that is believed)
+//! force edge x1 y1 z1 x2 y2 z2 fx fy fz [width w] the same along a straight edge
 //! pressure face 7 2.5           megapascals, presses on the face
 //! print z 0.5                   the part is printed in layers (the direction of printing x, y, z or three numbers), the strength across the layers as a part of the strength along them
 //! image stress.png iso 1280 720 the map of the von Mises stress on the deformed part (the view: iso, front, top, ...)
@@ -49,6 +51,12 @@ pub enum FaceRef {
 pub enum LoadKind {
     Force([f64; 3]),
     Pressure(f64),
+    /// A force on an edge (a polyline) or at a point (one point), spread over a width (mm; 0: over the elements next to it, and the place is not believed).
+    Near {
+        curve: Vec<[f64; 3]>,
+        force: [f64; 3],
+        width: f64,
+    },
 }
 
 fn num(w: &[&str], i: usize, line: usize) -> Result<f64, String> {
@@ -139,6 +147,17 @@ pub fn parse_setup(text: &str) -> Result<SetupFile, String> {
                     }
                 }
                 s.supports.push((f, dofs));
+            }
+            "force" if matches!(w.get(1), Some(&"point") | Some(&"edge")) => {
+                let n = if w[1] == "point" { 3 } else { 6 };
+                let coords: Vec<f64> = (0..n).map(|k| num(&w, 2 + k, line)).collect::<Result<_, _>>()?;
+                let curve: Vec<[f64; 3]> = coords.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
+                let force = [num(&w, 2 + n, line)?, num(&w, 3 + n, line)?, num(&w, 4 + n, line)?];
+                let width = if w.get(5 + n) == Some(&"width") { num(&w, 6 + n, line)? } else { 0.0 };
+                if width < 0.0 {
+                    return Err(format!("line {line}: the width of a force cannot be negative"));
+                }
+                s.loads.push((FaceRef::Id(0), LoadKind::Near { curve, force, width }));
             }
             "force" => {
                 let (f, i) = face_ref(&w, 1, line)?;
@@ -311,6 +330,105 @@ pub fn stress_image_with(a: &Analysis, view: &str, w: u32, h: u32, exaggeration:
     crate::soft::render(&scene, &camera, w as usize, h as usize)
 }
 
+/// The surface of a result for the window: the boundary of the mesh drawn as triangles (every triangle of six nodes as four, so that a round surface is round), the colour of every vertex from its von Mises
+/// stress on the scale 0 to the stress that can be believed, the movement of every vertex (the surface is drawn at `place + movement * scale`), and the normals (smooth inside a face of the body, sharp
+/// where two faces meet).
+pub struct ResultSurface {
+    pub draw: rolidium_render::ResultDraw,
+    /// The von Mises stress at every vertex of `draw`.
+    pub values: Vec<f32>,
+    /// The top of the scale (MPa).
+    pub top: f64,
+    /// The scale of the movement that makes the largest one a twentieth of the size of the part, so that it is seen (the movements of a stiff part are a hundredth of a millimetre).
+    pub natural_scale: f32,
+}
+
+/// The scale of the movement that makes the largest movement a twentieth of the size of the part (at most 1000 times).
+pub fn natural_scale(a: &Analysis) -> f32 {
+    let mut lo = [f64::MAX; 3];
+    let mut hi = [f64::MIN; 3];
+    for p in &a.mesh.nodes {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let diag = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
+    if a.max_displacement > 0.0 {
+        (0.05 * diag / a.max_displacement).min(1000.0) as f32
+    } else {
+        1.0
+    }
+}
+
+pub fn result_surface(a: &Analysis) -> ResultSurface {
+    let top = believed(a).max(1e-12);
+    let mut key: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+    let mut d = rolidium_render::ResultDraw::default();
+    let mut values: Vec<f32> = Vec::new();
+    let mut vertex = |d: &mut rolidium_render::ResultDraw, n: u32, face: u32| -> u32 {
+        *key.entry((n, face)).or_insert_with(|| {
+            let p = a.mesh.nodes[n as usize];
+            let u = &a.displacement[3 * n as usize..3 * n as usize + 3];
+            d.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
+            d.movements.push([u[0] as f32, u[1] as f32, u[2] as f32]);
+            d.normals.push([0.0; 3]);
+            let v = a.von_mises[n as usize];
+            d.colors.push(colormap((v / top).min(1.0)));
+            values.push(v as f32);
+            (d.positions.len() - 1) as u32
+        })
+    };
+    for b in &a.mesh.boundary {
+        let [c0, c1, c2, m01, m12, m20] = b.nodes;
+        for t in [[c0, m01, m20], [m01, c1, m12], [m20, m12, c2], [m01, m12, m20]] {
+            let idx = [
+                vertex(&mut d, t[0], b.face),
+                vertex(&mut d, t[1], b.face),
+                vertex(&mut d, t[2], b.face),
+            ];
+            let p = |i: u32| d.positions[i as usize];
+            let (e1, e2) = (
+                [
+                    p(idx[1])[0] - p(idx[0])[0],
+                    p(idx[1])[1] - p(idx[0])[1],
+                    p(idx[1])[2] - p(idx[0])[2],
+                ],
+                [
+                    p(idx[2])[0] - p(idx[0])[0],
+                    p(idx[2])[1] - p(idx[0])[1],
+                    p(idx[2])[2] - p(idx[0])[2],
+                ],
+            );
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            for i in idx {
+                for c in 0..3 {
+                    d.normals[i as usize][c] += n[c];
+                }
+            }
+            d.indices.extend_from_slice(&idx);
+        }
+    }
+    for n in &mut d.normals {
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if l > 0.0 {
+            for c in n.iter_mut() {
+                *c /= l;
+            }
+        }
+    }
+    ResultSurface {
+        draw: d,
+        values,
+        top,
+        natural_scale: natural_scale(a),
+    }
+}
+
 fn write_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<(), String> {
     let img = rolidium_render::encode_png(rgba, w, h).map_err(|e| e.to_string())?;
     std::fs::write(path, img).map_err(|e| format!("cannot write {}: {e}", path.display()))
@@ -369,10 +487,15 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
             a.max_von_mises_away, p[0], p[1], p[2]
         );
     }
+    let q = if a.peak_is_singular {
+        a.max_von_mises_away_at
+    } else {
+        a.max_von_mises_at
+    };
     let _ = writeln!(
         t,
-        "Smallest safety factor (yield / largest stress that can be believed): {:.2}",
-        a.safety
+        "Smallest safety factor (yield / largest stress that can be believed): {:.2} at ({:.1}, {:.1}, {:.1})",
+        a.safety, q[0], q[1], q[2]
     );
     if let Some(q) = &a.mesh.quality {
         let _ = writeln!(
@@ -385,11 +508,15 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
         );
     }
     if let Some(sz) = a.safety_across_layers {
+        let q = a.safety_across_at;
         let _ = writeln!(
             t,
-            "Across the layers of printing (strength {}% of the strength along them): safety factor {:.2}",
+            "Across the layers of printing (the joints between the layers have {}% of the strength of the material; tension across them and shear along them together): safety factor {:.2} at ({:.1}, {:.1}, {:.1}). Along the layers: {:.2}. {} decides.",
             (setup.print.as_ref().unwrap().factor * 100.0).round(),
-            sz
+            sz,
+            q[0], q[1], q[2],
+            a.safety,
+            if sz < a.safety { "The strength across the layers" } else { "The strength along the layers" }
         );
     } else if setup.print.is_some() {
         let _ = writeln!(
@@ -407,6 +534,21 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
             t,
             "Note: a printed part with layers and a filling is not a solid piece of the material: it is weaker across the layers and with a thin filling, and the numbers above are an estimate that the real part may not reach. Test a print."
         );
+    }
+    if !a.singular.is_empty() {
+        let _ = writeln!(t, "Singular places (the stress of the calculation there depends on the size of the elements and the rounding of the real part, it is not counted in the safety):");
+        for p in &a.singular {
+            let _ = writeln!(
+                t,
+                "  - {} at ({:.1}, {:.1}, {:.1}): the calculation gives {:.1} MPa there; {}",
+                p.kind.name(),
+                p.at[0],
+                p.at[1],
+                p.at[2],
+                p.stress,
+                p.kind.advice()
+            );
+        }
     }
     let _ = writeln!(t, "Note: near a support and at a sharp inner corner the stress of the calculation is larger than the real one (it grows without limit where the corner is sharp); look at a few elements away.");
     for w in &a.warnings {
@@ -445,10 +587,18 @@ fn solve_at(
             .loads
             .iter()
             .map(|(f, k)| {
+                if let LoadKind::Near { curve, force, width } = k {
+                    return Load::ForceNear {
+                        curve: curve.clone(),
+                        force: *force,
+                        width: *width,
+                    };
+                }
                 let face = resolve_face(&surface, &index, f);
                 match k {
                     LoadKind::Force(v) => Load::Force { face, force: *v },
                     LoadKind::Pressure(p) => Load::Pressure { face, pressure: *p },
+                    LoadKind::Near { .. } => unreachable!(),
                 }
             })
             .collect(),
@@ -486,10 +636,20 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
         .and_then(|m| m.as_str())
         .and_then(rolidium_fea::material::by_any_name)
         .ok_or("The material is not in the list")?;
-    let fixed: Vec<(usize, [f64; 3])> = v
+    // a held face: the body, a point on it and the directions that are held (all three when the entry does not say)
+    let fixed: Vec<(usize, [f64; 3], [bool; 3])> = v
         .get("fixed")
         .and_then(|f| f.as_array())
-        .map(|a| a.iter().filter_map(point).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|f| {
+                    let (b, p) = point(f)?;
+                    let d = f.get("dofs").and_then(|d| d.as_array());
+                    let on = |i: usize| d.and_then(|d| d.get(i)).and_then(|x| x.as_bool()).unwrap_or(true);
+                    Some((b, p, [on(0), on(1), on(2)]))
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let loads = v
         .get("loads")
@@ -513,27 +673,60 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
             .filter(|s| *s > 0.0),
         ..Default::default()
     };
-    for (b, p) in &fixed {
+    for (b, p, dofs) in &fixed {
         if *b != body {
             return Err("The faces of the analysis must all belong to one body".into());
         }
-        sf.supports.push((FaceRef::Near(*p), [true, true, true]));
+        sf.supports.push((FaceRef::Near(*p), *dofs));
     }
     for l in &loads {
+        let n = l.get("newtons").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let force_vector = || -> Result<[f64; 3], String> {
+            let d = l
+                .get("dir")
+                .and_then(|x| x.as_array())
+                .ok_or("A force has no direction")?;
+            let c = |i: usize| d.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) * n;
+            Ok([c(0), c(1), c(2)])
+        };
+        if l.get("kind").and_then(|k| k.as_str()) == Some("force_near") {
+            // a force on an edge or at a point: the curve itself (one point for a vertex)
+            if l.get("body").and_then(|b| b.as_u64()).unwrap_or(body as u64) as usize != body {
+                return Err("The faces of the analysis must all belong to one body".into());
+            }
+            let curve: Vec<[f64; 3]> = l
+                .get("curve")
+                .and_then(|c| c.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| {
+                            let p = p.as_array()?;
+                            Some([p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if curve.is_empty() {
+                return Err("A force on an edge or at a point has no place".into());
+            }
+            sf.loads.push((
+                FaceRef::Id(0),
+                LoadKind::Near {
+                    curve,
+                    force: force_vector()?,
+                    width: l.get("width").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0),
+                },
+            ));
+            continue;
+        }
         let (b, p) = l.get("face").and_then(point).ok_or("A load has no face")?;
         if b != body {
             return Err("The faces of the analysis must all belong to one body".into());
         }
         match l.get("kind").and_then(|k| k.as_str()) {
             Some("force") => {
-                let n = l.get("newtons").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                let d = l
-                    .get("dir")
-                    .and_then(|x| x.as_array())
-                    .ok_or("A force has no direction")?;
-                let c = |i: usize| d.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) * n;
                 sf.loads
-                    .push((FaceRef::Near(p), LoadKind::Force([c(0), c(1), c(2)])));
+                    .push((FaceRef::Near(p), LoadKind::Force(force_vector()?)));
             }
             Some("pressure") => sf.loads.push((
                 FaceRef::Near(p),
@@ -754,6 +947,11 @@ pub fn mcp_analyze(
     for it in items("force") {
         let mut w = it.split_whitespace();
         let sel = w.next().ok_or("an item of `force` is empty")?;
+        if sel == "point" || sel == "edge" {
+            // `point x y z fx fy fz [width w]`, `edge x1 y1 z1 x2 y2 z2 fx fy fz [width w]`: a force on a point or a straight edge
+            lines.push(format!("force {it}"));
+            continue;
+        }
         let v: Vec<&str> = w.collect();
         if v.len() != 3 {
             return Err(format!(

@@ -37,6 +37,32 @@ struct Vertex {
     id: u32,
 }
 
+/// The surface of a result of a calculation (the strength analysis, D123): a vertex has the place it had, the movement that the calculation gave it (the surface is drawn at `place + movement * scale`, the scale
+/// is set with `set_result_scale` so that a slider or a swing between the shapes costs no new buffers), the normal and the colour that the value has on the scale.
+#[derive(Debug, Clone, Default)]
+pub struct ResultDraw {
+    pub positions: Vec<[f32; 3]>,
+    pub movements: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub colors: Vec<[f32; 3]>,
+    pub indices: Vec<u32>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ResultVertex {
+    pos: [f32; 3],
+    mov: [f32; 3],
+    normal: [f32; 3],
+    color: [f32; 3],
+}
+
+struct GpuResult {
+    vbuf: wgpu::Buffer,
+    ibuf: wgpu::Buffer,
+    count: u32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
@@ -331,6 +357,11 @@ const MAP_FAILED: u32 = u32::MAX - 1;
 pub struct Renderer {
     mesh_pipe: wgpu::RenderPipeline,
     mesh_xray_pipe: wgpu::RenderPipeline,
+    result_pipe: wgpu::RenderPipeline,
+    result: Option<GpuResult>,
+    result_scale: f32,
+    result_buf: wgpu::Buffer,
+    result_bind: wgpu::BindGroup,
     id_pipe: wgpu::RenderPipeline,
     line_pipe: wgpu::RenderPipeline,
     line_free_pipe: wgpu::RenderPipeline,
@@ -530,6 +561,34 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        let result_attrs =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3];
+        let result_vb = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ResultVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &result_attrs,
+        };
+        let result_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("result"),
+            layout: Some(&scene_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_result"),
+                compilation_options: Default::default(),
+                buffers: &[Some(result_vb)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_result"),
+                compilation_options: Default::default(),
+                targets: &[color_target(None)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
+            depth_stencil: Some(depth(true, 2)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
         let id_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ids"),
             layout: Some(&scene_layout),
@@ -715,6 +774,20 @@ impl Renderer {
         let edge_bind = uniform_bind(device, &body_layout, [0.08, 0.09, 0.11, 1.0]);
         let soft_bind = uniform_bind(device, &body_layout, [0.08, 0.09, 0.11, 0.22]);
         let zaxis_bind = uniform_bind(device, &body_layout, [0.30, 0.45, 0.95, 1.0]);
+        let result_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("result scale"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let result_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("result bind"),
+            layout: &body_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: result_buf.as_entire_binding(),
+            }],
+        });
         let zaxis_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("z axis"),
             size: 24,
@@ -736,6 +809,11 @@ impl Renderer {
         Renderer {
             mesh_pipe,
             mesh_xray_pipe,
+            result_pipe,
+            result: None,
+            result_scale: 1.0,
+            result_buf,
+            result_bind,
             id_pipe,
             line_pipe,
             line_free_pipe,
@@ -937,6 +1015,38 @@ impl Renderer {
         }
     }
 
+    /// Sets the surface of a result (None: nothing), drawn in place of the bodies that the frame hides. It is cut by the section like a body.
+    pub fn set_result(&mut self, device: &wgpu::Device, result: Option<&ResultDraw>) {
+        self.result = result.filter(|r| !r.indices.is_empty()).map(|r| {
+            let verts: Vec<ResultVertex> = (0..r.positions.len())
+                .map(|i| ResultVertex {
+                    pos: r.positions[i],
+                    mov: r.movements.get(i).copied().unwrap_or([0.0; 3]),
+                    normal: r.normals.get(i).copied().unwrap_or([0.0; 3]),
+                    color: r.colors.get(i).copied().unwrap_or([0.5; 3]),
+                })
+                .collect();
+            GpuResult {
+                vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("result vertices"),
+                    contents: bytemuck::cast_slice(&verts),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+                ibuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("result indices"),
+                    contents: bytemuck::cast_slice(&r.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+                count: r.indices.len() as u32,
+            }
+        });
+    }
+
+    /// How many times the movement of the result is added to the places of its vertices (0: the part as it was; 1: as it is, a swing is a scale that goes between the two).
+    pub fn set_result_scale(&mut self, scale: f32) {
+        self.result_scale = scale;
+    }
+
     /// Sets the Pull preview (drawn last).
     pub fn set_preview(&mut self, device: &wgpu::Device, preview: Option<&PreviewDraw>) {
         self.preview = preview.map(|p| self.make_layer(device, p));
@@ -1123,6 +1233,11 @@ impl Renderer {
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&g));
         queue.write_buffer(&self.blit_params_buf, 0, bytemuck::cast_slice(&blit_params()));
+        queue.write_buffer(
+            &self.result_buf,
+            0,
+            bytemuck::cast_slice(&[self.result_scale, 0.0, 0.0, 0.0]),
+        );
         let zlen = frame.camera.distance * 0.35;
         queue.write_buffer(
             &self.zaxis_buf,
@@ -1198,6 +1313,13 @@ impl Renderer {
                         }
                     }
                 }
+            }
+            if let Some(r) = &self.result {
+                pass.set_pipeline(&self.result_pipe);
+                pass.set_bind_group(1, &self.result_bind, &[]);
+                pass.set_vertex_buffer(0, r.vbuf.slice(..));
+                pass.set_index_buffer(r.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..r.count, 0, 0..1);
             }
             pass.set_pipeline(&self.line_pipe);
             pass.set_bind_group(1, &self.edge_bind, &[]);

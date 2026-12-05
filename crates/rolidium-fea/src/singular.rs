@@ -8,8 +8,56 @@ use std::collections::HashMap;
 
 type EdgeKey = ([i64; 3], [i64; 3]);
 
+/// What makes a place singular.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// The edge where a face that is held ends.
+    SupportEdge,
+    /// The edge where a face that is loaded ends.
+    LoadEdge,
+    /// A sharp inner (concave) edge or corner.
+    InnerEdge,
+    /// A force that acts on an edge or at a point.
+    ConcentratedForce,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::SupportEdge => "the end of a support",
+            Kind::LoadEdge => "the end of a load",
+            Kind::InnerEdge => "a sharp inner edge",
+            Kind::ConcentratedForce => "a force on an edge or at a point",
+        }
+    }
+
+    /// What the person can do about it.
+    pub fn advice(self) -> &'static str {
+        match self {
+            Kind::SupportEdge => "the real part is held by a surface that gives a little, not by an edge that does not move at all: spread the support over more of the face, or round the edge",
+            Kind::LoadEdge => "spread the load over a larger face, or round the edge where it ends",
+            Kind::InnerEdge => "the stress in a sharp inner corner is infinite in the theory and in the real part it is set by the radius of the corner: round it (a radius of a few tenths of the thickness)",
+            Kind::ConcentratedForce => "a force on a line or a point is infinite in the theory: give it a width (the size of the real contact) or put it on a face",
+        }
+    }
+}
+
 /// The curves of the surface (as pieces not longer than `piece`) along which the stress is singular: the boundary of a face that holds or loads (`bc_faces`) and the sharp inner (concave) edges.
 pub fn singular_curves(surface: &SurfaceMesh, bc_faces: &[u32], piece: f64) -> Vec<(V3, V3)> {
+    singular_pieces(surface, bc_faces, &[], piece)
+        .into_iter()
+        .map(|(a, b, _)| (a, b))
+        .collect()
+}
+
+/// The same with the kind of every piece: the faces that hold, the faces that load.
+pub fn singular_pieces(
+    surface: &SurfaceMesh,
+    held: &[u32],
+    loaded: &[u32],
+    piece: f64,
+) -> Vec<(V3, V3, Kind)> {
+    let bc_faces: Vec<u32> = held.iter().chain(loaded.iter()).copied().collect();
     let (lo, hi) = surface.bounds();
     let scale = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]).max(1e-9);
     let key = |p: V3| -> [i64; 3] {
@@ -59,6 +107,13 @@ pub fn singular_curves(surface: &SurfaceMesh, bc_faces: &[u32], piece: f64) -> V
         let (n1, c1) = normal_centre(t1 as usize);
         let (n2, c2) = normal_centre(t2 as usize);
         let bc = bc_faces.contains(&f1) || bc_faces.contains(&f2);
+        let kind = if held.contains(&f1) || held.contains(&f2) {
+            Kind::SupportEdge
+        } else if loaded.contains(&f1) || loaded.contains(&f2) {
+            Kind::LoadEdge
+        } else {
+            Kind::InnerEdge
+        };
         let concave = dot(n1, n2) < cos_limit && dot(n1, sub(c2, c1)) > 1e-9 * scale;
         if !(bc || concave) {
             continue;
@@ -73,7 +128,7 @@ pub fn singular_curves(surface: &SurfaceMesh, bc_faces: &[u32], piece: f64) -> V
                     a[2] + (b[2] - a[2]) * s,
                 ]
             };
-            out.push((at(s0), at(s1)));
+            out.push((at(s0), at(s1), kind));
         }
     }
     out

@@ -21,7 +21,7 @@ pub use diag::{
 pub use gpu::{
     apply_background_effects, background_color, background_lightness, blit_params, decode_pick, encode_pick,
     encode_png, grid_colors, set_background, set_blit_params, BodyDraw, Frame, GridPlane, PreviewDraw,
-    RenderTarget, Renderer, ID_FACE_BITS, ID_NONE,
+    RenderTarget, Renderer, ResultDraw, ID_FACE_BITS, ID_NONE,
 };
 pub use preview::{blocked_preview, face_boundary, pull_preview};
 pub use rolidium_sketch;

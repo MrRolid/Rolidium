@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Rolid spol. s r.o.
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The panel Analysis of the document column: the L-bracket of the examples. The top of the plate is marked and held, the top of the wall is marked and loaded with 100 N along +X, the size of the elements is 3 mm, and
-Calculate runs the analysis on its thread; the panel shows the map of the stress (a picture), the largest stress, the safety factor and whether the result is settled."""
+"""The panel Analysis of the document column: the L-bracket of the examples. The top of the plate is marked and held, the top of the wall is marked and loaded with 100 N along +X (the blue cones and the arrow
+with its size are in the view), the size of the elements is 3 mm, and Calculate runs the analysis on its thread; the result is the surface of the body coloured by the von Mises stress in the 3D view (the scale, the mark of the smallest
+safety, the yellow marks of the singular places), the panel shows the largest stress, the safety factor and whether the result is settled. The buttons Model and Result switch the view, the swing runs, the section cuts the result."""
 # MODELFILE: examples/models/01-bracket.rolidium
 # POINTS: plate=40,-20,5;wall=2.5,-20,45
 # SCREEN: 1600x1000
@@ -14,17 +15,25 @@ p = wait_for(lambda q: len(q["bodies"]) >= 1 and not q["busy"], "the model is sh
 settle(1.0)
 click(*steady("fit_all"))
 settle(1.0)
+def down():
+    """The right column scrolls: the panel Analysis is brought into view."""
+    scroll(-12, 1060, 420)
+    settle(0.5)
+
+
 click(*screen(probe(), "analysis_header"))
 settle(0.8)
 shot("00-the-panel-opened")
 click(*screen(probe(), "plate"))
 settle(0.6)
+down()
 click(*screen(probe(), "analysis_hold"))
 settle(0.6)
 p = probe()
 check(p["analysis"]["fixed"] == 1, f"one face is held: {p['analysis']}")
 click(*screen(p, "wall"))
 settle(0.6)
+down()
 click(*screen(probe(), "analysis_force"))
 settle(0.6)
 p = probe()
@@ -41,10 +50,38 @@ p = settle(1.0)
 a = p["analysis"]
 print("analysis:", a)
 check(a["error"] is None, f"no error: {a['error']}")
-check(a["has_image"], "the map of the stress is shown")
+check(a["has_view"] and a["view_active"], "the map of the stress is on the body in the view")
+check(a["markers"] >= 2, f"the marks of the smallest safety and of the singular places: {a['markers']}")
+check(a["singular"] >= 1, "the singular places are listed")
 check(a["levels"] >= 2, f"two meshes at least: {a['levels']}")
 check(a["peak"] is not None and 5 < a["peak"] < 200, f"the largest stress is a number of the order of tens of MPa: {a['peak']}")
 check(a["movement"] is not None and 0.02 < a["movement"] < 1.0, f"the movement is a fraction of a millimetre: {a['movement']}")
 check(a["settled"] in (True, False) and a["safety"] and a["safety"] > 1, f"the state of the settling and the safety factor: {a}")
 shot("02-the-result")
+# the colours of the stress are on the body: a part of the view that is neither grey nor the background has the red-to-blue colours
+n = color_count("02-the-result", "560x560+220+80")
+check(n > 200, f"the view has many colours (the map of the stress): {n}")
+# the value under the pointer
+bx, by = screen(p, "plate")
+move(bx, by)
+settle(0.8)
+move(bx + 3, by + 2)
+settle(0.8)
+p = probe()
+check(p["analysis"]["hover_value"] is not None, f"the value of the stress under the pointer: {p['analysis']['hover_value']}")
+shot("03-the-value-under-the-pointer")
+# the swing
+click(*screen(p, "analysis_swing"))
+settle(1.0)
+check(probe()["analysis"]["swing"], "the swing is on")
+click(*screen(probe(), "analysis_swing"))
+settle(0.5)
+# the model in place of the result and back
+click(*screen(probe(), "analysis_show_model"))
+settle(0.8)
+check(not probe()["analysis"]["view_active"], "the model is shown")
+shot("04-the-model")
+click(*screen(probe(), "analysis_show_result"))
+settle(0.8)
+check(probe()["analysis"]["view_active"], "the result is shown again")
 finish()

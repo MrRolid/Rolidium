@@ -106,6 +106,49 @@ fn fs_mesh(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
     return vec4<f32>(tinted, alpha);
 }
 
+// ---- the surface of a result (the colours are the values of a calculation; body.color.x is the scale of the movement) ----
+struct RIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) mov: vec3<f32>,
+    @location(2) normal: vec3<f32>,
+    @location(3) color: vec3<f32>,
+}
+struct ROut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec3<f32>,
+}
+
+@vertex
+fn vs_result(v: RIn) -> ROut {
+    var o: ROut;
+    let p = v.pos + v.mov * body.color.x;
+    o.clip = g.view_proj * vec4<f32>(p, 1.0);
+    o.world = p;
+    o.normal = v.normal;
+    o.color = v.color;
+    return o;
+}
+
+@fragment
+fn fs_result(i: ROut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let flat_n = cross(dpdx(i.world), dpdy(i.world));
+    if (clipped(i.world)) { discard; }
+    var n = i.normal;
+    if (dot(n, n) < 0.25) { n = flat_n; }
+    n = normalize(n);
+    let view = normalize(g.eye.xyz - i.world);
+    if (g.opts.x > 0.5 && g.opts.w > 0.5 && !front) {
+        return vec4<f32>(0.95, 0.62, 0.25, 1.0);
+    }
+    if (dot(n, view) < 0.0) { n = -n; }
+    let key = normalize(vec3<f32>(0.4, -0.5, 0.8));
+    // the colour is the value: the light only makes the shape seen, it must not change what colour a value has much
+    let diffuse = 0.62 + 0.30 * max(dot(n, view), 0.0) + 0.14 * max(dot(n, key), 0.0);
+    return vec4<f32>(min(i.color * diffuse, vec3<f32>(1.0)), 1.0);
+}
+
 // ---- face ID pass ----
 @fragment
 fn fs_id(i: VOut) -> @location(0) u32 {

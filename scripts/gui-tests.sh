@@ -59,6 +59,7 @@ for t in "${TESTS[@]}"; do
     PYTHONPATH='$ROOT/scripts' python3 '$py'
     RC=\$?
     kill \$APP 2>/dev/null; wait \$APP 2>/dev/null
+    cp '$W/app.log' '$ROOT/target/tmp/last-app.log' 2>/dev/null
     exit \$RC
   " || { echo "TEST FAILED: $t (log: $W/app.log)"; fail=1; }
 done

@@ -22,6 +22,10 @@ pub struct ViewportCb {
     pub preview: Option<Option<PreviewDraw>>,
     /// `Some` when the sketch overlay layers changed.
     pub layers: Option<Vec<PreviewDraw>>,
+    /// `Some(x)` when the surface of the result of the analysis changed (`x == None` clears it).
+    pub result: Option<Option<Arc<rolidium_cli::analyze::ResultSurface>>>,
+    /// How many times the movement of the result is added to its places.
+    pub result_scale: f32,
 }
 
 impl CallbackTrait for ViewportCb {
@@ -54,6 +58,10 @@ impl CallbackTrait for ViewportCb {
                     t.elapsed().as_secs_f64() * 1e3
                 ));
             }
+            if let Some(res) = &self.result {
+                r.set_result(device, res.as_ref().map(|s| &s.draw));
+            }
+            r.set_result_scale(self.result_scale);
             if let Some(l) = &self.layers {
                 r.set_layers(device, l);
             }
