@@ -1615,6 +1615,26 @@ impl Job {
                     return self.pull_round(st, *body, *face, *distance);
                 }
                 let dist = mode.apply(*distance);
+                // a face pulled as a body of its own: what the pull adds is cut out of the pulled body and becomes a new body, the body stays as it was
+                if *mode == PullMode::New {
+                    let pulled = b.solid.pull_face(*face, dist)?;
+                    let added = pulled.solid.boolean(&b.solid, BooleanOp::Cut)?.solid;
+                    let id = self.next_id;
+                    st.body_counter += 1;
+                    let auto = auto_name(&st, &added, "Extrusion");
+                    st.bodies.push(Body {
+                        id,
+                        name: auto,
+                        solid: added,
+                        color: [0.72, 0.76, 0.82],
+                        visible: true,
+                        features: Vec::new(),
+                        material: None,
+                    });
+                    let mut c = self.done(st, "Pull");
+                    c.touched_body = Some(id);
+                    return Ok(c);
+                }
                 let mut notice = None;
                 let r = match b.solid.pull_face(*face, dist) {
                     Ok(r) => r,

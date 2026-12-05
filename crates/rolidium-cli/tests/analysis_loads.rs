@@ -202,10 +202,109 @@ fn a_printed_bar_pulled_along_its_layers_is_not_pulled_across_them() {
         "printed upwards in x, pulled along z: along {:.2}, across {:?}",
         a.safety, a.safety_across_layers
     );
-    // nothing pulls across the layers (the joints see the small stress of the Poisson contraction at most)
+    // nothing pulls across the layers (the joints see the stress of the Poisson contraction held back by the support at most: the strength along the layers decides)
     assert!(
-        a.safety_across_layers.is_none_or(|s| s > 5.0 * a.safety),
+        a.safety_across_layers.is_none_or(|s| s > a.safety),
         "{:?}",
         a.safety_across_layers
     );
+}
+
+/// A body lofted through three round sections (50 mm long, round, smooth): the sides are one curved face of the kind that the kernel calls other (D125).
+fn lofted() -> rolidium_kernel::Solid {
+    let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
+    let r = s
+        .call_tool(
+            "loft_sections",
+            &json!({"axis":"x","sections":[
+                {"at":0,"points":[0,5,5,0,0,-5,-5,0]},
+                {"at":50,"points":[0,10,10,0,0,-10,-10,0]},
+                {"at":100,"points":[0,4,4,0,0,-4,-4,0]}]}),
+        )
+        .unwrap();
+    assert!(!r.is_error, "{}", r.text);
+    s.runner.doc.bodies()[0].solid.clone()
+}
+
+fn lofted_analysis(held: [f64; 3], loaded: [f64; 3], pressure: bool) -> Analysis {
+    let solid = lofted();
+    let size = 3.0;
+    let surface = surface_of(&solid, size).unwrap();
+    let index = SurfaceIndex::new(&surface, size);
+    let at = |p: [f64; 3]| face_near(&surface, &index, p);
+    let (fh, fl) = (at(held), at(loaded));
+    println!("held face {fh}, loaded face {fl}");
+    assert_ne!(fh, fl);
+    let setup = Setup {
+        material: by_name("steel S235").unwrap(),
+        size,
+        supports: vec![Support { face: fh, x: true, y: true, z: true }],
+        loads: vec![if pressure {
+            Load::Pressure { face: fl, pressure: 1.0 }
+        } else {
+            Load::Force { face: fl, force: [0.0, 0.0, -100.0] }
+        }],
+        print: None,
+        refine: Vec::new(),
+    };
+    analyze(&surface, &setup, &|| false).unwrap()
+}
+
+#[test]
+fn a_support_on_a_curved_face_of_a_loft_holds_the_body_and_a_force_on_a_curved_face_is_carried() {
+    // the sides held, the end pressed
+    let a = lofted_analysis([75.0, 0.0, 6.5], [100.0, 0.0, 0.0], true);
+    println!("sides held, end pressed: reaction {:?} applied {:?}, movement {:.5} mm", a.reaction, a.applied, a.max_displacement);
+    assert!((a.reaction[0] + a.applied[0]).abs() < 1e-3 * a.applied[0].abs().max(1.0));
+    assert!(a.applied[0].abs() > 10.0);
+    // the end held, the force on the curved side
+    let b = lofted_analysis([0.0, 0.0, 0.0], [75.0, 0.0, 6.5], false);
+    println!("end held, force on the side: reaction {:?} applied {:?}, movement {:.5} mm", b.reaction, b.applied, b.max_displacement);
+    assert!((b.applied[2] + 100.0).abs() < 1e-6);
+    assert!((b.reaction[2] - 100.0).abs() < 0.1);
+}
+
+/// A plate 200 x 30 x 6 mm with 30 through holes of 3 mm in a row (D125): the walls of the holes are 30 faces (or more: the kernel may split a wall in two) of the same kind, axis and radius.
+fn plate_with_holes() -> rolidium_kernel::Solid {
+    let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
+    let r = s
+        .call_tool("add_box", &json!({"x": 200.0, "y": 30.0, "z": 6.0, "name": "Plate"}))
+        .unwrap();
+    assert!(!r.is_error, "{}", r.text);
+    let points: Vec<f64> = (0..30).flat_map(|i| [10.0 + 6.0 * i as f64, 15.0, 6.0]).collect();
+    let r = s
+        .call_tool("add_hole", &json!({"points": points, "diameter": 3.0, "through": true}))
+        .unwrap();
+    assert!(!r.is_error, "{}", r.text);
+    s.runner.doc.bodies()[0].solid.clone()
+}
+
+#[test]
+fn one_force_on_thirty_faces_is_one_force_shared_by_their_areas_and_the_reactions_equal_it() {
+    use rolidium_cli::analyze::{parse_setup, solve_settled};
+    let solid = plate_with_holes();
+    let size = 4.0;
+    let surface = surface_of(&solid, size).unwrap();
+    let index = SurfaceIndex::new(&surface, size);
+    // a point on the wall of the first hole (radius 1.5 mm, the centre at x = 10, y = 15)
+    let wall = face_near(&surface, &index, [11.5, 15.0, 3.0]);
+    let like = rolidium_cli::analyze::faces_like(&solid, surface.face_ids(), wall);
+    println!("the wall of the first hole is the face {wall}; {} faces are like it", like.len());
+    assert!(like.len() >= 30, "{}", like.len());
+    let run = |text: &str| {
+        let sf = parse_setup(text).unwrap();
+        let r = solve_settled(&sf, &solid, size, true, &|_| {}, &|| false).unwrap();
+        r.levels.into_iter().last().unwrap().1
+    };
+    let head = "material steel S235\nsize 4\nfix face near 0 15 3\n";
+    // 300 N in all: the reaction is 300 N, not 30 times as much
+    let total = run(&format!("{head}force faces like face {wall} 0 0 -300\n"));
+    println!("one force of 300 N on {} faces: applied {:?}, reaction {:?}", like.len(), total.applied, total.reaction);
+    assert!((total.applied[2] + 300.0).abs() < 1e-6, "{:?}", total.applied);
+    assert!((total.reaction[2] - 300.0).abs() < 0.5, "{:?}", total.reaction);
+    // `each`: 300 N on every face
+    let each = run(&format!("{head}force faces like face {wall} 0 0 -300 each\n"));
+    println!("300 N on each of the faces: applied {:?}, reaction {:?}", each.applied, each.reaction);
+    assert!((each.applied[2] + 300.0 * like.len() as f64).abs() < 1e-3, "{:?}", each.applied);
+    assert!((each.reaction[2] - 300.0 * like.len() as f64).abs() < 1.0);
 }

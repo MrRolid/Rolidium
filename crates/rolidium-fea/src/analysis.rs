@@ -24,6 +24,8 @@ pub enum Load {
     Force { face: u32, force: V3 },
     /// A pressure in megapascals on the face, pressing on it (a negative one pulls).
     Pressure { face: u32, pressure: f64 },
+    /// A force in newtons that is the TOTAL on several faces: it is shared among them by the size of their areas (one force, not one for every face).
+    ForceMany { faces: Vec<u32>, force: V3 },
     /// A force in newtons on an edge or at a point: `curve` is the polyline of the edge (one point: a vertex). It is spread over the surface within half of `width` from it (the size of the contact: a line or
     /// a point that carries a force has an infinite stress in the theory). A `width` that the elements cannot resolve (under two of them) is not believed: the force is spread over the elements next to
     /// the curve and the place is left out of the stress that is believed, like the end of a support.
@@ -31,11 +33,20 @@ pub enum Load {
 }
 
 impl Load {
-    /// The face that the load acts on (None for a force on an edge or at a point).
+    /// The face that the load acts on (None for a force on an edge or at a point, or on several faces).
     pub fn face(&self) -> Option<u32> {
         match self {
             Load::Force { face, .. } | Load::Pressure { face, .. } => Some(*face),
-            Load::ForceNear { .. } => None,
+            Load::ForceMany { .. } | Load::ForceNear { .. } => None,
+        }
+    }
+
+    /// All the faces that the load acts on.
+    pub fn faces(&self) -> Vec<u32> {
+        match self {
+            Load::Force { face, .. } | Load::Pressure { face, .. } => vec![*face],
+            Load::ForceMany { faces, .. } => faces.clone(),
+            Load::ForceNear { .. } => Vec::new(),
         }
     }
 }
@@ -88,6 +99,23 @@ pub struct Stats {
     pub assemble_s: f64,
     pub solve_s: f64,
     pub recover_s: f64,
+    /// The order of the unknowns (METIS), the analysis of the structure of the matrix, the numeric factorisation and the substitutions: the parts of `solve_s`.
+    pub order_s: f64,
+    pub symbolic_s: f64,
+    pub factor_s: f64,
+    pub back_s: f64,
+    /// The threads that the factorisation was allowed.
+    pub threads: usize,
+}
+
+impl Stats {
+    /// One line for the log: what a calculation cost and where the time went, to be sent from a machine where it is slow.
+    pub fn log_line(&self) -> String {
+        format!(
+            "analysis: {} elements, {} nodes, {} unknowns, {} threads; mesh {:.2} s, matrix {:.2} s, order {:.2} s, symbolic {:.2} s, factorisation {:.2} s, substitution {:.2} s, stress {:.2} s",
+            self.elements, self.nodes, self.dofs, self.threads, self.mesh_s, self.assemble_s, self.order_s, self.symbolic_s, self.factor_s, self.back_s, self.recover_s
+        )
+    }
 }
 
 /// A place where the stress of the calculation is not to be believed (it grows with every refinement, or it depends on a size that the person did not give).
@@ -119,10 +147,14 @@ pub struct Analysis {
     pub max_von_mises_away_at: V3,
     /// True when the largest stress of all is in the zone of a singularity (it grows with every refinement and is not to be believed).
     pub peak_is_singular: bool,
+    /// The stress that the check of the settling follows: the largest stress outside the wide zones of the singularities (half of the thickness, not shrinking with the elements).
+    pub settle_stress: f64,
     pub max_displacement: f64,
     pub max_displacement_at: V3,
-    /// Yield strength over the largest von Mises stress.
+    /// Yield strength over the largest von Mises stress that can be believed (away from the singular places).
     pub safety: f64,
+    /// Yield strength over the largest von Mises stress of all, the singular places included (the same as `safety` when the largest stress is not in one).
+    pub safety_with_singular: f64,
     /// For a printed part: the strength across the layers over the largest tension across them (None when nothing pulls across the layers).
     pub safety_across_layers: Option<f64>,
     /// Where the part is nearest to failing across the layers.
@@ -442,7 +474,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         .supports
         .iter()
         .map(|s| s.face)
-        .chain(setup.loads.iter().filter_map(Load::face))
+        .chain(setup.loads.iter().flat_map(Load::faces))
     {
         if !faces.contains(&f) {
             return Err(FeaError::Invalid(format!(
@@ -483,7 +515,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         .supports
         .iter()
         .map(|s| s.face)
-        .chain(setup.loads.iter().filter_map(Load::face))
+        .chain(setup.loads.iter().flat_map(Load::faces))
     {
         if !mesh.boundary.iter().any(|b| b.face == f) {
             return Err(FeaError::Invalid(format!(
@@ -505,13 +537,21 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             }
         }
     }
+    let held_nodes = (0..n_nodes)
+        .filter(|i| held[3 * i] || held[3 * i + 1] || held[3 * i + 2])
+        .count();
     // the forces
     let mut force = vec![0.0f64; ndof];
     let mut applied = [0.0; 3];
     for l in &setup.loads {
         match l {
-            Load::Force { face, force: f } => {
-                let tris: Vec<_> = mesh.boundary.iter().filter(|b| b.face == *face).collect();
+            Load::Force { .. } | Load::ForceMany { .. } => {
+                let (faces, f): (Vec<u32>, &V3) = match l {
+                    Load::Force { face, force } => (vec![*face], force),
+                    Load::ForceMany { faces, force } => (faces.clone(), force),
+                    _ => unreachable!(),
+                };
+                let tris: Vec<_> = mesh.boundary.iter().filter(|b| faces.contains(&b.face)).collect();
                 let area: f64 = tris
                     .iter()
                     .map(|b| {
@@ -626,30 +666,55 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         return Err(FeaError::Invalid("Everything is held".into()));
     }
     let d = setup.material.matrix();
-    let mut triplets: Vec<faer::sparse::Triplet<usize, usize, f64>> =
-        Vec::with_capacity(mesh.tets.len() * 500);
-    for (ei, t) in mesh.tets.iter().enumerate() {
-        if ei % 512 == 0 && stop() {
-            return Err(FeaError::Cancelled);
-        }
-        let k = element_stiffness(&mesh.nodes, t, &d);
-        let mut dofs = [0usize; 30];
-        for n in 0..10 {
-            for c in 0..3 {
-                dofs[3 * n + c] = 3 * t[n] as usize + c;
-            }
-        }
-        for r in 0..30 {
-            let fr = free_index[dofs[r]];
-            if fr == usize::MAX {
-                continue;
-            }
-            for c in 0..30 {
-                let fc = free_index[dofs[c]];
-                if fc != usize::MAX && fr >= fc {
-                    triplets.push(faer::sparse::Triplet::new(fr, fc, k[r * 30 + c]));
-                }
-            }
+    // the matrix is put together by several threads, every one for a run of the elements (the parts are joined in the order of the elements, so the sums are the same as on one thread)
+    let workers = crate::solve::threads_for_assembly(mesh.tets.len());
+    let chunk = mesh.tets.len().div_ceil(workers).max(1);
+    let parts: Vec<Result<Vec<faer::sparse::Triplet<usize, usize, f64>>, FeaError>> = std::thread::scope(|sc| {
+        let handles: Vec<_> = mesh
+            .tets
+            .chunks(chunk)
+            .map(|run| {
+                let (nodes, free_index, d) = (&mesh.nodes, &free_index, &d);
+                sc.spawn(move || {
+                    let mut out: Vec<faer::sparse::Triplet<usize, usize, f64>> =
+                        Vec::with_capacity(run.len() * 500);
+                    for t in run.iter() {
+                        let k = element_stiffness(nodes, t, d);
+                        let mut dofs = [0usize; 30];
+                        for n in 0..10 {
+                            for c in 0..3 {
+                                dofs[3 * n + c] = 3 * t[n] as usize + c;
+                            }
+                        }
+                        for r in 0..30 {
+                            let fr = free_index[dofs[r]];
+                            if fr == usize::MAX {
+                                continue;
+                            }
+                            for c in 0..30 {
+                                let fc = free_index[dofs[c]];
+                                if fc != usize::MAX && fr >= fc {
+                                    out.push(faer::sparse::Triplet::new(fr, fc, k[r * 30 + c]));
+                                }
+                            }
+                        }
+                    }
+                    Ok(out)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or(Err(FeaError::Invalid("A thread of the assembly failed".into()))))
+            .collect()
+    });
+    let mut triplets: Vec<faer::sparse::Triplet<usize, usize, f64>> = Vec::new();
+    for p in parts {
+        let mut p = p?;
+        if triplets.is_empty() {
+            triplets = p;
+        } else {
+            triplets.append(&mut p);
         }
     }
     let assemble_s = t1.elapsed().as_secs_f64();
@@ -667,6 +732,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         }
     }
     // the order of the unknowns: a nested dissection of the nodes by coordinates (solve.rs), unless asked for the default of the library
+    let t_order = Instant::now();
     let order = match std::env::var("ROLIDIUM_FEA_ORDER").as_deref() {
         Ok("amd") => None,
         other => {
@@ -687,11 +753,13 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             (o.len() == nfree).then_some(o)
         }
     };
-    let solution = crate::solve::solve_spd(mat, rhs, order, stop).map_err(|e| match e {
+    let order_s = t_order.elapsed().as_secs_f64();
+    let (solution, times) = crate::solve::solve_spd(mat, rhs, order, stop).map_err(|e| match e {
         crate::solve::SolveError::Stopped => FeaError::Cancelled,
-        crate::solve::SolveError::Failed(_) => FeaError::Invalid(
-            "The body can move as a whole: the supports do not hold it (a fixed face holds it in all directions; a face that only slides holds it in the directions that it takes away)".into(),
-        ),
+        crate::solve::SolveError::Failed(_) => FeaError::Invalid(format!(
+            "The body can move as a whole or the system cannot be solved: the supports hold {held_nodes} nodes of the mesh of {n_nodes} (a fixed face holds the body in all directions; a face that only slides holds it in the directions that it takes away). If the held face is narrower than the elements of {} mm, ask for smaller elements",
+            setup.size
+        )),
     })?;
     let solve_s = t2.elapsed().as_secs_f64();
     let mut u = vec![0.0f64; ndof];
@@ -740,32 +808,43 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         }
         for i in 0..ndof {
             if held[i] {
-                reaction[i % 3] += internal[i];
+                reaction[i % 3] += internal[i] - force[i];
             }
         }
     }
     // the largest stress away from the singular places
     let held: Vec<u32> = setup.supports.iter().map(|s| s.face).collect();
-    let loaded: Vec<u32> = setup.loads.iter().filter_map(Load::face).collect();
-    let mut pieces = crate::singular::singular_pieces(surface, &held, &loaded, setup.size);
+    let mut pieces = crate::singular::singular_pieces(surface, &held, setup.size);
     let mut unresolved_forces = 0usize;
     for l in &setup.loads {
         if let Load::ForceNear { curve, width, .. } = l {
             if *width < 2.0 * setup.size {
                 unresolved_forces += 1;
+                // a force with no width has no size of its own: the stress around it falls off slowly (as one over the distance), the reach is two elements
+                let reach = 2.0 * setup.size;
                 if curve.len() == 1 {
-                    pieces.push((curve[0], curve[0], crate::singular::Kind::ConcentratedForce));
+                    pieces.push(crate::singular::Piece {
+                        a: curve[0],
+                        b: curve[0],
+                        kind: crate::singular::Kind::ConcentratedForce,
+                        reach,
+                        wide: reach,
+                    });
                 }
                 for w in curve.windows(2) {
-                    pieces.push((w[0], w[1], crate::singular::Kind::ConcentratedForce));
+                    pieces.push(crate::singular::Piece {
+                        a: w[0],
+                        b: w[1],
+                        kind: crate::singular::Kind::ConcentratedForce,
+                        reach,
+                        wide: reach,
+                    });
                 }
             }
         }
     }
-    let zone = crate::singular::Zone::new(
-        &pieces.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(),
-        2.0 * setup.size,
-    );
+    let zone = crate::singular::Zone::new(&pieces, false);
+    let wide_zone = crate::singular::Zone::new(&pieces, true);
     let (mut away, mut away_at) = (0.0f64, [0.0; 3]);
     for i in 0..n_nodes {
         if vm[i] > away && !zone.contains(mesh.nodes[i]) {
@@ -773,13 +852,30 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             away_at = mesh.nodes[i];
         }
     }
+    // the number that the check of the settling follows: away from the wide zones, which do not shrink with the elements
+    let mut settle_away = 0.0f64;
+    for i in 0..n_nodes {
+        if vm[i] > settle_away && !wide_zone.contains(mesh.nodes[i]) {
+            settle_away = vm[i];
+        }
+    }
+    let settle_stress = if max_vm > 0.0 && settle_away < 0.95 * max_vm {
+        settle_away
+    } else {
+        max_vm
+    };
     let singular = singular_places(&pieces, &mesh.nodes, &vm, setup.size, surface);
-    let refine_hint = refinement_hint(&mesh, &element_error, &zone);
+    let refine_hint = refinement_hint(&mesh, &element_error, &wide_zone);
     let peak_is_singular = max_vm > 0.0 && away < 0.95 * max_vm;
     // the safety is measured on the stress that can be believed: where the largest stress is at the end of a support, it grows with every refinement and would give a safety that is too small
     let basis = if peak_is_singular { away } else { max_vm };
     let safety = if basis > 0.0 {
         setup.material.yield_strength / basis
+    } else {
+        f64::INFINITY
+    };
+    let safety_with_singular = if max_vm > 0.0 {
+        setup.material.yield_strength / max_vm
     } else {
         f64::INFINITY
     };
@@ -820,9 +916,16 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         }
     }
     if peak_is_singular {
-        warnings.push(format!(
-            "The largest stress of all ({max_vm:.1} MPa) is at the end of a support or a load or at a sharp inner edge, where it grows with every refinement of the mesh and is not to be believed; the safety factor is worked out on the largest stress away from such places ({away:.1} MPa). Round the edge or spread the support over more of the face to see what the part really bears there"
-        ));
+        let more = (max_vm / away - 1.0) * 100.0;
+        warnings.push(if more > 20.0 {
+            format!(
+                "The stress is {max_vm:.1} MPa (safety {safety_with_singular:.2}) with the singular places and {away:.1} MPa (safety {safety:.2}) without them: they differ by {more:.0} %. The largest stress of all is at the end of a support, at a force with no width or at a sharp inner edge, where it grows with every refinement of the mesh and is not to be believed; the safety is worked out without these places. Round the edge, or spread the support or the force over more of the face, to see what the part really bears there"
+            )
+        } else {
+            format!(
+                "The largest stress of all ({max_vm:.1} MPa) is at a singular place (the end of a support, a force with no width, a sharp inner edge); the safety is worked out without these places ({away:.1} MPa)"
+            )
+        });
     }
     if unresolved_forces > 0 {
         warnings.push(format!(
@@ -834,14 +937,15 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     if safety < 1.0 {
         warnings.push("The largest stress is above the strength of the material: the part would yield or break, and the linear result is no longer true".into());
     }
-    let thinnest = {
-        let (lo, hi) = surface.bounds();
-        (hi[0] - lo[0]).min(hi[1] - lo[1]).min(hi[2] - lo[2])
-    };
-    if thinnest < 2.0 * setup.size {
+    // the walls that the elements cannot resolve: rays from the surface find the thickness of the body at some hundreds of places
+    let walls = crate::singular::thickness_samples(surface, 300);
+    let thin = walls.iter().filter(|t| **t < 2.0 * setup.size).count();
+    if !walls.is_empty() && thin as f64 > 0.02 * walls.len() as f64 {
         warnings.push(format!(
-            "The thinnest size of the body ({thinnest:.2} mm) is less than two elements of {} mm: bending is stiffer in the result than in the part; ask for smaller elements",
-            setup.size
+            "The wall of the body is thinner than two elements of {} mm at about {:.0} % of the surface (the thinnest {:.2} mm): bending is stiffer in the result than in the part, and the stress there is not to be trusted; ask for smaller elements",
+            setup.size,
+            100.0 * thin as f64 / walls.len() as f64,
+            walls[0]
         ));
     }
     Ok(Analysis {
@@ -853,6 +957,11 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             assemble_s,
             solve_s,
             recover_s,
+            order_s,
+            symbolic_s: times.symbolic_s,
+            factor_s: times.factor_s,
+            back_s: times.back_s,
+            threads: times.threads,
         },
         mesh,
         displacement: u,
@@ -865,9 +974,11 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         max_von_mises_away: away,
         max_von_mises_away_at: away_at,
         peak_is_singular,
+        settle_stress,
         max_displacement: max_u,
         max_displacement_at: at_u,
         safety,
+        safety_with_singular,
         safety_across_layers: safety_across,
         safety_across_at: across_at,
         singular,
@@ -919,58 +1030,92 @@ fn refinement_hint(mesh: &TetMesh, error: &[f64], zone: &crate::singular::Zone) 
         .collect()
 }
 
-/// The singular places for the text and the view: the pieces of the curves are put into groups by their kind and nearness, and every group says where the stress is largest in it.
+/// The singular places for the text and the view: the pieces of the curves are put into groups by nearness (a place is told once, with the kind that matters most: a force with no width, the end of a
+/// support, a sharp inner edge), and every group says where the stress is largest within the reach of its own pieces (not farther: a place that is no singularity is not to be named by it).
 fn singular_places(
-    pieces: &[(V3, V3, crate::singular::Kind)],
+    pieces: &[crate::singular::Piece],
     nodes: &[V3],
     vm: &[f64],
     size: f64,
     surface: &SurfaceMesh,
 ) -> Vec<SingularPlace> {
+    use crate::singular::Kind;
     let (lo, hi) = surface.bounds();
     let diag = len(sub(hi, lo));
     let radius = (5.0 * size).max(0.08 * diag);
-    // (kind, sum of the middles, count)
-    let mut groups: Vec<(crate::singular::Kind, V3, usize)> = Vec::new();
-    for (a, b, k) in pieces {
+    let rank = |k: Kind| match k {
+        Kind::ConcentratedForce => 3,
+        Kind::SupportEdge => 2,
+        Kind::InnerEdge => 1,
+        Kind::LoadEdge => 0,
+    };
+    // (kind, sum of the middles, count, the pieces)
+    struct Group {
+        kind: Kind,
+        sum: V3,
+        n: usize,
+        pieces: Vec<crate::singular::Piece>,
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    for pc in pieces {
+        let (a, b, k) = (&pc.a, &pc.b, &pc.kind);
         let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0];
-        let found = groups.iter_mut().find(|(gk, sum, n)| {
-            let c = [sum[0] / *n as f64, sum[1] / *n as f64, sum[2] / *n as f64];
-            gk == k && len(sub(m, c)) <= radius
+        let found = groups.iter_mut().find(|g| {
+            let c = [g.sum[0] / g.n as f64, g.sum[1] / g.n as f64, g.sum[2] / g.n as f64];
+            len(sub(m, c)) <= radius
         });
         match found {
-            Some((_, sum, n)) => {
+            Some(g) => {
                 for c in 0..3 {
-                    sum[c] += m[c];
+                    g.sum[c] += m[c];
                 }
-                *n += 1;
+                g.n += 1;
+                if rank(*k) > rank(g.kind) {
+                    g.kind = *k;
+                }
+                g.pieces.push(*pc);
             }
-            None => groups.push((*k, m, 1)),
+            None => groups.push(Group {
+                kind: *k,
+                sum: m,
+                n: 1,
+                pieces: vec![*pc],
+            }),
         }
     }
     let mut out: Vec<SingularPlace> = groups
         .into_iter()
-        .map(|(kind, sum, n)| {
-            let c = [sum[0] / n as f64, sum[1] / n as f64, sum[2] / n as f64];
-            let reach = radius + 2.0 * size;
+        .map(|g| {
+            let c = [g.sum[0] / g.n as f64, g.sum[1] / g.n as f64, g.sum[2] / g.n as f64];
+            let zone = crate::singular::Zone::new(&g.pieces, false);
             let (mut best, mut at) = (0.0f64, c);
             for (i, p) in nodes.iter().enumerate() {
-                if vm[i] > best && len(sub(*p, c)) <= reach {
+                if vm[i] > best && zone.contains(*p) {
                     best = vm[i];
                     at = *p;
                 }
             }
             SingularPlace {
-                kind,
+                kind: g.kind,
                 at,
                 stress: best,
             }
         })
         .collect();
     out.sort_by(|a, b| b.stress.total_cmp(&a.stress));
+    // two groups that name the same node are one place
+    let mut seen: Vec<V3> = Vec::new();
+    out.retain(|p| {
+        if seen.iter().any(|q| len(sub(*q, p.at)) < 1e-9) {
+            false
+        } else {
+            seen.push(p.at);
+            true
+        }
+    });
     // the places where the stress is small are no trouble: only those near the largest one are told
     let top = out.first().map_or(0.0, |p| p.stress);
-    out.retain(|p| p.stress >= 0.3 * top || p.kind == crate::singular::Kind::ConcentratedForce);
+    out.retain(|p| p.stress >= 0.3 * top || p.kind == Kind::ConcentratedForce);
     out.truncate(8);
     out
 }

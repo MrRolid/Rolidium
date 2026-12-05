@@ -470,7 +470,9 @@ impl App {
                 "combine",
                 "Combine",
                 "I",
-                if bodies < 2 {
+                if bodies == 1 {
+                    Some("There is only one body in the document: a shape pulled from a body is added to it; pull it as a New body to get a second one")
+                } else if bodies < 2 {
                     Some("Combine needs at least two bodies")
                 } else {
                     None

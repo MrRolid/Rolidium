@@ -330,6 +330,42 @@ pub(crate) fn quadratic(
             "{straightened} nodes on curved edges were put back on the straight edge"
         ));
     }
+    // a corner that only the elements that were left out used has no element: its row of the matrix would be empty and the system singular (the body "moves as a whole"), so it goes
+    let mut used = vec![false; all.len()];
+    for t in &tets10 {
+        for &v in t {
+            used[v as usize] = true;
+        }
+    }
+    let unused = used.iter().filter(|u| !**u).count();
+    let (all, corners, tets10, boundary) = if unused == 0 {
+        (all, corners, tets10, boundary)
+    } else {
+        let mut new_index = vec![u32::MAX; all.len()];
+        let mut kept = Vec::with_capacity(all.len() - unused);
+        let mut new_corners = 0usize;
+        for (i, p) in all.iter().enumerate() {
+            if used[i] {
+                new_index[i] = kept.len() as u32;
+                kept.push(*p);
+                if i < corners {
+                    new_corners += 1;
+                }
+            }
+        }
+        let tets10: Vec<[u32; 10]> = tets10
+            .into_iter()
+            .map(|t| t.map(|v| new_index[v as usize]))
+            .collect();
+        let boundary: Vec<BoundaryTri> = boundary
+            .into_iter()
+            .map(|b| BoundaryTri {
+                nodes: b.nodes.map(|v| new_index[v as usize]),
+                face: b.face,
+            })
+            .collect();
+        (kept, new_corners, tets10, boundary)
+    };
     TetMesh {
         nodes: all,
         corners,

@@ -126,3 +126,56 @@ fn settling_text_of_the_bracket() {
         t0.elapsed().as_secs_f64()
     );
 }
+
+/// The case of the user (D125): the bottom of the plate held (face 1), 100 N along +x on the whole wall (face 8), elements of 3 mm. The bend between the plate and the wall is the most stressed place and
+/// it must not be left out as the end of a load or of a support: the stress that is believed lies in the bend and agrees with a finer mesh; the places that are told are real singularities (the held
+/// edges), each told once.
+#[test]
+fn the_bend_of_the_bracket_is_not_taken_for_a_singular_place() {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let one = |size: f64| {
+        let text = format!(
+            "model models/01-bracket.rolidium\nmaterial aluminium 6061-T6\nsize {size}\nfix face 1\nforce face 8 100 0 0\n"
+        );
+        let mut runner = Runner::new();
+        run_setup(&text, None, &base, &mut runner).unwrap().1
+    };
+    let coarse = one(3.0);
+    let fine = one(1.5);
+    for (name, a) in [("3 mm", &coarse), ("1.5 mm", &fine)] {
+        let at = if a.peak_is_singular {
+            a.max_von_mises_away_at
+        } else {
+            a.max_von_mises_at
+        };
+        let believed = if a.peak_is_singular {
+            a.max_von_mises_away
+        } else {
+            a.max_von_mises
+        };
+        println!(
+            "  {name}: believed {believed:.2} MPa at ({:.1}, {:.1}, {:.1}), with the singular places {:.2} MPa, safety {:.2} / {:.2}, places {:?}",
+            at[0], at[1], at[2], a.max_von_mises, a.safety, a.safety_with_singular,
+            a.singular.iter().map(|p| (p.kind.name(), p.at)).collect::<Vec<_>>()
+        );
+        // in the bend: above the bottom of the plate (z = 0, where the support ends) and in the wall's foot (x about 5 to 9)
+        assert!(at[2] > 2.0, "{at:?}");
+        assert!(a
+            .singular
+            .iter()
+            .all(|p| p.kind != rolidium_fea::singular::Kind::LoadEdge));
+        // no place twice
+        for (i, p) in a.singular.iter().enumerate() {
+            for q in &a.singular[i + 1..] {
+                let d = ((p.at[0] - q.at[0]).powi(2) + (p.at[1] - q.at[1]).powi(2) + (p.at[2] - q.at[2]).powi(2)).sqrt();
+                assert!(d > 1e-6, "twice: {:?}", p.at);
+            }
+        }
+    }
+    let (c, f) = (
+        if coarse.peak_is_singular { coarse.max_von_mises_away } else { coarse.max_von_mises },
+        if fine.peak_is_singular { fine.max_von_mises_away } else { fine.max_von_mises },
+    );
+    assert!((c - f).abs() / f < 0.25, "3 mm {c}, 1.5 mm {f}");
+    assert!(coarse.safety < 30.0, "the safety of the bend is about 19: {}", coarse.safety);
+}

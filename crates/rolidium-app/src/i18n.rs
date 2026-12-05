@@ -678,6 +678,9 @@ pub(crate) mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
+        "The wall of the body is thinner than two elements of {} mm at about {} % of the surface (the thinnest {} mm): bending is stiffer in the result than in the part, and the stress there is not to be trusted; ask for smaller elements", "The body can move as a whole or the system cannot be solved: the supports hold {} nodes of the mesh of {} (a fixed face holds the body in all directions; a face that only slides holds it in the directions that it takes away). If the held face is narrower than the elements of {} mm, ask for smaller elements",
+        "There is only one body in the document: a shape pulled from a body is added to it; pull it as a New body to get a second one",
+        "Mesh of {} mm", "Finer mesh, round {} of {} ({} places)",
         "the end of a support", "the end of a load", "a sharp inner edge", "a force on an edge or at a point", "the real part is held by a surface that gives a little, not by an edge that does not move at all: spread the support over more of the face, or round the edge", "spread the load over a larger face, or round the edge where it ends", "the stress in a sharp inner corner is infinite in the theory and in the real part it is set by the radius of the corner: round it (a radius of a few tenths of the thickness)", "a force on a line or a point is infinite in the theory: give it a width (the size of the real contact) or put it on a face",
         "Pieces", "The material is not in the list", "Mark the faces that are held", "Mark the faces that are loaded", "The faces of the analysis must all belong to one body", "The inner edges could not be rounded: {}", "The outer edges could not be rounded: {}",
         "The inner edges could not be rounded with {} mm: the largest radius that works is about {} mm",

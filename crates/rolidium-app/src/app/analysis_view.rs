@@ -210,36 +210,49 @@ impl App {
         };
         for (i, l) in a.saved.loads.iter().enumerate() {
             match l {
-                LoadSpec::Force { face, newtons, dir } => {
-                    let Some((fid, n)) = self.analysis_face_at(face.body, face.point) else {
-                        continue;
-                    };
-                    let diag = self.analysis_diag(face.body);
-                    let len = diag * 0.18;
+                LoadSpec::Force { faces, newtons, dir, each } => {
                     let d = Vec3::new(dir[0] as f32, dir[1] as f32, dir[2] as f32).normalize_or_zero();
-                    let at = self.analysis_samples(face.body, fid, 1).first().map_or(
-                        Vec3::new(face.point[0] as f32, face.point[1] as f32, face.point[2] as f32),
-                        |s| s.0,
-                    );
-                    self.force_arrow(i, at, d, n, len, *newtons, &mut loads, &mut labels, &mut handles);
-                }
-                LoadSpec::Pressure { face, mpa } => {
-                    let Some((fid, _)) = self.analysis_face_at(face.body, face.point) else {
-                        continue;
-                    };
-                    let diag = self.analysis_diag(face.body);
-                    let samples = self.analysis_samples(face.body, fid, 5);
-                    for (p, n) in &samples {
-                        // a pressure presses on the face (a negative one pulls): the arrows point into the part, or away from it
-                        let (tail, tip) = if *mpa > 0.0 {
-                            (*p + *n * diag * 0.12, *p)
-                        } else {
-                            (*p, *p + *n * diag * 0.12)
+                    for (k, face) in faces.iter().enumerate() {
+                        let Some((fid, n)) = self.analysis_face_at(face.body, face.point) else {
+                            continue;
                         };
-                        arrow(tail, tip, FORCE_COLOR, &mut loads);
+                        let diag = self.analysis_diag(face.body);
+                        let len = diag * 0.18;
+                        let at = self.analysis_samples(face.body, fid, 1).first().map_or(
+                            Vec3::new(face.point[0] as f32, face.point[1] as f32, face.point[2] as f32),
+                            |s| s.0,
+                        );
+                        // the first arrow can be aimed and carries the number; the others show where the force acts (the labels are the total, or the force on each)
+                        if k == 0 {
+                            let _ = each;
+                            self.force_arrow(i, at, d, n, len, *newtons, &mut loads, &mut labels, &mut handles);
+                        } else {
+                            let tail = at - d * len;
+                            arrow(tail, at, FORCE_COLOR, &mut loads);
+                        }
                     }
-                    if let Some((p, n)) = samples.first() {
-                        labels.push((*p + *n * diag * 0.14, format!("{mpa} MPa"), FORCE_COLOR));
+                }
+                LoadSpec::Pressure { faces, mpa } => {
+                    for (k, face) in faces.iter().enumerate() {
+                        let Some((fid, _)) = self.analysis_face_at(face.body, face.point) else {
+                            continue;
+                        };
+                        let diag = self.analysis_diag(face.body);
+                        let samples = self.analysis_samples(face.body, fid, if faces.len() > 6 { 2 } else { 5 });
+                        for (p, n) in &samples {
+                            // a pressure presses on the face (a negative one pulls): the arrows point into the part, or away from it
+                            let (tail, tip) = if *mpa > 0.0 {
+                                (*p + *n * diag * 0.12, *p)
+                            } else {
+                                (*p, *p + *n * diag * 0.12)
+                            };
+                            arrow(tail, tip, FORCE_COLOR, &mut loads);
+                        }
+                        if k == 0 {
+                            if let Some((p, n)) = samples.first() {
+                                labels.push((*p + *n * diag * 0.14, format!("{mpa} MPa"), FORCE_COLOR));
+                            }
+                        }
                     }
                 }
                 LoadSpec::Near {
@@ -477,17 +490,35 @@ impl App {
     ) {
         let has_view = self.analysis.view.is_some();
         let painter = ui.painter().with_clip_rect(rect);
+        // the places that texts must not cover: the marks of the singular places and of the smallest safety, and the texts that are written (the buttons are in the corner)
+        let mut taken: Vec<Rect> = vec![Rect::from_min_size(rect.min + Vec2::new(8.0, 8.0), Vec2::new(300.0, 70.0))];
+        if self.analysis.view.is_some() {
+            taken.push(Rect::from_min_size(
+                Pos2::new(rect.max.x - 135.0, rect.center().y - rect.height() * 0.25),
+                Vec2::new(135.0, rect.height() * 0.5),
+            ));
+        }
+        if let Some(v) = &self.analysis.view {
+            let scale = self.analysis_scale(ctx);
+            for m in &v.markers {
+                let p = Vec3::from(v.surface.draw.positions[m.vertex]) + Vec3::from(v.surface.draw.movements[m.vertex]) * scale;
+                if let Some(s) = self.project(p, rect) {
+                    taken.push(Rect::from_center_size(s, Vec2::splat(26.0)));
+                }
+            }
+        }
         // the texts of the arrows
         if self.analysis.show_marks {
             let labels = self.analysis.labels.borrow().clone();
             for (p, text, c) in labels {
                 if let Some(s) = self.project(p, rect) {
-                    crate::viewlabel::text(
+                    place_text(
                         &painter,
-                        s + Vec2::new(8.0, -8.0),
-                        egui::Align2::LEFT_BOTTOM,
-                        text,
-                        egui::FontId::proportional(14.0),
+                        &mut taken,
+                        rect,
+                        s,
+                        &text,
+                        &egui::FontId::proportional(14.0),
                         crate::theme::rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8),
                     );
                 }
@@ -606,14 +637,7 @@ impl App {
                 MarkerKind::MinSafety => {
                     painter.circle_stroke(s, 8.0, Stroke::new(2.5, crate::theme::rgb(255, 255, 255)));
                     painter.circle_stroke(s, 10.5, Stroke::new(1.5, crate::theme::rgb(20, 20, 20)));
-                    crate::viewlabel::text(
-                        &painter,
-                        s + Vec2::new(14.0, -6.0),
-                        egui::Align2::LEFT_BOTTOM,
-                        &m.text,
-                        font.clone(),
-                        crate::theme::rgb(255, 255, 255),
-                    );
+                    place_text(&painter, &mut taken, rect, s, &m.text, &font, crate::theme::rgb(255, 255, 255));
                 }
                 MarkerKind::Singular => {
                     let tri = [
@@ -638,14 +662,7 @@ impl App {
                     } else if first_singular {
                         // the first one says in the view what it is, the others when the pointer is on them
                         first_singular = false;
-                        crate::viewlabel::text(
-                            &painter,
-                            s + Vec2::new(14.0, 10.0),
-                            egui::Align2::LEFT_TOP,
-                            &m.text,
-                            font.clone(),
-                            crate::theme::rgb(255, 224, 120),
-                        );
+                        place_text(&painter, &mut taken, rect, s, &m.text, &font, crate::theme::rgb(255, 224, 120));
                     }
                 }
             }
@@ -756,4 +773,39 @@ impl App {
         format!("{:?}", a.saved.loads).hash(&mut h);
         h.finish()
     }
+}
+
+
+/// Writes a text near `anchor` where it does not cover the marks and the texts that are already there (`taken`): the first of the places right, left, above and below it that is free and inside `bounds`.
+fn place_text(
+    painter: &egui::Painter,
+    taken: &mut Vec<Rect>,
+    bounds: Rect,
+    anchor: Pos2,
+    text: &str,
+    font: &egui::FontId,
+    color: Color32,
+) {
+    let galley = painter.layout_no_wrap(text.to_string(), font.clone(), color);
+    let size = galley.size() + Vec2::new(8.0, 4.0);
+    let candidates = [
+        Vec2::new(14.0, -size.y - 4.0),
+        Vec2::new(14.0, 10.0),
+        Vec2::new(-size.x - 14.0, -size.y - 4.0),
+        Vec2::new(-size.x - 14.0, 10.0),
+        Vec2::new(-size.x / 2.0, -size.y - 18.0),
+        Vec2::new(-size.x / 2.0, 18.0),
+        Vec2::new(14.0, -size.y - 28.0),
+        Vec2::new(14.0, 30.0),
+    ];
+    let mut chosen = Rect::from_min_size(anchor + candidates[0], size);
+    for c in candidates {
+        let r = Rect::from_min_size(anchor + c, size);
+        if bounds.contains_rect(r) && !taken.iter().any(|t| t.intersects(r)) {
+            chosen = r;
+            break;
+        }
+    }
+    taken.push(chosen);
+    crate::viewlabel::text(painter, chosen.min + Vec2::new(4.0, 2.0), egui::Align2::LEFT_TOP, text, font.clone(), color);
 }

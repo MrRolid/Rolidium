@@ -141,10 +141,63 @@ impl App {
         let window = b.window();
         if self.sk.is_some() {
             self.box_select_shapes(r, window, add, rect);
+        } else if self.analysis.face_box {
+            self.box_select_faces(r, window, add, rect);
         } else {
             self.box_select_bodies(r, window, add, rect);
         }
         self.layers_changed = true;
+    }
+
+    /// The faces of the visible bodies that the rectangle takes (a window: every vertex of the face inside; a crossing rectangle: any triangle touched), for the faces of the strength analysis.
+    fn box_select_faces(&mut self, r: Rect, window: bool, add: bool, vrect: Rect) {
+        let proj = |app: &App, p: Vec3| app.project(p, vrect).map(|q| q - vrect.min.to_vec2());
+        let mut hit: Vec<(BodyId, u32)> = Vec::new();
+        for m in self.meshes.iter() {
+            if self.doc.body(m.id).is_some_and(|b| !b.visible) {
+                continue;
+            }
+            let pts: Vec<Option<Pos2>> = m.mesh.positions.iter().map(|p| proj(self, *p)).collect();
+            let tris = m.mesh.indices.as_chunks::<3>().0;
+            let mut faces: std::collections::BTreeMap<u32, (bool, bool)> = std::collections::BTreeMap::new();
+            for (t, tri) in tris.iter().enumerate() {
+                let face = m.mesh.tri_face[t];
+                let e = faces.entry(face).or_insert((true, false));
+                match (pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]) {
+                    (Some(a), Some(b), Some(c)) => {
+                        if ![a, b, c].iter().all(|p| r.contains(*p)) {
+                            e.0 = false;
+                        }
+                        if triangle_hits([a, b, c], r) {
+                            e.1 = true;
+                        }
+                    }
+                    _ => e.0 = false,
+                }
+            }
+            for (face, (inside, touched)) in faces {
+                if if window { inside } else { touched } {
+                    hit.push((m.id, face));
+                }
+            }
+        }
+        if !add {
+            self.clear_selection();
+        }
+        let n = hit.len();
+        for h in hit {
+            if !self.selection.contains(&h) {
+                self.selection.push(h);
+            }
+        }
+        self.set_status(
+            if n == 0 {
+                tr("Nothing in the rectangle")
+            } else {
+                trf("{} faces selected", &[self.selection.len().to_string()])
+            },
+            false,
+        );
     }
 
     fn box_select_bodies(&mut self, r: Rect, window: bool, add: bool, vrect: Rect) {

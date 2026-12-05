@@ -1102,6 +1102,11 @@ impl App {
                         None
                     };
                     let notice = computed.notice.clone();
+                    // a pull that did not make a body of its own says what it did to the body it touched ("Added to Body 1": the person looks for a second body to combine)
+                    let before = touched.and_then(|id| {
+                        let b = self.doc.bodies().iter().find(|b| b.id == id)?;
+                        Some((self.doc.bodies().len(), b.solid.props().ok()?.volume))
+                    });
                     match self.doc.commit(computed) {
                         Ok(()) => {
                             self.meshes_epoch += 1;
@@ -1114,6 +1119,24 @@ impl App {
                             self.after_commit(touched);
                             let label = self.doc.undo_label().unwrap_or("").to_string();
                             self.history_push(history::HistKind::Step, &label, "");
+                            if let (Some((count, volume)), true, true) = (
+                                before,
+                                notice.is_none(),
+                                label.starts_with("Pull") || label.starts_with("Extrude"),
+                            ) {
+                                if let Some(b) = touched.and_then(|id| self.doc.bodies().iter().find(|b| b.id == id)) {
+                                    if self.doc.bodies().len() == count {
+                                        if let Ok(p) = b.solid.props() {
+                                            let name = b.name.clone();
+                                            if p.volume > volume * 1.0001 {
+                                                self.set_status(trf("Added to {}", &[name]), false);
+                                            } else if p.volume < volume * 0.9999 {
+                                                self.set_status(trf("Cut from {}", &[name]), false);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if let Some(n) = notice {
                                 // the sentence of a repair says what was done: it is no error (not even when nothing needed doing)
                                 match meshtool::parse_repair_notice(&n) {
@@ -2142,12 +2165,6 @@ impl App {
         }
         match kind {
             PullKind::Face { body, face } => {
-                // a face of a body is pulled in Auto, Add or Cut (New body belongs to the regions of a sketch)
-                let mode = if mode == PullMode::New {
-                    PullMode::Auto
-                } else {
-                    mode
-                };
                 self.pending = Some(PendingPull {
                     body,
                     origin,

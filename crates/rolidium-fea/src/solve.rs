@@ -149,9 +149,10 @@ pub fn metis_order(mesh: &TetMesh) -> Option<Vec<u32>> {
     Some(order)
 }
 
-/// How many threads the factorisation gets. `ROLIDIUM_FEA_THREADS` says; otherwise the cores that the machine has free: with all the threads of a big processor on a computer that has other work to do the
-/// library spent its time waiting for the others (measured here with a load of 20 on 20 cores: 10 s on one thread, 13 s on four, 26 s on eight, 67 s on sixteen for the same factorisation), so the number
-/// follows the load average (Linux; elsewhere four threads at most) and is one when the machine is busy.
+/// How many threads the factorisation gets (D125). `ROLIDIUM_FEA_THREADS` says (and sets the threads of the other stages as well); otherwise ONE: the library `faer` runs the supernodes one after the other and
+/// splits only the dense blocks inside one among the threads, and for the blocks of this size the threads wait for each other more than they work. Measured on 125 000 unknowns: 3.9 s on one thread, 7.9 s on
+/// two, 11 s on four, 30 s on eight and 75 s on sixteen (a machine with a load of 30); on a quiet Ryzen 7 3700X four threads were as slow as one and sixteen slower. The other stages (the matrix, the
+/// stress) are parallel (`threads_for_assembly`).
 pub fn threads_for_factorisation() -> usize {
     if let Some(n) = std::env::var("ROLIDIUM_FEA_THREADS")
         .ok()
@@ -159,21 +160,33 @@ pub fn threads_for_factorisation() -> usize {
     {
         return n.max(1);
     }
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let load = std::fs::read_to_string("/proc/loadavg")
+    1
+}
+
+/// How many threads put the matrix together and recover the stress: the cores that the machine has (at most eight), or `ROLIDIUM_FEA_THREADS` when that is set; one for a small mesh.
+pub fn threads_for_assembly(elements: usize) -> usize {
+    if let Some(n) = std::env::var("ROLIDIUM_FEA_THREADS")
         .ok()
-        .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()));
-    match load {
-        Some(l) => {
-            let free = cores as f64 - l;
-            if free < 4.0 {
-                1
-            } else {
-                ((free / 2.0) as usize).clamp(1, 8)
-            }
-        }
-        None => (cores / 2).clamp(1, 4),
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        return n.max(1);
     }
+    if elements < 2000 {
+        return 1;
+    }
+    std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8)
+}
+
+/// The time of the stages of one solution (seconds) and the threads that the library was allowed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SolveTimes {
+    /// The analysis of the structure of the matrix with the order of the unknowns.
+    pub symbolic_s: f64,
+    /// The numeric factorisation (the part that costs the most).
+    pub factor_s: f64,
+    /// The substitution forwards and backwards.
+    pub back_s: f64,
+    pub threads: usize,
 }
 
 /// Why a solution did not come.
@@ -191,7 +204,7 @@ pub fn solve_spd(
     rhs: Vec<f64>,
     order: Option<Vec<usize>>,
     stop: &dyn Fn() -> bool,
-) -> Result<Vec<f64>, SolveError> {
+) -> Result<(Vec<f64>, SolveTimes), SolveError> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("rolidium-factorisation".into())
@@ -221,9 +234,10 @@ fn factor_and_solve(
     mat: &SparseColMat<usize, f64>,
     rhs: Vec<f64>,
     order: Option<Vec<usize>>,
-) -> Result<Vec<f64>, SolveError> {
+) -> Result<(Vec<f64>, SolveTimes), SolveError> {
     let n = mat.nrows();
     let par = faer::get_global_parallelism();
+    let t0 = std::time::Instant::now();
     let mut inverse: Vec<usize>;
     let ordering = match &order {
         Some(fwd) if fwd.len() == n => {
@@ -241,6 +255,8 @@ fn factor_and_solve(
     };
     let symbolic = factorize_symbolic_cholesky(mat.symbolic(), Side::Lower, ordering, Default::default())
         .map_err(|e| SolveError::Failed(format!("{e:?}")))?;
+    let symbolic_s = t0.elapsed().as_secs_f64();
+    let t1 = std::time::Instant::now();
     let mut values = vec![0.0f64; symbolic.len_val()];
     let mut buffer =
         dyn_stack::MemBuffer::new(symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default()));
@@ -255,6 +271,8 @@ fn factor_and_solve(
             Default::default(),
         )
         .map_err(|_| SolveError::Failed("not positive definite".into()))?;
+    let factor_s = t1.elapsed().as_secs_f64();
+    let t2 = std::time::Instant::now();
     let mut x = faer::Mat::<f64>::from_fn(n, 1, |i, _| rhs[i]);
     let mut buffer = dyn_stack::MemBuffer::new(symbolic.solve_in_place_scratch::<f64>(1, par));
     llt.solve_in_place_with_conj(
@@ -263,5 +281,17 @@ fn factor_and_solve(
         par,
         dyn_stack::MemStack::new(&mut buffer),
     );
-    Ok((0..n).map(|i| x[(i, 0)]).collect())
+    let threads = match par {
+        faer::Par::Seq => 1,
+        faer::Par::Rayon(k) => k.get(),
+    };
+    Ok((
+        (0..n).map(|i| x[(i, 0)]).collect(),
+        SolveTimes {
+            symbolic_s,
+            factor_s,
+            back_s: t2.elapsed().as_secs_f64(),
+            threads,
+        },
+    ))
 }

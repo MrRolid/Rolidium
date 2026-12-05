@@ -622,11 +622,8 @@ impl App {
         let mut dismiss = false;
         let mut chamfer = self.edge_chamfer;
         let mut mode = self.pull_mode;
-        // New body belongs to the pull of a sketch region; a face of a body is pulled in Auto, Add or Cut
+        // New body: the pull of a sketch region, and a flat face of a body (what the pull adds is a body of its own)
         let is_region = matches!(target, Target::Region { .. });
-        if !is_region && mode == PullMode::New {
-            mode = PullMode::Auto;
-        }
         let mut edge_text = None;
         let show_angle = (is_edges && chamfer)
             || matches!(
@@ -1031,20 +1028,13 @@ impl App {
 
 /// The modes the Pull panel offers: New body only for the region of a sketch, not for a face of a body.
 pub(super) fn pull_modes(region: bool) -> &'static [(PullMode, &'static str)] {
-    if region {
-        &[
-            (PullMode::Auto, "Auto"),
-            (PullMode::New, "New body"),
-            (PullMode::Add, "Add"),
-            (PullMode::Cut, "Cut"),
-        ]
-    } else {
-        &[
-            (PullMode::Auto, "Auto"),
-            (PullMode::Add, "Add"),
-            (PullMode::Cut, "Cut"),
-        ]
-    }
+    let _ = region;
+    &[
+        (PullMode::Auto, "Auto"),
+        (PullMode::New, "New body"),
+        (PullMode::Add, "Add"),
+        (PullMode::Cut, "Cut"),
+    ]
 }
 
 #[cfg(test)]
@@ -1052,10 +1042,10 @@ mod pull_mode_tests {
     use super::*;
 
     #[test]
-    fn new_body_is_offered_for_a_sketch_region_and_not_for_a_face() {
+    fn new_body_is_offered_for_a_sketch_region_and_for_a_face() {
         assert!(pull_modes(true).iter().any(|(m, _)| *m == PullMode::New));
-        assert!(!pull_modes(false).iter().any(|(m, _)| *m == PullMode::New));
-        assert_eq!(pull_modes(false).len(), 3);
+        assert!(pull_modes(false).iter().any(|(m, _)| *m == PullMode::New));
+        assert_eq!(pull_modes(false).len(), 4);
         assert_eq!(pull_modes(true)[0].0, PullMode::Auto);
     }
 }

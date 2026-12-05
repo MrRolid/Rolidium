@@ -10,6 +10,7 @@
 //! size 2                        the size of the elements in mm (default: a twentieth of the longest side of the body, at most a third of the thinnest)
 //! fix face 5                    a face that is held; `fix face 5 x y` only takes away the movement in x and y (a symmetry plane)
 //! force face 3 0 0 -100         newtons, spread over the face; `face near x y z` names the face that is closest to the point
+//! force faces 3,5,9-12 0 0 -100  ONE force of newtons shared among the faces by their areas (add `each` at the end: the full force on every face); `faces like 3`: the face and the faces of the same kind and lie (the same plane normal, the same axis and radius); also for `fix` and `pressure`
 //! force point x y z fx fy fz [width w]            a force at a point of the surface, spread over a width w mm (without it: over the elements next to it, and the place is left out of the stress that is believed)
 //! force edge x1 y1 z1 x2 y2 z2 fx fy fz [width w] the same along a straight edge
 //! pressure face 7 2.5           megapascals, presses on the face
@@ -45,11 +46,18 @@ pub struct SetupFile {
 pub enum FaceRef {
     Id(u32),
     Near([f64; 3]),
+    /// Several faces (`faces 3,5,9-12`).
+    List(Vec<FaceRef>),
+    /// The face and all the faces of the body that are of the same kind and lie the same way (`faces like 3`): the same plane normal, the same axis and radius of a cylinder, a cone, a sphere or a torus.
+    Like(Box<FaceRef>),
 }
 
 #[derive(Debug, Clone)]
 pub enum LoadKind {
+    /// A force in newtons; on several faces it is the TOTAL, shared among them by their areas.
     Force([f64; 3]),
+    /// A force that acts in full on every one of several faces (`each`).
+    ForceEach([f64; 3]),
     Pressure(f64),
     /// A force on an edge (a polyline) or at a point (one point), spread over a width (mm; 0: over the elements next to it, and the place is not believed).
     Near {
@@ -67,9 +75,37 @@ fn num(w: &[&str], i: usize, line: usize) -> Result<f64, String> {
 }
 
 fn face_ref(w: &[&str], i: usize, line: usize) -> Result<(FaceRef, usize), String> {
+    if w.get(i) == Some(&"faces") {
+        // faces 3,5,9-12   |   faces like 3   |   faces like near x y z
+        if w.get(i + 1) == Some(&"like") {
+            let (inner, next) = face_ref_single(w, i + 2, line)?;
+            return Ok((FaceRef::Like(Box::new(inner)), next));
+        }
+        let list = w
+            .get(i + 1)
+            .ok_or_else(|| format!("line {line}: the numbers of the faces are missing (faces 3,5,9-12)"))?;
+        let mut out = Vec::new();
+        for part in list.split(',').filter(|p| !p.is_empty()) {
+            let bad = || format!("line {line}: '{part}' is not the number of a face or a range such as 9-12");
+            if let Some((a, b)) = part.split_once('-') {
+                let (a, b) = (a.parse::<u32>().map_err(|_| bad())?, b.parse::<u32>().map_err(|_| bad())?);
+                out.extend((a.min(b)..=a.max(b)).map(FaceRef::Id));
+            } else {
+                out.push(FaceRef::Id(part.parse::<u32>().map_err(|_| bad())?));
+            }
+        }
+        if out.is_empty() {
+            return Err(format!("line {line}: the numbers of the faces are missing (faces 3,5,9-12)"));
+        }
+        return Ok((FaceRef::List(out), i + 2));
+    }
+    face_ref_single(w, i, line)
+}
+
+fn face_ref_single(w: &[&str], i: usize, line: usize) -> Result<(FaceRef, usize), String> {
     if w.get(i) != Some(&"face") {
         return Err(format!(
-            "line {line}: 'face <number>' or 'face near <x> <y> <z>' is expected"
+            "line {line}: 'face <number>', 'face near <x> <y> <z>', 'faces 3,5,9-12' or 'faces like <number>' is expected"
         ));
     }
     if w.get(i + 1) == Some(&"near") {
@@ -161,7 +197,15 @@ pub fn parse_setup(text: &str) -> Result<SetupFile, String> {
             }
             "force" => {
                 let (f, i) = face_ref(&w, 1, line)?;
-                s.loads.push((f, LoadKind::Force([num(&w, i, line)?, num(&w, i + 1, line)?, num(&w, i + 2, line)?])));
+                let v = [num(&w, i, line)?, num(&w, i + 1, line)?, num(&w, i + 2, line)?];
+                s.loads.push((
+                    f,
+                    if w.get(i + 3) == Some(&"each") {
+                        LoadKind::ForceEach(v)
+                    } else {
+                        LoadKind::Force(v)
+                    },
+                ));
             }
             "pressure" => {
                 let (f, i) = face_ref(&w, 1, line)?;
@@ -221,7 +265,59 @@ fn resolve_face(surface: &SurfaceMesh, index: &SurfaceIndex, f: &FaceRef) -> u32
     match f {
         FaceRef::Id(i) => *i,
         FaceRef::Near(p) => surface.face_of_tri[index.closest(*p).1 as usize],
+        FaceRef::List(l) => l.first().map_or(0, |f| resolve_face(surface, index, f)),
+        FaceRef::Like(f) => resolve_face(surface, index, f),
     }
+}
+
+/// The faces of the body that a reference means (one, several, or all that are like one).
+fn resolve_faces(solid: &rolidium_kernel::Solid, surface: &SurfaceMesh, index: &SurfaceIndex, f: &FaceRef) -> Vec<u32> {
+    match f {
+        FaceRef::Id(_) | FaceRef::Near(_) => vec![resolve_face(surface, index, f)],
+        FaceRef::List(l) => {
+            let mut out: Vec<u32> = Vec::new();
+            for f in l {
+                for id in resolve_faces(solid, surface, index, f) {
+                    if !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+            }
+            out
+        }
+        FaceRef::Like(f) => faces_like(solid, surface.face_ids(), resolve_face(surface, index, f)),
+    }
+}
+
+/// The faces that are like `face`: the same kind and the same way (the plane with the same normal, the cylinder, cone, sphere or torus with the same axis and radius), within a small tolerance.
+pub fn faces_like(solid: &rolidium_kernel::Solid, ids: Vec<u32>, face: u32) -> Vec<u32> {
+    let Ok(base) = solid.face_info(rolidium_kernel::FaceId(face)) else {
+        return vec![face];
+    };
+    let mut out = vec![face];
+    for id in ids {
+        if id == face {
+            continue;
+        }
+        let Ok(i) = solid.face_info(rolidium_kernel::FaceId(id)) else { continue };
+        if i.kind != base.kind {
+            continue;
+        }
+        let same_way = i.normal.dot(base.normal).abs() > 0.999_9 || (i.normal.length() < 1e-9 && base.normal.length() < 1e-9);
+        let same_radius = (i.radius - base.radius).abs() <= 1e-3 * base.radius.abs().max(1.0);
+        let plane = matches!(base.kind, rolidium_kernel::FaceKind::Plane);
+        // a plane: the normal points the same way (not the opposite: the other side of the body); a round face: the same axis and radius
+        let ok = if plane {
+            i.normal.dot(base.normal) > 0.999_9
+        } else {
+            same_way && same_radius
+        };
+        if ok {
+            out.push(id);
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 /// The colour of a value from 0 (blue) to 1 (red) through cyan, green and yellow.
@@ -475,6 +571,7 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
         s.solve_s,
         s.recover_s
     );
+    let _ = writeln!(t, "Stages: {}", s.log_line().trim_start_matches("analysis: "));
     let p = a.max_displacement_at;
     let _ = writeln!(
         t,
@@ -491,8 +588,22 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
         let p = a.max_von_mises_away_at;
         let _ = writeln!(
             t,
-            "Largest von Mises stress away from the ends of the supports and loads and from sharp inner edges: {:.2} MPa at ({:.1}, {:.1}, {:.1}) (the number the safety is worked out on)",
+            "Largest von Mises stress away from the singular places (the end of a support, a force with no width, a sharp inner edge): {:.2} MPa at ({:.1}, {:.1}, {:.1}) (the number the safety is worked out on)",
             a.max_von_mises_away, p[0], p[1], p[2]
+        );
+        let _ = writeln!(
+            t,
+            "Safety factor without the singular places {:.2} (stress {:.2} MPa), with them {:.2} (stress {:.2} MPa): the two differ by {:.0} %{}",
+            a.safety,
+            a.max_von_mises_away,
+            a.safety_with_singular,
+            a.max_von_mises,
+            (a.max_von_mises / a.max_von_mises_away.max(1e-12) - 1.0) * 100.0,
+            if a.max_von_mises > 1.2 * a.max_von_mises_away {
+                " - MORE THAN 20 %: the real part is stressed at those places by what the rounding and the spreading of the load make of it; round the edge or spread the support or the force and calculate again"
+            } else {
+                ""
+            }
         );
     }
     let q = if a.peak_is_singular {
@@ -585,29 +696,40 @@ fn solve_at(
         supports: sf
             .supports
             .iter()
-            .map(|(f, d)| Support {
-                face: resolve_face(&surface, &index, f),
-                x: d[0],
-                y: d[1],
-                z: d[2],
+            .flat_map(|(f, d)| {
+                resolve_faces(solid, &surface, &index, f)
+                    .into_iter()
+                    .map(move |face| Support {
+                        face,
+                        x: d[0],
+                        y: d[1],
+                        z: d[2],
+                    })
             })
             .collect(),
         loads: sf
             .loads
             .iter()
-            .map(|(f, k)| {
+            .flat_map(|(f, k)| -> Vec<Load> {
                 if let LoadKind::Near { curve, force, width } = k {
-                    return Load::ForceNear {
+                    return vec![Load::ForceNear {
                         curve: curve.clone(),
                         force: *force,
                         width: *width,
-                    };
+                    }];
                 }
-                let face = resolve_face(&surface, &index, f);
+                let faces = resolve_faces(solid, &surface, &index, f);
                 match k {
-                    LoadKind::Force(v) => Load::Force { face, force: *v },
-                    LoadKind::Pressure(p) => Load::Pressure { face, pressure: *p },
-                    LoadKind::Near { .. } => unreachable!(),
+                    LoadKind::Force(v) if faces.len() > 1 => vec![Load::ForceMany { faces, force: *v }],
+                    LoadKind::Force(v) | LoadKind::ForceEach(v) => faces
+                        .into_iter()
+                        .map(|face| Load::Force { face, force: *v })
+                        .collect(),
+                    LoadKind::Pressure(p) => faces
+                        .into_iter()
+                        .map(|face| Load::Pressure { face, pressure: *p })
+                        .collect(),
+                    LoadKind::Near { .. } => Vec::new(),
                 }
             })
             .collect(),
@@ -619,16 +741,46 @@ fn solve_at(
 }
 
 /// The default size of the elements for a body: a twentieth of its longest side, at most a third of its thinnest, at least a sixtieth of the longest.
-fn default_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
+/// The size of the elements that is chosen when the person gives none (D125): a twentieth of the largest extent and a third of the smallest one, as before, but not more than the thickness of the thin walls
+/// (the tenth smallest part of the thickness found by rays from the surface), as long as the mesh stays under about 100 000 elements: a body with walls of a millimetre and a half and elements of twelve
+/// millimetres cannot be calculated at all.
+pub fn automatic_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
     let p = solid.props().map_err(|e| e.to_string())?;
     let ext = p.max - p.min;
-    Ok((ext.max_element() / 20.0)
+    let base = (ext.max_element() / 20.0)
         .min(ext.min_element() / 3.0)
-        .max(ext.max_element() / 60.0))
+        .max(ext.max_element() / 60.0);
+    let Ok(surface) = surface_of(solid, base) else {
+        return Ok(base);
+    };
+    let t = rolidium_fea::singular::thickness_samples(&surface, 400);
+    if t.is_empty() {
+        return Ok(base);
+    }
+    let thin = t[(t.len() - 1) / 10];
+    // the volume of a regular tetrahedron of the edge h is h^3 / 8.49; the mesh has about 2.5 times as many elements as that (the elements are smaller where the surface is curved and where the walls are thin): 40 000 of them make about 100 000
+    let cap = (8.49 * p.volume.abs() / 40_000.0).cbrt();
+    Ok(base.min(thin).max(cap.min(base)))
+}
+
+fn default_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
+    automatic_size(solid)
 }
 
 /// How much two results may differ for the result to count as settled (the largest stress, 5 %; the largest movement, 3 %).
 pub const SETTLED_STRESS: f64 = 0.05;
+/// The most rounds of a finer mesh that the check of the settling makes (D123).
+pub const MAX_ROUNDS: usize = 3;
+
+/// The text of what `solve_settled` tells while it works (`mesh|<size>`, `round|<round>|<of>|<places>`), put together by `say` (the window gives a function that translates: the pattern with `{}` for the values).
+pub fn progress_text(code: &str, say: &dyn Fn(&str, &[String]) -> String) -> String {
+    let parts: Vec<String> = code.split('|').map(str::to_string).collect();
+    match parts.first().map(String::as_str) {
+        Some("mesh") => say("Mesh of {} mm", &parts[1..2.min(parts.len())]),
+        Some("round") if parts.len() >= 4 => say("Finer mesh, round {} of {} ({} places)", &parts[1..4]),
+        _ => code.to_string(),
+    }
+}
 pub const SETTLED_MOVEMENT: f64 = 0.03;
 
 /// The setup that the window saved in the document (`analysis` in `manifest.json`, docs/FILE-FORMAT.md) as the analysis wants it: the faces are found again by a point on them. The window and the tool
@@ -729,17 +881,36 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
             ));
             continue;
         }
-        let (b, p) = l.get("face").and_then(point).ok_or("A load has no face")?;
-        if b != body {
-            return Err("The faces of the analysis must all belong to one body".into());
+        // one face ("face") or several ("faces": the total force is shared among them by their areas, or acts in full on each when "each" is true)
+        let mut places: Vec<[f64; 3]> = Vec::new();
+        if let Some(list) = l.get("faces").and_then(|f| f.as_array()) {
+            for f in list {
+                let (b, p) = point(f).ok_or("A load has no face")?;
+                if b != body {
+                    return Err("The faces of the analysis must all belong to one body".into());
+                }
+                places.push(p);
+            }
+        } else {
+            let (b, p) = l.get("face").and_then(point).ok_or("A load has no face")?;
+            if b != body {
+                return Err("The faces of the analysis must all belong to one body".into());
+            }
+            places.push(p);
         }
+        let face_ref = if places.len() == 1 {
+            FaceRef::Near(places[0])
+        } else {
+            FaceRef::List(places.iter().map(|p| FaceRef::Near(*p)).collect())
+        };
+        let each = l.get("each").and_then(|x| x.as_bool()).unwrap_or(false);
         match l.get("kind").and_then(|k| k.as_str()) {
             Some("force") => {
-                sf.loads
-                    .push((FaceRef::Near(p), LoadKind::Force(force_vector()?)));
+                let v = force_vector()?;
+                sf.loads.push((face_ref, if each { LoadKind::ForceEach(v) } else { LoadKind::Force(v) }));
             }
             Some("pressure") => sf.loads.push((
-                FaceRef::Near(p),
+                face_ref,
                 LoadKind::Pressure(l.get("mpa").and_then(|x| x.as_f64()).unwrap_or(0.0)),
             )),
             _ => return Err("A load is neither a force nor a pressure".into()),
@@ -780,8 +951,20 @@ pub fn solve_settled(
     stop: &dyn Fn() -> bool,
 ) -> Result<Settled, String> {
     let started = std::time::Instant::now();
-    progress(&format!("mesh of {size:.2} mm"));
-    let first = solve_at(sf, solid, size, &[], stop)?;
+    let mut size = size;
+    let mut tries = 0;
+    let first = loop {
+        progress(&format!("mesh|{size:.2}"));
+        match solve_at(sf, solid, size, &[], stop) {
+            Ok(r) => break r,
+            // a mesh that cannot be solved (slivers on a thin wall that the elements are too big for) is made again with smaller elements when the size was chosen by the program
+            Err(e) if sf.size.is_none() && tries < 2 && e.contains("cannot be solved") => {
+                tries += 1;
+                size *= 0.6;
+            }
+            Err(e) => return Err(e),
+        }
+    };
     let mut levels: Vec<(f64, Analysis, Setup)> = vec![(size, first.0, first.1)];
     let mut text = String::new();
     let mut settled_flag = None;
@@ -789,7 +972,7 @@ pub fn solve_settled(
         let mut verdict: Option<String> = None;
         // the places that are finer, from every round (a place that was finer stays so)
         let mut refine: Vec<[f64; 4]> = Vec::new();
-        for round in 1..=4 {
+        for round in 1..=MAX_ROUNDS {
             let last = &levels.last().unwrap().1;
             if last.refine_hint.is_empty() {
                 verdict = Some(format!(
@@ -818,7 +1001,7 @@ pub fn solve_settled(
                 settled_flag = Some(false);
                 break;
             }
-            progress(&format!("finer mesh, round {round} ({} places)", refine.len()));
+            progress(&format!("round|{round}|{MAX_ROUNDS}|{}", refine.len()));
             match solve_at(sf, solid, size, &refine, stop) {
                 Ok((a2, s2)) => levels.push((size, a2, s2)),
                 Err(e) if e.contains("Cancelled") => return Err(e),
@@ -842,7 +1025,7 @@ pub fn solve_settled(
                 ));
                 continue;
             };
-            let (p1, p2) = (believed(&levels[base].1), believed(&levels[n - 1].1));
+            let (p1, p2) = (levels[base].1.settle_stress, levels[n - 1].1.settle_stress);
             let (m1, m2) = (levels[base].1.max_displacement, levels[n - 1].1.max_displacement);
             let ds = (p2 - p1).abs() / p2.max(1e-12);
             let dm = (m2 - m1).abs() / m2.max(1e-12);
@@ -999,6 +1182,16 @@ pub fn mcp_analyze(
         lines.push(format!("size {sz}"));
     }
     let face_of = |sel: &str| -> Result<u32, String> { crate::select_face(solid, sel.trim()).map(|f| f.0) };
+    // a face, or several: `faces:3,5,9-12` (the numbers of the faces), `like:<selector>` (the face and all the faces that are like it: the same plane normal, the same axis and radius); as the text of a setup file
+    let faces_of = |sel: &str| -> Result<String, String> {
+        if let Some(list) = sel.strip_prefix("faces:") {
+            Ok(format!("faces {list}"))
+        } else if let Some(one) = sel.strip_prefix("like:") {
+            Ok(format!("faces like face {}", face_of(one)?))
+        } else {
+            Ok(format!("face {}", face_of(sel)?))
+        }
+    };
     let items = |k: &str| -> Vec<String> {
         text_arg(k)
             .map(|t| {
@@ -1015,8 +1208,8 @@ pub fn mcp_analyze(
         let sel = w.next().ok_or("an item of `fix` is empty")?;
         let dofs: Vec<&str> = w.collect();
         lines.push(format!(
-            "fix face {}{}",
-            face_of(sel)?,
+            "fix {}{}",
+            faces_of(sel)?,
             if dofs.is_empty() {
                 String::new()
             } else {
@@ -1033,12 +1226,12 @@ pub fn mcp_analyze(
             continue;
         }
         let v: Vec<&str> = w.collect();
-        if v.len() != 3 {
+        if v.len() != 3 && !(v.len() == 4 && v[3] == "each") {
             return Err(format!(
-                "`force` items are `<face> fx fy fz` in newtons (not '{it}')"
+                "`force` items are `<face> fx fy fz` in newtons, with `each` at the end when the force acts in full on every one of several faces (not '{it}')"
             ));
         }
-        lines.push(format!("force face {} {} {} {}", face_of(sel)?, v[0], v[1], v[2]));
+        lines.push(format!("force {} {}", faces_of(sel)?, v.join(" ")));
     }
     for it in items("pressure") {
         let mut w = it.split_whitespace();
@@ -1046,7 +1239,7 @@ pub fn mcp_analyze(
         let p = w
             .next()
             .ok_or_else(|| format!("`pressure` items are `<face> MPa` (not '{it}')"))?;
-        lines.push(format!("pressure face {} {p}", face_of(sel)?));
+        lines.push(format!("pressure {} {p}", faces_of(sel)?));
     }
     if let Some(p) = text_arg("print") {
         lines.push(format!("print {p}"));
@@ -1094,12 +1287,11 @@ pub fn run_setup(
         let p = body.solid.props().map_err(|e| e.to_string())?;
         (p.min, p.max)
     };
-    let ext = hi - lo;
-    let size = sf.size.unwrap_or_else(|| {
-        (ext.max_element() / 20.0)
-            .min(ext.min_element() / 3.0)
-            .max(ext.max_element() / 60.0)
-    });
+    let _ = (lo, hi);
+    let size = match sf.size {
+        Some(s) => s,
+        None => automatic_size(&body.solid)?,
+    };
     let (a, setup) = solve_at(&sf, &body.solid, size, &[], &rolidium_kernel::cancel_requested)?;
     let mut text = report(&a, &setup, &body.name, size);
     if let Some((name, view, w, h)) = &sf.image {
