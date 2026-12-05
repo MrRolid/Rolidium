@@ -678,6 +678,7 @@ pub(crate) mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
+        "the end of a support", "the end of a load", "a sharp inner edge", "a force on an edge or at a point", "the real part is held by a surface that gives a little, not by an edge that does not move at all: spread the support over more of the face, or round the edge", "spread the load over a larger face, or round the edge where it ends", "the stress in a sharp inner corner is infinite in the theory and in the real part it is set by the radius of the corner: round it (a radius of a few tenths of the thickness)", "a force on a line or a point is infinite in the theory: give it a width (the size of the real contact) or put it on a face",
         "Pieces", "The material is not in the list", "Mark the faces that are held", "Mark the faces that are loaded", "The faces of the analysis must all belong to one body", "The inner edges could not be rounded: {}", "The outer edges could not be rounded: {}",
         "The inner edges could not be rounded with {} mm: the largest radius that works is about {} mm",
         "The outer edges could not be rounded with {} mm: the largest radius that works is about {} mm",
