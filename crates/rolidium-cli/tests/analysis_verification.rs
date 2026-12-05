@@ -97,6 +97,7 @@ fn plate(size: f64) -> (f64, f64, usize, f64) {
             force: [sigma * w * t, 0.0, 0.0],
         }],
         print: None,
+        refine: Vec::new(),
     };
     let a = analyze(&surface, &setup, &|| false).unwrap();
     let st = &a.stats;
@@ -205,6 +206,7 @@ fn pipe(size: f64) -> (f64, f64, usize, f64) {
             pressure: p,
         }],
         print: None,
+        refine: Vec::new(),
     };
     let a = analyze(&surface, &setup, &|| false).unwrap();
     println!("  mesh quality {:?}", a.mesh.quality);

@@ -2020,6 +2020,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "metis-sys"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "769ee6be814b21c52afcc631f07051f578487d642f3e89a45f2a086fd94fffa9"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3336,7 +3345,9 @@ dependencies = [
 name = "rolidium-fea"
 version = "0.4.3"
 dependencies = [
+ "dyn-stack",
  "faer",
+ "metis-sys",
  "rolidium-materials",
  "rolidium-netgen",
  "thiserror 2.0.21",

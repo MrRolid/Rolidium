@@ -26,7 +26,11 @@ fn face_near(surface: &rolidium_fea::SurfaceMesh, index: &SurfaceIndex, p: [f64;
 }
 
 /// The bar 100 x 10 x 10 mm of steel held at x = 0, with the loads that `make` gives (it knows the faces).
-fn cantilever(size: f64, make: &dyn Fn(&dyn Fn([f64; 3]) -> u32) -> Vec<Load>, print: Option<PrintSetup>) -> Analysis {
+fn cantilever(
+    size: f64,
+    make: &dyn Fn(&dyn Fn([f64; 3]) -> u32) -> Vec<Load>,
+    print: Option<PrintSetup>,
+) -> Analysis {
     let solid = bar(100.0, 10.0, 10.0);
     let surface = surface_of(&solid, size).unwrap();
     let index = SurfaceIndex::new(&surface, size);
@@ -42,6 +46,7 @@ fn cantilever(size: f64, make: &dyn Fn(&dyn Fn([f64; 3]) -> u32) -> Vec<Load>, p
         }],
         loads: make(&at),
         print,
+        refine: Vec::new(),
     };
     analyze(&surface, &setup, &|| false).unwrap()
 }
@@ -101,7 +106,10 @@ fn a_force_on_the_edge_of_the_end_with_a_width_bends_as_f_l3_over_3ei() {
     assert!(err.abs() < 4.0, "{err} %");
     assert!((a.applied[2] + 100.0).abs() < 1e-6);
     // a width that the mesh can show: the place is not left out, and no warning about it
-    assert!(a.singular.iter().all(|p| p.kind != rolidium_fea::singular::Kind::ConcentratedForce));
+    assert!(a
+        .singular
+        .iter()
+        .all(|p| p.kind != rolidium_fea::singular::Kind::ConcentratedForce));
 }
 
 #[test]
@@ -119,15 +127,28 @@ fn a_force_at_a_point_with_no_width_is_left_out_of_the_stress_that_is_believed_a
     );
     println!(
         "force at a point: peak {:.1} MPa, believed {:.1} MPa, singular {:?}",
-        a.max_von_mises, a.max_von_mises_away, a.singular.iter().map(|p| (p.kind, p.stress)).collect::<Vec<_>>()
+        a.max_von_mises,
+        a.max_von_mises_away,
+        a.singular.iter().map(|p| (p.kind, p.stress)).collect::<Vec<_>>()
     );
-    assert!(a.singular.iter().any(|p| p.kind == rolidium_fea::singular::Kind::ConcentratedForce));
-    assert!(a.warnings.iter().any(|w| w.contains("no width")), "{:?}", a.warnings);
+    assert!(a
+        .singular
+        .iter()
+        .any(|p| p.kind == rolidium_fea::singular::Kind::ConcentratedForce));
+    assert!(
+        a.warnings.iter().any(|w| w.contains("no width")),
+        "{:?}",
+        a.warnings
+    );
     // the stress that is believed is that of the beam, not the peak under the force
     assert!(a.max_von_mises_away <= a.max_von_mises);
     // the deflection is still that of the beam
     let want = 100.0 * 100f64.powi(3) / (3.0 * EI);
-    assert!((a.max_displacement - want).abs() / want < 0.06, "{}", a.max_displacement);
+    assert!(
+        (a.max_displacement - want).abs() / want < 0.06,
+        "{}",
+        a.max_displacement
+    );
 }
 
 /// A bar 10 x 10 x 40 mm pulled along z with 10 MPa (1000 N on the top), held at the bottom.
@@ -154,6 +175,7 @@ fn pulled(print_axis: [f64; 3]) -> Analysis {
             axis: print_axis,
             factor: 0.5,
         }),
+        refine: Vec::new(),
     };
     analyze(&surface, &setup, &|| false).unwrap()
 }
@@ -161,17 +183,29 @@ fn pulled(print_axis: [f64; 3]) -> Analysis {
 #[test]
 fn a_printed_bar_pulled_across_its_layers_is_as_safe_as_half_of_the_strength_over_the_stress() {
     let a = pulled([0.0, 0.0, 1.0]);
-    let across = a.safety_across_layers.expect("the bar is pulled across the layers");
+    let across = a
+        .safety_across_layers
+        .expect("the bar is pulled across the layers");
     let along = a.safety;
     println!("printed upwards in z, pulled along z: along {along:.2}, across {across:.2}");
     // the stress is 10 MPa: the strength across the layers is half of the yield, the safety across is half of the safety along
-    assert!((across / along - 0.5).abs() < 0.03, "across {across}, along {along}");
+    assert!(
+        (across / along - 0.5).abs() < 0.03,
+        "across {across}, along {along}"
+    );
 }
 
 #[test]
 fn a_printed_bar_pulled_along_its_layers_is_not_pulled_across_them() {
     let a = pulled([1.0, 0.0, 0.0]);
-    println!("printed upwards in x, pulled along z: along {:.2}, across {:?}", a.safety, a.safety_across_layers);
+    println!(
+        "printed upwards in x, pulled along z: along {:.2}, across {:?}",
+        a.safety, a.safety_across_layers
+    );
     // nothing pulls across the layers (the joints see the small stress of the Poisson contraction at most)
-    assert!(a.safety_across_layers.is_none_or(|s| s > 5.0 * a.safety), "{:?}", a.safety_across_layers);
+    assert!(
+        a.safety_across_layers.is_none_or(|s| s > 5.0 * a.safety),
+        "{:?}",
+        a.safety_across_layers
+    );
 }

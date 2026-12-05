@@ -13,6 +13,7 @@ pub mod mesh;
 pub mod netgen_mesh;
 pub mod quality;
 pub mod singular;
+pub mod solve;
 pub mod surface;
 
 pub use analysis::{analyze, Analysis, Load, PrintSetup, Setup, Stats, Support};

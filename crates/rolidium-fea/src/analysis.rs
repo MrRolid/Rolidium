@@ -75,6 +75,8 @@ pub struct Setup {
     pub supports: Vec<Support>,
     pub loads: Vec<Load>,
     pub print: Option<PrintSetup>,
+    /// Places (x, y, z, size) where the elements are to be smaller than the size above: the places where the error of an earlier calculation was large (`Analysis::refine_hint`).
+    pub refine: Vec<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -108,6 +110,8 @@ pub struct Analysis {
     pub von_mises: Vec<f64>,
     /// The estimate of the error of the stress in every element (Zienkiewicz and Zhu): large where the mesh is too coarse for the stress.
     pub element_error: Vec<f64>,
+    /// Where the next mesh should be finer (x, y, z, size): the middles of the elements with the largest error away from the singular places, with a size half of their own.
+    pub refine_hint: Vec<[f64; 4]>,
     pub max_von_mises: f64,
     pub max_von_mises_at: V3,
     /// The largest stress away from the places where it is singular (the ends of the supports and of the loads, the sharp inner edges), and where: the number that the settling check follows.
@@ -449,12 +453,17 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     }
     // a few threads for the factorisation: with all the threads of a big processor (twenty here) the library spent most of the time waiting for the others on a computer that
     // had other work to do, and the solution took ten times longer than on one thread (measured: 14 s against 0.9 s for 20 000 unknowns)
-    faer::set_global_parallelism(faer::Par::rayon(4));
+    let threads = crate::solve::threads_for_factorisation();
+    faer::set_global_parallelism(if threads <= 1 {
+        faer::Par::Seq
+    } else {
+        faer::Par::rayon(threads)
+    });
     let t0 = Instant::now();
     let mesh = if std::env::var_os("ROLIDIUM_LATTICE_MESH").is_some() {
         mesh_body(surface, setup.size, stop)?
     } else {
-        match crate::netgen_mesh::mesh_body_netgen(surface, setup.size, &[], stop) {
+        match crate::netgen_mesh::mesh_body_netgen(surface, setup.size, &setup.refine, stop) {
             Ok(m) => m,
             Err(FeaError::Cancelled) => return Err(FeaError::Cancelled),
             // what Netgen cannot mesh (a surface with a gap, a sliver of a wall) the lattice may still do
@@ -651,26 +660,44 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     let mat = faer::sparse::SparseColMat::<usize, f64>::try_new_from_triplets(nfree, nfree, &triplets)
         .map_err(|e| FeaError::Invalid(format!("The matrix could not be made: {e:?}")))?;
     drop(triplets);
-    let llt = mat.sp_cholesky(faer::Side::Lower).map_err(|_| {
-        FeaError::Invalid(
-            "The body can move as a whole: the supports do not hold it (a fixed face holds it in all directions; a face that only slides holds it in the directions that it takes away)".into(),
-        )
-    })?;
-    let mut rhs = faer::Mat::<f64>::zeros(nfree, 1);
+    let mut rhs = vec![0.0f64; nfree];
     for i in 0..ndof {
         if free_index[i] != usize::MAX {
-            rhs[(free_index[i], 0)] = force[i];
+            rhs[free_index[i]] = force[i];
         }
     }
-    {
-        use faer::linalg::solvers::SolveCore;
-        llt.solve_in_place_with_conj(faer::Conj::No, rhs.as_mut());
-    }
+    // the order of the unknowns: a nested dissection of the nodes by coordinates (solve.rs), unless asked for the default of the library
+    let order = match std::env::var("ROLIDIUM_FEA_ORDER").as_deref() {
+        Ok("amd") => None,
+        other => {
+            let nodes = if other == Ok("nd") {
+                Some(crate::solve::nested_dissection(&mesh))
+            } else {
+                crate::solve::metis_order(&mesh)
+            };
+            let mut o = Vec::with_capacity(nfree);
+            for &node in nodes.as_deref().unwrap_or(&[]) {
+                for c in 0..3 {
+                    let fi = free_index[3 * node as usize + c];
+                    if fi != usize::MAX {
+                        o.push(fi);
+                    }
+                }
+            }
+            (o.len() == nfree).then_some(o)
+        }
+    };
+    let solution = crate::solve::solve_spd(mat, rhs, order, stop).map_err(|e| match e {
+        crate::solve::SolveError::Stopped => FeaError::Cancelled,
+        crate::solve::SolveError::Failed(_) => FeaError::Invalid(
+            "The body can move as a whole: the supports do not hold it (a fixed face holds it in all directions; a face that only slides holds it in the directions that it takes away)".into(),
+        ),
+    })?;
     let solve_s = t2.elapsed().as_secs_f64();
     let mut u = vec![0.0f64; ndof];
     for i in 0..ndof {
         if free_index[i] != usize::MAX {
-            u[i] = rhs[(free_index[i], 0)];
+            u[i] = solution[free_index[i]];
         }
     }
     if u.iter().any(|v| !v.is_finite()) {
@@ -747,6 +774,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         }
     }
     let singular = singular_places(&pieces, &mesh.nodes, &vm, setup.size, surface);
+    let refine_hint = refinement_hint(&mesh, &element_error, &zone);
     let peak_is_singular = max_vm > 0.0 && away < 0.95 * max_vm;
     // the safety is measured on the stress that can be believed: where the largest stress is at the end of a support, it grows with every refinement and would give a safety that is too small
     let basis = if peak_is_singular { away } else { max_vm };
@@ -831,6 +859,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         stress,
         von_mises: vm,
         element_error,
+        refine_hint,
         max_von_mises: max_vm,
         max_von_mises_at: at_vm,
         max_von_mises_away: away,
@@ -846,6 +875,48 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         applied,
         warnings,
     })
+}
+
+/// The places for a finer mesh (D123): the elements with the largest error of the stress (the estimate of Zienkiewicz and Zhu) outside the zones of the singularities, where more elements do not help; every one
+/// gives its middle and 0.6 of its own size. At most a quarter of the elements and 4000 places, none where the error is under a quarter of the largest.
+fn refinement_hint(mesh: &TetMesh, error: &[f64], zone: &crate::singular::Zone) -> Vec<[f64; 4]> {
+    let centre = |t: &[u32; 10]| -> V3 {
+        let mut c = [0.0; 3];
+        for &v in &t[..4] {
+            for k in 0..3 {
+                c[k] += mesh.nodes[v as usize][k] / 4.0;
+            }
+        }
+        c
+    };
+    let mut cand: Vec<(f64, usize)> = Vec::new();
+    for (i, t) in mesh.tets.iter().enumerate() {
+        if !zone.contains(centre(t)) {
+            cand.push((error[i], i));
+        }
+    }
+    cand.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let Some(&(top, _)) = cand.first() else {
+        return Vec::new();
+    };
+    let limit = (mesh.tets.len() / 13).min(4000);
+    cand.iter()
+        .take(limit)
+        .take_while(|(e, _)| *e >= top / 5.0)
+        .map(|&(_, i)| {
+            let t = &mesh.tets[i];
+            let p = [
+                mesh.nodes[t[0] as usize],
+                mesh.nodes[t[1] as usize],
+                mesh.nodes[t[2] as usize],
+                mesh.nodes[t[3] as usize],
+            ];
+            // the edge of the regular tetrahedron of the same volume
+            let h = (6.0 * std::f64::consts::SQRT_2 * crate::mesh::tet_volume(&p).abs()).cbrt();
+            let c = centre(t);
+            [c[0], c[1], c[2], 0.5 * h]
+        })
+        .collect()
 }
 
 /// The singular places for the text and the view: the pieces of the curves are put into groups by their kind and nearness, and every group says where the stress is largest in it.

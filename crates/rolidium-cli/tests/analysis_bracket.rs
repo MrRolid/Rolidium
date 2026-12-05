@@ -62,3 +62,67 @@ fn a_mesh_of_fifty_thousand_elements_is_solved_in_under_a_minute() {
     assert!(n > 30_000, "{n} elements");
     assert!(secs < 120.0, "{secs} s for {n} elements (a debug build on a loaded machine; the packaged program is measured in docs/SIMULATION.md)");
 }
+
+fn peak_memory_mb() -> f64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| s.lines().find(|l| l.starts_with("VmHWM:")).map(str::to_string))
+        .and_then(|l| l.split_whitespace().nth(1).and_then(|v| v.parse::<f64>().ok()))
+        .map_or(0.0, |kb| kb / 1024.0)
+}
+
+/// The speed of one solution on 10, 25, 50 and 100 thousand elements: the time of the stages and the memory (the largest so far in this process: run the sizes in separate processes for the memory of each).
+/// `ROLIDIUM_SPEED_SIZE=<mm>` runs one size.
+#[test]
+#[ignore = "slow: measures the speed on meshes up to 100 000 elements"]
+fn speed_of_the_solution_by_the_number_of_elements() {
+    let sizes: Vec<f64> = match std::env::var("ROLIDIUM_SPEED_SIZE") {
+        Ok(s) => vec![s.parse().unwrap()],
+        Err(_) => vec![3.0, 2.26, 1.79, 1.42],
+    };
+    for size in sizes {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let mut runner = Runner::new();
+        let t0 = Instant::now();
+        let (_, a) = run_setup(&setup(size), None, &base, &mut runner).unwrap();
+        let s = &a.stats;
+        println!(
+            "SPEED size {size}: {} elements, {} unknowns, total {:.1} s (mesh {:.1}, matrix {:.1}, solution {:.1}, stress {:.1}), peak memory {:.0} MB",
+            s.elements,
+            s.dofs,
+            t0.elapsed().as_secs_f64(),
+            s.mesh_s,
+            s.assemble_s,
+            s.solve_s,
+            s.recover_s,
+            peak_memory_mb()
+        );
+    }
+}
+
+/// The settling check of the window on the bracket (the bottom of the plate held, 100 N along +X on the top of the wall): the text of the check at a given size.
+#[test]
+#[ignore = "slow: the settling check"]
+fn settling_text_of_the_bracket() {
+    use rolidium_cli::analyze::{parse_setup, solve_settled};
+    let size: f64 = std::env::var("ROLIDIUM_SETTLE_SIZE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.33);
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut runner = Runner::new();
+    runner
+        .open_file(&base.join("models/01-bracket.rolidium"))
+        .unwrap();
+    let text = format!("material aluminium 6061-T6\nsize {size}\nfix face near 30 -20 0\nforce face near 2.5 -20 45 100 0 0\n");
+    let sf = parse_setup(&text).unwrap();
+    let solid = runner.doc.bodies()[0].solid.clone();
+    let t0 = Instant::now();
+    let r = solve_settled(&sf, &solid, size, false, &|m| println!("  ... {m}"), &|| false).unwrap();
+    println!(
+        "{}\nsettled {:?}, {:.1} s",
+        r.text,
+        r.settled,
+        t0.elapsed().as_secs_f64()
+    );
+}

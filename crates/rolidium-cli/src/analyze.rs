@@ -444,6 +444,14 @@ fn believed(a: &Analysis) -> f64 {
     }
 }
 
+fn believed_at(a: &Analysis) -> [f64; 3] {
+    if a.peak_is_singular {
+        a.max_von_mises_away_at
+    } else {
+        a.max_von_mises_at
+    }
+}
+
 pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String {
     use std::fmt::Write;
     let m = &setup.material;
@@ -562,6 +570,7 @@ fn solve_at(
     sf: &SetupFile,
     solid: &rolidium_kernel::Solid,
     size: f64,
+    refine: &[[f64; 4]],
     stop: &dyn Fn() -> bool,
 ) -> Result<(Analysis, Setup), String> {
     let surface = surface_of(solid, size)?;
@@ -603,6 +612,7 @@ fn solve_at(
             })
             .collect(),
         print: sf.print.clone(),
+        refine: refine.to_vec(),
     };
     let a = analyze(&surface, &setup, stop).map_err(|e| e.to_string())?;
     Ok((a, setup))
@@ -757,8 +767,10 @@ pub struct Settled {
     pub settled: Option<bool>,
 }
 
-/// Solves the setup on `solid` with elements of `size` mm and (unless `quick`) on up to two finer meshes (each a third of the size smaller) until the stress that can be believed changes by
-/// less than 5 % and the movement by less than 3 %. `progress` is told what is being done.
+/// Solves the setup of `sf` (the material, the supports, the loads, the printing) on `solid` with elements of `size` mm and (unless `quick`) on up to three finer meshes until the stress that can be believed
+/// changes by less than 5 % and the movement by less than 3 % (D123). The finer meshes are not the same mesh with smaller elements everywhere (four times as many elements for each step) but the mesh that
+/// is made finer where the error of the stress was largest (`Analysis::refine_hint`, the estimate of Zienkiewicz and Zhu, away from the singular places where more elements do not help). `progress` is told
+/// what is being done.
 pub fn solve_settled(
     sf: &SetupFile,
     solid: &rolidium_kernel::Solid,
@@ -769,46 +781,77 @@ pub fn solve_settled(
 ) -> Result<Settled, String> {
     let started = std::time::Instant::now();
     progress(&format!("mesh of {size:.2} mm"));
-    let first = solve_at(sf, solid, size, stop)?;
+    let first = solve_at(sf, solid, size, &[], stop)?;
     let mut levels: Vec<(f64, Analysis, Setup)> = vec![(size, first.0, first.1)];
     let mut text = String::new();
     let mut settled_flag = None;
     if !quick {
-        // the same part on finer and finer meshes (each a third of the size smaller) until the stress that can be believed changes by less than 5 % and the movement by less than 3 %
         let mut verdict: Option<String> = None;
-        for _ in 0..2 {
-            let (sz, last, _) = levels.last().map(|l| (l.0, &l.1, &l.2)).unwrap();
-            let fine = sz / 1.5;
-            if last.stats.elements as f64 * 3.4 > 150_000.0 {
+        // the places that are finer, from every round (a place that was finer stays so)
+        let mut refine: Vec<[f64; 4]> = Vec::new();
+        for round in 1..=4 {
+            let last = &levels.last().unwrap().1;
+            if last.refine_hint.is_empty() {
                 verdict = Some(format!(
-                    "The check with elements of {fine:.3} mm was not made: it would be more than 150 000 elements, which is too slow. The result with {sz:.3} mm is NOT SETTLED (not checked); give `size` a bigger value to be checked, or look at the result as an estimate."
+                    "The check was not made further: the error of the stress is small everywhere away from the singular places (round {round}). The result is SETTLED."
                 ));
+                settled_flag = Some(true);
+                break;
+            }
+            refine.extend_from_slice(&last.refine_hint);
+            // a hint is a place where the elements are to be 0.6 of what they are; a place that is hinted again is smaller still
+            let expected = last.stats.elements as f64
+                * (1.0 + 0.8 * (last.refine_hint.len() as f64 / last.stats.elements.max(1) as f64) * 3.6);
+            if expected > 150_000.0 {
+                verdict = Some(format!(
+                    "The check with a finer mesh was not made: it would be more than 150 000 elements, which is too slow. The result with {} elements is NOT SETTLED (not checked); give `size` a bigger value to be checked, or look at the result as an estimate.",
+                    last.stats.elements
+                ));
+                settled_flag = Some(false);
                 break;
             }
             if started.elapsed().as_secs_f64() > 90.0 {
                 verdict = Some(format!(
-                    "The check with elements of {fine:.3} mm was not made: the first ones took {:.0} s. NOT SETTLED (not checked).",
+                    "The check with a finer mesh was not made: the first ones took {:.0} s. NOT SETTLED (not checked).",
                     started.elapsed().as_secs_f64()
                 ));
+                settled_flag = Some(false);
                 break;
             }
-            progress(&format!("mesh of {fine:.2} mm"));
-            match solve_at(sf, solid, fine, stop) {
-                Ok((a2, s2)) => levels.push((fine, a2, s2)),
+            progress(&format!("finer mesh, round {round} ({} places)", refine.len()));
+            match solve_at(sf, solid, size, &refine, stop) {
+                Ok((a2, s2)) => levels.push((size, a2, s2)),
+                Err(e) if e.contains("Cancelled") => return Err(e),
                 Err(e) => {
-                    verdict = Some(format!("The check with elements of {fine:.3} mm could not be made ({e}); the result with {sz:.3} mm is NOT SETTLED (not checked). Try another `size` (the check needs a size and a size 1.5 times smaller that both work)."));
+                    verdict = Some(format!("The check with a finer mesh could not be made ({e}); the result is NOT SETTLED (not checked). Try another `size`."));
+                    settled_flag = Some(false);
                     break;
                 }
             }
+            // the comparison is with the last mesh that has at least a third fewer elements: two meshes that are nearly the same say nothing
             let n = levels.len();
-            let (p1, p2) = (believed(&levels[n - 2].1), believed(&levels[n - 1].1));
-            let (m1, m2) = (levels[n - 2].1.max_displacement, levels[n - 1].1.max_displacement);
+            let cur_elements = levels[n - 1].1.stats.elements as f64;
+            let Some(base) = (0..n - 1)
+                .rev()
+                .find(|i| levels[*i].1.stats.elements as f64 * 1.3 <= cur_elements)
+            else {
+                settled_flag = Some(false);
+                verdict = Some(format!(
+                    "The finer mesh has only {:.0} % more elements than the one before: not enough to say anything. NOT SETTLED (not checked)",
+                    (cur_elements / levels[n - 2].1.stats.elements as f64 - 1.0) * 100.0
+                ));
+                continue;
+            };
+            let (p1, p2) = (believed(&levels[base].1), believed(&levels[n - 1].1));
+            let (m1, m2) = (levels[base].1.max_displacement, levels[n - 1].1.max_displacement);
             let ds = (p2 - p1).abs() / p2.max(1e-12);
             let dm = (m2 - m1).abs() / m2.max(1e-12);
             if ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT {
                 settled_flag = Some(true);
                 verdict = Some(format!(
-                    "The result is SETTLED: the last two meshes differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %).",
+                    "The result is SETTLED: the mesh with {} elements and the one with {} differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %).",
+                    levels[base].1.stats.elements,
+                    levels[n - 1].1.stats.elements,
                     ds * 100.0,
                     dm * 100.0
                 ));
@@ -816,17 +859,27 @@ pub fn solve_settled(
             }
             settled_flag = Some(false);
             verdict = Some(format!(
-                "The result is NOT SETTLED: the last two meshes differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %). The stress at a sharp corner, a hole or a support changes with the size of the elements. Give `size` a smaller value, round the corner, or read the safety as an estimate.",
+                "The result is NOT SETTLED: the mesh with {} elements and the one with {} differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %). The stress at a sharp corner, a hole or a support changes with the size of the elements. Give `size` a smaller value, round the corner, or read the safety as an estimate.",
+                levels[base].1.stats.elements,
+                levels[n - 1].1.stats.elements,
                 ds * 100.0,
                 dm * 100.0
             ));
         }
-        for (sz, a, _) in &levels {
+        for (i, (sz, a, s)) in levels.iter().enumerate() {
             let st = &a.stats;
             text.push_str(&format!(
-                "MESH {sz:.3} mm: {} elements, stress {:.2} MPa{}, largest movement {:.4} mm, {:.1} s\n",
+                "MESH {sz:.3} mm{}: {} elements, stress {:.2} MPa at ({:.1}, {:.1}, {:.1}){}, largest movement {:.4} mm, {:.1} s\n",
+                if s.refine.is_empty() {
+                    String::new()
+                } else {
+                    format!(" finer at {} places (round {i})", s.refine.len())
+                },
                 st.elements,
                 believed(a),
+                believed_at(a)[0],
+                believed_at(a)[1],
+                believed_at(a)[2],
                 if a.peak_is_singular {
                     " (away from the singular places)"
                 } else {
@@ -1020,7 +1073,7 @@ pub fn run_setup(
             .min(ext.min_element() / 3.0)
             .max(ext.max_element() / 60.0)
     });
-    let (a, setup) = solve_at(&sf, &body.solid, size, &rolidium_kernel::cancel_requested)?;
+    let (a, setup) = solve_at(&sf, &body.solid, size, &[], &rolidium_kernel::cancel_requested)?;
     let mut text = report(&a, &setup, &body.name, size);
     if let Some((name, view, w, h)) = &sf.image {
         let rgba = stress_image(&a, view, *w, *h);

@@ -25,6 +25,7 @@ fn cantilever(l: f64, b: f64, h: f64, p: f64, size: f64) -> (f64, f64, usize, f6
             force: [0.0, 0.0, -p],
         }],
         print: None,
+        refine: Vec::new(),
     };
     let a = analyze(&s, &setup, &|| false).unwrap();
     // the equilibrium: the supports carry the load
