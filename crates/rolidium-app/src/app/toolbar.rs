@@ -646,7 +646,7 @@ impl App {
                 ui,
                 &self.help,
                 "hole",
-                &format!("{} (D)", tr("Hole")),
+                &tr("Hole"),
                 self.tool == Tool::Hole && self.sk.is_none(),
                 busy.or(if self.doc.bodies().is_empty() {
                     Some("There is no body to make a hole in")

@@ -359,6 +359,8 @@ pub struct App {
     hover_trace: Option<std::path::PathBuf>,
     /// A hole or a pin that is being dragged on its face (Select tool), with its live distances to the edges.
     hole_drag: Option<edgeedit::HoleDrag>,
+    /// When D last left a sketch (a second D at once is the same tap twice and does not start the Hole tool).
+    left_sketch_by_d: Option<std::time::Instant>,
     /// `ROLIDIUM_ASYNC_PICK=1`: what is under the pointer comes only from the read-back of the graphics card, as it did before 0.2.2 (a diagnostic switch for the tests).
     async_pick_only: bool,
     /// The presses and releases of the primary button with what was under the pointer (only with the probe).
@@ -699,6 +701,7 @@ impl App {
             hover_obj: None,
             hover_trace: std::env::var_os("ROLIDIUM_HOVER_TRACE").map(Into::into),
             hole_drag: None,
+            left_sketch_by_d: None,
             async_pick_only: std::env::var_os("ROLIDIUM_ASYNC_PICK").is_some(),
             click_log: Vec::new(),
             click_total: 0,
@@ -3152,7 +3155,10 @@ impl App {
                 Key::K => self.leave_sketch(),
                 // S selects the shapes of the sketch (rectangle, Ctrl, Shift) and stays in the sketch; D leaves it
                 Key::S => self.sketch_select_tool(),
-                Key::D => self.leave_sketch(),
+                Key::D => {
+                    self.leave_sketch();
+                    self.left_sketch_by_d = Some(std::time::Instant::now());
+                }
                 Key::P => {
                     self.tool = Tool::Pull;
                     self.leave_sketch();
@@ -3279,6 +3285,8 @@ impl App {
             Key::Y => self.toggle_section(),
             Key::G => self.activate_text(),
             // D (Drill) is free in the 3D view (in a sketch it leaves the sketch)
+            // a second D pressed at once after the D that left a sketch is the same tap twice: it does not start the Hole
+            Key::D if self.left_sketch_by_d.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(700)) => {}
             Key::D => self.activate_hole(),
             Key::K => self.enter_sketch(),
             // the drawing tools from the 3D view (L stays the Loft here: the line is Shift+L or its button)

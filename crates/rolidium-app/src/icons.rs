@@ -358,7 +358,13 @@ pub fn icon_button_why(
         .min_size(egui::Vec2::new(width, height));
     let r = add_button(ui, b, why_not, &lk);
     corner_key(ui, &r, key, &lk);
-    tip(r, help, id, Some(label), why_not, &lk)
+    // the key is in the tooltip too (the card says "Hole (D)")
+    let titled = if key.is_empty() || label.ends_with(&format!("({key})")) {
+        label.to_string()
+    } else {
+        format!("{label} ({key})")
+    };
+    tip(r, help, id, Some(&titled), why_not, &lk)
 }
 
 /// A big icon-only button of the File block: `size` is the side of the icon, the button is a little larger.
