@@ -118,6 +118,11 @@ pub(crate) fn set_fuzzy_value(v: f64) {
     native::set_fuzzy(v);
 }
 
+/// How the boolean operations of the calling thread glue faces that lie on each other: 0 not, 1 shift (bodies that touch), 2 full.
+pub(crate) fn set_glue_mode(v: i32) {
+    native::set_glue(v);
+}
+
 /// Asks the running operation (on any thread) to stop as soon as it can. The flag stays set until [`reset_cancel`].
 pub fn request_cancel() {
     native::set_cancel(true);

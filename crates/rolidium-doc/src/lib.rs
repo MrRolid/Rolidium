@@ -4732,7 +4732,7 @@ pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: Com
     match shared {
         Some(v) if v <= 1e-7 * scale => match op {
             CombineOp::Merge => format!(
-                "The bodies '{name_a}' and '{name_b}' touch with a face or an edge and share no volume, and the calculation of the merge did not give a closed solid. Move one of them by 0.01 mm into the other so that they overlap a little, then merge."
+                "The bodies '{name_a}' and '{name_b}' touch with a face or an edge and share no volume, and the calculation of the merge did not give a closed solid. The program already tried a tolerance growing up to 0.25 mm and glued faces; the bodies probably meet only along an edge or at a point: let them overlap a little (move one of them by 0.01 mm into the other), then merge."
             ),
             CombineOp::Cut => format!(
                 "There is nothing to cut: the bodies '{name_a}' and '{name_b}' only touch (a face on a face) and share no volume. Move the tool 0.01 mm into the target, or make it slightly larger."
@@ -4742,10 +4742,10 @@ pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: Com
             ),
         },
         Some(v) => format!(
-            "The bodies '{name_a}' and '{name_b}' really overlap (by about {v:.2} mm3), but the result of the operation is not reliable: faces of the two bodies lie almost on each other (numerical tolerance), so nothing was changed. Move one body by 0.01 mm, make the tool 0.01 mm larger or smaller, or combine the bodies in another order."
+            "The bodies '{name_a}' and '{name_b}' really overlap (by about {v:.2} mm3), but the result of the operation is not reliable: faces of the two bodies lie almost on each other (numerical tolerance), so nothing was changed. The program already tried the operation with a tolerance growing up to 0.25 mm and with the faces glued; combine the bodies in another order, or make the tool 0.01 mm larger or smaller."
         ),
         None => format!(
-            "The calculation with the bodies '{name_a}' and '{name_b}' failed in the kernel (their faces lie on each other or very near), so nothing was changed. Move one body by 0.01 mm, or combine the bodies in another order."
+            "The calculation with the bodies '{name_a}' and '{name_b}' failed in the kernel (their faces lie on each other or very near), so nothing was changed. The program already tried a tolerance growing up to 0.25 mm and glued faces; combine the bodies in another order."
         ),
     }
 }
@@ -4759,7 +4759,8 @@ pub fn combine_volume_ok(op: BooleanOp, target: f64, tool: f64, result: f64) -> 
         return false;
     }
     match op {
-        BooleanOp::Fuse => result >= target.max(tool) - tol && result <= target + tool + tol,
+        // a merge of bodies that nearly touch (a gap of a few hundredths of a millimetre) may fill the gap: up to two thousandths more than the sum (D125)
+        BooleanOp::Fuse => result >= target.max(tool) - tol && result <= target + tool + 20.0 * tol,
         BooleanOp::Cut => result > 0.0 && result <= target + tol,
         BooleanOp::Common => result > 0.0 && result <= target.min(tool) + tol,
     }

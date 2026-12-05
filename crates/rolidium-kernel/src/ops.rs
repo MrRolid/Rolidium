@@ -495,7 +495,7 @@ impl Solid {
                 return first;
             }
         }
-        if first.is_err() && x_other.is_none() && !slow {
+        if first.is_err() && x_other.is_none() && !slow && op != BooleanOp::Fuse {
             // nothing to compare with and the first way failed: the bodies probably do not meet; the caller explains
             return first;
         }
@@ -517,25 +517,58 @@ impl Solid {
                 .unwrap_or(20),
         ));
         let mut alts: Vec<(Option<f64>, Result<OpResult>)> = Vec::new();
+        // a fuzzy or glued result may have a little more volume than the sum of the two (the gap of a few hundredths of a millimetre between faces that nearly lie on each other is filled): up to two thousandths
+        let fuzzy_tol = (10.0 * tol).max(2e-3 * (va + vb));
+        let fuzzy_ok = |v: f64| {
+            let x = implied(v);
+            x.is_finite() && x >= -fuzzy_tol && x <= va.min(vb) + fuzzy_tol && op_volume_ok(op, va, vb, v, fuzzy_tol)
+        };
         // faces that lie on each other (two bodies that touch with a face, a part cut to the shape of its neighbour) make the exact operation fail or give a wrong volume: the same operation with
         // a fuzzy value, so that faces that are within a ten thousandth or a thousandth of a millimetre of each other are taken as one
-        for fuzzy in [1e-4, 1e-3] {
+        // (D125: the fuzzy value grows step by step, then the faces that lie on each other are glued, with the fuzzy value and without it; the person never has to move a body)
+        let tries: [(f64, i32); 10] = [
+            (1e-4, 0),
+            (1e-3, 0),
+            (1e-2, 0),
+            (5e-2, 0),
+            (0.1, 0),
+            (0.25, 0),
+            (0.0, 1),
+            (1e-3, 1),
+            (0.0, 2),
+            (1e-2, 1),
+        ];
+        let mut exact_failed_all = true;
+        for (fuzzy, glue) in tries {
             if budget.expired() {
                 break;
             }
+            // once a plausible result is there from the smallest value that gave one, a larger one is not tried
+            if alts.iter().any(|(_, r)| r.as_ref().is_ok_and(|r| r.solid.volume().is_ok_and(|v| fuzzy_ok(v)))) {
+                break;
+            }
             crate::set_fuzzy_value(fuzzy);
+            crate::set_glue_mode(glue);
             let r = self.boolean(other, op);
             crate::set_fuzzy_value(0.0);
+            crate::set_glue_mode(0);
             if log {
                 eprintln!(
-                    "boolean_checked: fuzzy {fuzzy}: {} at {:.1} s, volume {:?} (volumes {va:.1} and {vb:.1})",
-                    if r.is_ok() { "ok" } else { "failed" },
+                    "boolean_checked: fuzzy {fuzzy} glue {glue}: {} at {:.1} s, volume {:?} (volumes {va:.1} and {vb:.1})",
+                    match &r {
+                        Ok(_) => "ok".to_string(),
+                        Err(e) => format!("failed ({e})"),
+                    },
                     t0.elapsed().as_secs_f64(),
                     r.as_ref().ok().and_then(|x| x.solid.volume().ok())
                 );
             }
-            alts.push((Some(fuzzy), r));
+            if r.is_ok() {
+                exact_failed_all = false;
+            }
+            alts.push((Some(fuzzy.max(if glue > 0 { 1e-9 } else { 0.0 })), r));
         }
+        let _ = exact_failed_all;
         let cut_pieces = if slow {
             Err(KernelError::InvalidResult)
         } else {
@@ -573,14 +606,22 @@ impl Solid {
         for (fuzzy, a) in alts {
             if let Ok(mut r) = a {
                 if let Ok(v) = r.solid.volume() {
-                    // a fuzzy result may have a little more volume than the exact one would (the faces that were taken as one leave a sliver): ten times the tolerance
-                    let tol_here = if fuzzy.is_some() { 10.0 * tol } else { tol };
+                    // a fuzzy result may have a little more volume than the exact one would (the faces that were taken as one leave a sliver, the gap is filled)
+                    let tol_here = if fuzzy.is_some() { fuzzy_tol } else { tol };
                     let x = implied(v);
                     let ok_here = x.is_finite() && x >= -tol_here && x <= va.min(vb) + tol_here;
                     if ok_here && op_volume_ok(op, va, vb, v, tol_here) {
                         r.history = History::default();
                         candidates.push((x.max(0.0), Some(r)));
                     }
+                }
+            }
+        }
+        // the exact way failed and the independent one gave nothing (the bodies only touch, their common part is empty): a fuzzy or glued merge whose volume is the sum of the two is the answer
+        if op == BooleanOp::Fuse && x1.is_none() && x_other.is_none() {
+            if let Some(i) = candidates.iter().position(|(x, r)| r.is_some() && x.abs() <= 10.0 * tol) {
+                if let Some(r) = candidates.swap_remove(i).1 {
+                    return Ok(r);
                 }
             }
         }

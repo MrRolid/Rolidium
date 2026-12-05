@@ -26,6 +26,7 @@
 #include <string>
 
 #include <BOPAlgo_ArgumentAnalyzer.hxx>
+#include <BOPAlgo_GlueEnum.hxx>
 #include <IMeshTools_Parameters.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Message_ProgressRange.hxx>
@@ -394,6 +395,8 @@ static bool run_parallel() { return g_threads.load() != 1; }
 static thread_local bool t_mesh_serial = false;
 // A fuzzy value (mm) for the boolean operations of the calling thread: faces that lie on each other within it are taken as one (0: none). The other way of a boolean operation that failed because faces coincide.
 static thread_local double t_fuzzy = 0.0;
+// How the boolean operations of the calling thread treat faces that coincide: 0 off, 1 shift (the faces of the arguments lie on each other, the arguments only touch or are shifted), 2 full (every coinciding face is the same face).
+static thread_local int t_glue = 0;
 
 struct StageTimer {
     const char* name;
@@ -1531,13 +1534,26 @@ OpResult boolean_op(const Shape& a, const Shape& b, uint32_t op, bool unify) {
         else if (op == 1) alg.reset(new BRepAlgoAPI_Cut());
         else if (op == 2) alg.reset(new BRepAlgoAPI_Common());
         else fail("unknown boolean operation");
+        // a boolean operation with a fuzzy value or with glue makes the tolerances of the edges and vertices of its arguments larger, in the shapes themselves (the bodies of the document share them): it works
+        // on copies, so that the body that stays in the document is as it was (it meshes without gaps afterwards)
+        const bool altered = t_fuzzy > 0.0 || t_glue != 0;
+        std::shared_ptr<Shape> copy_a, copy_b;
+        if (altered) {
+            BRepBuilderAPI_Copy ca(a.s, true, false), cb(b.s, true, false);
+            copy_a = std::make_shared<Shape>(ca.Shape());
+            copy_b = std::make_shared<Shape>(cb.Shape());
+        }
+        const Shape& arg_a = altered ? *copy_a : a;
+        const Shape& arg_b = altered ? *copy_b : b;
         TopTools_ListOfShape args, tools;
-        args.Append(a.s);
-        tools.Append(b.s);
+        args.Append(arg_a.s);
+        tools.Append(arg_b.s);
         alg->SetArguments(args);
         alg->SetTools(tools);
         alg->SetRunParallel(run_parallel());
         if (t_fuzzy > 0.0) alg->SetFuzzyValue(t_fuzzy);
+        if (t_glue == 1) alg->SetGlue(BOPAlgo_GlueShift);
+        else if (t_glue == 2) alg->SetGlue(BOPAlgo_GlueFull);
         {
             StageTimer st("boolean");
             alg->Build(progress());
@@ -1559,7 +1575,7 @@ OpResult boolean_op(const Shape& a, const Shape& b, uint32_t op, bool unify) {
             if (!hist.IsNull()) hist->Merge(usd.History());
             else hist = usd.History();
         }
-        return make_result(first_solid(res), hist, &a, &b);
+        return make_result(first_solid(res), hist, &arg_a, &arg_b);
     });
 }
 
@@ -2734,6 +2750,7 @@ void provoke_fault(int32_t kind) {
 
 void set_mesh_serial(bool on) { t_mesh_serial = on; }
 void set_fuzzy(double v) { t_fuzzy = v; }
+void set_glue(int32_t v) { t_glue = v; }
 
 void set_threads(int32_t n) {
     g_threads.store(n);
