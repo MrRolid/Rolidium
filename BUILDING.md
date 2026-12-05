@@ -68,6 +68,12 @@ on purpose when it is missing.
 
 The volume mesh of the strength analysis is made by Netgen (the library nglib 6.2.2608, LGPL-2.1), linked statically. `crates/rolidium-netgen/build.rs` looks for it in this order: **`ROLIDIUM_NETGEN_ROOT`** (a directory with `include/nglib.h` and `lib/libnglib.a`, `libngcore.a`, `libz.a`), then the archive `netgen-6_2_2608-x86_64_unknown_linux_gnu.tar.gz` (or `...x86_64_pc_windows_gnu.tar.gz` for the Windows build) in `$ROLIDIUM_VENDOR_DIR` or `~/rolidium-vendor/`, whose SHA-256 is checked against `third_party/netgen/SHA256SUMS`. Nothing is downloaded by `cargo`. To make the archives: `third_party/netgen/build-netgen.sh` (git, cmake, ninja, g++, curl; for Windows `x86_64-w64-mingw32-g++-posix`): it clones the tag, applies `third_party/netgen/netgen-mingw.patch` and builds both (about 8 minutes on 12 cores); the checksums it prints go to `SHA256SUMS`.
 
+## Where METIS comes from (0.5.0)
+
+The order of the unknowns of the strength analysis (the nested dissection that keeps the fill of the factor small) is made by METIS 5.1 with its library GKlib (Apache-2.0), **linked statically**. It is built from its C source by the Rust crate `metis-sys` (MIT OR Apache-2.0), which carries the source
+(no download, no installed library, no environment variable): a C compiler is all that is needed, `gcc` on Linux and `x86_64-w64-mingw32-gcc` for the Windows build (both are built by `cargo build` and `scripts/package.sh`; the Windows zip is checked to contain no separate METIS file).
+The licence text is in `assets/legal/THIRD-PARTY-LICENSES.txt` (PART 2B, made by `scripts/gen_third_party.sh`).
+
 ## Where Open CASCADE comes from
 
 Rolidium uses [Open CASCADE Technology](https://dev.opencascade.org/) (OCCT) 8.0.1 as its geometry kernel, linked **statically**. You do

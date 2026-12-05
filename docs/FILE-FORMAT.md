@@ -257,3 +257,9 @@ A held face may have `"dofs": [true, true, false]` (the directions that are held
 (`curve` is the polyline of the edge, one point for a point; `width` the width of the contact in mm, 0: the elements next to it and the place is not believed). `dir` of a force is any vector of length 1.
 
 `body` is the position of the body in the document (from 1); a face is given by a point on it (the numbers of faces change with every operation): it is the face of the body that is closest to the point. `material` is a name of the table of the materials, `size` the size of the elements in mm (empty: automatic), `print_axis` the direction of printing (0, 1, 2 for X, Y, Z) and `print_percent` the strength across the layers in per cent of the strength along them (used for a printed material).
+
+### The setup of the strength analysis in 0.5.0 (D126, D130)
+
+A load may name **several faces** (`"faces"`: a list of the faces of the form above; the older `"face"`, one face, is read as well): a `"force"` on several faces is the TOTAL, shared by the areas, unless `"each": true` (the full force on every face); a `"pressure"` is the same pressure on each. A load of the kind **`"span"`**
+is the total force of a wing or a beam spread along the span: `{"kind": "span", "faces": [...], "newtons": 4000, "dir": [0, 0, 1], "axis": 1, "shape": "elliptic"}` where `axis` is 0 to 2 (x, y, z) and `shape` is `uniform`, `linear <tip over root>`, `elliptic` or `table <position:value,position:value,...>` (the position along the axis in mm, the relative
+intensity). **`"gauges"`** is a list of virtual strain gauges: `[{"at": [x, y, z], "dir": [dx, dy, dz]}]`. Files of 0.4.3 and earlier ignore what they do not know; files with one `"face"` are read by 0.5.0.

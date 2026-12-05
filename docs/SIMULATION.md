@@ -137,9 +137,43 @@ within reach for a part of that size and not yet for 50 000 elements on a loaded
 
 ## 2. Strength, further (after 0.5)
 
-Several load cases and their combinations; natural frequencies (the eigenproblem `K x = w^2 M x` by the same matrices and a mass matrix); a tool of the MCP (`run_analysis`: the faces, the loads and the material by the numbers of
-the faces from `describe_model`, the answer with the numbers and the picture, so that an agent can change the model and run it again; the rules of the MCP stay: files under `--root`, nothing is run); contacts, the pre-load
-of a bolt, a weight and an acceleration; (done in 0.4.3: Netgen and the recovery over patches, D121).
+Several load cases and their combinations; a tool of the MCP for the setup saved in the window; contacts, the pre-load of a bolt, a weight and an acceleration (D97 and later). The two groups that were asked for at the end of the 0.5 series are
+analysed below: the **static (breaking) test of a structure such as a wing** (2.1) and the **contact and the dynamics** (2.2). Every kind says what it needs, how reliable its results can be expected to be, and how it is verified
+(only textbooks and papers; no source code or documentation of another program was read). The order and the effort are in `ROADMAP.md`; the decision is D132.
+
+### 2.1 The static test of a wing (a structure that carries a load along a span)
+
+**What is done in 0.5.0 (D130):** the TOTAL force along the span of the faces that carry it (uniform, linear from the root to the tip, elliptic, a table: `Load::Span`, the MCP parameter `span`, the panel "Along the span"); the strength
+of the material as a pair (the yield strength and the **ultimate strength**, `Material::ultimate`); the reading of the result at the limit load (the yield safety) and at the ultimate load, 1.5 times the limit load (the reserve factor
+`ultimate / (1.5 * stress)`); **virtual strain gauges** at points of the part (the strain along a direction in microstrain, the stress, the movement: `gauge_results`, the MCP parameter `gauges`, a click in the view). The checks
+are in the table of section 7 (beam theory within 0.5 %).
+
+**What is not done, with the way to it:**
+
+| kind | what it needs | how reliable it is | how it is verified | effort |
+|---|---|---|---|---|
+| **Linear buckling** (the load at which a thin part loses its shape: a compressed skin, a spar web) | the stress state of the linear solution; the geometric stiffness matrix `K_G(sigma)` of the same elements (Cook, Malkus, Plesha, Witt, chapter on stability: the matrix of the initial stress); the generalised eigenproblem `K x = lambda (-K_G) x`, the smallest `lambda` is the factor of the load that buckles the part; a shift-and-invert Lanczos or a LOBPCG over the factorisation that is there already (faer's Cholesky of `K - sigma K_G`) | good for slender parts and plates when the mesh has 3 to 4 elements in a half-wave; it over-estimates the load of a real part (imperfections lower it by 20 to 50 % for shells, much less for plates): the answer says "the linear buckling factor", not the load that fails; tetrahedra with ten nodes lock a little in thin walls (shell elements are better, below) | the Euler column (cantilever `P = pi^2 E I / (4 L^2)`), a simply supported plate (Timoshenko and Gere, *Theory of Elastic Stability*, the coefficient `k = 4` for a square plate), a long cylinder under axial load (`sigma = E t / (r sqrt(3 (1 - nu^2)))`, the classical value, which a real shell reaches at 20 to 30 %) | 5 to 8 days |
+| **Natural frequencies** (a wing flutters and resonates; a printed part on a motor) | the mass matrix (consistent, the density is in the materials already) and the same stiffness: `K x = w^2 M x`; the smallest 10 to 20 pairs by the shift-and-invert Lanczos or a subspace iteration with a factorised `K` (the factor is there) | good: the frequencies of a solid are right within 1 to 2 % with ten-node elements; the mode shapes are drawn on the result surface by the scale of the movement (the swing that is there) | the cantilever beam `f_n = (beta_n L)^2 / (2 pi L^2) sqrt(E I / (rho A))` with `beta_1 L = 1.875`, `4.694`, `7.855`; the free-free beam; a square plate (Leissa, *Vibration of Plates*, tables) | 4 to 6 days (shares the eigen solver with the buckling) |
+| **Large deflections** (a wing tip at 15 % of the span, a snap arm) | the total Lagrangian formulation or a co-rotational one: the Green-Lagrange strain, the second Piola-Kirchhoff stress, the tangent matrix (the material and the geometric part), the Newton-Raphson iteration with load steps and a line search or the arc length; the load follows the part or not (a pressure follows) | good while the strains are small (a few per cent) and the rotations large: the answer is the shape under the load, the stress is the Cauchy one; it does not converge near a buckling or a snap unless the arc length is used | the elastica of a cantilever with a tip force (Mattiasson 1981, the tables of the tip deflection and the rotation; Timoshenko and Gere), a bent strip (45 degrees), Cook's membrane (a check of the locking) | 10 to 15 days |
+| **Plasticity up to failure** (the breaking test) | the J2 plasticity with a hardening law (the multiplicative stress-strain curve of the material, `sigma_y` and `sigma_u` with the strain at break), the return mapping (Simo and Hughes, *Computational Inelasticity*), the consistent tangent, the Newton iteration, an automatic load step; failure when the equivalent plastic strain reaches the strain at break or the iteration cannot hold the load (the limit load) | the load at which the structure yields through is good (within 5 to 10 %) for ductile metals; the load at which it breaks is far less so (necking and the strain at break depend on the mesh): the answer is the limit load and the margin to the first element that fails | a thick cylinder under internal pressure (the collapse pressure of the perfectly plastic material `p = (2/sqrt(3)) sigma_y ln(b/a)`, Hill), a beam in bending (the plastic hinge `M = sigma_y W_pl`), a bar in tension with hardening (the true stress-strain curve is reproduced) | 15 to 25 days |
+| **Shell elements for thin-walled structures** (the skin of a wing is 0.8 mm thick over 600 mm: tetrahedra cannot mesh that) | the middle surface of a thin-walled body found from the solid (the faces that face each other), three-node triangles or six-node triangles of the Reissner-Mindlin type with the cure of the shear locking (MITC3 or MITC6, Bathe) and six degrees of freedom at a node, the join of a shell and a solid (a rib in a skin) by constraints; the thickness per face | good for thin walls; the stress is the membrane and bending stress on the two surfaces; the join with solids and the thickness at the edges need care | the Scordelis-Lo roof, the pinched cylinder and the hemispherical shell with holes (MacNeal and Harder, 1985), a square plate with a pressure (Timoshenko, *Plates and Shells*) | 15 to 25 days |
+
+A **strain gauge** of the plan is done; the **load along the span by a table** can be fed by a lift distribution that the person computes (a wind tunnel of the plan, section 3, would give the pressure on the skin instead).
+
+### 2.2 Contact and dynamics
+
+| kind | what it needs | how reliable it is | how it is verified | effort |
+|---|---|---|---|---|
+| **Static contact of two bodies** (a bolt in a hole, a snap fit, a press fit) | a contact pair (a master and a slave surface: the faces that can touch, chosen by the person or by the distance), the search for the contact points on the surfaces of the quadratic mesh, the gap function, a penalty method with the augmented Lagrangian (a pure penalty leaves a penetration, a pure Lagrange multiplier needs a mixed solver) or Nitsche's method; the friction of Coulomb with a regularisation; the Newton iteration with the contact status changing (an active set), small load steps; the contact is nonlinear, so the linear solution is only the first step | good for a few contacts with smooth surfaces and a sensible friction; the contact pressure is noisy at the edges of the contact (a singularity again); a snap fit needs also the large deflection; the convergence is the weak point | the Hertz contact of a sphere on a plane and of two cylinders (the contact radius `a = (3 F R / 4 E*)^(1/3)` and the pressure `p_0 = 3 F / (2 pi a^2)`), a thick-walled press fit (Lame: the interference `delta` gives the pressure `p = E delta (b^2 - a^2) / (2 a b^2)` ...), a bolt of a flange with a pre-load (the VDI 2230 stiffnesses, the load factor) | 15 to 25 days |
+| **A drop test of a printed part** | the explicit or the implicit dynamics with a contact to a rigid floor (the part has the speed of the fall at the start), the mass matrix, a damping, an anisotropic or a rate-dependent material of the print (the layers); the answer is the largest stress and strain in time, not at one moment | the order of the largest stress is right; the details (where a layer breaks) are not: the printed plastic is anisotropic and its strength depends on the rate and the temperature; the test of the real part decides | a bar that hits a rigid floor (the one-dimensional wave: the stress `rho c v` at the impact, `c = sqrt(E / rho)`), the free fall and the energy balance (the kinetic energy turns into the strain energy and back), a ball on a plate (Hertz in time) | 10 to 15 days after the contact |
+| **The impact (explicit) dynamics with contact** | the central difference time integration with a lumped mass matrix, the time step by the Courant limit `h / c` (a mesh of 1 mm in steel needs 0.2 microseconds: a millisecond is 5000 steps and a mesh of a million elements is a job of an hour; the threads scale well here, as there is no factorisation), the contact by the penalty or the kinematic method on the surfaces that are found at every step, the hourglass control for the one-point elements, the energy as a check (the total energy must be constant within a per cent) | good for the global response (the force in time, the deformation); the contact forces are noisy; the results depend on the time step and on the damping | Taylor's bar impact (the final length and the radius of the mushroom, the Wilkins-Guinan tests), the impact of a bar on a bar (the wave speed, the reflection), a sphere that falls on an elastic plate | 20 to 30 days |
+| **Materials that depend on the rate of strain, and fracture by erosion of the elements** (a ball against a tilted laminated glass) | a law with the rate (Johnson-Cook for metals, Cowper-Symonds as a factor of the yield; a viscoelastic law for the plastics), a damage law and a criterion of failure (the strain at break, or a stress and a time for glass), the **deletion of the elements** that fail (their stiffness and mass go, the contact must find the new surface), the layers of the glass and of the interlayer (PVB) as solids or shells with the join between them, the mass of the deleted elements is kept or not | qualitative: the crack path depends on the mesh (a crack follows the faces of the elements), the loss of mass and energy at the deletion must be told; the strength of glass is a statistical thing of its surface flaws, so one run says what can happen, not what will | a bar that is cut by a tension (the force-displacement curve against a mesh refinement: it converges to the energy of the failure only with a regularisation, so the deletion is tied to a length), the penetration of a plate by a projectile with the ballistic limit of Recht and Ipson (the residual speed against the impact speed); the glass: an experiment | 30 to 45 days after the explicit dynamics |
+
+Not planned in these kinds: a model of the real fracture of glass (the cohesive zones, the phase field), which is research; the answer for such a case is an estimate with its limits said.
+
+### 2.3 A common design for the later kinds
+
+All of them share a few things: the **nonlinear solver** (Newton with load steps, the tangent matrix from the elements, the same sparse factorisation with the ordering by METIS: the pattern of the matrix does not change between the steps, so the ordering and the symbolic analysis are made once), the **mass matrix**, the **element library** (tetrahedra with ten nodes now; shells and a few solid elements later), the **result surface with a scale of the movement and several frames** (a mode shape or a step of the dynamics is a frame: the renderer takes a movement per vertex now and a swing between two shapes; a list of frames costs a buffer per frame), the **progress and the cancel** (a job in the background, D131) and the **log of the times of the stages** (D128). The first group (2.1) is the better first step: the linear buckling and the frequencies share one eigen solver and add no new theory to the elements; the large deflections and the plasticity share the Newton solver; the shells are independent of both and are the biggest gain for a wing.
 
 ## 3. A virtual wind tunnel (a plan)
 
@@ -238,6 +272,91 @@ machine (5.6 s in the release build); the largest movement 0.223 mm at the top o
 
 Started at 1.1 mm (64 886 elements: 28.69 MPa at (7.4, -18.1, 5.3) mm; the refinement gives 29.43 MPa with 80 944 elements) the check ends with NOT SETTLED (not checked) because the first mesh took 52 s: the check is limited to 90 s.
 The example `examples/live/bracket.py` (1200 N sideways, the bracket with a rib that the agent makes thicker): with no rib the safety factor is 1.73 (SETTLED), with a rib of 4 mm 4.84 (SETTLED).
+
+### The places that are not believed (D125)
+
+A place is **singular** (the stress of the calculation there grows without limit with every smaller element, so it is not counted in the safety) only when it really is one: the edge where a **held** face ends, a **sharp
+inner (re-entrant) edge** (the normals of the two faces differ by more than 30 degrees and the material is on the inside of the corner: a rounded transition is not one, and the edge of a face that is tangent to its neighbour is not
+one), and a **force on an edge or at a point with no width**. The end of a **load that is spread over a face is not** a singularity (the stress is finite there). Before 0.5.0 every edge of a loaded or held face was taken for one, with a reach of two elements,
+and the whole bend of the bracket was left out of the safety (the result was 8.8 MPa and the safety 31.4 where the bend carries 14.2 MPa and the safety is about 19: dangerously optimistic).
+
+The **reach** of a singular piece (how far from the edge the stress is left out of the number that is believed) is the size of the element, but not more than a quarter of the thickness of the body there (found by three rays from the edge into the body),
+and not less than a third of the element. For the **check of the settling** another, wider reach is used (half of the thickness, whatever the elements), so that the number that is followed does not move onto the corner of a support when the mesh is
+refined (the nodes one element from a corner of a support keep growing). Both numbers are told: the stress and the safety **without** the singular places (the safety) and **with** them (the peak); when they differ by more than 20 % the panel and the answer
+say so and advise a round or a spread of the support or the force. A place is told once, with the kind that matters most (a force with no width, the end of a support, a sharp inner edge), and the places in the view do not cover each other's texts.
+
+| the bracket of the examples, the bottom held, 100 N along +X on the wall | the stress that is believed | where | safety |
+|---|---|---|---|
+| before (3 mm), the bend left out | 8.8 to 10.1 MPa | the plate far from the bend | 27 to 31 |
+| after, 3 mm (10 757 elements) | 14.21 MPa | (6.6, -26.7, 5.8) in the bend | 19.42 |
+| after, 1.5 mm (24 282 elements) | 14.55 MPa | (7.1, -13.1, 5.5) in the bend | 18.97 |
+| the places that are told (3 mm) | the end of the support at (6.9, -16.7, 0.1): 9.1 MPa; at (6.9, -3.9, 0.1): 8.4 MPa | | |
+
+The test `the_bend_of_the_bracket_is_not_taken_for_a_singular_place` checks the case (the believed stress lies above the bottom of the plate, no place is told twice, no end of a load is told). The settling of the example (the load on the top of the wall, as the
+panel does it) is SETTLED at three rounds at most (the limit is three rounds now, not four): 1.33 mm: 26.05, 29.12, 29.26 MPa (0.5 % between the last two); 2 mm: 27.29, 27.15, 28.59, 29.07 MPa.
+The hose adapter (PLA, 100 N along +X on the cylinder #25, #4 held, 4.5 mm): the collar is rounded (R 2) and no inner edge is told there; the two places that are told as inner edges are the steps of the upper nipple at z = 70 mm, which are
+really sharp (a radius of 0 between the barb and the tube: `build.txt` rounds only the collar); the calculation says the walls (4 mm) are thinner than two elements of 4.5 mm at 63 % of the surface, which is true.
+
+### Thin walls, the size chosen by the program, curved faces (D126)
+
+A body with walls of a millimetre and a half (the tunnel of the aircraft model: 245 x 195 x 78 mm, 159 000 mm3, the 10th smallest part of the thickness is 1.5 mm) could not be calculated: the size that was chosen (a twentieth of the longest side, 12 mm)
+made slivers on the walls, 1085 corner nodes of the mesh belonged to no element, their rows of the matrix were empty, and the answer was "the body can move as a whole" for **every** held face (the large flat face as well as the narrow strip of the loft). The
+causes and the cures: a node that no element uses is taken out of the mesh; the size that is chosen follows the thickness (the tenth smallest of the thickness found by rays from the surface), within a mesh of about 100 000 elements (the tunnel: 3.2 mm, 95 249
+elements, 125 s on a busy computer); a mesh that cannot be solved is made again with elements 0.6 times as large (twice) when the size was chosen by the program; the answer to a failure says how many nodes are held and that a face narrower than the element
+needs smaller elements; the warning "the wall is thinner than two elements at N % of the surface" comes from the rays and replaces the one that looked at the box of the body only. A loft with one curved face held and a force on another: the test
+`a_support_on_a_curved_face_of_a_loft_holds_the_body_and_a_force_on_a_curved_face_is_carried`. The reaction that the check of the forces prints now takes the load that lies on a held node (the rim of a loaded face that is also held) into account: it was
+0.85 % short of the applied force for a body held along the whole side.
+
+### One force on many faces (D127)
+
+A force on several faces is **one** force, the **total**, shared among them by the areas (`Load::ForceMany`); "on each" makes the full force act on every face. A pressure on several faces is one row. The held faces of the same directions are one row.
+The faces are marked by Ctrl+click, by a rectangle (the check box "Rectangle takes faces": from left to right what is inside, from right to left also what the rectangle crosses), by "Select similar faces" (the same kind and lie: the same plane normal,
+the same axis and radius), and in the MCP and the setup file by `faces:3,5,9-12` and `like:<selector>`. A plate 120 x 40 x 6 with 30 holes: `like` takes 30 faces, a force of 300 N on them is 300 N applied and 300.000 N of the reactions (the check
+`one_force_on_thirty_faces_is_one_force_shared_by_their_areas_and_the_reactions_equal_it`), "on each" is 9000 N.
+
+### Threads: where the time goes, and what a thread does (D128)
+
+The factorisation of the library `faer` runs the supernodes one after the other and splits only the dense blocks inside one among the threads; for the blocks of these sizes (the fronts have hundreds of rows) the threads wait for each other more than they work.
+Measured on the bracket at 1.5 mm (24 282 elements, 125 415 unknowns) on a computer with a load of 28 on 20 cores (the times of a busy machine; the quiet Ryzen 7 3700X of the person showed the same order: four threads as slow as one, sixteen slower):
+
+| threads | matrix | order (METIS) | analysis of the structure | factorisation | substitution | stress | mesh (Netgen, one thread) |
+|---|---|---|---|---|---|---|---|
+| 1 | 2.17 s | 0.90 s | 0.32 s | 5.64 s | 0.20 s | 0.12 s | 5.39 s |
+| 2 | 1.29 s | 1.13 s | 0.36 s | 8.50 s | 0.20 s | 0.11 s | 5.36 s |
+| 4 | 0.66 s | 1.16 s | 0.32 s | 11.72 s | 0.42 s | 0.11 s | 5.78 s |
+| 8 | 0.47 s | 1.04 s | 0.25 s | 29.33 s | 0.47 s | 0.11 s | 5.64 s |
+| 16 | 0.54 s | 0.79 s | 0.29 s | 65.19 s | 0.54 s | 0.12 s | 5.18 s |
+
+So the **factorisation is given one thread** (the automatic choice is the fastest measured, 1; `ROLIDIUM_FEA_THREADS=n` sets the threads of every stage, which is how the table was made), and the stages that scale are parallel: the matrix is put together by up to eight threads
+(by the number of cores, or by the setting "Calculation threads" of the program when it is not "Auto", or by `ROLIDIUM_FEA_THREADS`; the parts are joined in the order of the elements, so the sums are the same). The mesh is made by Netgen on one thread and is the largest part for meshes
+under 25 000 elements (5 s of 12 s here), the factorisation the largest above that. Every calculation writes one line to the log (`rolidium.log`): the number of elements, nodes, unknowns and threads and the time of the mesh, the matrix, the order, the analysis of the structure, the factorisation, the
+substitution and the stress, for every mesh of the check (for example `mesh 2 of 1.33 mm: analysis: 37077 elements, ... 1 threads; mesh 8.71 s, matrix 0.80 s, ...`), and the report of `analyze` has the same line (`Stages:`).
+
+### Merging bodies that touch (D129)
+
+The merge of the bodies of the router that touch (the clamp of the spindle and the housing: coaxial round faces) was refused with "move one body by 0.01 mm". The kernel failed twice: the exact operation, and the alternatives, which were not tried when the independent
+check of the common volume had nothing to give (the bodies share no volume). Now the merge tries a fuzzy value that grows (1e-4, 1e-3, 1e-2, 0.05, 0.1, 0.25 mm) and the gluing of the faces that lie on each other (shift and full, with and without the fuzzy value), **on copies of the shapes**
+(a boolean operation with a fuzzy value raises the tolerances of the edges and vertices of its arguments in the shapes themselves, and the body in the document, which shares them, then meshed with gaps: this was found by the test, and is the reason for the copies), takes the first
+result whose volume is possible (the sum of the two, up to two thousandths more where the gap between faces is filled; the safety net of the document allows the same), and says so only when nothing helps. The test `the_pairs_of_the_machine_that_touch_are_merged` merges all
+100 touching pairs of the router (the file of the demo is opened, not changed) and `the_clamp_of_the_spindle_and_the_housing_are_merged_without_moving_anything` the pair of the report (the fuzzy value 0.05 mm).
+
+### The static test of a beam like a wing (D130, the test `a_load_along_the_span_bends_the_cantilever_as_the_beam_theory_says`)
+
+The cantilever 100 x 10 x 10 mm of steel, 1000 N in all along the span on the top, the tip deflection against the integral of the deflections of the point loads (Euler and Bernoulli, `P s^2 (3 L - s) / 6 E I`):
+
+| distribution | beam theory | result | error |
+|---|---|---|---|
+| uniform | 0.7143 mm | 0.7149 | +0.08 % |
+| linear to zero at the tip | 0.3810 mm | 0.3827 | +0.46 % |
+| elliptic | 0.5526 mm | 0.5541 | +0.27 % |
+| a table (1 at the root, 0.8 in the middle, 0.1 at the tip) | 0.4810 mm | 0.4824 | +0.28 % |
+
+The total of the load is exactly 1000 N in every case. A virtual gauge on the top at 20 mm from the root, along the beam: 909 microstrain against 914 by `M c / E I` (0.5 %); the ultimate reserve factor is the ultimate strength over 1.5 times the stress that is believed.
+
+### Jobs in the background for the agent (D131)
+
+Any tool of the MCP takes `background`: the answer comes at once, `job_status` tells how far it is (for `analyze`: "Finer mesh, round 2 of 3 (502 places)") and gives the answer at the end as if the tool had been called without `background`, `job_cancel` stops it. No other tool is
+carried out while a job runs (the answer says so). The test `an_analysis_runs_in_the_background_and_its_answer_comes_by_job_status` runs an analysis that way and `a_job_is_cancelled` stops one.
 
 ## References (textbooks and papers; no source code of other programs was read)
 

@@ -283,6 +283,16 @@ Not built (D91). If it is ever made, these are the rules: off by default; listen
 an address that is new; the header `Origin` checked; one agent at a time; everything in the log; the rules of the MCP unchanged (files only under `--root`, no commands, no network from the program); outside the home
 network only through a VPN or an SSH tunnel.
 
+## The next series after 0.5.0 (the plan, D132, D133)
+
+1. **Stable face numbers** through the history of the kernel (D133) and, on them, the **hole** and the **spline** as links with parameters that can be changed in the window and by the MCP (amends D105); the points of a spline can be moved after it is made. About 15 days.
+2. **Natural frequencies and linear buckling** (docs/SIMULATION.md 2.1): one eigen solver over the factorisation that is there; the mode shapes drawn as the swing of the result; the checks are the cantilever beam, the Euler column and the plate of Timoshenko and Gere. 10 to 14 days.
+3. **Shell elements** for thin-walled structures (the skin of a wing): the middle surface of a thin body, MITC triangles, the join of a shell and a solid; the checks are the roof of Scordelis and Lo, the pinched cylinder and the hemisphere of MacNeal and Harder. 15 to 25 days.
+4. **A nonlinear solver** (the total Lagrangian formulation with Newton and load steps): the large deflections of a wing tip, then the plasticity up to failure (J2, a hardening curve), then the static contact (a bolt in a hole, a snap fit, a press fit). 40 to 65 days.
+5. **Explicit dynamics with contact** (a drop test of a print), the materials that depend on the rate of strain, the erosion of elements (an impact on a laminated glass). 50 to 80 days; the results are qualitative and say so.
+6. **A parallel factorisation** by the tree of elimination (a solver of our own) if the sizes of the problems need it (D128); a computer with many cores gives nothing now for the factorisation.
+7. **The merge of many bodies** by a tree of the groups that touch, **the faces of the analysis in the setup of the MCP by the numbers that last**, and a 100 000 element calculation on gandalf with the table of the threads.
+
 ## After 0.3.2
 
 * **Meshes made of small details (body-edc.stl)** become flat faces only: the cylinders, spheres and tori are found, but the faces do not sew together (113 edges stay open at the tolerance 0.05); the case is kept for after the release.
