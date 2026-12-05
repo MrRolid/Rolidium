@@ -11,6 +11,7 @@ USAGE:
     rolidium-cli exec \"<command>\" ...   run commands given on the command line
     ... --file model.rolidium           (run/exec) open the file first if it exists and save it afterwards
     rolidium-cli analyze <setup.txt>    strength analysis of a body (a prototype; `analyze help`, docs/SIMULATION.md)
+    rolidium-cli analyze-bench          the speed of the strength analysis on this machine (stages, threads, memory), written to a file to send
     rolidium-cli bench                  measure the performance targets
     rolidium-cli times [machine|open]   table of the times of the main operations, with their stages (machine: only the small operations in the big document)
     rolidium-cli --version
@@ -51,6 +52,8 @@ pub fn cli(mut args: Vec<String>) -> i32 {
             0
         }
         Some("analyze") => crate::analyze::entry(args[1..].to_vec()),
+        Some("analyze-bench") => crate::bench_analysis::run(&args[1..]),
+        Some("analyze-once") => crate::bench_analysis::once(&args[1..]),
         Some("bench") => crate::bench::run(),
         Some("times") => crate::bench::times(args.get(1).map(String::as_str)),
         Some("help") | Some("--help") | Some("-h") | None => {

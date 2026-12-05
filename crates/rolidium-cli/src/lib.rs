@@ -50,6 +50,7 @@ use std::path::{Path, PathBuf};
 
 pub mod analyze;
 pub mod bench;
+pub mod bench_analysis;
 pub mod describe;
 pub mod entry;
 mod links_cmd;

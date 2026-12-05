@@ -285,3 +285,65 @@ fn facets_of_the_surface() {
         println!("size {size}: {} triangles, kink hist (<0.5,<1,<2,<4,<8,<16,more) {:?}, max {:.1} deg", s.triangles.len(), &hist[..7], maxa);
     }
 }
+
+/// More threads give the same numbers as one (D134): the movements agree to 1e-8 of the largest, the stress to 1e-8.
+#[test]
+fn the_threads_of_the_factorisation_give_the_same_numbers_as_one() {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let text = "model models/01-bracket.rolidium\nmaterial aluminium 6061-T6\nsize 2\nfix face 1\nforce face 8 100 0 0\n";
+    let mut reference: Option<(Vec<f64>, f64, usize)> = None;
+    for threads in [1usize, 2, 4, 8] {
+        rolidium_fea::solve::set_thread_setting(threads);
+        let mut runner = Runner::new();
+        let a = run_setup(text, None, &base, &mut runner).unwrap().1;
+        println!(
+            "  {threads} threads: {} elements, factorisation {:.2} s ({} threads reported), matrix {:.2} s",
+            a.stats.elements, a.stats.factor_s, a.stats.threads, a.stats.assemble_s
+        );
+        let scale = a.displacement.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        match &reference {
+            None => reference = Some((a.displacement.clone(), a.max_von_mises, a.stats.elements)),
+            Some((u, vm, n)) => {
+                assert_eq!(*n, a.stats.elements, "the same mesh");
+                let worst = u
+                    .iter()
+                    .zip(&a.displacement)
+                    .fold(0.0f64, |m, (x, y)| m.max((x - y).abs()))
+                    / scale;
+                assert!(worst < 1e-8, "{threads} threads: the movements differ by {worst:e}");
+                assert!((vm - a.max_von_mises).abs() / vm < 1e-8, "{threads} threads: the stress differs");
+            }
+        }
+    }
+    rolidium_fea::solve::set_thread_setting(0);
+}
+
+/// The result of the check of the settling agrees with a uniformly fine mesh (D134): from 3 mm the check goes to a mesh of 21 000 to 30 000 elements, the uniform mesh of 0.95 mm has 85 000; the stress that is believed
+/// differs by less than 3 %, the jump from the round before the last is under 8 % (the first meshes are too coarse for the bend, which is what the rounds are for).
+#[test]
+#[ignore = "slow: a uniform mesh of 85 000 elements and the rounds"]
+fn the_refined_result_agrees_with_a_uniform_fine_mesh() {
+    use rolidium_cli::analyze::{parse_setup, solve_settled};
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let fine = {
+        let text = "model models/01-bracket.rolidium\nmaterial aluminium 6061-T6\nsize 0.95\nfix face 1\nforce face 8 100 0 0\n";
+        let mut runner = Runner::new();
+        let a = run_setup(text, None, &base, &mut runner).unwrap().1;
+        if a.peak_is_singular { a.max_von_mises_away } else { a.max_von_mises }
+    };
+    let mut runner = Runner::new();
+    runner.open_file(&base.join("models/01-bracket.rolidium")).unwrap();
+    let sf = parse_setup("material aluminium 6061-T6\nsize 3\nfix face 1\nforce face 8 100 0 0\n").unwrap();
+    let solid = runner.doc.bodies()[0].solid.clone();
+    let r = solve_settled(&sf, &solid, 3.0, false, &|_| {}, &|| false).unwrap();
+    println!("{}", r.text);
+    let last = &r.levels.last().unwrap().1;
+    let refined = if last.peak_is_singular { last.max_von_mises_away } else { last.max_von_mises };
+    println!("uniform 0.95 mm: {fine:.2} MPa, refined: {refined:.2} MPa");
+    assert!((refined - fine).abs() / fine < 0.03, "refined {refined}, uniform {fine}");
+    let n = r.levels.len();
+    let (prev, cur) = (rolidium_cli::analyze::believed_stress(&r.levels[n - 2].1), rolidium_cli::analyze::believed_stress(&r.levels[n - 1].1));
+    assert!((cur - prev).abs() / cur < 0.08, "the last two rounds differ: {prev} and {cur}");
+    // the labels and the panel say the same number
+    assert!((rolidium_cli::analyze::believed_stress(last) - refined).abs() < 1e-12);
+}
