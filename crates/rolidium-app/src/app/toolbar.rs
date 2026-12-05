@@ -18,6 +18,7 @@ enum Tb {
     Helix,
     Line3d,
     Trim,
+    Spline,
 }
 
 struct Item {
@@ -99,6 +100,19 @@ impl App {
                 why: None,
             });
             if t == SkTool::Axis {
+                items.push(Item {
+                    act: Tb::Spline,
+                    id: "spline",
+                    label: "Spline",
+                    key: "W",
+                    group: 1,
+                    selected: self.spline.on,
+                    why: if in_sketch {
+                        None
+                    } else {
+                        Some("Spline works in a sketch: press K to start one")
+                    },
+                });
                 // Trim: the piece of a shape between its nearest crossings goes (works in a sketch only)
                 items.push(Item {
                     act: Tb::Trim,
@@ -211,6 +225,7 @@ impl App {
             Tb::Mode3d => self.leave_sketch(),
             Tb::Helix => self.activate_helix(),
             Tb::Trim => self.toggle_trim(),
+            Tb::Spline => self.toggle_spline(),
             Tb::Line3d => {
                 self.line3.on = !self.line3.on;
                 if !self.line3.on {

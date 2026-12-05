@@ -596,7 +596,11 @@ impl App {
                         let r = ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Axis(i), d.0);
                         self.probe_widget(&format!("analysis_dir_{i}"), r.rect);
                     }
-                    let r = ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Normal, tr("into the face"));
+                    let r = ui.selectable_value(
+                        &mut self.analysis.dir_mode,
+                        DirMode::Normal,
+                        tr("into the face"),
+                    );
                     self.probe_widget("analysis_dir_normal", r.rect);
                     let r = ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Vector, tr("vector"));
                     self.probe_widget("analysis_dir_vector", r.rect);

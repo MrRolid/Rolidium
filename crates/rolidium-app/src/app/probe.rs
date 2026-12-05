@@ -196,6 +196,7 @@ impl App {
             "hover": hover,
             "analysis": self.analysis_probe(),
             "hole": self.hole_probe(),
+            "spline": self.spline_probe(),
             "hover_obj": self.hover_obj.map(|o| format!("{o:?}")),
             "link_pick": format!("{:?}", self.link_ui.pick),
             "multi_hint": self.multi_hint(),

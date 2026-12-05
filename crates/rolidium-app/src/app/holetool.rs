@@ -10,8 +10,8 @@ use crate::i18n::{tr, trf};
 use rolidium_cli::hole_cmd::SCREWS;
 use rolidium_doc::display::FaceMeta;
 use serde_json::json;
-use std::time::Duration;
 use std::sync::mpsc::{channel, Receiver};
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fit {
@@ -204,7 +204,11 @@ impl App {
                 let n = meta.normal.normalize_or_zero();
                 let denom = d.dot(n);
                 let c = meta.centroid.as_dvec3();
-                let hit = if denom.abs() > 1e-9 { o + d * ((c - o).dot(n) / denom) } else { c };
+                let hit = if denom.abs() > 1e-9 {
+                    o + d * ((c - o).dot(n) / denom)
+                } else {
+                    c
+                };
                 (b, hit, f)
             }
         };
@@ -253,7 +257,10 @@ impl App {
                 }
                 let k = 48;
                 for i in 0..k {
-                    let (a0, a1) = (i as f64 / k as f64 * std::f64::consts::TAU, (i + 1) as f64 / k as f64 * std::f64::consts::TAU);
+                    let (a0, a1) = (
+                        i as f64 / k as f64 * std::f64::consts::TAU,
+                        (i + 1) as f64 / k as f64 * std::f64::consts::TAU,
+                    );
                     out.push((*c + lift + (u * a0.cos() + v * a0.sin()) * r).as_vec3());
                     out.push((*c + lift + (u * a1.cos() + v * a1.sin()) * r).as_vec3());
                 }
@@ -314,8 +321,8 @@ impl App {
             .stack_size(128 << 20)
             .spawn(move || {
                 let r = (|| -> Result<(String, Document), String> {
-                    let mut server =
-                        rolidium_cli::mcp::Server::new(None, Duration::from_secs(120)).map_err(|e| e.to_string())?;
+                    let mut server = rolidium_cli::mcp::Server::new(None, Duration::from_secs(120))
+                        .map_err(|e| e.to_string())?;
                     let depth0 = doc.undo_depth();
                     server.runner.doc = doc;
                     let out = server.call_tool("add_hole", &args)?;

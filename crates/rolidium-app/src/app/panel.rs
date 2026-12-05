@@ -567,8 +567,10 @@ impl App {
             return;
         }
         // the Shell and Text tools choose faces for their own panel: the sizes of a face are not offered next to it
-        if matches!(self.tool, Tool::Shell | Tool::Text | Tool::Hole | Tool::Pattern | Tool::Mirror)
-            || self.link_ui.sk_open.is_some()
+        if matches!(
+            self.tool,
+            Tool::Shell | Tool::Text | Tool::Hole | Tool::Pattern | Tool::Mirror
+        ) || self.link_ui.sk_open.is_some()
         {
             self.dim.key.clear();
             self.dim.dismissed.clear();

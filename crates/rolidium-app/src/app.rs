@@ -27,7 +27,6 @@ use std::time::Instant;
 
 mod analysis_ui;
 mod analysis_view;
-mod holetool;
 mod bench;
 mod bodydims;
 mod boxselect;
@@ -44,6 +43,7 @@ mod files;
 mod filltool;
 mod guide_ui;
 mod history;
+mod holetool;
 mod jointool;
 mod linktool;
 mod live;
@@ -72,6 +72,7 @@ mod shapedrag;
 mod shelltool;
 mod snap;
 mod sources;
+mod splinetool;
 mod texttool;
 mod toolbar;
 mod trimtool;
@@ -300,6 +301,7 @@ pub struct App {
     section: viewmodes::SectionUi,
     text: texttool::TextUi,
     hole: holetool::HoleUi,
+    spline: splinetool::SplineUi,
     /// How many vertices of curves the last uploaded layers hold (for the self-test: what is drawn must match the document).
     drawn_curve_vertices: usize,
     /// The line vertices of the blue preview of a pattern of sketch shapes that were drawn last (the probe and the tests read it).
@@ -649,6 +651,7 @@ impl App {
             section: Default::default(),
             text: Default::default(),
             hole: Default::default(),
+            spline: Default::default(),
             drawn_curve_vertices: 0,
             drawn_sk_preview: 0,
             status: Status {
@@ -2641,6 +2644,7 @@ impl App {
     }
 
     fn leave_sketch(&mut self) {
+        self.spline_cancel();
         self.trim.on = false;
         self.trim.preview = None;
         if self.sk.take().is_some() {
@@ -3105,8 +3109,13 @@ impl App {
             }
             return;
         }
+        if self.sk.is_some() && self.spline_key(key) {
+            return;
+        }
         if self.sk.is_some() {
             match key {
+                // W: the Spline tool (a smooth curve through points); W is the Sweep outside a sketch
+                Key::W => self.toggle_spline(),
                 Key::L => self.sk.as_mut().unwrap().set_tool(SkTool::Line),
                 Key::R => self.sk.as_mut().unwrap().set_tool(SkTool::Rect),
                 Key::C => self.sk.as_mut().unwrap().set_tool(SkTool::Circle),
@@ -4221,6 +4230,7 @@ impl App {
         self.empty_hint_paint(ui, rect);
         self.view_mode_chip_paint(ui, rect);
         self.trim_paint(ui, rect);
+        self.spline_paint(ui, rect);
         self.plane_move_paint(ui, rect);
         self.plane_at_paint(ui, rect);
         self.paint_curve_ends(ui, rect);
@@ -4529,8 +4539,20 @@ impl App {
             (true, Some((o, d))) => plane.ray_hit(o.as_dvec3(), d.as_dvec3()),
             _ => None,
         };
+        // the Spline tool: choosing a drawing tool ends it; while it is on, the pointer is for it alone
+        let tool_now = sm.tool;
+        if self.spline.on && tool_now != SkTool::None {
+            self.spline_cancel();
+        }
+        if self.spline.on {
+            let raw = hit.map(|(r, _)| r);
+            let mpp = raw.map_or(1.0, |r| self.mm_per_px(&plane, r, rect));
+            if self.spline_input(resp, raw, mpp, rect, pointer) {
+                return;
+            }
+        }
         // the Trim tool: choosing a drawing tool ends it; while it is on, the pointer is for it alone
-        if self.trim.on && sm.tool != SkTool::None {
+        if self.trim.on && tool_now != SkTool::None {
             self.trim.on = false;
             self.trim.preview = None;
         }
@@ -6444,6 +6466,7 @@ impl eframe::App for App {
         prof!("section_panel", self.section_panel(&ctx, vr));
         prof!("text_panel", self.text_panel(&ctx, vr));
         self.hole_panel(&ctx, vr);
+        self.spline_panel(&ctx, vr);
         prof!("busy_overlay", self.busy_overlay(&ctx, vr));
         self.crash_offer_window(&ctx);
         self.live_overlay(&ctx, vr);

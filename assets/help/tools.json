@@ -577,6 +577,18 @@
     "animation": null
   },
   {
+    "id": "spline",
+    "title": "Spline",
+    "shortcut": "W",
+    "text": "Draws a smooth curve through points in a sketch. Click the points, drag a point to move it, drag the square handle at an end to set the direction in which the curve leaves the first point or arrives at the last. Choose an open curve, a closed one, or an open one closed by a straight line between its ends (the half of a symmetric section). Enter makes the curve. It is a chain of arcs with the same tangent at every point, so it works with the pull, the revolve, the loft and the sweep.",
+    "tips": [
+      "Fewer points that follow the shape well are better than many that zigzag.",
+      "Backspace takes the last point away, Esc leaves the tool."
+    ],
+    "illustration": "spline.svg",
+    "animation": null
+  },
+  {
     "id": "xray",
     "title": "X-ray",
     "shortcut": "Q",
