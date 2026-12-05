@@ -308,3 +308,80 @@ fn one_force_on_thirty_faces_is_one_force_shared_by_their_areas_and_the_reaction
     assert!((each.applied[2] + 300.0 * like.len() as f64).abs() < 1e-3, "{:?}", each.applied);
     assert!((each.reaction[2] - 300.0 * like.len() as f64).abs() < 1.0);
 }
+
+/// The cantilever 100 x 10 x 10 of steel with the total force `f` (down) along the span on the top: the tip deflection that Euler and Bernoulli give for the distribution `w(x)` (the point load P at s gives
+/// P s^2 (3 L - s) / 6 E I at the tip, summed over the distribution), and the strain of a gauge near the root.
+fn span_cantilever(shape: rolidium_fea::SpanShape) -> (Analysis, Setup) {
+    let solid = bar(100.0, 10.0, 10.0);
+    let size = 2.5;
+    let surface = surface_of(&solid, size).unwrap();
+    let index = SurfaceIndex::new(&surface, size);
+    let at = |p: [f64; 3]| face_near(&surface, &index, p);
+    let setup = Setup {
+        material: by_name("steel S235").unwrap(),
+        size,
+        supports: vec![Support { face: at([0.0, 5.0, 5.0]), x: true, y: true, z: true }],
+        loads: vec![Load::Span {
+            faces: vec![at([50.0, 5.0, 10.0])],
+            axis: 0,
+            shape,
+            force: [0.0, 0.0, -1000.0],
+        }],
+        print: None,
+        refine: Vec::new(),
+    };
+    (analyze(&surface, &setup, &|| false).unwrap(), setup)
+}
+
+/// The tip deflection of the cantilever under the load `1000 N * w(s) / integral of w`, by the integral of the deflections of the point loads.
+fn beam_tip(w: &dyn Fn(f64) -> f64) -> f64 {
+    let n = 2000;
+    let ds = 100.0 / n as f64;
+    let total: f64 = (0..n).map(|i| w((i as f64 + 0.5) * ds) * ds).sum();
+    (0..n)
+        .map(|i| {
+            let s = (i as f64 + 0.5) * ds;
+            1000.0 * w(s) * ds / total * s * s * (3.0 * 100.0 - s) / (6.0 * EI)
+        })
+        .sum()
+}
+
+#[test]
+fn a_load_along_the_span_bends_the_cantilever_as_the_beam_theory_says() {
+    use rolidium_fea::SpanShape;
+    let cases: Vec<(&str, SpanShape, Box<dyn Fn(f64) -> f64>)> = vec![
+        ("uniform", SpanShape::Uniform, Box::new(|_| 1.0)),
+        ("linear to zero at the tip", SpanShape::Linear { tip: 0.0 }, Box::new(|s| 1.0 - s / 100.0)),
+        ("elliptic", SpanShape::Elliptic, Box::new(|s| (1.0 - (s / 100.0).powi(2)).max(0.0).sqrt())),
+        ("a table", SpanShape::Table(vec![(0.0, 1.0), (50.0, 0.8), (100.0, 0.1)]), Box::new(|s| if s < 50.0 { 1.0 - 0.2 * s / 50.0 } else { 0.8 - 0.7 * (s - 50.0) / 50.0 })),
+    ];
+    for (name, shape, w) in cases {
+        let (a, _) = span_cantilever(shape);
+        let want = beam_tip(&*w);
+        let err = (a.max_displacement - want) / want * 100.0;
+        println!("{name}: tip {:.4} mm, beam theory {want:.4} mm, {err:+.2} %; applied {:?}", a.max_displacement, a.applied);
+        assert!((a.applied[2] + 1000.0).abs() < 1e-6, "the total of the load is the total asked for: {:?}", a.applied);
+        assert!(err.abs() < 4.0, "{name}: {err} %");
+    }
+}
+
+#[test]
+fn a_virtual_gauge_reads_the_strain_of_the_beam_and_the_ultimate_reserve_is_counted() {
+    use rolidium_fea::{gauge_results, Gauge, SpanShape};
+    let (a, setup) = span_cantilever(SpanShape::Uniform);
+    // q = 10 N/mm; at x = 20 the moment is q (L - x)^2 / 2; the top fibre is 5 mm from the axis: strain = M c / E I
+    let q: f64 = 10.0;
+    let x: f64 = 20.0;
+    let m = q * (100.0 - x).powi(2) / 2.0;
+    let want_strain = m * 5.0 / EI * 1e6;
+    let r = gauge_results(&a, &setup, &[Gauge { at: [x, 5.0, 10.0], dir: Some([1.0, 0.0, 0.0]) }]);
+    let g = &r[0];
+    println!("gauge: {:.0} microstrain, beam theory {want_strain:.0}, stress {:.1} MPa, movement {:?}", g.microstrain.unwrap(), g.stress_along.unwrap(), g.displacement);
+    assert!((g.microstrain.unwrap() - want_strain).abs() / want_strain < 0.08, "{} against {want_strain}", g.microstrain.unwrap());
+    assert!((g.stress_along.unwrap() - want_strain * 1e-6 * 210_000.0).abs() / (want_strain * 1e-6 * 210_000.0) < 0.12);
+    // the ultimate reserve: the ultimate strength over 1.5 times the stress that is believed
+    let believed = if a.peak_is_singular { a.max_von_mises_away } else { a.max_von_mises };
+    let want = setup.material.ultimate / (1.5 * believed);
+    assert!((a.safety_ultimate - want).abs() < 1e-9, "{} against {want}", a.safety_ultimate);
+    assert!(a.safety_ultimate < a.safety * setup.material.ultimate / setup.material.yield_strength, "1.5 times the load costs");
+}

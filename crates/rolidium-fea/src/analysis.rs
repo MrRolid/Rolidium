@@ -9,6 +9,9 @@ use crate::mesh::{jacobian, mesh_body, FeaError, TetMesh, GAUSS_A, GAUSS_B, TET_
 use crate::surface::{cross, dot, len, sub, SurfaceMesh, V3};
 use std::time::Instant;
 
+/// The ultimate load over the limit load (the load that is applied is the limit load, the largest that the structure meets in service).
+pub const ULTIMATE_FACTOR: f64 = 1.5;
+
 /// A face of the body that is held: the components of the movement that are taken away (all three: fixed; one or two: the face slides, which is how a symmetry is said).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Support {
@@ -16,6 +19,46 @@ pub struct Support {
     pub x: bool,
     pub y: bool,
     pub z: bool,
+}
+
+/// How the load of a wing or a beam is spread along the span, from the root (0) to the tip (1) of the faces that carry it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpanShape {
+    /// The same per unit of span.
+    Uniform,
+    /// Linear from the root to the tip: the intensity at the tip over the intensity at the root.
+    Linear { tip: f64 },
+    /// An ellipse: the intensity is the square root of one minus the square of the distance from the root over the span (the ideal lift of a wing, Schrenk's approximation is its mean with the chord).
+    Elliptic,
+    /// A table: pairs (the coordinate along the axis in mm, the relative intensity), joined by straight lines.
+    Table(Vec<(f64, f64)>),
+}
+
+impl SpanShape {
+    /// The relative intensity at the coordinate `c` of a span from `lo` to `hi`.
+    pub fn intensity(&self, c: f64, lo: f64, hi: f64) -> f64 {
+        let eta = if hi > lo { ((c - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
+        match self {
+            SpanShape::Uniform => 1.0,
+            SpanShape::Linear { tip } => (1.0 + (tip - 1.0) * eta).max(0.0),
+            SpanShape::Elliptic => (1.0 - eta * eta).max(0.0).sqrt(),
+            SpanShape::Table(t) => {
+                if t.is_empty() {
+                    return 1.0;
+                }
+                if c <= t[0].0 {
+                    return t[0].1.max(0.0);
+                }
+                for w in t.windows(2) {
+                    if c <= w[1].0 {
+                        let f = if w[1].0 > w[0].0 { (c - w[0].0) / (w[1].0 - w[0].0) } else { 0.0 };
+                        return (w[0].1 + (w[1].1 - w[0].1) * f).max(0.0);
+                    }
+                }
+                t[t.len() - 1].1.max(0.0)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +69,9 @@ pub enum Load {
     Pressure { face: u32, pressure: f64 },
     /// A force in newtons that is the TOTAL on several faces: it is shared among them by the size of their areas (one force, not one for every face).
     ForceMany { faces: Vec<u32>, force: V3 },
+    /// A force in newtons that is the TOTAL on the faces of a wing or a beam and varies along the span (the axis `axis`, 0 to 2): the faces are cut into strips across the span, a strip carries the part of the total that
+    /// the shape says (`SpanShape`), and inside a strip the force is shared by the area. The load of a wing in a static test is of this kind: the lift per unit of span is not even.
+    Span { faces: Vec<u32>, axis: usize, shape: SpanShape, force: V3 },
     /// A force in newtons on an edge or at a point: `curve` is the polyline of the edge (one point: a vertex). It is spread over the surface within half of `width` from it (the size of the contact: a line or
     /// a point that carries a force has an infinite stress in the theory). A `width` that the elements cannot resolve (under two of them) is not believed: the force is spread over the elements next to
     /// the curve and the place is left out of the stress that is believed, like the end of a support.
@@ -37,7 +83,7 @@ impl Load {
     pub fn face(&self) -> Option<u32> {
         match self {
             Load::Force { face, .. } | Load::Pressure { face, .. } => Some(*face),
-            Load::ForceMany { .. } | Load::ForceNear { .. } => None,
+            Load::ForceMany { .. } | Load::Span { .. } | Load::ForceNear { .. } => None,
         }
     }
 
@@ -45,7 +91,7 @@ impl Load {
     pub fn faces(&self) -> Vec<u32> {
         match self {
             Load::Force { face, .. } | Load::Pressure { face, .. } => vec![*face],
-            Load::ForceMany { faces, .. } => faces.clone(),
+            Load::ForceMany { faces, .. } | Load::Span { faces, .. } => faces.clone(),
             Load::ForceNear { .. } => Vec::new(),
         }
     }
@@ -153,6 +199,11 @@ pub struct Analysis {
     pub max_displacement_at: V3,
     /// Yield strength over the largest von Mises stress that can be believed (away from the singular places).
     pub safety: f64,
+    /// The ultimate load is this many times the limit load that was applied (a static test of a structure: 1.5, the usual factor of safety of aircraft structures).
+    pub ultimate_factor: f64,
+    /// Ultimate strength of the material over the largest stress at the ultimate load (the stress that can be believed times `ultimate_factor`): 1 or more means that the part carries the ultimate load without breaking
+    /// (the stress is that of the linear calculation: where the part would yield before that, the real stress is lower and the number is on the safe side for strength, not for deflection).
+    pub safety_ultimate: f64,
     /// Yield strength over the largest von Mises stress of all, the singular places included (the same as `safety` when the largest stress is not in one).
     pub safety_with_singular: f64,
     /// For a printed part: the strength across the layers over the largest tension across them (None when nothing pulls across the layers).
@@ -578,6 +629,59 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                     }
                 }
             }
+            Load::Span { faces, axis, shape, force: f } => {
+                let tris: Vec<&crate::mesh::BoundaryTri> = mesh.boundary.iter().filter(|b| faces.contains(&b.face)).collect();
+                let area_of = |b: &crate::mesh::BoundaryTri| {
+                    triangle_area_normal(
+                        mesh.nodes[b.nodes[0] as usize],
+                        mesh.nodes[b.nodes[1] as usize],
+                        mesh.nodes[b.nodes[2] as usize],
+                    )
+                    .0
+                };
+                let coord = |b: &crate::mesh::BoundaryTri| {
+                    (0..3).map(|k| mesh.nodes[b.nodes[k] as usize][*axis]).sum::<f64>() / 3.0
+                };
+                let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+                for b in &tris {
+                    for k in 0..3 {
+                        let c = mesh.nodes[b.nodes[k] as usize][*axis];
+                        lo = lo.min(c);
+                        hi = hi.max(c);
+                    }
+                }
+                if tris.is_empty() || hi <= lo {
+                    return Err(FeaError::Invalid("The faces of the load along the span have no extent along the axis".into()));
+                }
+                // the strips across the span
+                const STRIPS: usize = 48;
+                let strip_of = |c: f64| (((c - lo) / (hi - lo)) * STRIPS as f64).floor().clamp(0.0, STRIPS as f64 - 1.0) as usize;
+                let mut strip_area = [0.0f64; STRIPS];
+                for b in &tris {
+                    strip_area[strip_of(coord(b))] += area_of(b);
+                }
+                // the weight of a triangle: the intensity of its strip times its share of the area of the strip; the weights are scaled to the total
+                let mut weights: Vec<f64> = Vec::with_capacity(tris.len());
+                for b in &tris {
+                    let k = strip_of(coord(b));
+                    let mid = lo + (k as f64 + 0.5) * (hi - lo) / STRIPS as f64;
+                    let w = shape.intensity(mid, lo, hi) * area_of(b) / strip_area[k].max(1e-30);
+                    weights.push(w);
+                }
+                let total_w: f64 = weights.iter().sum();
+                if total_w <= 0.0 {
+                    return Err(FeaError::Invalid("The load along the span is zero everywhere on the faces".into()));
+                }
+                for (b, w) in tris.iter().zip(&weights) {
+                    for &n in &b.nodes[3..] {
+                        for c in 0..3 {
+                            let v = f[c] * w / total_w / 3.0;
+                            force[3 * n as usize + c] += v;
+                            applied[c] += v;
+                        }
+                    }
+                }
+            }
             Load::ForceNear {
                 curve,
                 force: f,
@@ -978,6 +1082,12 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         max_displacement: max_u,
         max_displacement_at: at_u,
         safety,
+        ultimate_factor: ULTIMATE_FACTOR,
+        safety_ultimate: if basis > 0.0 {
+            setup.material.ultimate / (ULTIMATE_FACTOR * basis)
+        } else {
+            f64::INFINITY
+        },
         safety_with_singular,
         safety_across_layers: safety_across,
         safety_across_at: across_at,
@@ -1122,4 +1232,132 @@ fn singular_places(
 
 fn list(v: &[u32]) -> String {
     v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")
+}
+
+
+/// A virtual strain gauge: a point on the part, and the direction in which the strain is read (None: the three directions of the axes and the stress only).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gauge {
+    pub at: V3,
+    pub dir: Option<V3>,
+}
+
+/// What a virtual strain gauge reads.
+#[derive(Debug, Clone)]
+pub struct GaugeResult {
+    pub at: V3,
+    pub dir: Option<V3>,
+    /// The strain tensor of the element that the point lies in (xx, yy, zz, yz, zx, xy; the shear as the engineering strain).
+    pub strain: [f64; 6],
+    /// The strain along `dir`, in microstrain (millionths), what a real gauge reads (None without a direction).
+    pub microstrain: Option<f64>,
+    /// The stress at the point (xx, yy, zz, yz, zx, xy; MPa) from the smoothed field, its von Mises value, and its component along `dir`.
+    pub stress: [f64; 6],
+    pub von_mises: f64,
+    pub stress_along: Option<f64>,
+    /// The movement of the point (mm).
+    pub displacement: [f64; 3],
+    /// How far the point is from the body (mm; 0 when it lies in an element): a point that is off the surface reads the nearest element.
+    pub distance: f64,
+}
+
+/// The readings of virtual strain gauges at points of a result: the element that holds the point (the nearest when it is outside), the strain from the movement of its nodes at the point, the stress from the smoothed
+/// field of the corners, the movement of the point from the shape functions of the element. A gauge in the model reads in an instant: the calculation is not made again.
+pub fn gauge_results(a: &Analysis, setup: &Setup, gauges: &[Gauge]) -> Vec<GaugeResult> {
+    let mesh = &a.mesh;
+    let d = setup.material.matrix();
+    let mut out = Vec::new();
+    for g in gauges {
+        // the element with the barycentric coordinates that are the least negative
+        let mut best: Option<(f64, usize, [f64; 4])> = None;
+        for (ti, t) in mesh.tets.iter().enumerate() {
+            let p: [V3; 4] = std::array::from_fn(|k| mesh.nodes[t[k] as usize]);
+            let (e1, e2, e3) = (sub(p[1], p[0]), sub(p[2], p[0]), sub(p[3], p[0]));
+            let det = dot(e1, cross(e2, e3));
+            if det.abs() < 1e-18 {
+                continue;
+            }
+            let r = sub(g.at, p[0]);
+            let l1 = dot(r, cross(e2, e3)) / det;
+            let l2 = dot(e1, cross(r, e3)) / det;
+            let l3 = dot(e1, cross(e2, r)) / det;
+            let l = [1.0 - l1 - l2 - l3, l1, l2, l3];
+            let worst = l.iter().cloned().fold(f64::MAX, f64::min);
+            if best.is_none_or(|b| worst > b.0) {
+                best = Some((worst, ti, l));
+            }
+        }
+        let Some((worst, ti, l)) = best else { continue };
+        let t = &mesh.tets[ti];
+        let mut ue = [0.0f64; 30];
+        for n in 0..10 {
+            for c in 0..3 {
+                ue[3 * n + c] = a.displacement[3 * t[n] as usize + c];
+            }
+        }
+        let (b, _) = strain_matrix(&mesh.nodes, t, l);
+        let mut strain = [0.0; 6];
+        for i in 0..6 {
+            for c in 0..30 {
+                strain[i] += b[i][c] * ue[c];
+            }
+        }
+        let _ = d;
+        // the stress of the smoothed field at the corners, joined at the point
+        let mut stress = [0.0; 6];
+        for k in 0..4 {
+            for i in 0..6 {
+                stress[i] += l[k].clamp(0.0, 1.0) * a.stress[t[k] as usize][i];
+            }
+        }
+        let norm: f64 = l.iter().map(|v| v.clamp(0.0, 1.0)).sum::<f64>().max(1e-12);
+        for v in &mut stress {
+            *v /= norm;
+        }
+        // the movement: the quadratic shape functions of the element at the point
+        let phi = [
+            l[0] * (2.0 * l[0] - 1.0),
+            l[1] * (2.0 * l[1] - 1.0),
+            l[2] * (2.0 * l[2] - 1.0),
+            l[3] * (2.0 * l[3] - 1.0),
+            4.0 * l[0] * l[1],
+            4.0 * l[1] * l[2],
+            4.0 * l[0] * l[2],
+            4.0 * l[0] * l[3],
+            4.0 * l[1] * l[3],
+            4.0 * l[2] * l[3],
+        ];
+        let mut disp = [0.0; 3];
+        for n in 0..10 {
+            for c in 0..3 {
+                disp[c] += phi[n] * ue[3 * n + c];
+            }
+        }
+        let along = |tensor: &[f64; 6], shear_half: f64, n: V3| -> f64 {
+            // the order xx, yy, zz, yz, zx, xy; a shear stored as the engineering one is halved for the tensor
+            let (xx, yy, zz) = (tensor[0], tensor[1], tensor[2]);
+            let (yz, zx, xy) = (tensor[3] * shear_half, tensor[4] * shear_half, tensor[5] * shear_half);
+            n[0] * (xx * n[0] + xy * n[1] + zx * n[2]) + n[1] * (xy * n[0] + yy * n[1] + yz * n[2]) + n[2] * (zx * n[0] + yz * n[1] + zz * n[2])
+        };
+        let unit = g.dir.map(|v| {
+            let l = len(v);
+            if l > 0.0 { [v[0] / l, v[1] / l, v[2] / l] } else { [1.0, 0.0, 0.0] }
+        });
+        out.push(GaugeResult {
+            at: g.at,
+            dir: unit,
+            strain,
+            microstrain: unit.map(|n| along(&strain, 0.5, n) * 1.0e6),
+            von_mises: von_mises(&stress),
+            stress_along: unit.map(|n| along(&stress, 1.0, n)),
+            stress,
+            displacement: disp,
+            distance: if worst >= 0.0 {
+                0.0
+            } else {
+                -worst * len(sub(mesh.nodes[t[1] as usize], mesh.nodes[t[0] as usize]))
+            },
+        });
+    }
+    out
 }

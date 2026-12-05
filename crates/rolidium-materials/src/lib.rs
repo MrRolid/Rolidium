@@ -16,6 +16,8 @@ pub struct Material {
     pub nu: f64,
     /// Yield strength, or for a plastic the tensile strength at yield or at break (MPa).
     pub yield_strength: f64,
+    /// The ultimate (tensile) strength (MPa): the stress at which the part breaks; the static test of a structure is passed when 1.5 times the working load (the ultimate load) is carried to this.
+    pub ultimate: f64,
     /// Density (t/mm3; steel 7.85e-9).
     pub density: f64,
     /// Where the numbers come from.
@@ -31,6 +33,8 @@ impl Material {
             e,
             nu,
             yield_strength,
+            // not given: a quarter more than the yield (steel and aluminium alloys are about there)
+            ultimate: yield_strength * 1.25,
             density,
             source: "given by the person",
             printed: false,
@@ -54,22 +58,22 @@ impl Material {
     }
 }
 
-struct Row(&'static str, f64, f64, f64, f64, &'static str, bool);
+struct Row(&'static str, f64, f64, f64, f64, &'static str, bool, f64);
 
 const TABLE: &[Row] = &[
-    Row("steel S235", 210_000.0, 0.30, 235.0, 7.85e-9, "handbook values of structural steel (EN 10025 S235: yield 235 MPa)", false),
-    Row("steel S355", 210_000.0, 0.30, 355.0, 7.85e-9, "handbook values of structural steel (EN 10025 S355: yield 355 MPa)", false),
-    Row("stainless 304", 193_000.0, 0.29, 215.0, 8.00e-9, "typical data sheet of the annealed austenitic steel 1.4301 (0.2 % yield about 215 MPa)", false),
-    Row("aluminium 6061-T6", 69_000.0, 0.33, 276.0, 2.70e-9, "handbook values of the alloy 6061 in the temper T6 (yield 276 MPa)", false),
-    Row("aluminium 7075-T6", 71_700.0, 0.33, 503.0, 2.81e-9, "handbook values of the alloy 7075 in the temper T6 (yield 503 MPa)", false),
-    Row("brass", 100_000.0, 0.34, 200.0, 8.50e-9, "typical values of the brass CuZn37, half hard (yield about 200 MPa)", false),
-    Row("copper", 117_000.0, 0.34, 70.0, 8.94e-9, "typical values of annealed copper (yield about 70 MPa)", false),
-    Row("titanium Ti-6Al-4V", 114_000.0, 0.34, 880.0, 4.43e-9, "typical values of the annealed alloy Ti-6Al-4V (yield about 880 MPa)", false),
-    Row("PLA", 3_500.0, 0.36, 50.0, 1.24e-9, "typical data sheets of PLA filaments (tensile strength 50 to 60 MPa; printed parts are weaker)", true),
-    Row("PETG", 2_100.0, 0.38, 45.0, 1.27e-9, "typical data sheets of PETG filaments (tensile strength about 45 MPa; printed parts are weaker)", true),
-    Row("ABS", 2_200.0, 0.35, 40.0, 1.04e-9, "typical data sheets of ABS filaments (tensile strength about 40 MPa; printed parts are weaker)", true),
-    Row("nylon PA12", 1_700.0, 0.39, 45.0, 1.01e-9, "typical data sheets of nylon PA12 (sintered powder or filament: yield about 45 MPa)", true),
-    Row("TPU", 26.0, 0.48, 8.0, 1.20e-9, "typical data sheets of a TPU filament of the hardness 95A (very soft: the linear result holds for small strains only)", true),
+    Row("steel S235", 210_000.0, 0.30, 235.0, 7.85e-9, "handbook values of structural steel (EN 10025 S235: yield 235 MPa)", false, 360.0),
+    Row("steel S355", 210_000.0, 0.30, 355.0, 7.85e-9, "handbook values of structural steel (EN 10025 S355: yield 355 MPa)", false, 490.0),
+    Row("stainless 304", 193_000.0, 0.29, 215.0, 8.00e-9, "typical data sheet of the annealed austenitic steel 1.4301 (0.2 % yield about 215 MPa)", false, 505.0),
+    Row("aluminium 6061-T6", 69_000.0, 0.33, 276.0, 2.70e-9, "handbook values of the alloy 6061 in the temper T6 (yield 276 MPa)", false, 310.0),
+    Row("aluminium 7075-T6", 71_700.0, 0.33, 503.0, 2.81e-9, "handbook values of the alloy 7075 in the temper T6 (yield 503 MPa)", false, 572.0),
+    Row("brass", 100_000.0, 0.34, 200.0, 8.50e-9, "typical values of the brass CuZn37, half hard (yield about 200 MPa)", false, 340.0),
+    Row("copper", 117_000.0, 0.34, 70.0, 8.94e-9, "typical values of annealed copper (yield about 70 MPa)", false, 220.0),
+    Row("titanium Ti-6Al-4V", 114_000.0, 0.34, 880.0, 4.43e-9, "typical values of the annealed alloy Ti-6Al-4V (yield about 880 MPa)", false, 950.0),
+    Row("PLA", 3_500.0, 0.36, 50.0, 1.24e-9, "typical data sheets of PLA filaments (tensile strength 50 to 60 MPa; printed parts are weaker)", true, 55.0),
+    Row("PETG", 2_100.0, 0.38, 45.0, 1.27e-9, "typical data sheets of PETG filaments (tensile strength about 45 MPa; printed parts are weaker)", true, 50.0),
+    Row("ABS", 2_200.0, 0.35, 40.0, 1.04e-9, "typical data sheets of ABS filaments (tensile strength about 40 MPa; printed parts are weaker)", true, 44.0),
+    Row("nylon PA12", 1_700.0, 0.39, 45.0, 1.01e-9, "typical data sheets of nylon PA12 (sintered powder or filament: yield about 45 MPa)", true, 48.0),
+    Row("TPU", 26.0, 0.48, 8.0, 1.20e-9, "typical data sheets of a TPU filament of the hardness 95A (very soft: the linear result holds for small strains only)", true, 30.0),
 ];
 
 impl Material {
@@ -109,6 +113,7 @@ pub fn all() -> Vec<Material> {
             density: r.4,
             source: r.5,
             printed: r.6,
+            ultimate: r.7,
         })
         .collect()
 }

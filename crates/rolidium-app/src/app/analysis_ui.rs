@@ -39,6 +39,14 @@ pub enum LoadSpec {
         faces: Vec<FaceSpec>,
         mpa: f64,
     },
+    /// The TOTAL force of a wing or a beam on its skin (the faces), spread along the span (the axis 0 to 2) by the shape.
+    Span {
+        faces: Vec<FaceSpec>,
+        newtons: f64,
+        dir: [f64; 3],
+        axis: usize,
+        shape: SpanKind,
+    },
     /// A force on an edge (the points of its polyline) or at a point (one point), spread over `width` mm (0: over the elements next to it, and the place is not believed).
     Near {
         body: usize,
@@ -50,6 +58,34 @@ pub enum LoadSpec {
     },
 }
 
+/// How a load along the span is spread (the window's form of `rolidium_fea::SpanShape`: the table is the text that was typed).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SpanKind {
+    Uniform,
+    Linear(f64),
+    Elliptic,
+    /// `position:value,position:value,...`
+    Table(String),
+}
+
+impl SpanKind {
+    fn word(&self) -> String {
+        match self {
+            SpanKind::Uniform => "uniform".into(),
+            SpanKind::Linear(t) => format!("linear {t}"),
+            SpanKind::Elliptic => "elliptic".into(),
+            SpanKind::Table(t) => format!("table {t}"),
+        }
+    }
+}
+
+/// A virtual strain gauge of the setup.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GaugeSpec {
+    pub at: [f64; 3],
+    pub dir: [f64; 3],
+}
+
 /// The setup of the analysis that is saved in the file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Saved {
@@ -57,6 +93,8 @@ pub struct Saved {
     pub size: String,
     pub fixed: Vec<FaceSpec>,
     pub loads: Vec<LoadSpec>,
+    /// Virtual strain gauges: the readings are shown with the result.
+    pub gauges: Vec<GaugeSpec>,
     /// The direction of printing (0, 1, 2: X, Y, Z) and the strength across the layers in per cent of the strength along them.
     pub print_axis: usize,
     pub print_percent: f64,
@@ -69,6 +107,7 @@ impl Default for Saved {
             size: String::new(),
             fixed: Vec::new(),
             loads: Vec::new(),
+            gauges: Vec::new(),
             print_axis: 2,
             print_percent: 50.0,
         }
@@ -113,7 +152,9 @@ impl Saved {
                 LoadSpec::Force { faces, newtons, dir, each } => json!({"kind": "force", "faces": faces.iter().map(face_json).collect::<Vec<_>>(), "newtons": newtons, "dir": dir, "each": each}),
                 LoadSpec::Pressure { faces, mpa } => json!({"kind": "pressure", "faces": faces.iter().map(face_json).collect::<Vec<_>>(), "mpa": mpa}),
                 LoadSpec::Near { body, curve, newtons, dir, width, label } => json!({"kind": "force_near", "body": body, "curve": curve, "newtons": newtons, "dir": dir, "width": width, "label": label}),
+                LoadSpec::Span { faces, newtons, dir, axis, shape } => json!({"kind": "span", "faces": faces.iter().map(face_json).collect::<Vec<_>>(), "newtons": newtons, "dir": dir, "axis": axis, "shape": shape.word()}),
             }).collect::<Vec<_>>(),
+            "gauges": self.gauges.iter().map(|g| json!({"at": g.at, "dir": g.dir})).collect::<Vec<_>>(),
             "print_axis": self.print_axis,
             "print_percent": self.print_percent,
         })
@@ -165,6 +206,24 @@ impl Saved {
                         faces,
                         mpa: l.get("mpa")?.as_f64()?,
                     }),
+                    "span" => {
+                        let word = l.get("shape")?.as_str()?;
+                        let mut it = word.split_whitespace();
+                        let shape = match it.next()? {
+                            "uniform" => SpanKind::Uniform,
+                            "linear" => SpanKind::Linear(it.next()?.parse().ok()?),
+                            "elliptic" => SpanKind::Elliptic,
+                            "table" => SpanKind::Table(it.next()?.to_string()),
+                            _ => return None,
+                        };
+                        Some(LoadSpec::Span {
+                            faces,
+                            newtons: l.get("newtons")?.as_f64()?,
+                            dir: vec3_from(l.get("dir"))?,
+                            axis: l.get("axis")?.as_u64()? as usize,
+                            shape,
+                        })
+                    }
                     _ => None,
                 }
             })
@@ -178,6 +237,20 @@ impl Saved {
             size: v.get("size").and_then(|x| x.as_str()).unwrap_or("").to_string(),
             fixed,
             loads,
+            gauges: v
+                .get("gauges")
+                .and_then(|g| g.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|g| {
+                            Some(GaugeSpec {
+                                at: vec3_from(g.get("at"))?,
+                                dir: vec3_from(g.get("dir"))?,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             print_axis: v
                 .get("print_axis")
                 .and_then(|x| x.as_u64())
@@ -256,6 +329,13 @@ pub struct AnalysisUi {
     pub(super) face_box: bool,
     /// The next click in the view puts the force that is set at the corner (a vertex) of the body that is nearest to it.
     pub(super) pick_point: bool,
+    /// The next click in the view puts a virtual strain gauge on the surface where it hits.
+    pub(super) pick_gauge: bool,
+    /// The load along the span: the axis (0 to 2), the shape (0 uniform, 1 linear, 2 elliptic, 3 table), the intensity at the tip over the root, the table.
+    pub(super) span_axis: usize,
+    pub(super) span_shape: usize,
+    pub(super) span_tip: String,
+    pub(super) span_table: String,
     /// The button "Recalculate" was pressed (the calculation starts after the panel is drawn).
     pub(super) recalc: bool,
     /// The time that the check of the settling has, in seconds (empty: the program decides by the size of the task).
@@ -290,6 +370,11 @@ impl Default for AnalysisUi {
             force_each: false,
             face_box: false,
             pick_point: false,
+            pick_gauge: false,
+            span_axis: 1,
+            span_shape: 2,
+            span_tip: "0.3".into(),
+            span_table: String::new(),
             recalc: false,
             check_seconds: String::new(),
             refine_more: false,
@@ -597,6 +682,21 @@ impl App {
                         saved.loads.push(LoadSpec::Pressure { faces: vec![f], mpa: *pressure });
                     }
                 }
+                Load::Span { faces, axis, shape, force } => {
+                    let (newtons, dir) = split(*force);
+                    let list: Vec<FaceSpec> = faces.iter().filter_map(|f| spec(*f, [true; 3])).collect();
+                    if !list.is_empty() {
+                        let shape = match shape {
+                            rolidium_fea::SpanShape::Uniform => SpanKind::Uniform,
+                            rolidium_fea::SpanShape::Linear { tip } => SpanKind::Linear(*tip),
+                            rolidium_fea::SpanShape::Elliptic => SpanKind::Elliptic,
+                            rolidium_fea::SpanShape::Table(t) => {
+                                SpanKind::Table(t.iter().map(|(a, b)| format!("{a}:{b}")).collect::<Vec<_>>().join(","))
+                            }
+                        };
+                        saved.loads.push(LoadSpec::Span { faces: list, newtons, dir, axis: *axis, shape });
+                    }
+                }
                 Load::ForceNear { curve, force, width } => {
                     let (newtons, dir) = split(*force);
                     saved.loads.push(LoadSpec::Near {
@@ -744,6 +844,15 @@ impl App {
                                 };
                                 format!("{} {newtons} N {} - {what}", tr("Force"), dir_text(dir))
                             }
+                            LoadSpec::Span { faces, newtons, dir, axis, shape } => format!(
+                                "{} {newtons} N {} - {} {}, {} {}",
+                                tr("Force along the span"),
+                                dir_text(dir),
+                                trn("{} faces", "{} face", faces.len()),
+                                ["X", "Y", "Z"][(*axis).min(2)],
+                                tr("shape"),
+                                tr(&shape.word().split_whitespace().next().unwrap_or("uniform").to_string())
+                            ),
                             LoadSpec::Pressure { faces, mpa } => {
                                 let what = if faces.len() == 1 {
                                     faces[0].label.clone()
@@ -790,6 +899,103 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The total force that is set, along the span of the marked faces.
+    fn analysis_add_span(&mut self) {
+        let n = self.analysis.force_newtons.replace(',', ".").trim().parse::<f64>().unwrap_or(0.0);
+        let faces = self.analysis_selected_faces();
+        if n == 0.0 || faces.is_empty() {
+            self.set_status("Mark the faces of the skin and give the total force in newtons", true);
+            return;
+        }
+        let first = faces[0].clone();
+        let normal = self.analysis_face_at(first.body, first.point).map_or(Vec3::Z, |x| x.1);
+        let Some(dir) = self.analysis_new_direction(normal) else {
+            self.set_status("The direction of the force has length zero", true);
+            return;
+        };
+        let shape = match self.analysis.span_shape {
+            0 => SpanKind::Uniform,
+            1 => SpanKind::Linear(self.analysis.span_tip.replace(',', ".").trim().parse::<f64>().unwrap_or(0.0).max(0.0)),
+            2 => SpanKind::Elliptic,
+            _ => {
+                let t = self.analysis.span_table.replace(' ', "");
+                let ok = t.split(',').filter(|p| !p.is_empty()).count() >= 2
+                    && t.split(',').filter(|p| !p.is_empty()).all(|p| p.split_once(':').is_some_and(|(a, b)| a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok()));
+                if !ok {
+                    self.set_status("The table is pairs position:intensity separated by commas, at least two (0:1,300:0.6)", true);
+                    return;
+                }
+                SpanKind::Table(t)
+            }
+        };
+        self.analysis.saved.loads.push(LoadSpec::Span {
+            faces,
+            newtons: n,
+            dir,
+            axis: self.analysis.span_axis.min(2),
+            shape,
+        });
+        self.layers_changed = true;
+    }
+
+    /// A click in the view while "Strain gauge" is on: the gauge is put where the ray of the pointer hits the surface of a body, and reads along the direction that is set.
+    pub(super) fn analysis_pick_gauge(&mut self, resp: &egui::Response, pointer: Option<Pos2>, rect: Rect) {
+        if !resp.clicked_by(PointerButton::Primary) {
+            return;
+        }
+        let Some(pointer) = pointer else { return };
+        let aspect = rect.width() / rect.height().max(1.0);
+        let (o, d) = self.camera.ray(Self::ndc(pointer, rect), aspect);
+        let mut best: Option<(f32, usize, Vec3, Vec3)> = None;
+        for (bi, body) in self.doc.bodies().iter().enumerate() {
+            if !body.visible {
+                continue;
+            }
+            let Some(e) = self.meshes.iter().find(|m| m.id == body.id) else { continue };
+            let m = &e.mesh;
+            for t in m.indices.as_chunks::<3>().0 {
+                let (a, b, c) = (m.positions[t[0] as usize], m.positions[t[1] as usize], m.positions[t[2] as usize]);
+                let (e1, e2) = (b - a, c - a);
+                let p = d.cross(e2);
+                let det = e1.dot(p);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let inv = 1.0 / det;
+                let r = o - a;
+                let u = r.dot(p) * inv;
+                if !(0.0..=1.0).contains(&u) {
+                    continue;
+                }
+                let q = r.cross(e1);
+                let v = d.dot(q) * inv;
+                if v < 0.0 || u + v > 1.0 {
+                    continue;
+                }
+                let tt = e2.dot(q) * inv;
+                if tt > 0.0 && best.is_none_or(|b| tt < b.0) {
+                    best = Some((tt, bi, o + d * tt, e1.cross(e2).normalize_or_zero()));
+                }
+            }
+        }
+        let Some((_, bi, hit, normal)) = best else {
+            self.set_status("Click a place on the part for the strain gauge", true);
+            return;
+        };
+        let Some(dir) = self.analysis_new_direction(normal) else {
+            self.set_status("The direction of the force has length zero", true);
+            return;
+        };
+        let _ = bi;
+        self.analysis.saved.gauges.push(GaugeSpec {
+            at: [f64::from(hit.x), f64::from(hit.y), f64::from(hit.z)],
+            dir,
+        });
+        self.analysis.pick_gauge = false;
+        self.layers_changed = true;
+        self.set_status("The strain gauge is glued on", false);
     }
 
     /// A click in the view while "At a corner" is on: the force that is set goes to the corner (the end of an edge) of a body that is nearest to the click.
@@ -1083,6 +1289,7 @@ impl App {
             "loads_list": a.saved.loads.iter().map(|l| match l {
                 LoadSpec::Force { newtons, dir, faces, each } => json!({"kind": "force", "newtons": newtons, "dir": dir, "faces": faces.len(), "each": each}),
                 LoadSpec::Pressure { mpa, faces } => json!({"kind": "pressure", "mpa": mpa, "faces": faces.len()}),
+                LoadSpec::Span { newtons, dir, faces, axis, shape } => json!({"kind": "span", "newtons": newtons, "dir": dir, "faces": faces.len(), "axis": axis, "shape": shape.word()}),
                 LoadSpec::Near { newtons, dir, width, curve, .. } => json!({"kind": "force_near", "newtons": newtons, "dir": dir, "width": width, "points": curve.len()}),
             }).collect::<Vec<_>>(),
             "fixed_dofs": a.saved.fixed.iter().map(|f| f.dofs).collect::<Vec<_>>(),
@@ -1280,6 +1487,84 @@ impl App {
                         }
                     }
                 });
+                // the load of a wing or a beam along the span: the total force, spread by a shape
+                ui.horizontal(|ui| {
+                    ui.label(tr("Along the span"));
+                    egui::ComboBox::from_id_salt("span_axis")
+                        .width(40.0)
+                        .selected_text(["X", "Y", "Z"][self.analysis.span_axis.min(2)])
+                        .show_ui(ui, |ui| {
+                            for (i, n) in ["X", "Y", "Z"].iter().enumerate() {
+                                ui.selectable_value(&mut self.analysis.span_axis, i, *n);
+                            }
+                        });
+                    let names = [tr("uniform"), tr("linear"), tr("elliptic"), tr("table")];
+                    let r = egui::ComboBox::from_id_salt("span_shape")
+                        .width(80.0)
+                        .selected_text(names[self.analysis.span_shape.min(3)].clone())
+                        .show_ui(ui, |ui| {
+                            for (i, n) in names.iter().enumerate() {
+                                ui.selectable_value(&mut self.analysis.span_shape, i, n.clone());
+                            }
+                        });
+                    self.probe_widget("analysis_span_shape", r.response.rect);
+                    match self.analysis.span_shape {
+                        1 => {
+                            ui.add(egui::TextEdit::singleline(&mut self.analysis.span_tip).desired_width(36.0))
+                                .on_hover_text(tr("The intensity at the tip over the intensity at the root"));
+                        }
+                        3 => {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.analysis.span_table)
+                                    .desired_width(150.0)
+                                    .hint_text("0:1,300:0.6,600:0.1"),
+                            )
+                            .on_hover_text(tr("Pairs position:intensity along the axis, in mm and relative, joined by straight lines"));
+                        }
+                        _ => {}
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let r = ui
+                        .add_enabled(!busy, egui::Button::new(tr("Total force along the span on the marked faces")))
+                        .on_hover_text(tr("The force in newtons that is set above is the TOTAL on the marked faces (the skin of a wing); it is spread along the span by the shape and its sum is exactly the total"));
+                    self.probe_widget("analysis_span", r.rect);
+                    if r.clicked() {
+                        self.analysis_add_span();
+                    }
+                    let g = ui
+                        .selectable_label(self.analysis.pick_gauge, tr("Strain gauge"))
+                        .on_hover_text(tr("Then click a place on the part: a virtual strain gauge is glued there, reading along the direction that is set above (the reading is told with the result)"));
+                    self.probe_widget("analysis_gauge", g.rect);
+                    if g.clicked() {
+                        self.analysis.pick_gauge = !self.analysis.pick_gauge;
+                        if self.analysis.pick_gauge {
+                            self.tool = Tool::Select;
+                            self.analysis.pick_point = false;
+                            self.set_status("Click a place on the part for the strain gauge", false);
+                        }
+                    }
+                });
+                let mut drop_gauge: Option<usize> = None;
+                for (i, g) in self.analysis.saved.gauges.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!(
+                            "{} {} ({:.1}, {:.1}, {:.1}) {}",
+                            tr("Gauge"),
+                            i + 1,
+                            g.at[0],
+                            g.at[1],
+                            g.at[2],
+                            dir_text(&g.dir)
+                        ));
+                        if ui.small_button("x").clicked() {
+                            drop_gauge = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = drop_gauge {
+                    self.analysis.saved.gauges.remove(i);
+                }
                 ui.horizontal(|ui| {
                     ui.label(tr("Size of the elements"));
                     let r = ui.add(
@@ -1339,9 +1624,20 @@ impl App {
 
     fn analysis_result(&mut self, ui: &mut egui::Ui) {
         let stale = self.analysis_stale();
+        let gauges_now = self.analysis.saved.gauges.clone();
         let Some(s) = &mut self.analysis.shown else { return };
         let Some((_, a, _)) = s.settled.levels.last() else {
             return;
+        };
+        let gauge_readings: Vec<rolidium_fea::GaugeResult> = match s.settled.levels.last() {
+            Some((_, an, setup)) => {
+                let list: Vec<rolidium_fea::Gauge> = gauges_now
+                    .iter()
+                    .map(|g| rolidium_fea::Gauge { at: g.at, dir: Some(g.dir) })
+                    .collect();
+                rolidium_fea::gauge_results(an, setup, &list)
+            }
+            None => Vec::new(),
         };
         let mut slider: Option<Rect> = None;
         let mut recalc = false;
@@ -1450,6 +1746,30 @@ impl App {
                         &[format!("{more:.0}")],
                     ),
                 );
+            }
+        }
+        // the static test: the yield at the limit load, the ultimate load 1.5 times the limit load
+        {
+            let ok = a.safety >= 1.0 && a.safety_ultimate >= 1.0;
+            ui.colored_label(
+                if ok { crate::theme::rgb(120, 220, 130) } else { crate::theme::rgb(240, 200, 110) },
+                trf(
+                    "Limit load: yield safety {}; ultimate load ({} times): reserve factor {}",
+                    &[format!("{:.2}", a.safety), format!("{:.1}", a.ultimate_factor), format!("{:.2}", a.safety_ultimate)],
+                ),
+            )
+            .on_hover_text(tr("The loads that are set are the limit loads: at them nothing may yield (the yield strength over the stress, 1 or more). At 1.5 times them, the ultimate load, the part must not break (the ultimate strength over 1.5 times the stress, 1 or more). The calculation is linear: above the yield the real stress is lower than the one counted"));
+        }
+        if !gauge_readings.is_empty() {
+            for (i, g) in gauge_readings.iter().enumerate() {
+                ui.label(format!(
+                    "{} {}: {}{:.1} MPa, {:.4} mm",
+                    tr("Gauge"),
+                    i + 1,
+                    g.microstrain.map_or(String::new(), |m| format!("{m:.0} \u{b5}\u{3b5}, ")),
+                    g.stress_along.unwrap_or(g.von_mises),
+                    (g.displacement[0].powi(2) + g.displacement[1].powi(2) + g.displacement[2].powi(2)).sqrt()
+                ));
             }
         }
         let (word, color) = match s.settled.settled {

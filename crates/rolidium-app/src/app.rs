@@ -4433,7 +4433,9 @@ impl App {
                 // a drag from an empty place is a rectangle: what it holds entirely (left to right) or touches (right to left) is selected
                 let empty = hovered_obj.is_none() && hovered_region.is_none() && hovered_face.is_none();
                 self.box_select_input(resp, rect, empty);
-                if self.analysis.pick_point {
+                if self.analysis.pick_gauge {
+                    self.analysis_pick_gauge(resp, pointer, rect);
+                } else if self.analysis.pick_point {
                     self.analysis_pick_point(resp, pointer, rect);
                 } else if resp.clicked_by(PointerButton::Primary) {
                     let add = ctx.input(|i| i.modifiers.command || i.modifiers.shift);

@@ -236,6 +236,23 @@ impl App {
                         }
                     }
                 }
+                LoadSpec::Span { faces, newtons, dir, .. } => {
+                    // an arrow at the middle of every face; the first carries the number
+                    let d = Vec3::new(dir[0] as f32, dir[1] as f32, dir[2] as f32).normalize_or_zero();
+                    for (k, face) in faces.iter().enumerate() {
+                        let Some((fid, n)) = self.analysis_face_at(face.body, face.point) else {
+                            continue;
+                        };
+                        let diag = self.analysis_diag(face.body);
+                        for (j, (at, _)) in self.analysis_samples(face.body, fid, 6).into_iter().enumerate() {
+                            if k == 0 && j == 0 {
+                                self.force_arrow(i, at, d, n, diag * 0.18, *newtons, &mut loads, &mut labels, &mut handles);
+                            } else {
+                                arrow(at - d * diag * 0.12, at, FORCE_COLOR, &mut loads);
+                            }
+                        }
+                    }
+                }
                 LoadSpec::Pressure { faces, mpa } => {
                     for (k, face) in faces.iter().enumerate() {
                         let Some((fid, _)) = self.analysis_face_at(face.body, face.point) else {
@@ -722,6 +739,27 @@ impl App {
                 }
             }
         }
+        // the strain gauges: a ring with the reading
+        if self.analysis.show_marks && !self.analysis.saved.gauges.is_empty() {
+            if let Some((_, an, setup)) = self.analysis.shown.as_ref().and_then(|s| s.settled.levels.last()) {
+                let list: Vec<rolidium_fea::Gauge> = self
+                    .analysis
+                    .saved
+                    .gauges
+                    .iter()
+                    .map(|g| rolidium_fea::Gauge { at: g.at, dir: Some(g.dir) })
+                    .collect();
+                for (i, g) in rolidium_fea::gauge_results(an, setup, &list).iter().enumerate() {
+                    let at = Vec3::new(g.at[0] as f32, g.at[1] as f32, g.at[2] as f32) + Vec3::new(g.displacement[0] as f32, g.displacement[1] as f32, g.displacement[2] as f32) * scale;
+                    if let Some(s) = self.project(at, rect) {
+                        painter.circle_stroke(s, 6.0, Stroke::new(2.0, crate::theme::rgb(80, 230, 255)));
+                        painter.circle_filled(s, 2.0, crate::theme::rgb(80, 230, 255));
+                        let text = format!("G{} {}", i + 1, g.microstrain.map_or(format!("{:.1} MPa", g.von_mises), |m| format!("{m:.0} \u{b5}\u{3b5}")));
+                        place_text(&painter, &mut taken, rect, s, &text, &font, crate::theme::rgb(120, 235, 255));
+                    }
+                }
+            }
+        }
         if let (Some(m), Some(p)) = (hovered_mark, pointer) {
             crate::viewlabel::text(
                 &painter,
@@ -811,7 +849,7 @@ impl App {
         }
         let d = [dir[0] / l, dir[1] / l, dir[2] / l];
         match self.analysis.saved.loads.get_mut(i) {
-            Some(LoadSpec::Force { dir, .. }) | Some(LoadSpec::Near { dir, .. }) => *dir = d,
+            Some(LoadSpec::Force { dir, .. }) | Some(LoadSpec::Near { dir, .. }) | Some(LoadSpec::Span { dir, .. }) => *dir = d,
             _ => {}
         }
         self.layers_changed = true;

@@ -10,6 +10,8 @@
 //! size 2                        the size of the elements in mm (default: a twentieth of the longest side of the body, at most a third of the thinnest)
 //! fix face 5                    a face that is held; `fix face 5 x y` only takes away the movement in x and y (a symmetry plane)
 //! force face 3 0 0 -100         newtons, spread over the face; `face near x y z` names the face that is closest to the point
+//! span faces 3,5 axis y elliptic 0 0 -4000   the TOTAL force of a wing or a beam spread along the span (uniform, linear <tip/root>, elliptic, table <pos:value,...>)
+//! gauge 120 15 4 dir 1 0 0      a virtual strain gauge at a point of the part, reading along a direction
 //! force faces 3,5,9-12 0 0 -100  ONE force of newtons shared among the faces by their areas (add `each` at the end: the full force on every face); `faces like 3`: the face and the faces of the same kind and lie (the same plane normal, the same axis and radius); also for `fix` and `pressure`
 //! force point x y z fx fy fz [width w]            a force at a point of the surface, spread over a width w mm (without it: over the elements next to it, and the place is left out of the stress that is believed)
 //! force edge x1 y1 z1 x2 y2 z2 fx fy fz [width w] the same along a straight edge
@@ -40,6 +42,8 @@ pub struct SetupFile {
     pub loads: Vec<(FaceRef, LoadKind)>,
     pub print: Option<PrintSetup>,
     pub image: Option<(String, String, u32, u32)>,
+    /// Virtual strain gauges (`gauge x y z [dir dx dy dz]`): the readings are told with the result.
+    pub gauges: Vec<rolidium_fea::Gauge>,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +62,12 @@ pub enum LoadKind {
     Force([f64; 3]),
     /// A force that acts in full on every one of several faces (`each`).
     ForceEach([f64; 3]),
+    /// The TOTAL force on the faces of a wing or a beam, varying along the span (`span <faces> axis y elliptic fx fy fz`).
+    Span {
+        axis: usize,
+        shape: rolidium_fea::SpanShape,
+        force: [f64; 3],
+    },
     Pressure(f64),
     /// A force on an edge (a polyline) or at a point (one point), spread over a width (mm; 0: over the elements next to it, and the place is not believed).
     Near {
@@ -183,6 +193,52 @@ pub fn parse_setup(text: &str) -> Result<SetupFile, String> {
                     }
                 }
                 s.supports.push((f, dofs));
+            }
+            "span" => {
+                // span <faces> axis x|y|z uniform|linear <tip/root>|elliptic|table <pos:value,...> fx fy fz   (the force is the TOTAL)
+                let (f, i) = face_ref(&w, 1, line)?;
+                if w.get(i) != Some(&"axis") {
+                    return Err(format!("line {line}: 'axis x|y|z' is expected after the faces of a load along the span"));
+                }
+                let axis = match w.get(i + 1) {
+                    Some(&"x") => 0,
+                    Some(&"y") => 1,
+                    Some(&"z") => 2,
+                    _ => return Err(format!("line {line}: the axis of the span is x, y or z")),
+                };
+                let (shape, j) = match w.get(i + 2).copied() {
+                    Some("uniform") => (rolidium_fea::SpanShape::Uniform, i + 3),
+                    Some("elliptic") => (rolidium_fea::SpanShape::Elliptic, i + 3),
+                    Some("linear") => (rolidium_fea::SpanShape::Linear { tip: num(&w, i + 3, line)? }, i + 4),
+                    Some("table") => {
+                        let text = w.get(i + 3).ok_or_else(|| format!("line {line}: the table is missing (position:value,position:value,...)"))?;
+                        let mut t = Vec::new();
+                        for pair in text.split(',').filter(|p| !p.is_empty()) {
+                            let (a, b) = pair.split_once(':').ok_or_else(|| format!("line {line}: '{pair}' is not position:value"))?;
+                            t.push((
+                                a.parse::<f64>().map_err(|_| format!("line {line}: '{a}' is not a number"))?,
+                                b.parse::<f64>().map_err(|_| format!("line {line}: '{b}' is not a number"))?,
+                            ));
+                        }
+                        if t.len() < 2 {
+                            return Err(format!("line {line}: a table needs at least two pairs position:value"));
+                        }
+                        t.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        (rolidium_fea::SpanShape::Table(t), i + 4)
+                    }
+                    _ => return Err(format!("line {line}: the shape of the load along the span is uniform, linear <tip/root>, elliptic or table <position:value,...>")),
+                };
+                let force = [num(&w, j, line)?, num(&w, j + 1, line)?, num(&w, j + 2, line)?];
+                s.loads.push((f, LoadKind::Span { axis, shape, force }));
+            }
+            "gauge" => {
+                let at = [num(&w, 1, line)?, num(&w, 2, line)?, num(&w, 3, line)?];
+                let dir = if w.get(4) == Some(&"dir") {
+                    Some([num(&w, 5, line)?, num(&w, 6, line)?, num(&w, 7, line)?])
+                } else {
+                    None
+                };
+                s.gauges.push(rolidium_fea::Gauge { at, dir });
             }
             "force" if matches!(w.get(1), Some(&"point") | Some(&"edge")) => {
                 let n = if w[1] == "point" { 3 } else { 6 };
@@ -350,6 +406,45 @@ fn view_of(name: &str) -> StandardView {
         "right" => StandardView::Right,
         _ => StandardView::Isometric,
     }
+}
+
+/// The readings of the virtual strain gauges as text (empty without gauges).
+pub fn gauge_text(a: &Analysis, setup: &Setup, gauges: &[rolidium_fea::Gauge]) -> String {
+    use std::fmt::Write;
+    let mut t = String::new();
+    if gauges.is_empty() {
+        return t;
+    }
+    let _ = writeln!(t, "Virtual strain gauges (the strain from the movement of the nodes of the element at the point, the stress from the smoothed field; at the limit load):");
+    for (i, g) in rolidium_fea::gauge_results(a, setup, gauges).iter().enumerate() {
+        let dir = g
+            .dir
+            .map_or(String::new(), |d| format!(" along ({:.2}, {:.2}, {:.2})", d[0], d[1], d[2]));
+        let _ = writeln!(
+            t,
+            "  gauge {} at ({:.1}, {:.1}, {:.1}){dir}: {}stress {:.1} MPa{}, von Mises {:.1} MPa, movement ({:.4}, {:.4}, {:.4}) mm, strain xx {:.0} yy {:.0} zz {:.0} microstrain{}",
+            i + 1,
+            g.at[0],
+            g.at[1],
+            g.at[2],
+            g.microstrain.map_or(String::new(), |m| format!("strain {m:.0} microstrain, ")),
+            g.stress.iter().map(|v| v.abs()).fold(0.0, f64::max),
+            g.stress_along.map_or(String::new(), |v| format!(" (along the direction {v:.1})")),
+            g.von_mises,
+            g.displacement[0],
+            g.displacement[1],
+            g.displacement[2],
+            g.strain[0] * 1e6,
+            g.strain[1] * 1e6,
+            g.strain[2] * 1e6,
+            if g.distance > 1e-6 {
+                format!("; the point is {:.2} mm off the body: the nearest element is read", g.distance)
+            } else {
+                String::new()
+            }
+        );
+    }
+    t
 }
 
 /// The marks of a result for a picture: the place of the smallest safety and the singular places (the first of them with its text), at the shape that is drawn with the movement times `scale`; `project` gives the
@@ -760,6 +855,21 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
         "Smallest safety factor (yield / largest stress that can be believed): {:.2} at ({:.1}, {:.1}, {:.1})",
         a.safety, q[0], q[1], q[2]
     );
+    let _ = writeln!(
+        t,
+        "Static test (the loads are the limit loads): the yield strength {:.0} MPa over the largest stress gives {:.2} at the limit load (1 or more: nothing yields); at the ultimate load, {:.1} times the limit load, the ultimate strength {:.0} MPa over {:.1} times the stress gives the reserve factor {:.2} (1 or more: the part carries it without breaking{})",
+        setup.material.yield_strength,
+        a.safety,
+        a.ultimate_factor,
+        setup.material.ultimate,
+        a.ultimate_factor,
+        a.safety_ultimate,
+        if a.safety < 1.0 && a.safety_ultimate >= 1.0 {
+            "; but it yields before the ultimate load: the linear stress above the yield is larger than the real one"
+        } else {
+            ""
+        }
+    );
     if let Some(q) = &a.mesh.quality {
         let _ = writeln!(
             t,
@@ -873,6 +983,12 @@ fn solve_at(
                         .into_iter()
                         .map(|face| Load::Pressure { face, pressure: *p })
                         .collect(),
+                    LoadKind::Span { axis, shape, force } => vec![Load::Span {
+                        faces,
+                        axis: *axis,
+                        shape: shape.clone(),
+                        force: *force,
+                    }],
                     LoadKind::Near { .. } => Vec::new(),
                 }
             })
@@ -1049,6 +1165,25 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
         };
         let each = l.get("each").and_then(|x| x.as_bool()).unwrap_or(false);
         match l.get("kind").and_then(|k| k.as_str()) {
+            Some("span") => {
+                let axis = l.get("axis").and_then(|x| x.as_u64()).unwrap_or(1).min(2) as usize;
+                let word = l.get("shape").and_then(|x| x.as_str()).unwrap_or("uniform");
+                let w: Vec<&str> = word.split_whitespace().collect();
+                let shape = match w.first().copied() {
+                    Some("linear") => rolidium_fea::SpanShape::Linear { tip: w.get(1).and_then(|t| t.parse().ok()).unwrap_or(0.0) },
+                    Some("elliptic") => rolidium_fea::SpanShape::Elliptic,
+                    Some("table") => {
+                        let mut t: Vec<(f64, f64)> = w
+                            .get(1)
+                            .map(|s| s.split(',').filter_map(|p| p.split_once(':')).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect())
+                            .unwrap_or_default();
+                        t.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        rolidium_fea::SpanShape::Table(t)
+                    }
+                    _ => rolidium_fea::SpanShape::Uniform,
+                };
+                sf.loads.push((face_ref, LoadKind::Span { axis, shape, force: force_vector()? }));
+            }
             Some("force") => {
                 let v = force_vector()?;
                 sf.loads.push((face_ref, if each { LoadKind::ForceEach(v) } else { LoadKind::Force(v) }));
@@ -1058,6 +1193,16 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
                 LoadKind::Pressure(l.get("mpa").and_then(|x| x.as_f64()).unwrap_or(0.0)),
             )),
             _ => return Err("A load is neither a force nor a pressure".into()),
+        }
+    }
+    if let Some(g) = v.get("gauges").and_then(|g| g.as_array()) {
+        for g in g {
+            let at = g.get("at").and_then(|a| a.as_array()).filter(|a| a.len() == 3);
+            let dir = g.get("dir").and_then(|a| a.as_array()).filter(|a| a.len() == 3);
+            if let Some(at) = at {
+                let n = |a: &Vec<serde_json::Value>| [a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0), a[2].as_f64().unwrap_or(0.0)];
+                sf.gauges.push(rolidium_fea::Gauge { at: n(at), dir: dir.map(n) });
+            }
         }
     }
     if material.printed {
@@ -1365,6 +1510,7 @@ fn analyze_tail(
     }
     let (size_best, best, setup_best) = settled.levels.into_iter().last().unwrap();
     text.push_str(&report(&best, &setup_best, body_name, size_best));
+    text.push_str(&gauge_text(&best, &setup_best, &sf.gauges));
     let image = if args.get("image").and_then(|v| v.as_bool()).unwrap_or(true) {
         Some(stress_image(&best, "iso", 960, 540))
     } else {
@@ -1391,7 +1537,7 @@ pub fn mcp_analyze(
             .filter(|t| !t.is_empty())
     };
     // no material, no faces: the setup that the window saved in the document (the panel Analysis), the same that the window calculates
-    if ["material", "fix", "force", "pressure"]
+    if ["material", "fix", "force", "pressure", "span"]
         .iter()
         .all(|k| text_arg(k).is_none())
     {
@@ -1469,6 +1615,25 @@ pub fn mcp_analyze(
             ));
         }
         lines.push(format!("force {} {}", faces_of(sel)?, v.join(" ")));
+    }
+    for it in items("span") {
+        // `<face> axis y elliptic fx fy fz`: the total force of a wing or a beam along the span
+        let mut w = it.split_whitespace();
+        let sel = w.next().ok_or("an item of `span` is empty")?;
+        let rest: Vec<&str> = w.collect();
+        if rest.first() != Some(&"axis") {
+            return Err(format!("`span` items are `<face> axis x|y|z uniform|linear <tip/root>|elliptic|table <pos:value,...> fx fy fz` (not '{it}')"));
+        }
+        lines.push(format!("span {} {}", faces_of(sel)?, rest.join(" ")));
+    }
+    for it in items("gauges") {
+        // `x y z [dx dy dz]`
+        let v: Vec<&str> = it.split_whitespace().collect();
+        match v.len() {
+            3 => lines.push(format!("gauge {} {} {}", v[0], v[1], v[2])),
+            6 => lines.push(format!("gauge {} {} {} dir {} {} {}", v[0], v[1], v[2], v[3], v[4], v[5])),
+            _ => return Err(format!("`gauges` items are `x y z` or `x y z dx dy dz` (the direction in which the strain is read), not '{it}'")),
+        }
     }
     for it in items("pressure") {
         let mut w = it.split_whitespace();
