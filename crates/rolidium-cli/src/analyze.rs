@@ -898,15 +898,31 @@ pub fn solve_settled(
     })
 }
 
+/// The result of the last `analyze` of the MCP, for the window: the live window takes it (`take_last_result`) after the call and shows the map of the stress on the body in the view, so that the person
+/// sees what the agent calculated (D123). The body is its number (1-based).
+pub struct LastResult {
+    pub body: usize,
+    pub settled: Settled,
+    pub seconds: f64,
+}
+
+static LAST_RESULT: std::sync::Mutex<Option<LastResult>> = std::sync::Mutex::new(None);
+
+pub fn take_last_result() -> Option<LastResult> {
+    LAST_RESULT.lock().ok().and_then(|mut g| g.take())
+}
+
 /// The part of `mcp_analyze` after the setup is known: the meshes, the settling, the text and the picture.
 fn analyze_tail(
     sf: &SetupFile,
     solid: &rolidium_kernel::Solid,
+    body_number: usize,
     body_name: &str,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(String, Option<Vec<u8>>), String> {
     let size = sf.size.map_or_else(|| default_size(solid), Ok)?;
     let quick = args.get("quick").and_then(|v| v.as_bool()).unwrap_or(false);
+    let started = std::time::Instant::now();
     let settled = solve_settled(
         sf,
         solid,
@@ -915,7 +931,18 @@ fn analyze_tail(
         &|_| {},
         &rolidium_kernel::cancel_requested,
     )?;
-    let mut text = settled.text;
+    let mut text = settled.text.clone();
+    if let Ok(mut g) = LAST_RESULT.lock() {
+        *g = Some(LastResult {
+            body: body_number,
+            settled: Settled {
+                levels: settled.levels.clone(),
+                text: settled.text.clone(),
+                settled: settled.settled,
+            },
+            seconds: started.elapsed().as_secs_f64(),
+        });
+    }
     let (size_best, best, setup_best) = settled.levels.into_iter().last().unwrap();
     text.push_str(&report(&best, &setup_best, body_name, size_best));
     let image = if args.get("image").and_then(|v| v.as_bool()).unwrap_or(true) {
@@ -960,7 +987,7 @@ pub fn mcp_analyze(
             .bodies()
             .get(sf.body.saturating_sub(1))
             .ok_or("The body of the saved setup is not in the document")?;
-        return analyze_tail(&sf, &body.solid, &body.name, args);
+        return analyze_tail(&sf, &body.solid, sf.body, &body.name, args);
     }
     let body_n = args.get("body").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
     let id = runner.body_by_number(body_n)?;
@@ -1031,7 +1058,7 @@ pub fn mcp_analyze(
     if sf.loads.is_empty() {
         return Err("analyze needs `force` or `pressure`: something that loads the part".into());
     }
-    analyze_tail(&sf, solid, &body.name, args)
+    analyze_tail(&sf, solid, body_n, &body.name, args)
 }
 
 /// Runs the analysis of the setup file; `base` is the folder that the paths of the file are counted from. Returns the text of the result and the analysis.

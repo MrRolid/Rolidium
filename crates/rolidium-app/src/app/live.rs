@@ -79,6 +79,8 @@ struct ExecOut {
     modified: bool,
     /// The stable numbers of the bodies after the step (the camera tool `focus` and the X-ray of single bodies use them).
     numbers: rolidium_cli::numbers::Numbers,
+    /// The result of an `analyze` of this step: the window shows the map of the stress on the body.
+    analysis: Option<rolidium_cli::analyze::LastResult>,
 }
 
 struct Conn {
@@ -291,6 +293,7 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
                     changed,
                     modified,
                     numbers: server.runner.numbers.clone(),
+                    analysis: rolidium_cli::analyze::take_last_result(),
                 });
             }
         });
@@ -607,7 +610,7 @@ impl App {
     }
 
     /// The step is done: the document of the thread replaces ours when ours was not changed meanwhile.
-    fn live_finish(&mut self, out: ExecOut, ctx: &egui::Context) {
+    fn live_finish(&mut self, mut out: ExecOut, ctx: &egui::Context) {
         let Some(running) = self.live.running.take() else {
             return;
         };
@@ -696,6 +699,12 @@ impl App {
                 "undo" => self.history_push(HistKind::Undo, "", ""),
                 "redo" => self.history_push(HistKind::Redo, "", ""),
                 _ => self.live_record_event(false, &label, ""),
+            }
+        }
+        // the map of the stress that the agent calculated is shown on the body (after the document of the step is the one of the window)
+        if !out.answer.is_error {
+            if let Some(r) = out.analysis.take() {
+                self.analysis_from_agent(r);
             }
         }
         let _ = call.reply.send(out.answer);
