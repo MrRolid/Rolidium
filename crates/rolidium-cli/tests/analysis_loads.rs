@@ -1,0 +1,177 @@
+// Copyright (c) 2026 Rolid spol. s r.o.
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The loads of the strength analysis against solutions that can be worked out by hand: a cantilever under an even pressure (the deflection q L^4 / 8 E I), a cantilever with a force on the edge of its
+//! end (F L^3 / 3 E I, the force spread over a width that the mesh can show, and a force with no width that is left out of the stress that is believed), and the safety of a printed part across the layers
+//! (a bar pulled along the axis of printing: the strength across the layers over the stress; a bar pulled along the layers: the joints between them do not carry it).
+
+use rolidium_cli::analyze::surface_of;
+use rolidium_cli::mcp::Server;
+use rolidium_fea::material::by_name;
+use rolidium_fea::surface::SurfaceIndex;
+use rolidium_fea::{analyze, Analysis, Load, PrintSetup, Setup, Support};
+use serde_json::json;
+use std::time::Duration;
+
+fn bar(l: f64, w: f64, h: f64) -> rolidium_kernel::Solid {
+    let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
+    let r = s
+        .call_tool("add_box", &json!({"x": l, "y": w, "z": h, "name": "Bar"}))
+        .unwrap();
+    assert!(!r.is_error, "{}", r.text);
+    s.runner.doc.bodies()[0].solid.clone()
+}
+
+fn face_near(surface: &rolidium_fea::SurfaceMesh, index: &SurfaceIndex, p: [f64; 3]) -> u32 {
+    surface.face_of_tri[index.closest(p).1 as usize]
+}
+
+/// The bar 100 x 10 x 10 mm of steel held at x = 0, with the loads that `make` gives (it knows the faces).
+fn cantilever(size: f64, make: &dyn Fn(&dyn Fn([f64; 3]) -> u32) -> Vec<Load>, print: Option<PrintSetup>) -> Analysis {
+    let solid = bar(100.0, 10.0, 10.0);
+    let surface = surface_of(&solid, size).unwrap();
+    let index = SurfaceIndex::new(&surface, size);
+    let at = |p: [f64; 3]| face_near(&surface, &index, p);
+    let setup = Setup {
+        material: by_name("steel S235").unwrap(),
+        size,
+        supports: vec![Support {
+            face: at([0.0, 5.0, 5.0]),
+            x: true,
+            y: true,
+            z: true,
+        }],
+        loads: make(&at),
+        print,
+    };
+    analyze(&surface, &setup, &|| false).unwrap()
+}
+
+// E = 210000 MPa, I = 10 * 10^3 / 12
+const EI: f64 = 210_000.0 * 10.0 * 1000.0 / 12.0;
+
+#[test]
+fn the_cantilever_under_an_even_pressure_bends_as_q_l4_over_8ei() {
+    // 1 MPa on the top (10 mm wide): q = 10 N/mm; the shear adds q L^2 / (2 k G A), about 1 %
+    let q = 10.0;
+    let beam = q * 100f64.powi(4) / (8.0 * EI);
+    let shear = q * 100.0 * 100.0 / (2.0 * (5.0 / 6.0) * (210_000.0 / 2.6) * 100.0);
+    let want = beam + shear;
+    for size in [4.0, 2.5] {
+        let a = cantilever(
+            size,
+            &|at| {
+                vec![Load::Pressure {
+                    face: at([50.0, 5.0, 10.0]),
+                    pressure: 1.0,
+                }]
+            },
+            None,
+        );
+        let err = (a.max_displacement - want) / want * 100.0;
+        println!(
+            "pressure on the top, elements {size} mm: {:.4} mm, by hand {want:.4} mm, {err:+.2} %",
+            a.max_displacement
+        );
+        if size == 2.5 {
+            assert!(err.abs() < 3.0, "{err} %");
+        }
+    }
+}
+
+#[test]
+fn a_force_on_the_edge_of_the_end_with_a_width_bends_as_f_l3_over_3ei() {
+    let want = 100.0 * 100f64.powi(3) / (3.0 * EI);
+    let edge = vec![[100.0, 0.0, 10.0], [100.0, 10.0, 10.0]];
+    let a = cantilever(
+        2.5,
+        &|_| {
+            vec![Load::ForceNear {
+                curve: edge.clone(),
+                force: [0.0, 0.0, -100.0],
+                width: 5.0,
+            }]
+        },
+        None,
+    );
+    let err = (a.max_displacement - want) / want * 100.0;
+    println!(
+        "force on the edge, width 5 mm: {:.4} mm, by hand {want:.4} mm, {err:+.2} %; forces {:?} {:?}",
+        a.max_displacement, a.applied, a.reaction
+    );
+    assert!(err.abs() < 4.0, "{err} %");
+    assert!((a.applied[2] + 100.0).abs() < 1e-6);
+    // a width that the mesh can show: the place is not left out, and no warning about it
+    assert!(a.singular.iter().all(|p| p.kind != rolidium_fea::singular::Kind::ConcentratedForce));
+}
+
+#[test]
+fn a_force_at_a_point_with_no_width_is_left_out_of_the_stress_that_is_believed_and_says_so() {
+    let a = cantilever(
+        2.5,
+        &|_| {
+            vec![Load::ForceNear {
+                curve: vec![[100.0, 5.0, 10.0]],
+                force: [0.0, 0.0, -100.0],
+                width: 0.0,
+            }]
+        },
+        None,
+    );
+    println!(
+        "force at a point: peak {:.1} MPa, believed {:.1} MPa, singular {:?}",
+        a.max_von_mises, a.max_von_mises_away, a.singular.iter().map(|p| (p.kind, p.stress)).collect::<Vec<_>>()
+    );
+    assert!(a.singular.iter().any(|p| p.kind == rolidium_fea::singular::Kind::ConcentratedForce));
+    assert!(a.warnings.iter().any(|w| w.contains("no width")), "{:?}", a.warnings);
+    // the stress that is believed is that of the beam, not the peak under the force
+    assert!(a.max_von_mises_away <= a.max_von_mises);
+    // the deflection is still that of the beam
+    let want = 100.0 * 100f64.powi(3) / (3.0 * EI);
+    assert!((a.max_displacement - want).abs() / want < 0.06, "{}", a.max_displacement);
+}
+
+/// A bar 10 x 10 x 40 mm pulled along z with 10 MPa (1000 N on the top), held at the bottom.
+fn pulled(print_axis: [f64; 3]) -> Analysis {
+    let solid = bar(10.0, 10.0, 40.0);
+    let size = 3.0;
+    let surface = surface_of(&solid, size).unwrap();
+    let index = SurfaceIndex::new(&surface, size);
+    let at = |p: [f64; 3]| face_near(&surface, &index, p);
+    let setup = Setup {
+        material: by_name("steel S235").unwrap(),
+        size,
+        supports: vec![Support {
+            face: at([5.0, 5.0, 0.0]),
+            x: true,
+            y: true,
+            z: true,
+        }],
+        loads: vec![Load::Force {
+            face: at([5.0, 5.0, 40.0]),
+            force: [0.0, 0.0, 1000.0],
+        }],
+        print: Some(PrintSetup {
+            axis: print_axis,
+            factor: 0.5,
+        }),
+    };
+    analyze(&surface, &setup, &|| false).unwrap()
+}
+
+#[test]
+fn a_printed_bar_pulled_across_its_layers_is_as_safe_as_half_of_the_strength_over_the_stress() {
+    let a = pulled([0.0, 0.0, 1.0]);
+    let across = a.safety_across_layers.expect("the bar is pulled across the layers");
+    let along = a.safety;
+    println!("printed upwards in z, pulled along z: along {along:.2}, across {across:.2}");
+    // the stress is 10 MPa: the strength across the layers is half of the yield, the safety across is half of the safety along
+    assert!((across / along - 0.5).abs() < 0.03, "across {across}, along {along}");
+}
+
+#[test]
+fn a_printed_bar_pulled_along_its_layers_is_not_pulled_across_them() {
+    let a = pulled([1.0, 0.0, 0.0]);
+    println!("printed upwards in x, pulled along z: along {:.2}, across {:?}", a.safety, a.safety_across_layers);
+    // nothing pulls across the layers (the joints see the small stress of the Poisson contraction at most)
+    assert!(a.safety_across_layers.is_none_or(|s| s > 5.0 * a.safety), "{:?}", a.safety_across_layers);
+}

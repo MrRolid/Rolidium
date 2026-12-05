@@ -899,7 +899,7 @@ fn singular_places(
     out.sort_by(|a, b| b.stress.total_cmp(&a.stress));
     // the places where the stress is small are no trouble: only those near the largest one are told
     let top = out.first().map_or(0.0, |p| p.stress);
-    out.retain(|p| p.stress >= 0.3 * top);
+    out.retain(|p| p.stress >= 0.3 * top || p.kind == crate::singular::Kind::ConcentratedForce);
     out.truncate(8);
     out
 }
