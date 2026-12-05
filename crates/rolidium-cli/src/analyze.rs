@@ -406,8 +406,8 @@ pub fn result_surface(a: &Analysis) -> ResultSurface {
                 e1[0] * e2[1] - e1[1] * e2[0],
             ];
             for i in idx {
-                for c in 0..3 {
-                    d.normals[i as usize][c] += n[c];
+                for (acc, add) in d.normals[i as usize].iter_mut().zip(n) {
+                    *acc += add;
                 }
             }
             d.indices.extend_from_slice(&idx);

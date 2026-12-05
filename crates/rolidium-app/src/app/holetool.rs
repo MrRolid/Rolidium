@@ -20,6 +20,9 @@ pub enum Fit {
     Counterbore,
 }
 
+/// What the thread of the holes sends back: the answer of the tool or its error, and the document with the holes.
+type HoleJobResult = (Result<String, String>, Option<Document>);
+
 pub struct HoleUi {
     /// The face the holes start in: the body and the number of the face.
     pub target: Option<(BodyId, u32)>,
@@ -35,7 +38,7 @@ pub struct HoleUi {
     pub teardrop: bool,
     pub error: Option<String>,
     pub last_answer: Option<String>,
-    job: Option<Receiver<(Result<String, String>, Option<Document>)>>,
+    job: Option<Receiver<HoleJobResult>>,
 }
 
 impl Default for HoleUi {
@@ -266,11 +269,9 @@ impl App {
                 }
             }
             // a cross at the centre
-            for (a, b) in [(u, v)] {
-                let s = (dia * 0.2).max(0.3);
-                lines.extend([(*c + lift - a * s).as_vec3(), (*c + lift + a * s).as_vec3()]);
-                lines.extend([(*c + lift - b * s).as_vec3(), (*c + lift + b * s).as_vec3()]);
-            }
+            let s = (dia * 0.2).max(0.3);
+            lines.extend([(*c + lift - u * s).as_vec3(), (*c + lift + u * s).as_vec3()]);
+            lines.extend([(*c + lift - v * s).as_vec3(), (*c + lift + v * s).as_vec3()]);
         }
         vec![PreviewDraw {
             thick,

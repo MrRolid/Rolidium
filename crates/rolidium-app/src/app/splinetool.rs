@@ -333,11 +333,11 @@ impl App {
                         u.to_axis = true;
                     }
                 });
-                if u.start.is_some() || u.end.is_some() {
-                    if ui.small_button(tr("Directions at the ends: let the curve decide")).clicked() {
-                        u.start = None;
-                        u.end = None;
-                    }
+                if (u.start.is_some() || u.end.is_some())
+                    && ui.small_button(tr("Directions at the ends: let the curve decide")).clicked()
+                {
+                    u.start = None;
+                    u.end = None;
                 }
                 if let Some(e) = &u.error {
                     ui.colored_label(crate::theme::rgb(255, 120, 120), crate::i18n::tr_joined(e));

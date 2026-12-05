@@ -437,7 +437,7 @@ impl App {
         };
         let (o, dir) = ray;
         let mut best: Option<(f32, f32)> = None;
-        for t in d.indices.chunks_exact(3) {
+        for t in d.indices.as_chunks::<3>().0 {
             let (a, b, c) = (pos(t[0]), pos(t[1]), pos(t[2]));
             let (e1, e2) = (b - a, c - a);
             let p = dir.cross(e2);

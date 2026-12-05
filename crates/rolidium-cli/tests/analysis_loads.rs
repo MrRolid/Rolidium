@@ -25,12 +25,12 @@ fn face_near(surface: &rolidium_fea::SurfaceMesh, index: &SurfaceIndex, p: [f64;
     surface.face_of_tri[index.closest(p).1 as usize]
 }
 
+/// The face that is nearest to a point, and the loads that are made of the faces.
+type FaceAt<'a> = &'a dyn Fn([f64; 3]) -> u32;
+type MakeLoads<'a> = &'a dyn Fn(FaceAt) -> Vec<Load>;
+
 /// The bar 100 x 10 x 10 mm of steel held at x = 0, with the loads that `make` gives (it knows the faces).
-fn cantilever(
-    size: f64,
-    make: &dyn Fn(&dyn Fn([f64; 3]) -> u32) -> Vec<Load>,
-    print: Option<PrintSetup>,
-) -> Analysis {
+fn cantilever(size: f64, make: MakeLoads, print: Option<PrintSetup>) -> Analysis {
     let solid = bar(100.0, 10.0, 10.0);
     let surface = surface_of(&solid, size).unwrap();
     let index = SurfaceIndex::new(&surface, size);

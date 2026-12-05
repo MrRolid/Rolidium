@@ -443,9 +443,13 @@ impl App {
 
     /// The result of an `analyze` of the agent (live MCP): shown on the body in the view like the result of the panel, so that the person sees what the agent calculated.
     pub(super) fn analysis_from_agent(&mut self, r: rolidium_cli::analyze::LastResult) {
-        let Some(body) = self.doc.bodies().get(r.body.saturating_sub(1)) else { return };
+        let Some(body) = self.doc.bodies().get(r.body.saturating_sub(1)) else {
+            return;
+        };
         let (id, name) = (body.id, body.name.clone());
-        let Some((_, a, _)) = r.settled.levels.last() else { return };
+        let Some((_, a, _)) = r.settled.levels.last() else {
+            return;
+        };
         let a = a.clone();
         self.analysis.shown = Some(Shown {
             settled: r.settled,
