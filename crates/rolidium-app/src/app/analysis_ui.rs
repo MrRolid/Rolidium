@@ -593,10 +593,13 @@ impl App {
                 .selected_text(text)
                 .show_ui(ui, |ui| {
                     for (i, d) in DIRECTIONS.iter().enumerate() {
-                        ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Axis(i), d.0);
+                        let r = ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Axis(i), d.0);
+                        self.probe_widget(&format!("analysis_dir_{i}"), r.rect);
                     }
-                    ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Normal, tr("into the face"));
-                    ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Vector, tr("vector"));
+                    let r = ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Normal, tr("into the face"));
+                    self.probe_widget("analysis_dir_normal", r.rect);
+                    let r = ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Vector, tr("vector"));
+                    self.probe_widget("analysis_dir_vector", r.rect);
                 });
             self.probe_widget("analysis_dir", r.response.rect);
         });
