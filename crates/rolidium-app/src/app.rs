@@ -27,6 +27,7 @@ use std::time::Instant;
 
 mod analysis_ui;
 mod analysis_view;
+mod holetool;
 mod bench;
 mod bodydims;
 mod boxselect;
@@ -144,6 +145,7 @@ pub enum Tool {
     Mirror,
     Shell,
     Text,
+    Hole,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -297,6 +299,7 @@ pub struct App {
     xray_transparency: f32,
     section: viewmodes::SectionUi,
     text: texttool::TextUi,
+    hole: holetool::HoleUi,
     /// How many vertices of curves the last uploaded layers hold (for the self-test: what is drawn must match the document).
     drawn_curve_vertices: usize,
     /// The line vertices of the blue preview of a pattern of sketch shapes that were drawn last (the probe and the tests read it).
@@ -645,6 +648,7 @@ impl App {
             xray_transparency: DEFAULT_XRAY_TRANSPARENCY,
             section: Default::default(),
             text: Default::default(),
+            hole: Default::default(),
             drawn_curve_vertices: 0,
             drawn_sk_preview: 0,
             status: Status {
@@ -1584,6 +1588,7 @@ impl App {
         self.doc.sketches().len().hash(&mut h);
         self.doc.bodies().len().hash(&mut h);
         self.analysis_signature().hash(&mut h);
+        self.hole_signature().hash(&mut h);
         h.finish()
     }
 
@@ -1709,6 +1714,7 @@ impl App {
         layers.extend(self.loft_layers());
         layers.extend(self.curve_layers());
         layers.extend(self.analysis_layers());
+        layers.extend(self.hole_layers());
         if let Some(l) = self.revolve_layer() {
             layers.push(l);
         }
@@ -3245,6 +3251,8 @@ impl App {
             Key::Q => self.toggle_xray(),
             Key::Y => self.toggle_section(),
             Key::G => self.activate_text(),
+            // D (Drill) is free in the 3D view (in a sketch it leaves the sketch)
+            Key::D => self.activate_hole(),
             Key::K => self.enter_sketch(),
             // the drawing tools from the 3D view (L stays the Loft here: the line is Shift+L or its button)
             Key::R => self.begin_quick_sketch(SkTool::Rect),
@@ -4373,6 +4381,7 @@ impl App {
             Tool::Fill => self.fill_input(resp, pointer, rect),
             Tool::Shell => self.shell_input(resp, hovered_face),
             Tool::Text => self.text_input(resp, pointer, rect, hovered_face),
+            Tool::Hole => self.hole_input(resp, pointer, rect, hovered_face),
             Tool::Join => self.join_input(resp, pointer, rect),
             Tool::Measure => {
                 let raw_face = self.hovered_face();
@@ -5633,6 +5642,7 @@ impl App {
             (None, Tool::Join) => tr("Join ends: select the lines (Shift adds more; nothing selected means the whole sketch), choose the largest gap, Enter confirms"),
             (None, Tool::Fill) => tr("Fill: click an edge of a hole or opening, or the lines of a shape that is not filled yet. Shift adds more."),
             (None, Tool::Shell) => tr("Shell: click the body, then the faces that should disappear (Ctrl or Shift adds more), set the wall thickness, Enter confirms"),
+            (None, Tool::Hole) => tr("Hole: click a flat face where the holes go (many clicks, many holes), or the circle of an edge for its centre; set the size in the panel and press Apply"),
             (None, Tool::Text) => tr("Text: click a flat face of a body or a mesh to put the text there, type the words in the panel, Apply confirms"),
             (None, Tool::Measure) => tr("Measure: click two elements (vertex, edge, face, point of a sketch or curve). Esc clears."),
             (None, Tool::Sweep) => tr("Sweep: click the profile, then the path; choose the mode and press Apply or Enter."),
@@ -5765,6 +5775,7 @@ impl eframe::App for App {
         self.live_tick(&ctx);
         self.checks_tick();
         self.analysis_tick();
+        self.hole_tick();
         self.replay_tick(&ctx);
         // a result of the worker or an Undo of this frame changed the document: the curves are drawn from it, not from the frame before
         prof!("refresh_curve_cache", self.refresh_curve_cache(&ctx));
@@ -6432,6 +6443,7 @@ impl eframe::App for App {
         prof!("shell_panel", self.shell_panel(&ctx, vr));
         prof!("section_panel", self.section_panel(&ctx, vr));
         prof!("text_panel", self.text_panel(&ctx, vr));
+        self.hole_panel(&ctx, vr);
         prof!("busy_overlay", self.busy_overlay(&ctx, vr));
         self.crash_offer_window(&ctx);
         self.live_overlay(&ctx, vr);

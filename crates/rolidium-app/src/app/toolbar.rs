@@ -624,6 +624,25 @@ impl App {
                 self.reopen_dim_panel();
                 self.activate_text();
             }
+            icons::stateful();
+            let r = icons::icon_button_why(
+                ui,
+                &self.help,
+                "hole",
+                &format!("{} (D)", tr("Hole")),
+                self.tool == Tool::Hole && self.sk.is_none(),
+                busy.or(if self.doc.bodies().is_empty() {
+                    Some("There is no body to make a hole in")
+                } else {
+                    None
+                }),
+                34.0,
+                "D",
+            );
+            if r.clicked() {
+                self.reopen_dim_panel();
+                self.activate_hole();
+            }
         });
         let undo_why = busy.or(if self.doc.can_undo() {
             None

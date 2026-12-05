@@ -565,6 +565,18 @@
     "animation": null
   },
   {
+    "id": "hole",
+    "title": "Hole",
+    "shortcut": "D",
+    "text": "Makes holes in a flat face, at as many places as you click, in one step. Click the face where the holes go (or the circle of an edge for its centre), choose the diameter or a screw size M2 to M10 (the hole for the thread, the hole the screw goes through, or a counterbore for the head), a depth or through, and Apply. The same operation is the tool add_hole of the agent.",
+    "tips": [
+      "A click on a ring takes that hole away again.",
+      "Teardrop gives a horizontal hole a point at the top, so that it prints without support."
+    ],
+    "illustration": "hole.svg",
+    "animation": null
+  },
+  {
     "id": "xray",
     "title": "X-ray",
     "shortcut": "Q",
