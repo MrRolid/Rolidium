@@ -625,60 +625,74 @@ impl ResultSurface {
         let sd = |p: [f64; 3]| n[0] * p[0] + n[1] * p[1] + n[2] * p[2] + dd;
         // the cap faces the side that is cut away
         let face = [-n[0] as f32 * 2.0, -n[1] as f32 * 2.0, -n[2] as f32 * 2.0];
-        for t in &a.mesh.tets {
-            let c = [t[0], t[1], t[2], t[3]];
-            let s: [f64; 4] = std::array::from_fn(|i| sd(a.mesh.nodes[c[i] as usize]));
-            let kept = s.iter().filter(|v| **v >= 0.0).count();
-            if kept == 0 || kept == 4 {
-                continue;
-            }
-            // the points where the plane cuts the edges between a corner on one side and a corner on the other
-            let mut pts: Vec<([f64; 3], [f64; 3], f64)> = Vec::with_capacity(4);
-            for (i, j) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
-                if (s[i] >= 0.0) != (s[j] >= 0.0) {
-                    let f = s[i] / (s[i] - s[j]);
-                    let (pi, pj) = (a.mesh.nodes[c[i] as usize], a.mesh.nodes[c[j] as usize]);
-                    let lerp = |x: f64, y: f64| x + (y - x) * f;
-                    let pos = [lerp(pi[0], pj[0]), lerp(pi[1], pj[1]), lerp(pi[2], pj[2])];
-                    let u = |k: usize, m: usize| a.displacement[3 * c[k] as usize + m];
-                    let mov = [
-                        lerp(u(i, 0), u(j, 0)),
-                        lerp(u(i, 1), u(j, 1)),
-                        lerp(u(i, 2), u(j, 2)),
-                    ];
-                    let v = lerp(a.von_mises[c[i] as usize], a.von_mises[c[j] as usize]);
-                    pts.push((pos, mov, v));
+        // an element of ten nodes is cut as eight small tetrahedra of its ten nodes (the nodes in the middle of the edges lie on the curved surface of the body), so the cut reaches the round surface
+        const PARTS: [[usize; 4]; 8] = [
+            [0, 4, 6, 7],
+            [1, 4, 5, 8],
+            [2, 6, 5, 9],
+            [3, 7, 8, 9],
+            [4, 9, 5, 6],
+            [4, 9, 6, 7],
+            [4, 9, 7, 8],
+            [4, 9, 8, 5],
+        ];
+        for whole in &a.mesh.tets {
+            for part in &PARTS {
+                let t = [whole[part[0]], whole[part[1]], whole[part[2]], whole[part[3]]];
+                let c = [t[0], t[1], t[2], t[3]];
+                let s: [f64; 4] = std::array::from_fn(|i| sd(a.mesh.nodes[c[i] as usize]));
+                let kept = s.iter().filter(|v| **v >= 0.0).count();
+                if kept == 0 || kept == 4 {
+                    continue;
                 }
-            }
-            let order: &[[usize; 3]] = match pts.len() {
-                3 => &[[0, 1, 2]],
-                // four points: the quadrangle of the cut, in the order round it (the points of the edges that share a corner are neighbours)
-                4 => &[[0, 1, 3], [0, 3, 2]],
-                _ => continue,
-            };
-            let base = d.positions.len() as u32;
-            for (pos, mov, v) in &pts {
-                d.positions.push([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
-                d.movements.push([mov[0] as f32, mov[1] as f32, mov[2] as f32]);
-                d.normals.push(face);
-                d.colors.push(colormap((v / top).min(1.0)));
-                values.push(*v as f32);
-            }
-            for tri in order {
-                let (i0, i1, i2) = (base + tri[0] as u32, base + tri[1] as u32, base + tri[2] as u32);
-                let p = |i: u32| d.positions[i as usize];
-                let e1 = [p(i1)[0] - p(i0)[0], p(i1)[1] - p(i0)[1], p(i1)[2] - p(i0)[2]];
-                let e2 = [p(i2)[0] - p(i0)[0], p(i2)[1] - p(i0)[1], p(i2)[2] - p(i0)[2]];
-                let cr = [
-                    e1[1] * e2[2] - e1[2] * e2[1],
-                    e1[2] * e2[0] - e1[0] * e2[2],
-                    e1[0] * e2[1] - e1[1] * e2[0],
-                ];
-                let toward = cr[0] * face[0] + cr[1] * face[1] + cr[2] * face[2];
-                if toward >= 0.0 {
-                    d.indices.extend([i0, i1, i2]);
-                } else {
-                    d.indices.extend([i0, i2, i1]);
+                // the points where the plane cuts the edges between a corner on one side and a corner on the other
+                let mut pts: Vec<([f64; 3], [f64; 3], f64)> = Vec::with_capacity(4);
+                for (i, j) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+                    if (s[i] >= 0.0) != (s[j] >= 0.0) {
+                        let f = s[i] / (s[i] - s[j]);
+                        let (pi, pj) = (a.mesh.nodes[c[i] as usize], a.mesh.nodes[c[j] as usize]);
+                        let lerp = |x: f64, y: f64| x + (y - x) * f;
+                        let pos = [lerp(pi[0], pj[0]), lerp(pi[1], pj[1]), lerp(pi[2], pj[2])];
+                        let u = |k: usize, m: usize| a.displacement[3 * c[k] as usize + m];
+                        let mov = [
+                            lerp(u(i, 0), u(j, 0)),
+                            lerp(u(i, 1), u(j, 1)),
+                            lerp(u(i, 2), u(j, 2)),
+                        ];
+                        let v = lerp(a.von_mises[c[i] as usize], a.von_mises[c[j] as usize]);
+                        pts.push((pos, mov, v));
+                    }
+                }
+                let order: &[[usize; 3]] = match pts.len() {
+                    3 => &[[0, 1, 2]],
+                    // four points: the quadrangle of the cut, in the order round it (the points of the edges that share a corner are neighbours)
+                    4 => &[[0, 1, 3], [0, 3, 2]],
+                    _ => continue,
+                };
+                let base = d.positions.len() as u32;
+                for (pos, mov, v) in &pts {
+                    d.positions.push([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+                    d.movements.push([mov[0] as f32, mov[1] as f32, mov[2] as f32]);
+                    d.normals.push(face);
+                    d.colors.push(colormap((v / top).min(1.0)));
+                    values.push(*v as f32);
+                }
+                for tri in order {
+                    let (i0, i1, i2) = (base + tri[0] as u32, base + tri[1] as u32, base + tri[2] as u32);
+                    let p = |i: u32| d.positions[i as usize];
+                    let e1 = [p(i1)[0] - p(i0)[0], p(i1)[1] - p(i0)[1], p(i1)[2] - p(i0)[2]];
+                    let e2 = [p(i2)[0] - p(i0)[0], p(i2)[1] - p(i0)[1], p(i2)[2] - p(i0)[2]];
+                    let cr = [
+                        e1[1] * e2[2] - e1[2] * e2[1],
+                        e1[2] * e2[0] - e1[0] * e2[2],
+                        e1[0] * e2[1] - e1[1] * e2[0],
+                    ];
+                    let toward = cr[0] * face[0] + cr[1] * face[1] + cr[2] * face[2];
+                    if toward >= 0.0 {
+                        d.indices.extend([i0, i1, i2]);
+                    } else {
+                        d.indices.extend([i0, i2, i1]);
+                    }
                 }
             }
         }

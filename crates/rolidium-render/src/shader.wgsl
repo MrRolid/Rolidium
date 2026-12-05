@@ -127,6 +127,8 @@ fn vs_result(v: RIn) -> ROut {
     var o: ROut;
     let p = v.pos + v.mov * body.color.x;
     o.clip = g.view_proj * vec4<f32>(p, 1.0);
+    // the cut of the section (a normal of the length two) is a little nearer than the faces of the body that lie in or near its plane
+    if (dot(v.normal, v.normal) > 3.0) { o.clip.z = o.clip.z - 0.0004 * o.clip.w; }
     o.world = p;
     o.normal = v.normal;
     o.color = v.color;
@@ -141,9 +143,7 @@ fn fs_result(i: ROut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if (dot(n, n) < 0.25) { n = flat_n; }
     n = normalize(n);
     let view = normalize(g.eye.xyz - i.world);
-    if (g.opts.x > 0.5 && g.opts.w > 0.5 && !front) {
-        return vec4<f32>(0.95, 0.62, 0.25, 1.0);
-    }
+    // the inside of a result that the section opens is coloured by the stress like the rest (the flat orange of a cut body would say nothing: the cut itself is the surface of the stress inside)
     if (dot(n, view) < 0.0) { n = -n; }
     let key = normalize(vec3<f32>(0.4, -0.5, 0.8));
     // the colour is the value: the light only makes the shape seen, it must not change what colour a value has much

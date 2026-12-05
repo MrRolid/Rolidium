@@ -59,7 +59,7 @@ check(len(sel) == 1, f"a face of the solid is selected: {sel}")
 key("p")
 type_text("3")
 key("Return")
-p = wait_for(lambda q: q["status"].startswith("Pull") or q["status_error"], "pulled", 30)
+p = wait_for(lambda q: q["status"].startswith(("Pull", "Added to", "Cut from")) or q["status_error"], "pulled", 30)
 check(not p["status_error"], f"the face of the converted solid was pulled: {p['status']}")
 shot("04-pulled")
 # by the dialog of the import

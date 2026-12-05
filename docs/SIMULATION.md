@@ -270,7 +270,7 @@ machine (5.6 s in the release build); the largest movement 0.223 mm at the top o
 | round 2 | 56 719 | 28.89 MPa | 0.1135 mm |
 | (the verdict) | | SETTLED: 0.8 % and 0.2 % between the last two | |
 
-Started at 1.1 mm (64 886 elements: 28.69 MPa at (7.4, -18.1, 5.3) mm; the refinement gives 29.43 MPa with 80 944 elements) the check ends with NOT SETTLED (not checked) because the first mesh took 52 s: the check is limited to 90 s.
+Started at 1.1 mm (64 886 elements: 28.69 MPa at (7.4, -18.1, 5.3) mm; the refinement gives 29.43 MPa with 80 944 elements) the check ended with NOT SETTLED (not checked) in 0.5.0-dev because the first mesh took 52 s and the check was limited to 90 s; since D127 the check has five times the time of the first mesh (at least two minutes) or the time that is set, and "Refine further" goes on.
 The example `examples/live/bracket.py` (1200 N sideways, the bracket with a rib that the agent makes thicker): with no rib the safety factor is 1.73 (SETTLED), with a rib of 4 mm 4.84 (SETTLED).
 
 ### The places that are not believed (D125)

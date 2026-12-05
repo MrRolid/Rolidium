@@ -38,6 +38,9 @@ shot("02-the-model-changed")
 # the setup of the agent is the setup of the panel: the button Recalculate calculates it again on the changed model
 click(*screen(probe(), "analysis_header"))
 settle(0.8)
+for _ in range(3):
+    scroll(-15, 1060, 420)
+    settle(0.5)
 p = probe()
 check(p["analysis"]["fixed_dofs"] and p["analysis"]["loads_list"], f"what the agent set is in the panel: {p['analysis']}")
 click(*screen(p, "analysis_recalc"))

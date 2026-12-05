@@ -15,8 +15,10 @@ settle(1.0)
 
 
 def down():
-    scroll(-12, 1060, 420)
-    settle(0.5)
+    # the panel of the analysis is long: scroll to its end (a scroll is smoothed, one is not enough)
+    for _ in range(3):
+        scroll(-15, 1060, 420)
+        settle(0.5)
 
 
 click(*steady("fit_all"))

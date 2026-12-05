@@ -194,6 +194,10 @@ pub fn threads_for_assembly(elements: usize) -> usize {
 /// The time of the stages of one solution (seconds) and the threads that the library was allowed.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SolveTimes {
+    /// The matrix made from its entries.
+    pub build_s: f64,
+    /// The order of the unknowns (METIS), made on the thread of the solution so that Cancel does not wait for it.
+    pub order_s: f64,
     /// The analysis of the structure of the matrix with the order of the unknowns.
     pub symbolic_s: f64,
     /// The numeric factorisation (the part that costs the most).
@@ -213,10 +217,14 @@ pub enum SolveError {
 
 /// Solves `mat x = rhs` (the lower triangle of a symmetric positive definite matrix) by the Cholesky factorisation with the order of the unknowns `order` (the unknown that comes `i`-th; None: the default of the
 /// library). The work is done on a thread; `stop` is asked every 50 ms and a `true` lets the thread go and returns `Stopped`.
+/// The order of the unknowns, made on the thread of the solution (None: the default of the library).
+pub type OrderJob = Box<dyn FnOnce() -> Option<Vec<usize>> + Send>;
+
 pub fn solve_spd(
-    mat: SparseColMat<usize, f64>,
+    triplets: Vec<faer::sparse::Triplet<usize, usize, f64>>,
+    n: usize,
     rhs: Vec<f64>,
-    order: Option<Vec<usize>>,
+    order: OrderJob,
     stop: &dyn Fn() -> bool,
 ) -> Result<(Vec<f64>, SolveTimes), SolveError> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -224,7 +232,7 @@ pub fn solve_spd(
         .name("rolidium-factorisation".into())
         .stack_size(64 << 20)
         .spawn(move || {
-            let _ = tx.send(factor_and_solve(&mat, rhs, order));
+            let _ = tx.send(factor_and_solve(triplets, n, rhs, order));
         })
         .map_err(|e| SolveError::Failed(e.to_string()))?;
     loop {
@@ -245,12 +253,22 @@ pub fn solve_spd(
 }
 
 fn factor_and_solve(
-    mat: &SparseColMat<usize, f64>,
+    triplets: Vec<faer::sparse::Triplet<usize, usize, f64>>,
+    n: usize,
     rhs: Vec<f64>,
-    order: Option<Vec<usize>>,
+    order: OrderJob,
 ) -> Result<(Vec<f64>, SolveTimes), SolveError> {
-    let n = mat.nrows();
+    // the matrix is made from its entries here, on the thread that can be left (it takes seconds for a big mesh)
+    let t_build = std::time::Instant::now();
+    let mat = SparseColMat::<usize, f64>::try_new_from_triplets(n, n, &triplets)
+        .map_err(|e| SolveError::Failed(format!("The matrix could not be made: {e:?}")))?;
+    drop(triplets);
+    let build_s = t_build.elapsed().as_secs_f64();
+    let mat = &mat;
     let par = faer::get_global_parallelism();
+    let t_order = std::time::Instant::now();
+    let order = order();
+    let order_s = t_order.elapsed().as_secs_f64();
     let t0 = std::time::Instant::now();
     let mut inverse: Vec<usize>;
     let ordering = match &order {
@@ -302,6 +320,8 @@ fn factor_and_solve(
     Ok((
         (0..n).map(|i| x[(i, 0)]).collect(),
         SolveTimes {
+            build_s,
+            order_s,
             symbolic_s,
             factor_s,
             back_s: t2.elapsed().as_secs_f64(),

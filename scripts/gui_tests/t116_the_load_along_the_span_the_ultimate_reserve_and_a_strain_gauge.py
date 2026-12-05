@@ -15,8 +15,10 @@ settle(1.0)
 
 
 def down():
-    scroll(-12, 1060, 420)
-    settle(0.5)
+    # the panel of the analysis is long: scroll to its end (a scroll is smoothed, one is not enough)
+    for _ in range(3):
+        scroll(-15, 1060, 420)
+        settle(0.5)
 
 
 click(*steady("fit_all"))
@@ -58,6 +60,7 @@ down()
 click(*screen(probe(), "analysis_size"))
 type_text("2.5")
 settle(0.3)
+down()
 click(*screen(probe(), "analysis_run"))
 wait_for(lambda q: q["analysis"]["running"], "the calculation starts", 20)
 p = wait_for(lambda q: not q["analysis"]["running"] and q["analysis"]["levels"] >= 1, "the calculation is done", 400)

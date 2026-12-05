@@ -62,3 +62,8 @@ Run it with the Linux and the Windows executable and compare: volumes, face coun
     cd some-empty-folder
     rolidium cli run /path/to/scripts/windows-scenario.txt
     wine rolidium.exe cli run /path/to/scripts/windows-scenario.txt
+
+## The strength analysis on Windows (0.5.0)
+
+The mesh generator Netgen (nglib and zlib) and the orderer METIS (with GKlib) are built for `x86_64-pc-windows-gnu` and **linked statically**: the zip has no DLL of theirs. Checked under Wine: `rolidium.exe cli analyze` of the bracket of the examples gives the same numbers as the Linux build (the stress, the movement, the number of elements), and `rolidium.exe --selftest <folder>` passes.
+The panels of the Analysis, of the Hole tool and of the Spline tool were checked at the scales 125 % and 150 % of the interface in the window tests t118 and t119 (a screen of 1920 x 1080). What only a real computer shows is in `docs/TESTING-WINDOWS.md`.

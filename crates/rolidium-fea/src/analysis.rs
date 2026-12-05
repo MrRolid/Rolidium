@@ -162,6 +162,7 @@ pub struct Stats {
     pub solve_s: f64,
     pub recover_s: f64,
     /// The order of the unknowns (METIS), the analysis of the structure of the matrix, the numeric factorisation and the substitutions: the parts of `solve_s`.
+    pub build_s: f64,
     pub order_s: f64,
     pub symbolic_s: f64,
     pub factor_s: f64,
@@ -174,8 +175,8 @@ impl Stats {
     /// One line for the log: what a calculation cost and where the time went, to be sent from a machine where it is slow.
     pub fn log_line(&self) -> String {
         format!(
-            "analysis: {} elements, {} nodes, {} unknowns, {} threads; mesh {:.2} s, matrix {:.2} s, order {:.2} s, symbolic {:.2} s, factorisation {:.2} s, substitution {:.2} s, stress {:.2} s",
-            self.elements, self.nodes, self.dofs, self.threads, self.mesh_s, self.assemble_s, self.order_s, self.symbolic_s, self.factor_s, self.back_s, self.recover_s
+            "analysis: {} elements, {} nodes, {} unknowns, {} threads; mesh {:.2} s, matrix {:.2} s (entries) + {:.2} s (built), order {:.2} s, symbolic {:.2} s, factorisation {:.2} s, substitution {:.2} s, stress {:.2} s",
+            self.elements, self.nodes, self.dofs, self.threads, self.mesh_s, self.assemble_s, self.build_s, self.order_s, self.symbolic_s, self.factor_s, self.back_s, self.recover_s
         )
     }
 }
@@ -806,16 +807,20 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     // the matrix is put together by several threads, every one for a run of the elements (the parts are joined in the order of the elements, so the sums are the same as on one thread)
     let workers = crate::solve::threads_for_assembly(mesh.tets.len());
     let chunk = mesh.tets.len().div_ceil(workers).max(1);
+    let cancel = std::sync::atomic::AtomicBool::new(false);
     let parts: Vec<Result<Triplets, FeaError>> = std::thread::scope(|sc| {
         let handles: Vec<_> = mesh
             .tets
             .chunks(chunk)
             .map(|run| {
-                let (nodes, free_index, d) = (&mesh.nodes, &free_index, &d);
+                let (nodes, free_index, d, cancel) = (&mesh.nodes, &free_index, &d, &cancel);
                 sc.spawn(move || {
                     let mut out: Vec<faer::sparse::Triplet<usize, usize, f64>> =
                         Vec::with_capacity(run.len() * 500);
-                    for t in run.iter() {
+                    for (ei, t) in run.iter().enumerate() {
+                        if ei % 256 == 0 && cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                            return Err(FeaError::Cancelled);
+                        }
                         let k = element_stiffness(nodes, t, d);
                         let mut dofs = [0usize; 30];
                         for n in 0..10 {
@@ -840,6 +845,13 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                 })
             })
             .collect();
+        // the workers do not know `stop`: this thread asks it and tells them
+        while !handles.iter().all(|h| h.is_finished()) {
+            if stop() {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         handles
             .into_iter()
             .map(|h| {
@@ -862,39 +874,38 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         return Err(FeaError::Cancelled);
     }
     let t2 = Instant::now();
-    let mat = faer::sparse::SparseColMat::<usize, f64>::try_new_from_triplets(nfree, nfree, &triplets)
-        .map_err(|e| FeaError::Invalid(format!("The matrix could not be made: {e:?}")))?;
-    drop(triplets);
     let mut rhs = vec![0.0f64; nfree];
     for i in 0..ndof {
         if free_index[i] != usize::MAX {
             rhs[free_index[i]] = force[i];
         }
     }
-    // the order of the unknowns: a nested dissection of the nodes by coordinates (solve.rs), unless asked for the default of the library
-    let t_order = Instant::now();
-    let order = match std::env::var("ROLIDIUM_FEA_ORDER").as_deref() {
-        Ok("amd") => None,
-        other => {
-            let nodes = if other == Ok("nd") {
-                Some(crate::solve::nested_dissection(&mesh))
-            } else {
-                crate::solve::metis_order(&mesh)
-            };
-            let mut o = Vec::with_capacity(nfree);
-            for &node in nodes.as_deref().unwrap_or(&[]) {
-                for c in 0..3 {
-                    let fi = free_index[3 * node as usize + c];
-                    if fi != usize::MAX {
-                        o.push(fi);
+    // the order of the unknowns (METIS, or the default of the library with ROLIDIUM_FEA_ORDER=amd): made on the thread of the solution, so that Cancel does not wait for it
+    let order: crate::solve::OrderJob = {
+        let mesh_for_order = mesh.clone();
+        let free = free_index.clone();
+        Box::new(move || match std::env::var("ROLIDIUM_FEA_ORDER").as_deref() {
+            Ok("amd") => None,
+            other => {
+                let nodes = if other == Ok("nd") {
+                    Some(crate::solve::nested_dissection(&mesh_for_order))
+                } else {
+                    crate::solve::metis_order(&mesh_for_order)
+                };
+                let mut o = Vec::with_capacity(nfree);
+                for &node in nodes.as_deref().unwrap_or(&[]) {
+                    for c in 0..3 {
+                        let fi = free[3 * node as usize + c];
+                        if fi != usize::MAX {
+                            o.push(fi);
+                        }
                     }
                 }
+                (o.len() == nfree).then_some(o)
             }
-            (o.len() == nfree).then_some(o)
-        }
+        })
     };
-    let order_s = t_order.elapsed().as_secs_f64();
-    let (solution, times) = crate::solve::solve_spd(mat, rhs, order, stop).map_err(|e| match e {
+    let (solution, times) = crate::solve::solve_spd(triplets, nfree, rhs, order, stop).map_err(|e| match e {
         crate::solve::SolveError::Stopped => FeaError::Cancelled,
         crate::solve::SolveError::Failed(_) => FeaError::Invalid(format!(
             "The body can move as a whole or the system cannot be solved: the supports hold {held_nodes} nodes of the mesh of {n_nodes} (a fixed face holds the body in all directions; a face that only slides holds it in the directions that it takes away). If the held face is narrower than the elements of {} mm, ask for smaller elements",
@@ -953,8 +964,17 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         }
     }
     // the largest stress away from the singular places
+    let t_pieces = Instant::now();
     let held: Vec<u32> = setup.supports.iter().map(|s| s.face).collect();
     let mut pieces = crate::singular::singular_pieces(surface, &held, setup.size);
+    if std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
+        eprintln!(
+            "singular pieces: {} pieces, {} triangles, {:.2} s",
+            pieces.len(),
+            surface.triangles.len(),
+            t_pieces.elapsed().as_secs_f64()
+        );
+    }
     let mut unresolved_forces = 0usize;
     for l in &setup.loads {
         if let Load::ForceNear { curve, width, .. } = l {
@@ -1078,7 +1098,11 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         warnings.push("The largest stress is above the strength of the material: the part would yield or break, and the linear result is no longer true".into());
     }
     // the walls that the elements cannot resolve: rays from the surface find the thickness of the body at some hundreds of places
+    let t_walls = Instant::now();
     let walls = crate::singular::thickness_samples(surface, 300);
+    if std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
+        eprintln!("wall rays: {:.2} s", t_walls.elapsed().as_secs_f64());
+    }
     let thin = walls.iter().filter(|t| **t < 2.0 * setup.size).count();
     if !walls.is_empty() && thin as f64 > 0.02 * walls.len() as f64 {
         warnings.push(format!(
@@ -1097,7 +1121,8 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             assemble_s,
             solve_s,
             recover_s,
-            order_s,
+            build_s: times.build_s,
+            order_s: times.order_s,
             symbolic_s: times.symbolic_s,
             factor_s: times.factor_s,
             back_s: times.back_s,
