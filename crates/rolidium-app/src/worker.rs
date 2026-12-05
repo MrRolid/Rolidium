@@ -191,6 +191,16 @@ pub struct PictureView {
     pub hidden: Vec<rolidium_doc::BodyId>,
     /// The overlay layers (arrows of the loads, outlines of the holds).
     pub layers: Vec<rolidium_render::PreviewDraw>,
+    /// The scale of the colours, its numbers and the marks of a result, written into the picture: the top of the scale (MPa), whether the peak goes above it, and the marks (the place in the world as it is drawn, whether it is the
+    /// smallest safety, the text, and whether the text is written).
+    pub notes: Option<ResultNotes>,
+}
+
+#[derive(Clone, Default)]
+pub struct ResultNotes {
+    pub top: f64,
+    pub plus: bool,
+    pub marks: Vec<(glam::Vec3, bool, String, bool)>,
 }
 
 /// A picture of the meshes as the window draws them: from `camera` (None: the isometric view of the whole model), `size` pixels, with the X-ray view when asked.
@@ -261,6 +271,30 @@ pub fn render_png(
     }
     // the gradient and the shadow of the recording mode are in the picture too
     rolidium_render::apply_background_effects(&mut rgba, size[0], size[1]);
+    if let Some(n) = &view.notes {
+        use rolidium_cli::picture_text::Note;
+        let notes: Vec<Note> = n
+            .marks
+            .iter()
+            .filter_map(|(p, min, text, write)| {
+                let (x, y) = rolidium_cli::analyze::project_pixel(&camera, p.to_array(), size[0] as i32, size[1] as i32)?;
+                Some(if *min {
+                    Note::MinSafety { x, y, text: text.clone() }
+                } else {
+                    Note::Singular { x, y, text: write.then(|| text.clone()) }
+                })
+            })
+            .collect();
+        rolidium_cli::picture_text::draw_result_notes(
+            &mut rgba,
+            size[0] as i32,
+            size[1] as i32,
+            &rolidium_cli::analyze::scale_colors(),
+            n.top,
+            n.plus,
+            &notes,
+        );
+    }
     rolidium_render::encode_png(&rgba, size[0], size[1]).ok()
 }
 

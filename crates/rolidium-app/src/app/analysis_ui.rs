@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::i18n::{tr, trf, trn};
-use rolidium_cli::analyze::{solve_settled, stress_image_with, Settled, SetupFile};
+use rolidium_cli::analyze::{stress_image_with, Settled, SetupFile};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
@@ -254,6 +254,14 @@ pub struct AnalysisUi {
     pub(super) force_each: bool,
     /// The rectangle of the Select tool takes faces (not bodies) while the analysis is set up.
     pub(super) face_box: bool,
+    /// The next click in the view puts the force that is set at the corner (a vertex) of the body that is nearest to it.
+    pub(super) pick_point: bool,
+    /// The button "Recalculate" was pressed (the calculation starts after the panel is drawn).
+    pub(super) recalc: bool,
+    /// The time that the check of the settling has, in seconds (empty: the program decides by the size of the task).
+    pub(super) check_seconds: String,
+    /// "Refine further" was pressed.
+    pub(super) refine_more: bool,
     job: Option<Job>,
     pub(super) shown: Option<Shown>,
     error: Option<String>,
@@ -281,6 +289,10 @@ impl Default for AnalysisUi {
             force_newtons: "100".into(),
             force_each: false,
             face_box: false,
+            pick_point: false,
+            recalc: false,
+            check_seconds: String::new(),
+            refine_more: false,
             dir_mode: DirMode::Axis(0),
             vector: [1.0, 0.0, 0.0],
             angles: [0.0, 0.0],
@@ -416,6 +428,11 @@ impl App {
     }
 
     fn analysis_start(&mut self) {
+        self.analysis_start_with(None);
+    }
+
+    /// Starts the calculation; `resume` is the result of an earlier check of the settling to go on from ("Refine further").
+    fn analysis_start_with(&mut self, resume: Option<Settled>) {
         if self.analysis.job.is_some() {
             return;
         }
@@ -442,6 +459,14 @@ impl App {
                 }
             },
         };
+        let limit_s = self
+            .analysis
+            .check_seconds
+            .replace(',', ".")
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| *v > 0.0);
         let (tx, rx) = channel();
         let progress = Arc::new(Mutex::new(String::new()));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -458,7 +483,8 @@ impl App {
                     ctx.request_repaint();
                 };
                 let stop = || c2.load(Ordering::Relaxed);
-                let r = solve_settled(&sf, &solid, size, false, &tell, &stop);
+                let options = rolidium_cli::analyze::SettleOptions { limit_s, resume };
+                let r = rolidium_cli::analyze::solve_settled_with(&sf, &solid, size, false, &options, &tell, &stop);
                 let _ = tx.send(r);
                 ctx.request_repaint();
             });
@@ -471,6 +497,7 @@ impl App {
         });
         self.analysis.shown = Some(Shown {
             settled: Settled {
+                refine: Vec::new(),
                 levels: Vec::new(),
                 text: String::new(),
                 settled: None,
@@ -494,6 +521,14 @@ impl App {
             return;
         };
         let a = a.clone();
+        // what the agent set (the faces it named, the places and edges of its forces) is the setup of the panel from now on: the holds and the loads are drawn in the view, and the panel can calculate it again
+        if let Some((_, _, setup)) = r.settled.levels.last() {
+            let saved = self.analysis_saved_from_setup(r.body, &a, setup);
+            if saved != self.analysis.saved {
+                self.analysis.saved = saved;
+                self.layers_changed = true;
+            }
+        }
         self.analysis.shown = Some(Shown {
             settled: r.settled,
             body_name: name,
@@ -503,6 +538,83 @@ impl App {
             texture: None,
         });
         self.analysis_make_view(id, &a);
+    }
+
+    /// The setup of the panel that says what `setup` (of a calculation that the agent asked for) says: the faces are found by a point of their surface mesh.
+    fn analysis_saved_from_setup(&self, body: usize, a: &rolidium_fea::Analysis, setup: &rolidium_fea::Setup) -> Saved {
+        use rolidium_fea::Load;
+        let spec = |face: u32, dofs: [bool; 3]| -> Option<FaceSpec> {
+            let b = a.mesh.boundary.iter().find(|b| b.face == face)?;
+            let p = |k: usize| a.mesh.nodes[b.nodes[k] as usize];
+            let c = [
+                (p(0)[0] + p(1)[0] + p(2)[0]) / 3.0,
+                (p(0)[1] + p(1)[1] + p(2)[1]) / 3.0,
+                (p(0)[2] + p(1)[2] + p(2)[2]) / 3.0,
+            ];
+            let name = self.doc.bodies().get(body.saturating_sub(1)).map_or(String::new(), |b| b.name.clone());
+            Some(FaceSpec {
+                body,
+                point: c,
+                label: format!("{name} #{face}"),
+                dofs,
+            })
+        };
+        let split = |f: [f64; 3]| -> (f64, [f64; 3]) {
+            let n = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+            if n > 0.0 {
+                (n, [f[0] / n, f[1] / n, f[2] / n])
+            } else {
+                (0.0, [0.0, 0.0, 1.0])
+            }
+        };
+        let mut saved = Saved {
+            material: setup.material.name.clone(),
+            size: format!("{}", setup.size),
+            ..Default::default()
+        };
+        for s in &setup.supports {
+            if let Some(f) = spec(s.face, [s.x, s.y, s.z]) {
+                saved.fixed.push(f);
+            }
+        }
+        for l in &setup.loads {
+            match l {
+                Load::Force { face, force } => {
+                    let (newtons, dir) = split(*force);
+                    if let Some(f) = spec(*face, [true; 3]) {
+                        saved.loads.push(LoadSpec::Force { faces: vec![f], newtons, dir, each: true });
+                    }
+                }
+                Load::ForceMany { faces, force } => {
+                    let (newtons, dir) = split(*force);
+                    let list: Vec<FaceSpec> = faces.iter().filter_map(|f| spec(*f, [true; 3])).collect();
+                    if !list.is_empty() {
+                        saved.loads.push(LoadSpec::Force { faces: list, newtons, dir, each: false });
+                    }
+                }
+                Load::Pressure { face, pressure } => {
+                    if let Some(f) = spec(*face, [true; 3]) {
+                        saved.loads.push(LoadSpec::Pressure { faces: vec![f], mpa: *pressure });
+                    }
+                }
+                Load::ForceNear { curve, force, width } => {
+                    let (newtons, dir) = split(*force);
+                    saved.loads.push(LoadSpec::Near {
+                        body,
+                        curve: curve.clone(),
+                        newtons,
+                        dir,
+                        width: *width,
+                        label: tr("the place the agent named"),
+                    });
+                }
+            }
+        }
+        if let Some(p) = &setup.print {
+            saved.print_axis = (0..3).max_by(|i, j| p.axis[*i].abs().total_cmp(&p.axis[*j].abs())).unwrap_or(2);
+            saved.print_percent = p.factor * 100.0;
+        }
+        saved
     }
 
     /// Once a frame: takes the result of the calculation when it is ready.
@@ -678,6 +790,72 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A click in the view while "At a corner" is on: the force that is set goes to the corner (the end of an edge) of a body that is nearest to the click.
+    pub(super) fn analysis_pick_point(&mut self, resp: &egui::Response, pointer: Option<Pos2>, rect: Rect) {
+        if !resp.clicked_by(PointerButton::Primary) {
+            return;
+        }
+        let Some(pointer) = pointer else { return };
+        let mut best: Option<(f32, usize, Vec3)> = None;
+        for (bi, body) in self.doc.bodies().iter().enumerate() {
+            if !body.visible {
+                continue;
+            }
+            let Some(e) = self.meshes.iter().find(|m| m.id == body.id) else { continue };
+            for poly in &e.mesh.edges {
+                for p in [poly.points.first(), poly.points.last()].into_iter().flatten() {
+                    if let Some(s) = self.project(*p, rect) {
+                        let d = s.distance(pointer);
+                        if d < 18.0 && best.is_none_or(|b| d < b.0) {
+                            best = Some((d, bi, *p));
+                        }
+                    }
+                }
+            }
+        }
+        let Some((_, bi, p)) = best else {
+            self.set_status("Click near a corner of the body (the end of an edge)", true);
+            return;
+        };
+        let n = self
+            .analysis
+            .force_newtons
+            .replace(',', ".")
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(0.0);
+        if n == 0.0 {
+            self.set_status("Give the force in newtons", true);
+            return;
+        }
+        let at = [f64::from(p.x), f64::from(p.y), f64::from(p.z)];
+        let normal = self.analysis_face_at(bi + 1, at).map_or(Vec3::Z, |x| x.1);
+        let Some(dir) = self.analysis_new_direction(normal) else {
+            self.set_status("The direction of the force has length zero", true);
+            return;
+        };
+        let width = self.analysis.width.replace(',', ".").trim().parse::<f64>().unwrap_or(0.0).max(0.0);
+        let label = format!(
+            "{} {} ({:.1}, {:.1}, {:.1})",
+            self.doc.bodies()[bi].name,
+            tr("corner"),
+            at[0],
+            at[1],
+            at[2]
+        );
+        self.analysis.saved.loads.push(LoadSpec::Near {
+            body: bi + 1,
+            curve: vec![at],
+            newtons: n,
+            dir,
+            width,
+            label,
+        });
+        self.analysis.pick_point = false;
+        self.layers_changed = true;
+        self.set_status("The force is at the corner", false);
     }
 
     /// The direction of the next force: an axis, square to the face, or by a vector or two angles.
@@ -903,11 +1081,15 @@ impl App {
             "safety_across": result.and_then(|(_, an, _)| an.safety_across_layers),
             "aim": a.aim,
             "loads_list": a.saved.loads.iter().map(|l| match l {
-                LoadSpec::Force { newtons, dir, .. } => json!({"kind": "force", "newtons": newtons, "dir": dir}),
-                LoadSpec::Pressure { mpa, .. } => json!({"kind": "pressure", "mpa": mpa}),
+                LoadSpec::Force { newtons, dir, faces, each } => json!({"kind": "force", "newtons": newtons, "dir": dir, "faces": faces.len(), "each": each}),
+                LoadSpec::Pressure { mpa, faces } => json!({"kind": "pressure", "mpa": mpa, "faces": faces.len()}),
                 LoadSpec::Near { newtons, dir, width, curve, .. } => json!({"kind": "force_near", "newtons": newtons, "dir": dir, "width": width, "points": curve.len()}),
             }).collect::<Vec<_>>(),
             "fixed_dofs": a.saved.fixed.iter().map(|f| f.dofs).collect::<Vec<_>>(),
+            "cap": a.view.as_ref().is_some_and(|v| v.cap_plane.is_some()),
+            "levels": result.map_or(0, |_| a.shown.as_ref().map_or(0, |s| s.settled.levels.len())),
+            "settled": a.shown.as_ref().and_then(|s| s.settled.settled),
+            "check_seconds": a.check_seconds,
             "peak": result.map(|(_, an, _)| if an.peak_is_singular { an.max_von_mises_away } else { an.max_von_mises }),
             "safety": result.map(|(_, an, _)| an.safety),
             "movement": result.map(|(_, an, _)| an.max_displacement),
@@ -1016,6 +1198,17 @@ impl App {
                         .checkbox(&mut self.analysis.force_each, tr("on each"))
                         .on_hover_text(tr("On several faces the force is the total, shared among them by their areas; with this it acts in full on every face"));
                     self.probe_widget("analysis_each", e.rect);
+                    let c = ui
+                        .selectable_label(self.analysis.pick_point, tr("At a corner"))
+                        .on_hover_text(tr("Then click a corner of the body (the end of an edge) in the view: the force that is set acts there (give a width, or the place is not believed)"));
+                    self.probe_widget("analysis_corner", c.rect);
+                    if c.clicked() {
+                        self.analysis.pick_point = !self.analysis.pick_point;
+                        if self.analysis.pick_point {
+                            self.tool = Tool::Select;
+                            self.set_status("Click a corner of the body (the end of an edge) in the view", false);
+                        }
+                    }
                     if r.clicked() {
                         self.analysis_add_force(Place::Faces);
                     }
@@ -1097,6 +1290,18 @@ impl App {
                     self.probe_widget("analysis_size", r.rect);
                     ui.label("mm");
                 });
+                ui.horizontal(|ui| {
+                    ui.label(tr("Time for the check"));
+                    let r = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.analysis.check_seconds)
+                                .desired_width(46.0)
+                                .hint_text(tr("auto")),
+                        )
+                        .on_hover_text(tr("How long the check of the settling may take: empty, the program gives it five times what the first mesh took (at least two minutes)"));
+                    self.probe_widget("analysis_check_time", r.rect);
+                    ui.label("s");
+                });
                 // the calculation
                 ui.horizontal(|ui| {
                     let r = ui.add_enabled(!busy, egui::Button::new(tr("Calculate")));
@@ -1121,6 +1326,13 @@ impl App {
                 }
                 self.analysis_image(&ctx);
                 self.analysis_result(ui);
+                if std::mem::take(&mut self.analysis.recalc) {
+                    self.analysis_start();
+                }
+                if std::mem::take(&mut self.analysis.refine_more) {
+                    let prev = self.analysis.shown.as_ref().map(|s| s.settled.clone());
+                    self.analysis_start_with(prev.filter(|p| !p.levels.is_empty()));
+                }
             });
         self.probe_widget("analysis_header", header.header_response.rect);
     }
@@ -1132,11 +1344,21 @@ impl App {
             return;
         };
         let mut slider: Option<Rect> = None;
+        let mut recalc = false;
+        let mut recalc_rect: Option<Rect> = None;
         if stale {
             ui.colored_label(
                 crate::theme::rgb(240, 200, 110),
                 tr("The model changed after the calculation: calculate again"),
             );
+            let r = ui
+                .button(tr("Recalculate"))
+                .on_hover_text(tr("Calculates again with the same setup (the faces are found again on the changed body)"));
+            recalc_rect = Some(r.rect);
+            recalc = r.clicked();
+        }
+        if recalc {
+            self.analysis.recalc = true;
         }
         ui.horizontal(|ui| {
             ui.label(tr("Deformation"));
@@ -1261,6 +1483,30 @@ impl App {
             .to_string();
         ui.colored_label(color, word)
             .on_hover_text(format!("{}\n{verdict}", levels.join("\n")));
+        // the meshes of every round, in the panel (not only in the hint): the size, the number of elements, the stress and the time
+        for (i, (sz, an, _)) in s.settled.levels.iter().enumerate() {
+            let st = &an.stats;
+            ui.weak(format!(
+                "{}. {sz:.2} mm, {} {}, {:.1} MPa, {:.0} s",
+                i + 1,
+                st.elements,
+                tr("elements"),
+                an.settle_stress.max(0.0),
+                st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
+            ));
+        }
+        // not settled: the check can go on from the meshes that are there (it has the time again)
+        let more_rect = if s.settled.settled != Some(true) && !s.settled.levels.is_empty() {
+            let r = ui
+                .button(tr("Refine further"))
+                .on_hover_text(tr("Goes on with the check of the settling from the meshes that are there: more rounds of finer elements where the error of the stress is large"));
+            if r.clicked() {
+                self.analysis.refine_more = true;
+            }
+            Some(r.rect)
+        } else {
+            None
+        };
         let singular_header = if a.singular.is_empty() {
             None
         } else {
@@ -1268,6 +1514,12 @@ impl App {
         };
         if let Some(r) = slider {
             self.probe_widget("analysis_slider", r);
+        }
+        if let Some(r) = recalc_rect {
+            self.probe_widget("analysis_recalc", r);
+        }
+        if let Some(r) = more_rect {
+            self.probe_widget("analysis_refine_more", r);
         }
         if let Some(list) = singular_header {
             let r = ui.collapsing(tr("Places where the stress is not believed"), |ui| {

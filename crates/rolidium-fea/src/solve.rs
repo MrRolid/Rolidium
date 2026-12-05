@@ -163,13 +163,25 @@ pub fn threads_for_factorisation() -> usize {
     1
 }
 
-/// How many threads put the matrix together and recover the stress: the cores that the machine has (at most eight), or `ROLIDIUM_FEA_THREADS` when that is set; one for a small mesh.
+static THREAD_SETTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The setting "Calculation threads" of the program (0: automatic): the threads of the stages of the analysis that scale (the matrix, the stress) follow it.
+pub fn set_thread_setting(n: usize) {
+    THREAD_SETTING.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many threads put the matrix together and recover the stress: `ROLIDIUM_FEA_THREADS` when that is set, else the setting "Calculation threads" of the program when it is not automatic, else the cores that the machine
+/// has (at most eight); one for a small mesh.
 pub fn threads_for_assembly(elements: usize) -> usize {
     if let Some(n) = std::env::var("ROLIDIUM_FEA_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
     {
         return n.max(1);
+    }
+    let setting = THREAD_SETTING.load(std::sync::atomic::Ordering::Relaxed);
+    if setting > 0 {
+        return setting.min(64);
     }
     if elements < 2000 {
         return 1;

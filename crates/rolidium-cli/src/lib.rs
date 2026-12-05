@@ -63,6 +63,7 @@ pub mod mcp;
 pub mod mesh_cmd;
 pub mod numbers;
 pub mod phases;
+pub mod picture_text;
 pub mod regions;
 pub mod soft;
 pub mod spec;

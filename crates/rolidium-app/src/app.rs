@@ -609,6 +609,7 @@ impl App {
             .all_styles_mut(|st| st.interaction.tooltip_delay = 0.5);
         let settings = Settings::load();
         rolidium_kernel::par::configure(settings.threads as usize);
+        rolidium_fea::solve::set_thread_setting(settings.threads as usize);
         let guide = crate::guide::Guide::new(settings.guide_mask, settings.guide_enabled);
         i18n::set_language(&settings.language);
         theme::apply(&cc.egui_ctx, &settings.theme, settings.brightness);
@@ -4424,7 +4425,9 @@ impl App {
                 // a drag from an empty place is a rectangle: what it holds entirely (left to right) or touches (right to left) is selected
                 let empty = hovered_obj.is_none() && hovered_region.is_none() && hovered_face.is_none();
                 self.box_select_input(resp, rect, empty);
-                if resp.clicked_by(PointerButton::Primary) {
+                if self.analysis.pick_point {
+                    self.analysis_pick_point(resp, pointer, rect);
+                } else if resp.clicked_by(PointerButton::Primary) {
                     let add = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
                     select(self, add);
                 }
@@ -5492,6 +5495,7 @@ impl App {
                                 let t = if n == 0 { tr("Auto") } else { n.to_string() };
                                 if ui.selectable_value(&mut self.settings.threads, n, t).changed() {
                                     changed = true;
+                                    rolidium_fea::solve::set_thread_setting(self.settings.threads as usize);
                                 }
                             }
                         });

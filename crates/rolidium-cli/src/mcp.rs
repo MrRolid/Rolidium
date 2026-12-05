@@ -719,6 +719,27 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                 .unwrap_or_default()
         };
         let (hf, he) = (ids("highlight_faces"), ids("highlight_edges"));
+        // the map of the stress of the last analysis, drawn by the software renderer (no window, no graphics card)
+        if obj.get("result").and_then(Value::as_bool).unwrap_or(false) {
+            let Some(a) = crate::analyze::last_analysis() else {
+                return fail("There is no result to draw: call analyze first".into());
+            };
+            let (w, h) = (w as u32, h as u32);
+            let name = obj.get("view").and_then(Value::as_str).unwrap_or("iso");
+            let rgba = crate::analyze::stress_image_with(&a, name, w, h, 1.0);
+            return match rolidium_render::encode_png(&rgba, w, h) {
+                Ok(png) => ToolOutput {
+                    text: format!(
+                        "The map of the stress of the last analysis: von Mises up to {:.1} MPa, smallest safety {:.2}",
+                        crate::analyze::believed_stress(&a),
+                        a.safety
+                    ),
+                    image: Some(png),
+                    is_error: false,
+                },
+                Err(e) => fail(format!("The picture could not be made: {e}")),
+            };
+        }
         // the section and the X-ray: the ones of the window, or those asked for in this call
         let mut clip = self.view.section;
         if let Some(axis) = obj.get("section_axis").and_then(Value::as_str) {

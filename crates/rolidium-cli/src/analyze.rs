@@ -20,7 +20,7 @@
 //!
 //! The units are millimetres, newtons and megapascals. The result is an estimate for a part of one material with ideal connections: see docs/SIMULATION.md for what it does not know.
 
-use crate::soft::{ColorBar, ColoredMesh, SoftScene};
+use crate::soft::{ColoredMesh, SoftScene};
 use crate::Runner;
 use glam::Vec3;
 use rolidium_fea::material::{by_name, Material};
@@ -352,6 +352,68 @@ fn view_of(name: &str) -> StandardView {
     }
 }
 
+/// The marks of a result for a picture: the place of the smallest safety and the singular places (the first of them with its text), at the shape that is drawn with the movement times `scale`; `project` gives the
+/// pixel of a point of the world (None when it is behind the camera).
+pub fn picture_notes(
+    a: &Analysis,
+    scale: f64,
+    project: &dyn Fn([f32; 3]) -> Option<(i32, i32)>,
+) -> Vec<crate::picture_text::Note> {
+    use crate::picture_text::Note;
+    let displaced = |p: [f64; 3]| -> [f32; 3] {
+        let mut best = (f64::MAX, 0usize);
+        for (i, n) in a.mesh.nodes.iter().enumerate() {
+            let d = (n[0] - p[0]).powi(2) + (n[1] - p[1]).powi(2) + (n[2] - p[2]).powi(2);
+            if d < best.0 {
+                best = (d, i);
+            }
+        }
+        let u = &a.displacement[3 * best.1..3 * best.1 + 3];
+        let n = a.mesh.nodes[best.1];
+        [
+            (n[0] + u[0] * scale) as f32,
+            (n[1] + u[1] * scale) as f32,
+            (n[2] + u[2] * scale) as f32,
+        ]
+    };
+    let mut out = Vec::new();
+    if let Some((x, y)) = project(displaced(believed_at(a))) {
+        out.push(Note::MinSafety {
+            x,
+            y,
+            text: format!("Smallest safety {:.2}", a.safety),
+        });
+    }
+    for (i, p) in a.singular.iter().enumerate() {
+        if let Some((x, y)) = project(displaced(p.at)) {
+            out.push(Note::Singular {
+                x,
+                y,
+                text: (i == 0).then(|| format!("{} ({:.0} MPa)", p.kind.name(), p.stress)),
+            });
+        }
+    }
+    out
+}
+
+/// The colours of the scale from the top (the value 1) down to 0, for `draw_result_notes`.
+pub fn scale_colors() -> Vec<[f32; 3]> {
+    (0..64).rev().map(|i| colormap(f64::from(i) / 63.0)).collect()
+}
+
+/// The pixel of a point of the world seen by `camera` in a picture of `w` x `h` pixels.
+pub fn project_pixel(camera: &Camera, p: [f32; 3], w: i32, h: i32) -> Option<(i32, i32)> {
+    let aspect = w as f32 / h.max(1) as f32;
+    let c = camera.view_proj(aspect) * Vec3::from(p).extend(1.0);
+    if c.w <= 1e-6 {
+        return None;
+    }
+    Some((
+        ((c.x / c.w * 0.5 + 0.5) * w as f32) as i32,
+        ((1.0 - (c.y / c.w * 0.5 + 0.5)) * h as f32) as i32,
+    ))
+}
+
 /// The picture of the von Mises stress on the surface of the deformed part.
 pub fn stress_image(a: &Analysis, view: &str, w: u32, h: u32) -> Vec<u8> {
     stress_image_with(a, view, w, h, 1.0)
@@ -412,18 +474,21 @@ pub fn stress_image_with(a: &Analysis, view: &str, w: u32, h: u32, exaggeration:
             triangles,
             colors,
         }],
-        colorbar: Some(ColorBar {
-            colors: (0..64).map(|i| colormap(i as f64 / 63.0)).collect(),
-            low: "0".into(),
-            high: if a.peak_is_singular {
-                format!("{max:.1} MPa+")
-            } else {
-                format!("{max:.1} MPa")
-            },
-        }),
         ..Default::default()
     };
-    crate::soft::render(&scene, &camera, w as usize, h as usize)
+    let mut rgba = crate::soft::render(&scene, &camera, w as usize, h as usize);
+    // the numbers of the scale and the marks are in the picture too (the soft renderer draws a plain bar: its own is covered by the better one)
+    let notes = picture_notes(a, scale, &|p| project_pixel(&camera, p, w as i32, h as i32));
+    crate::picture_text::draw_result_notes(
+        &mut rgba,
+        w as i32,
+        h as i32,
+        &scale_colors(),
+        max,
+        a.peak_is_singular,
+        &notes,
+    );
+    rgba
 }
 
 /// The surface of a result for the window: the boundary of the mesh drawn as triangles (every triangle of six nodes as four, so that a round surface is round), the colour of every vertex from its von Mises
@@ -437,6 +502,81 @@ pub struct ResultSurface {
     pub top: f64,
     /// The scale of the movement that makes the largest one a twentieth of the size of the part, so that it is seen (the movements of a stiff part are a hundredth of a millimetre).
     pub natural_scale: f32,
+}
+
+impl ResultSurface {
+    /// The surface with the cut of the section on it (D125): the plane `plane` (a point is kept where `n . p + d >= 0`) cuts the elements, and the cut is a surface of its own coloured with the stress
+    /// inside the body (the corners of the elements are interpolated; the movement too, so the cut deforms with the body). Its normals have the length two: the shader draws such a surface whole
+    /// (the clip plane that cuts the rest does not cut it) and takes its normal for the direction of the face.
+    pub fn with_cap(&self, a: &Analysis, plane: [f32; 4]) -> ResultSurface {
+        let mut d = self.draw.clone();
+        let mut values = self.values.clone();
+        let n = [f64::from(plane[0]), f64::from(plane[1]), f64::from(plane[2])];
+        let dd = f64::from(plane[3]);
+        let top = self.top;
+        let sd = |p: [f64; 3]| n[0] * p[0] + n[1] * p[1] + n[2] * p[2] + dd;
+        // the cap faces the side that is cut away
+        let face = [-n[0] as f32 * 2.0, -n[1] as f32 * 2.0, -n[2] as f32 * 2.0];
+        for t in &a.mesh.tets {
+            let c = [t[0], t[1], t[2], t[3]];
+            let s: [f64; 4] = std::array::from_fn(|i| sd(a.mesh.nodes[c[i] as usize]));
+            let kept = s.iter().filter(|v| **v >= 0.0).count();
+            if kept == 0 || kept == 4 {
+                continue;
+            }
+            // the points where the plane cuts the edges between a corner on one side and a corner on the other
+            let mut pts: Vec<([f64; 3], [f64; 3], f64)> = Vec::with_capacity(4);
+            for (i, j) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+                if (s[i] >= 0.0) != (s[j] >= 0.0) {
+                    let f = s[i] / (s[i] - s[j]);
+                    let (pi, pj) = (a.mesh.nodes[c[i] as usize], a.mesh.nodes[c[j] as usize]);
+                    let lerp = |x: f64, y: f64| x + (y - x) * f;
+                    let pos = [lerp(pi[0], pj[0]), lerp(pi[1], pj[1]), lerp(pi[2], pj[2])];
+                    let u = |k: usize, m: usize| a.displacement[3 * c[k] as usize + m];
+                    let mov = [lerp(u(i, 0), u(j, 0)), lerp(u(i, 1), u(j, 1)), lerp(u(i, 2), u(j, 2))];
+                    let v = lerp(a.von_mises[c[i] as usize], a.von_mises[c[j] as usize]);
+                    pts.push((pos, mov, v));
+                }
+            }
+            let order: &[[usize; 3]] = match pts.len() {
+                3 => &[[0, 1, 2]],
+                // four points: the quadrangle of the cut, in the order round it (the points of the edges that share a corner are neighbours)
+                4 => &[[0, 1, 3], [0, 3, 2]],
+                _ => continue,
+            };
+            let base = d.positions.len() as u32;
+            for (pos, mov, v) in &pts {
+                d.positions.push([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+                d.movements.push([mov[0] as f32, mov[1] as f32, mov[2] as f32]);
+                d.normals.push(face);
+                d.colors.push(colormap((v / top).min(1.0)));
+                values.push(*v as f32);
+            }
+            for tri in order {
+                let (i0, i1, i2) = (base + tri[0] as u32, base + tri[1] as u32, base + tri[2] as u32);
+                let p = |i: u32| d.positions[i as usize];
+                let e1 = [p(i1)[0] - p(i0)[0], p(i1)[1] - p(i0)[1], p(i1)[2] - p(i0)[2]];
+                let e2 = [p(i2)[0] - p(i0)[0], p(i2)[1] - p(i0)[1], p(i2)[2] - p(i0)[2]];
+                let cr = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
+                let toward = cr[0] * face[0] + cr[1] * face[1] + cr[2] * face[2];
+                if toward >= 0.0 {
+                    d.indices.extend([i0, i1, i2]);
+                } else {
+                    d.indices.extend([i0, i2, i1]);
+                }
+            }
+        }
+        ResultSurface {
+            draw: d,
+            values,
+            top: self.top,
+            natural_scale: self.natural_scale,
+        }
+    }
 }
 
 /// The scale of the movement that makes the largest movement a twentieth of the size of the part (at most 1000 times).
@@ -532,6 +672,10 @@ fn write_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<(), String> {
 
 /// The text of the result.
 /// The stress that settling follows: the largest one, or when that is at a singularity the largest one away from it.
+pub fn believed_stress(a: &Analysis) -> f64 {
+    believed(a)
+}
+
 fn believed(a: &Analysis) -> f64 {
     if a.peak_is_singular {
         a.max_von_mises_away
@@ -928,8 +1072,19 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
     Ok(sf)
 }
 
+/// What the check of the settling may do (D125): the time that it has (None: five times what the first mesh took, but not less than two minutes: a big mesh is given more than a small one), and the result of an earlier
+/// check to go on from ("Refine further": the finer meshes of that check stay and the check goes on with more rounds).
+#[derive(Clone, Default)]
+pub struct SettleOptions {
+    pub limit_s: Option<f64>,
+    pub resume: Option<Settled>,
+}
+
 /// The result of a solution on one or more meshes.
+#[derive(Clone)]
 pub struct Settled {
+    /// The places that were made finer in the rounds so far (a place that was finer stays so).
+    pub refine: Vec<[f64; 4]>,
     /// The size, the analysis and the setup of every mesh, the coarsest first.
     pub levels: Vec<(f64, Analysis, Setup)>,
     /// What the meshes gave and whether the result is settled (empty in the quick mode).
@@ -950,13 +1105,31 @@ pub fn solve_settled(
     progress: &dyn Fn(&str),
     stop: &dyn Fn() -> bool,
 ) -> Result<Settled, String> {
+    solve_settled_with(sf, solid, size, quick, &SettleOptions::default(), progress, stop)
+}
+
+/// `solve_settled` with the options: the time that the check has, and the result of an earlier check to go on from.
+pub fn solve_settled_with(
+    sf: &SetupFile,
+    solid: &rolidium_kernel::Solid,
+    size: f64,
+    quick: bool,
+    options: &SettleOptions,
+    progress: &dyn Fn(&str),
+    stop: &dyn Fn() -> bool,
+) -> Result<Settled, String> {
     let started = std::time::Instant::now();
     let mut size = size;
     let mut tries = 0;
     let first = loop {
+        if let Some(r) = &options.resume {
+            // going on: the meshes that are there stay, the first mesh is not made again
+            let (sz, a, s) = r.levels.first().cloned().ok_or("There is nothing to go on from")?;
+            break (a, s, sz);
+        }
         progress(&format!("mesh|{size:.2}"));
         match solve_at(sf, solid, size, &[], stop) {
-            Ok(r) => break r,
+            Ok(r) => break (r.0, r.1, size),
             // a mesh that cannot be solved (slivers on a thin wall that the elements are too big for) is made again with smaller elements when the size was chosen by the program
             Err(e) if sf.size.is_none() && tries < 2 && e.contains("cannot be solved") => {
                 tries += 1;
@@ -965,14 +1138,26 @@ pub fn solve_settled(
             Err(e) => return Err(e),
         }
     };
-    let mut levels: Vec<(f64, Analysis, Setup)> = vec![(size, first.0, first.1)];
+    let size = first.2;
+    let mut levels: Vec<(f64, Analysis, Setup)> = match &options.resume {
+        Some(r) => r.levels.clone(),
+        None => vec![(size, first.0, first.1)],
+    };
     let mut text = String::new();
     let mut settled_flag = None;
+    // the time of the first mesh says how long a round takes: the check has five times as much (at least two minutes) unless the person set it
+    let first_s = {
+        let st = &levels[0].1.stats;
+        st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
+    };
+    let limit = options.limit_s.unwrap_or_else(|| (5.0 * first_s).max(120.0));
+    let mut refine_out: Vec<[f64; 4]> = Vec::new();
     if !quick {
         let mut verdict: Option<String> = None;
         // the places that are finer, from every round (a place that was finer stays so)
-        let mut refine: Vec<[f64; 4]> = Vec::new();
-        for round in 1..=MAX_ROUNDS {
+        let mut refine: Vec<[f64; 4]> = options.resume.as_ref().map(|r| r.refine.clone()).unwrap_or_default();
+        let done_rounds = levels.len() - 1;
+        for round in (done_rounds + 1)..=(done_rounds + MAX_ROUNDS) {
             let last = &levels.last().unwrap().1;
             if last.refine_hint.is_empty() {
                 verdict = Some(format!(
@@ -993,15 +1178,18 @@ pub fn solve_settled(
                 settled_flag = Some(false);
                 break;
             }
-            if started.elapsed().as_secs_f64() > 90.0 {
+            let last_s = {
+                let st = &levels.last().unwrap().1.stats;
+                st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
+            };
+            if started.elapsed().as_secs_f64() + 1.5 * last_s > limit {
                 verdict = Some(format!(
-                    "The check with a finer mesh was not made: the first ones took {:.0} s. NOT SETTLED (not checked).",
-                    started.elapsed().as_secs_f64()
+                    "The check with a finer mesh was not made: the time that it has ({limit:.0} s) would be used up (the last mesh took {last_s:.0} s). NOT SETTLED (not checked); \"Refine further\" goes on."
                 ));
                 settled_flag = Some(false);
                 break;
             }
-            progress(&format!("round|{round}|{MAX_ROUNDS}|{}", refine.len()));
+            progress(&format!("round|{round}|{}|{}", done_rounds + MAX_ROUNDS, refine.len()));
             match solve_at(sf, solid, size, &refine, stop) {
                 Ok((a2, s2)) => levels.push((size, a2, s2)),
                 Err(e) if e.contains("Cancelled") => return Err(e),
@@ -1049,6 +1237,7 @@ pub fn solve_settled(
                 dm * 100.0
             ));
         }
+        refine_out = refine.clone();
         for (i, (sz, a, s)) in levels.iter().enumerate() {
             let st = &a.stats;
             text.push_str(&format!(
@@ -1075,6 +1264,7 @@ pub fn solve_settled(
         text.push_str(&format!("SETTLING: {}\n", verdict.unwrap_or_default()));
     }
     Ok(Settled {
+        refine: if quick { Vec::new() } else { refine_out },
         levels,
         text,
         settled: settled_flag,
@@ -1091,6 +1281,14 @@ pub struct LastResult {
 
 static LAST_RESULT: std::sync::Mutex<Option<LastResult>> = std::sync::Mutex::new(None);
 
+/// A copy of the analysis of the last `analyze` (the finest mesh), for `render_view` with `result` (it stays: the window takes its own with `take_last_result`).
+pub fn last_analysis() -> Option<Analysis> {
+    LAST_RESULT
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|l| l.settled.levels.last().map(|x| x.1.clone())))
+}
+
 pub fn take_last_result() -> Option<LastResult> {
     LAST_RESULT.lock().ok().and_then(|mut g| g.take())
 }
@@ -1106,11 +1304,16 @@ fn analyze_tail(
     let size = sf.size.map_or_else(|| default_size(solid), Ok)?;
     let quick = args.get("quick").and_then(|v| v.as_bool()).unwrap_or(false);
     let started = std::time::Instant::now();
-    let settled = solve_settled(
+    let options = SettleOptions {
+        limit_s: args.get("check_seconds").and_then(|v| v.as_f64()).filter(|v| *v > 0.0),
+        resume: None,
+    };
+    let settled = solve_settled_with(
         sf,
         solid,
         size,
         quick,
+        &options,
         &|_| {},
         &rolidium_kernel::cancel_requested,
     )?;
@@ -1119,6 +1322,7 @@ fn analyze_tail(
         *g = Some(LastResult {
             body: body_number,
             settled: Settled {
+                refine: settled.refine.clone(),
                 levels: settled.levels.clone(),
                 text: settled.text.clone(),
                 settled: settled.settled,

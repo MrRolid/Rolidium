@@ -1165,6 +1165,7 @@ impl App {
                 },
                 hidden: self.analysis_hidden(),
                 layers: self.analysis_layers(),
+                notes: self.analysis_notes(),
             },
         )
         .ok_or_else(|| "the picture could not be drawn".to_string())

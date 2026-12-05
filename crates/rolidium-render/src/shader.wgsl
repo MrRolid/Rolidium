@@ -85,7 +85,9 @@ fn body_tint(id: u32, c: vec3<f32>) -> vec3<f32> {
 fn fs_mesh(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // a mesh from an STL file has no normals (zero): the flat normal of the triangle is taken from the change of the position over the pixels
     let flat_n = cross(dpdx(i.world), dpdy(i.world));
-    if (clipped(i.world)) { discard; }
+    // the cut of the section (a normal of the length two) lies on the clip plane: it is drawn whole
+    let is_cap = dot(i.normal, i.normal) > 3.0;
+    if (!is_cap && clipped(i.world)) { discard; }
     var n = i.normal;
     if (dot(n, n) < 0.25) { n = flat_n; }
     n = normalize(n);

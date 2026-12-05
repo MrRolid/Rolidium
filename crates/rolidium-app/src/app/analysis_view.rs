@@ -31,7 +31,11 @@ pub struct Marker {
 
 /// The result that the view shows.
 pub struct ResultView {
+    /// What is drawn: the surface, with the cut of the section on it when the section is on.
     pub surface: Arc<ResultSurface>,
+    /// The surface without the cut, and the plane of the section that the cut in `surface` was made for.
+    pub base: Arc<ResultSurface>,
+    pub cap_plane: Option<[f32; 4]>,
     pub serial: u64,
     /// The revision of the document it was calculated on (a changed model makes it stale).
     pub revision: u64,
@@ -370,7 +374,9 @@ impl App {
         }
         self.analysis.next_serial += 1;
         self.analysis.view = Some(ResultView {
-            surface,
+            surface: surface.clone(),
+            base: surface,
+            cap_plane: None,
             serial: self.analysis.next_serial,
             revision: self.doc.revision(),
             body,
@@ -417,11 +423,60 @@ impl App {
         v.surface.natural_scale * s.exaggeration * swing
     }
 
+    /// The scale and the marks for a picture (`snapshot_view`): the same as the window writes over the view.
+    pub(super) fn analysis_notes(&self) -> Option<crate::worker::ResultNotes> {
+        if !self.analysis_active() {
+            return None;
+        }
+        let v = self.analysis.view.as_ref()?;
+        let scale = self.analysis_scale(&self.egui_ctx);
+        let pos = |i: usize| -> Vec3 {
+            Vec3::from(v.surface.draw.positions[i]) + Vec3::from(v.surface.draw.movements[i]) * scale
+        };
+        let singular = self
+            .analysis
+            .shown
+            .as_ref()
+            .and_then(|s| s.settled.levels.last())
+            .is_some_and(|(_, a, _)| a.peak_is_singular);
+        let mut first = true;
+        let marks = v
+            .markers
+            .iter()
+            .map(|m| {
+                let min = m.kind == MarkerKind::MinSafety;
+                let write = min || std::mem::take(&mut first);
+                (pos(m.vertex), min, m.text.clone(), write)
+            })
+            .collect();
+        Some(crate::worker::ResultNotes {
+            top: v.surface.top,
+            plus: singular,
+            marks,
+        })
+    }
+
     /// What the callback of the view gets: a new surface to put on the card (when it changed), and the scale of the movement.
     pub(super) fn analysis_scene(
         &mut self,
         ctx: &egui::Context,
     ) -> (Option<Option<Arc<ResultSurface>>>, f32) {
+        // the cut of the section is coloured with the stress inside the body: made again when the plane moves
+        let plane = self.view_clip();
+        if let (Some(v), Some((_, a, _))) = (
+            self.analysis.view.as_mut(),
+            self.analysis.shown.as_ref().and_then(|s| s.settled.levels.last()),
+        ) {
+            if v.cap_plane != plane {
+                v.surface = match plane {
+                    Some(pl) => Arc::new(v.base.with_cap(a, pl)),
+                    None => v.base.clone(),
+                };
+                v.cap_plane = plane;
+                self.analysis.next_serial += 1;
+                v.serial = self.analysis.next_serial;
+            }
+        }
         let want = if self.analysis_active() {
             self.analysis.view.as_ref().map(|v| (v.serial, v.surface.clone()))
         } else {

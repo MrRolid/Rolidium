@@ -266,6 +266,17 @@ def color_count(name, geometry):
     return int(out or 0)
 
 
+def count_near(name, geometry, rgb, fuzz=6):
+    """How many pixels of a part of a screenshot are within `fuzz` per cent of the colour `rgb`."""
+    path = f"{SHOTS}/{_name}-{name}.png"
+    out = subprocess.run(["convert", path, "-crop", geometry, "+repage", "-fuzz", f"{fuzz}%", "-fill", "white", "-opaque", f"rgb({rgb[0]},{rgb[1]},{rgb[2]})",
+                          "-fuzz", "0", "-fill", "black", "+opaque", "white", "-colorspace", "Gray", "-format", "%[fx:mean*w*h]", "info:"], capture_output=True, text=True).stdout
+    try:
+        return int(round(float(out)))
+    except ValueError:
+        return 0
+
+
 def far(c1, c2, tol=30):
     """Two colours that differ by more than `tol` in a channel."""
     return max(abs(a - b) for a, b in zip(c1, c2)) > tol
