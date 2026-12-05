@@ -566,6 +566,12 @@ impl App {
         if self.hole_drag.is_some() || self.shape_drag.is_some() {
             return;
         }
+        // a result of the strength analysis is shown: the map is not covered by the sizes of a face
+        if self.analysis_active() {
+            self.dim.key.clear();
+            self.dim.dismissed.clear();
+            return;
+        }
         // the Shell and Text tools choose faces for their own panel: the sizes of a face are not offered next to it
         if matches!(
             self.tool,

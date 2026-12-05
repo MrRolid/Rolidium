@@ -92,7 +92,7 @@ fn cone(tip: Vec3, n: Vec3, height: f32, color: [f32; 4], out: &mut PreviewDraw)
 
 impl App {
     /// The mesh of body number `index` (1-based) and its entry.
-    fn analysis_entry(&self, index: usize) -> Option<&MeshEntry> {
+    pub(super) fn analysis_entry(&self, index: usize) -> Option<&MeshEntry> {
         let id = self.doc.bodies().get(index.checked_sub(1)?)?.id;
         self.entry(id)
     }
@@ -121,8 +121,54 @@ impl App {
         Some((m.tri_face[best.1], (b - a).cross(c - a).normalize_or_zero()))
     }
 
+    /// Whether the face of the setup is still where it was: the point lies on the surface (to a small tolerance) and the surface faces the way it did. A body that was changed (a rib added over the face, a fillet that
+    /// took the face away) leaves the face of the setup where it is not: it is not silently turned to a face that is near (D134).
+    pub(super) fn analysis_face_valid(&self, f: &super::analysis_ui::FaceSpec) -> bool {
+        let rev = self.doc.revision();
+        let key = format!("{}|{:?}", f.body, f.point.map(f64::to_bits));
+        {
+            let mut c = self.analysis.validity.borrow_mut();
+            if c.0 != rev {
+                c.0 = rev;
+                c.1.clear();
+            }
+            if let Some(v) = c.1.get(&key) {
+                return *v;
+            }
+        }
+        let valid = (|| {
+            let e = self.analysis_entry(f.body)?;
+            let m = &e.mesh;
+            let p = f.point;
+            let mut best = (f64::MAX, [0.0f64; 3]);
+            for tri in m.indices.as_chunks::<3>().0 {
+                let v = |k: usize| {
+                    let q = m.positions[tri[k] as usize];
+                    [f64::from(q.x), f64::from(q.y), f64::from(q.z)]
+                };
+                let (a, b, c) = (v(0), v(1), v(2));
+                let q = rolidium_fea::surface::closest_on_triangle(p, a, b, c);
+                let d = ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt();
+                if d < best.0 {
+                    let (u, w) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+                    let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+                    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-300);
+                    best = (d, [n[0] / l, n[1] / l, n[2] / l]);
+                }
+            }
+            let tol = 0.05f64.max(1e-4 * f64::from(self.analysis_diag(f.body)));
+            let facing = f
+                .normal
+                .is_none_or(|n| n[0] * best.1[0] + n[1] * best.1[1] + n[2] * best.1[2] >= 0.9);
+            Some(best.0 <= tol && facing)
+        })()
+        .unwrap_or(true);
+        self.analysis.validity.borrow_mut().1.insert(key, valid);
+        valid
+    }
+
     /// The size of the part (the diagonal of its box) for the size of the arrows.
-    fn analysis_diag(&self, index: usize) -> f32 {
+    pub(super) fn analysis_diag(&self, index: usize) -> f32 {
         let Some(e) = self.analysis_entry(index) else {
             return 100.0;
         };
@@ -402,7 +448,10 @@ impl App {
         markers.push(Marker {
             vertex: nearest(q),
             kind: MarkerKind::MinSafety,
-            text: trf("Smallest safety {}", &[format!("{:.2}", a.safety)]),
+            text: trf(
+                "Smallest safety {} ({} MPa)",
+                &[format!("{:.2}", a.safety), format!("{:.1}", rolidium_cli::analyze::believed_stress(a))],
+            ),
             advice: String::new(),
         });
         for p in a.singular.iter().take(5) {

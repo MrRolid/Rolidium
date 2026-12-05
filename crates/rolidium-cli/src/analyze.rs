@@ -54,6 +54,15 @@ pub enum FaceRef {
     List(Vec<FaceRef>),
     /// The face and all the faces of the body that are of the same kind and lie the same way (`faces like 3`): the same plane normal, the same axis and radius of a cylinder, a cone, a sphere or a torus.
     Like(Box<FaceRef>),
+    /// The face and all the faces that join it smoothly, up to the sharp edges (`faces connected 3`): a wing made of many strips with one click.
+    Connected(Box<FaceRef>),
+    /// A face found again by a point on it and the way it faces (the setup that the window saved): when the body was changed and no face is there any more, the setup is refused with the name of the face and does not
+    /// turn silently to another face (D134).
+    At {
+        point: [f64; 3],
+        normal: [f64; 3],
+        label: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +71,12 @@ pub enum LoadKind {
     Force([f64; 3]),
     /// A force that acts in full on every one of several faces (`each`).
     ForceEach([f64; 3]),
+    /// A force square to the faces: one direction, the mean of the normals of the faces weighted by their areas, pointing out of the part (`outward`) or into it; the size is the total (or on each).
+    ForceNormal {
+        newtons: f64,
+        outward: bool,
+        each: bool,
+    },
     /// The TOTAL force on the faces of a wing or a beam, varying along the span (`span <faces> axis y elliptic fx fy fz`).
     Span {
         axis: usize,
@@ -90,6 +105,10 @@ fn face_ref(w: &[&str], i: usize, line: usize) -> Result<(FaceRef, usize), Strin
         if w.get(i + 1) == Some(&"like") {
             let (inner, next) = face_ref_single(w, i + 2, line)?;
             return Ok((FaceRef::Like(Box::new(inner)), next));
+        }
+        if w.get(i + 1) == Some(&"connected") {
+            let (inner, next) = face_ref_single(w, i + 2, line)?;
+            return Ok((FaceRef::Connected(Box::new(inner)), next));
         }
         let list = w
             .get(i + 1)
@@ -256,9 +275,34 @@ pub fn parse_setup(text: &str) -> Result<SetupFile, String> {
                 }
                 s.loads.push((FaceRef::Id(0), LoadKind::Near { curve, force, width }));
             }
+            "force" if face_ref(&w, 1, line).is_ok_and(|(_, i)| matches!(w.get(i), Some(&"normal"))) => {
+                // force <faces> normal in|out N [each]
+                let (f, i) = face_ref(&w, 1, line)?;
+                let outward = match w.get(i + 1) {
+                    Some(&"out") => true,
+                    Some(&"in") => false,
+                    _ => return Err(format!("line {line}: `normal` is followed by `in` (presses on the part) or `out` (pulls it)")),
+                };
+                let newtons = num(&w, i + 2, line)?;
+                s.loads.push((
+                    f,
+                    LoadKind::ForceNormal {
+                        newtons,
+                        outward,
+                        each: w.get(i + 3) == Some(&"each"),
+                    },
+                ));
+            }
             "force" => {
                 let (f, i) = face_ref(&w, 1, line)?;
-                let v = [num(&w, i, line)?, num(&w, i + 1, line)?, num(&w, i + 2, line)?];
+                let v = if w.get(i) == Some(&"angles") {
+                    // force <faces> angles azimuth elevation N: a direction by two angles (degrees; the azimuth from +X in the plane XY, the elevation from that plane)
+                    let (az, el, n) = (num(&w, i + 1, line)?.to_radians(), num(&w, i + 2, line)?.to_radians(), num(&w, i + 3, line)?);
+                    [n * el.cos() * az.cos(), n * el.cos() * az.sin(), n * el.sin()]
+                } else {
+                    [num(&w, i, line)?, num(&w, i + 1, line)?, num(&w, i + 2, line)?]
+                };
+                let i = if w.get(i) == Some(&"angles") { i + 1 } else { i };
                 s.loads.push((
                     f,
                     if w.get(i + 3) == Some(&"each") {
@@ -325,9 +369,54 @@ pub fn surface_of(solid: &rolidium_kernel::Solid, size: f64) -> Result<SurfaceMe
 fn resolve_face(surface: &SurfaceMesh, index: &SurfaceIndex, f: &FaceRef) -> u32 {
     match f {
         FaceRef::Id(i) => *i,
-        FaceRef::Near(p) => surface.face_of_tri[index.closest(*p).1 as usize],
+        FaceRef::Near(p) | FaceRef::At { point: p, .. } => surface.face_of_tri[index.closest(*p).1 as usize],
         FaceRef::List(l) => l.first().map_or(0, |f| resolve_face(surface, index, f)),
-        FaceRef::Like(f) => resolve_face(surface, index, f),
+        FaceRef::Like(f) | FaceRef::Connected(f) => resolve_face(surface, index, f),
+    }
+}
+
+/// The faces of the setup that were found by a point and a direction must be there still: the point on the surface and the surface facing the way it did. Else the setup is refused with the names of the faces.
+fn check_faces(sf: &SetupFile, surface: &SurfaceMesh, index: &SurfaceIndex, size: f64) -> Result<(), String> {
+    fn walk<'a>(f: &'a FaceRef, out: &mut Vec<&'a FaceRef>) {
+        match f {
+            FaceRef::List(l) => l.iter().for_each(|x| walk(x, out)),
+            FaceRef::Like(x) | FaceRef::Connected(x) => walk(x, out),
+            other => out.push(other),
+        }
+    }
+    let mut refs: Vec<&FaceRef> = Vec::new();
+    for (f, _) in &sf.supports {
+        walk(f, &mut refs);
+    }
+    for (f, _) in &sf.loads {
+        walk(f, &mut refs);
+    }
+    let tol = 0.05f64.max(0.02 * size);
+    let mut lost: Vec<String> = Vec::new();
+    for r in refs {
+        if let FaceRef::At { point, normal, label } = r {
+            let (q, t, d) = index.closest(*point);
+            let n = surface.tri(t as usize);
+            let a = [n[1][0] - n[0][0], n[1][1] - n[0][1], n[1][2] - n[0][2]];
+            let b = [n[2][0] - n[0][0], n[2][1] - n[0][1], n[2][2] - n[0][2]];
+            let c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+            let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-300);
+            let cos = (c[0] * normal[0] + c[1] * normal[1] + c[2] * normal[2]) / l;
+            let _ = q;
+            if d > tol || cos < 0.9 {
+                lost.push(label.clone());
+            }
+        }
+    }
+    if lost.is_empty() {
+        Ok(())
+    } else {
+        lost.sort();
+        lost.dedup();
+        Err(format!(
+            "A face of the setup is no longer on the body (the body was changed there): {}. Mark the face again",
+            lost.join(", ")
+        ))
     }
 }
 
@@ -339,7 +428,7 @@ fn resolve_faces(
     f: &FaceRef,
 ) -> Vec<u32> {
     match f {
-        FaceRef::Id(_) | FaceRef::Near(_) => vec![resolve_face(surface, index, f)],
+        FaceRef::Id(_) | FaceRef::Near(_) | FaceRef::At { .. } => vec![resolve_face(surface, index, f)],
         FaceRef::List(l) => {
             let mut out: Vec<u32> = Vec::new();
             for f in l {
@@ -352,6 +441,7 @@ fn resolve_faces(
             out
         }
         FaceRef::Like(f) => faces_like(solid, surface.face_ids(), resolve_face(surface, index, f)),
+        FaceRef::Connected(f) => faces_connected(surface, resolve_face(surface, index, f)),
     }
 }
 
@@ -385,6 +475,82 @@ pub fn faces_like(solid: &rolidium_kernel::Solid, ids: Vec<u32>, face: u32) -> V
             out.push(id);
         }
     }
+    out.sort_unstable();
+    out
+}
+
+/// The sharpest edge that still counts as smooth when faces are followed from one to the next (degrees between the normals of the two faces along the edge): a wing made of strips has a few degrees between neighbours, a
+/// box or the edge of a hole 90.
+pub const SMOOTH_EDGE_DEGREES: f64 = 20.0;
+
+/// The faces that join `start` smoothly: from a face the search goes over every edge that it shares with another face if the two faces turn by less than `SMOOTH_EDGE_DEGREES` along most of the edge, and stops at the
+/// sharp edges. Found on the triangles of the surface (the normals of the two triangles on the two sides of every edge between faces).
+pub fn faces_connected(surface: &SurfaceMesh, start: u32) -> Vec<u32> {
+    use std::collections::{BTreeMap, HashMap, HashSet};
+    let normal = |t: usize| {
+        let p = surface.tri(t);
+        let a = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+        let b = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+        let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-300);
+        [n[0] / l, n[1] / l, n[2] / l]
+    };
+    // the triangles on the two sides of an edge (by the index of the corners: the corners of two faces at an edge are the same vertices of the surface)
+    let (lo, hi) = surface.bounds();
+    let scale = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]).max(1e-9);
+    let key = |p: [f64; 3]| -> [i64; 3] {
+        [
+            (p[0] / scale * 1e7).round() as i64,
+            (p[1] / scale * 1e7).round() as i64,
+            (p[2] / scale * 1e7).round() as i64,
+        ]
+    };
+    let mut edges: HashMap<([i64; 3], [i64; 3]), Vec<usize>> = HashMap::new();
+    for t in 0..surface.triangles.len() {
+        let p = surface.tri(t);
+        for e in 0..3 {
+            let (a, b) = (key(p[e]), key(p[(e + 1) % 3]));
+            edges.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(t);
+        }
+    }
+    // for a pair of faces: the number of edges between them that are smooth and the number that are sharp
+    let mut pairs: BTreeMap<(u32, u32), (usize, usize)> = BTreeMap::new();
+    for ts in edges.values() {
+        if ts.len() != 2 {
+            continue;
+        }
+        let (fa, fb) = (surface.face_of_tri[ts[0]], surface.face_of_tri[ts[1]]);
+        if fa == fb {
+            continue;
+        }
+        let (a, b) = (normal(ts[0]), normal(ts[1]));
+        let cos = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0);
+        let smooth = cos.acos().to_degrees() < SMOOTH_EDGE_DEGREES;
+        let e = pairs.entry((fa.min(fb), fa.max(fb))).or_default();
+        if smooth {
+            e.0 += 1;
+        } else {
+            e.1 += 1;
+        }
+    }
+    let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
+    for ((a, b), (smooth, sharp)) in pairs {
+        if smooth > sharp {
+            next.entry(a).or_default().push(b);
+            next.entry(b).or_default().push(a);
+        }
+    }
+    let mut seen: HashSet<u32> = HashSet::new();
+    let mut stack = vec![start];
+    while let Some(f) = stack.pop() {
+        if !seen.insert(f) {
+            continue;
+        }
+        if let Some(n) = next.get(&f) {
+            stack.extend(n.iter().copied());
+        }
+    }
+    let mut out: Vec<u32> = seen.into_iter().collect();
     out.sort_unstable();
     out
 }
@@ -489,7 +655,7 @@ pub fn picture_notes(
         out.push(Note::MinSafety {
             x,
             y,
-            text: format!("Smallest safety {:.2}", a.safety),
+            text: format!("Smallest safety {:.2} ({:.1} MPa)", a.safety, believed(a)),
         });
     }
     for (i, p) in a.singular.iter().enumerate() {
@@ -971,6 +1137,7 @@ fn solve_at(
 ) -> Result<(Analysis, Setup), String> {
     let surface = surface_of(solid, size)?;
     let index = SurfaceIndex::new(&surface, size);
+    check_faces(sf, &surface, &index, size)?;
     let material = sf
         .material
         .clone()
@@ -1005,6 +1172,31 @@ fn solve_at(
                 }
                 let faces = resolve_faces(solid, &surface, &index, f);
                 match k {
+                    LoadKind::ForceNormal { newtons, outward, each } => {
+                        // the mean of the normals of the faces weighted by their areas: the sum of the area vectors
+                        let mut sum = [0.0f64; 3];
+                        for t in 0..surface.triangles.len() {
+                            if faces.contains(&surface.face_of_tri[t]) {
+                                let p = surface.tri(t);
+                                let a = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+                                let b = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+                                sum[0] += 0.5 * (a[1] * b[2] - a[2] * b[1]);
+                                sum[1] += 0.5 * (a[2] * b[0] - a[0] * b[2]);
+                                sum[2] += 0.5 * (a[0] * b[1] - a[1] * b[0]);
+                            }
+                        }
+                        let l = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+                        if l < 1e-12 {
+                            return Vec::new();
+                        }
+                        let sign = if *outward { 1.0 } else { -1.0 };
+                        let v = [sign * newtons * sum[0] / l, sign * newtons * sum[1] / l, sign * newtons * sum[2] / l];
+                        if *each || faces.len() == 1 {
+                            faces.into_iter().map(|face| Load::Force { face, force: v }).collect()
+                        } else {
+                            vec![Load::ForceMany { faces, force: v }]
+                        }
+                    }
                     LoadKind::Force(v) if faces.len() > 1 => vec![Load::ForceMany { faces, force: *v }],
                     LoadKind::Force(v) | LoadKind::ForceEach(v) => faces
                         .into_iter()
@@ -1054,6 +1246,102 @@ pub fn automatic_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
     Ok(base.min(thin).max(cap.min(base)))
 }
 
+
+/// What a calculation of a body with elements of `size` is expected to cost (D134), told before it starts.
+#[derive(Debug, Clone)]
+pub struct Forecast {
+    pub size: f64,
+    pub estimate: rolidium_fea::machine::Estimate,
+    pub free_mb: Option<f64>,
+    /// The memory does not suffice: the calculation is not started (the machine would swap or the program would be killed).
+    pub too_big: bool,
+    /// A size that fits (for a calculation that is too big).
+    pub suggested_size: Option<f64>,
+    pub volume: f64,
+}
+
+pub fn forecast(solid: &rolidium_kernel::Solid, size: f64) -> Result<Forecast, String> {
+    let volume = solid.props().map_err(|e| e.to_string())?.volume.abs();
+    let elements = rolidium_fea::machine::estimate_elements(volume, size);
+    let threads = rolidium_fea::solve::automatic_threads(0, elements * 5);
+    let estimate = rolidium_fea::machine::estimate(elements, threads);
+    let free_mb = rolidium_fea::machine::available_memory_mb();
+    // a refined mesh has up to a third more elements than the first, and the window holds the result
+    let need = estimate.memory_mb * 1.3;
+    let too_big = free_mb.is_some_and(|f| need > 0.9 * f);
+    let suggested_size = if too_big {
+        free_mb.map(|f| rolidium_fea::machine::size_for_memory(volume, 0.5 * f / 1.3))
+    } else {
+        None
+    };
+    Ok(Forecast {
+        size,
+        estimate,
+        free_mb,
+        too_big,
+        suggested_size,
+        volume,
+    })
+}
+
+/// The pattern of the line that tells what a calculation is expected to cost (the window translates the pattern; `{}` are the values).
+pub const FORECAST_PATTERN: &str = "About {} elements, about {}, about {} of memory";
+/// The pattern of the refusal of a calculation that does not fit in the memory.
+pub const REFUSAL_PATTERN: &str = "The calculation with elements of {} mm needs about {} of memory ({} elements) and the machine has {} free: it was not started. Elements of {} mm or more fit";
+
+fn fill(pattern: &str, args: &[String]) -> String {
+    let mut out = String::new();
+    for (i, piece) in pattern.split("{}").enumerate() {
+        if i > 0 {
+            out.push_str(args.get(i - 1).map_or("", |s| s.as_str()));
+        }
+        out.push_str(piece);
+    }
+    out
+}
+
+fn memory_text(mb: f64) -> String {
+    if mb < 1000.0 {
+        format!("{mb:.0} MB")
+    } else {
+        format!("{:.1} GB", mb / 1024.0)
+    }
+}
+
+impl Forecast {
+    /// The values of `FORECAST_PATTERN`.
+    pub fn args(&self) -> Vec<String> {
+        let e = &self.estimate;
+        let t = if e.seconds < 90.0 {
+            format!("{:.0} s", e.seconds.max(1.0))
+        } else {
+            format!("{:.0} min", e.seconds / 60.0)
+        };
+        vec![e.elements.to_string(), t, memory_text(e.memory_mb)]
+    }
+
+    /// The values of `REFUSAL_PATTERN`.
+    pub fn refusal_args(&self) -> Vec<String> {
+        vec![
+            rolidium_fea::mm(self.size),
+            memory_text(self.estimate.memory_mb * 1.3),
+            self.estimate.elements.to_string(),
+            memory_text(self.free_mb.unwrap_or(0.0)),
+            rolidium_fea::mm(self.suggested_size.unwrap_or(self.size)),
+        ]
+    }
+
+    /// One line for the text of the analysis.
+    pub fn text(&self) -> String {
+        fill(FORECAST_PATTERN, &self.args())
+    }
+
+    /// The refusal for a calculation that does not fit in the memory.
+    pub fn refusal(&self) -> String {
+        fill(REFUSAL_PATTERN, &self.refusal_args())
+    }
+}
+
 fn default_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
     automatic_size(solid)
 }
@@ -1062,6 +1350,8 @@ fn default_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
 pub const SETTLED_STRESS: f64 = 0.05;
 /// The most rounds of a finer mesh that the check of the settling makes (D123).
 pub const MAX_ROUNDS: usize = 3;
+/// The safety above which the check of the settling is cut short (D134).
+pub const RESERVE_SAFETY: f64 = 30.0;
 
 /// The text of what `solve_settled` tells while it works (`mesh|<size>`, `round|<round>|<of>|<places>`), put together by `say` (the window gives a function that translates: the pattern with `{}` for the values).
 pub fn progress_text(code: &str, say: &dyn Fn(&str, &[String]) -> String) -> String {
@@ -1077,12 +1367,18 @@ pub const SETTLED_MOVEMENT: f64 = 0.03;
 /// The setup that the window saved in the document (`analysis` in `manifest.json`, docs/FILE-FORMAT.md) as the analysis wants it: the faces are found again by a point on them. The window and the tool
 /// `analyze` of the MCP use the same setup, so what is set in one is calculated by the other.
 pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
-    let point = |f: &serde_json::Value| -> Option<(usize, [f64; 3])> {
+    let point = |f: &serde_json::Value| -> Option<(usize, FaceRef)> {
         let p = f.get("point")?.as_array()?;
-        Some((
-            f.get("body")?.as_u64()? as usize,
-            [p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?],
-        ))
+        let at = [p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?];
+        let r = match f.get("normal").and_then(|n| n.as_array()).filter(|n| n.len() == 3) {
+            Some(n) => FaceRef::At {
+                point: at,
+                normal: [n[0].as_f64()?, n[1].as_f64()?, n[2].as_f64()?],
+                label: f.get("label").and_then(|l| l.as_str()).unwrap_or("").to_string(),
+            },
+            None => FaceRef::Near(at),
+        };
+        Some((f.get("body")?.as_u64()? as usize, r))
     };
     let material = v
         .get("material")
@@ -1090,7 +1386,7 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
         .and_then(rolidium_fea::material::by_any_name)
         .ok_or("The material is not in the list")?;
     // a held face: the body, a point on it and the directions that are held (all three when the entry does not say)
-    let fixed: Vec<(usize, [f64; 3], [bool; 3])> = v
+    let fixed: Vec<(usize, FaceRef, [bool; 3])> = v
         .get("fixed")
         .and_then(|f| f.as_array())
         .map(|a| {
@@ -1130,7 +1426,7 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
         if *b != body {
             return Err("The faces of the analysis must all belong to one body".into());
         }
-        sf.supports.push((FaceRef::Near(*p), *dofs));
+        sf.supports.push((p.clone(), *dofs));
     }
     for l in &loads {
         let n = l.get("newtons").and_then(|x| x.as_f64()).unwrap_or(0.0);
@@ -1173,7 +1469,7 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
             continue;
         }
         // one face ("face") or several ("faces": the total force is shared among them by their areas, or acts in full on each when "each" is true)
-        let mut places: Vec<[f64; 3]> = Vec::new();
+        let mut places: Vec<FaceRef> = Vec::new();
         if let Some(list) = l.get("faces").and_then(|f| f.as_array()) {
             for f in list {
                 let (b, p) = point(f).ok_or("A load has no face")?;
@@ -1190,9 +1486,9 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
             places.push(p);
         }
         let face_ref = if places.len() == 1 {
-            FaceRef::Near(places[0])
+            places[0].clone()
         } else {
-            FaceRef::List(places.iter().map(|p| FaceRef::Near(*p)).collect())
+            FaceRef::List(places.clone())
         };
         let each = l.get("each").and_then(|x| x.as_bool()).unwrap_or(false);
         match l.get("kind").and_then(|k| k.as_str()) {
@@ -1325,6 +1621,13 @@ pub fn solve_settled_with(
     stop: &dyn Fn() -> bool,
 ) -> Result<Settled, String> {
     let started = std::time::Instant::now();
+    if options.resume.is_none() && std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none() {
+        if let Ok(f) = forecast(solid, size) {
+            if f.too_big {
+                return Err(f.refusal());
+            }
+        }
+    }
     let mut size = size;
     let mut tries = 0;
     let first = loop {
@@ -1362,7 +1665,21 @@ pub fn solve_settled_with(
     };
     let limit = options.limit_s.unwrap_or_else(|| (5.0 * first_s).max(120.0));
     let mut refine_out: Vec<[f64; 4]> = Vec::new();
-    if !quick {
+    // a part with a large reserve is not made finer for nothing (D134): where the stress is a few percent of the yield strength, an error of tens of percent of the mesh changes nothing about the verdict
+    let reserve_skip = levels[0].1.safety >= RESERVE_SAFETY && levels.len() == 1 && !quick;
+    if reserve_skip {
+        settled_flag = Some(true);
+        text.push_str(&format!(
+            "MESH {} mm: {} elements, stress {:.2} MPa, largest movement {:.4} mm\nSETTLING: The result is SETTLED by the reserve: the safety {:.1} is above {RESERVE_SAFETY:.0}, so even a stress that is 50 % larger (more than the mesh can be wrong by) leaves a reserve of {:.0}; no finer mesh was made (it would take minutes and change nothing about the verdict).\n",
+            rolidium_fea::mm(levels[0].0),
+            levels[0].1.stats.elements,
+            believed(&levels[0].1),
+            levels[0].1.max_displacement,
+            levels[0].1.safety,
+            levels[0].1.safety / 1.5
+        ));
+    }
+    if !quick && !reserve_skip {
         let mut verdict: Option<String> = None;
         // the places that are finer, from every round (a place that was finer stays so)
         let mut refine: Vec<[f64; 4]> = options
@@ -1409,11 +1726,34 @@ pub fn solve_settled_with(
                 refine.len()
             ));
             match solve_at(sf, solid, size, &refine, stop) {
-                Ok((a2, s2)) => levels.push((size, a2, s2)),
+                Ok((a2, s2)) => {
+                    levels.push((size, a2, s2));
+                    // the meshes of the earlier rounds stay for their numbers, not for the picture
+                    let k = levels.len();
+                    levels[k - 2].1.slim();
+                    rolidium_fea::machine::release_memory();
+                }
                 Err(e) if e.contains("Cancelled") => return Err(e),
                 Err(e) => {
                     verdict = Some(format!("The check with a finer mesh could not be made ({e}); the result is NOT SETTLED (not checked). Try another `size`."));
                     settled_flag = Some(false);
+                    break;
+                }
+            }
+            // a part with a large reserve: a change of a few percent from one round to the next is enough
+            {
+                let n = levels.len();
+                let (prev, cur) = (&levels[n - 2].1, &levels[n - 1].1);
+                let ds = (believed(cur) - believed(prev)).abs() / believed(cur).max(1e-12);
+                let dm = (cur.max_displacement - prev.max_displacement).abs() / cur.max_displacement.max(1e-12);
+                if cur.safety >= RESERVE_SAFETY && ds <= 0.10 && dm <= 0.05 {
+                    settled_flag = Some(true);
+                    verdict = Some(format!(
+                        "The result is SETTLED by the reserve: the safety {:.1} is above {RESERVE_SAFETY:.0} and the last two meshes differ by {:.1} % in the stress and {:.1} % in the movement; more rounds would take minutes and change nothing about the verdict.",
+                        cur.safety,
+                        ds * 100.0,
+                        dm * 100.0
+                    ));
                     break;
                 }
             }
@@ -1456,10 +1796,12 @@ pub fn solve_settled_with(
             ));
         }
         refine_out = refine.clone();
+        rolidium_fea::machine::release_memory();
         for (i, (sz, a, s)) in levels.iter().enumerate() {
             let st = &a.stats;
             text.push_str(&format!(
-                "MESH {sz:.3} mm{}: {} elements, stress {:.2} MPa at ({:.1}, {:.1}, {:.1}){}, largest movement {:.4} mm, {:.1} s\n",
+                "MESH {} mm{}: {} elements, stress {:.2} MPa at ({:.1}, {:.1}, {:.1}){}, largest movement {:.4} mm, {:.1} s\n",
+                rolidium_fea::mm(*sz),
                 if s.refine.is_empty() {
                     String::new()
                 } else {
@@ -1571,7 +1913,11 @@ fn analyze_tail(
         },
         &|| rolidium_kernel::cancel_requested() || CANCEL.load(std::sync::atomic::Ordering::SeqCst),
     )?;
-    let mut text = settled.text.clone();
+    let mut text = String::new();
+    if let Ok(f) = forecast(solid, size) {
+        text.push_str(&format!("Forecast before the start: {} (elements of {} mm; the machine has {} physical cores{})\n", f.text(), rolidium_fea::mm(size), rolidium_fea::machine::cores().0, f.free_mb.map_or(String::new(), |m| format!(" and {:.1} GB of free memory", m / 1024.0))));
+    }
+    text.push_str(&settled.text);
     if let Ok(mut g) = LAST_RESULT.lock() {
         *g = Some(LastResult {
             body: body_number,
@@ -1647,6 +1993,8 @@ pub fn mcp_analyze(
             Ok(format!("faces {list}"))
         } else if let Some(one) = sel.strip_prefix("like:") {
             Ok(format!("faces like face {}", face_of(one)?))
+        } else if let Some(one) = sel.strip_prefix("connected:") {
+            Ok(format!("faces connected face {}", face_of(one)?))
         } else {
             Ok(format!("face {}", face_of(sel)?))
         }
@@ -1685,9 +2033,11 @@ pub fn mcp_analyze(
             continue;
         }
         let v: Vec<&str> = w.collect();
-        if v.len() != 3 && !(v.len() == 4 && v[3] == "each") {
+        let normal = v.first() == Some(&"normal") && (v.len() == 3 || (v.len() == 4 && v[3] == "each"));
+        let angles = v.first() == Some(&"angles") && (v.len() == 4 || (v.len() == 5 && v[4] == "each"));
+        if !normal && !angles && v.len() != 3 && !(v.len() == 4 && v[3] == "each") {
             return Err(format!(
-                "`force` items are `<face> fx fy fz` in newtons, with `each` at the end when the force acts in full on every one of several faces (not '{it}')"
+                "`force` items are `<face> fx fy fz` in newtons, or `<face> normal in|out N` (square to the faces: the mean normal weighted by the areas), or `<face> angles azimuth elevation N` (degrees), with `each` at the end when the force acts in full on every one of several faces (not '{it}')"
             ));
         }
         lines.push(format!("force {} {}", faces_of(sel)?, v.join(" ")));
@@ -1801,6 +2151,24 @@ image beam-stress.png iso 1280 720
 ";
 
 /// `rolidium analyze ...`; returns the exit code.
+/// The setup with the check of the settling (`ROLIDIUM_SETTLE=1 rolidium-cli analyze setup.txt`): the meshes of the rounds and the report of the last.
+fn run_setup_settled(setup_text: &str, model: Option<&Path>, base: &Path, runner: &mut Runner) -> Result<String, String> {
+    let sf = parse_setup(setup_text)?;
+    let path: PathBuf = match (&sf.model, model) {
+        (_, Some(m)) => m.to_path_buf(),
+        (Some(m), None) => base.join(m),
+        (None, None) => return Err("The setup names no document".into()),
+    };
+    runner.open_file(&path).map_err(|e| e.to_string())?;
+    let solid = runner.doc.bodies()[sf.body.max(1) - 1].solid.clone();
+    let size = sf.size.map_or_else(|| default_size(&solid), Ok)?;
+    let r = solve_settled(&sf, &solid, size, false, &|m| eprintln!("  ... {m}"), &|| false)?;
+    let (sz, a, s) = r.levels.last().ok_or("no result")?;
+    let mut t = r.text.clone();
+    t.push_str(&report(a, s, "Body", *sz));
+    Ok(t)
+}
+
 pub fn entry(args: Vec<String>) -> i32 {
     rolidium_kernel::par::configure(0);
     match args.first().map(String::as_str) {
@@ -1844,6 +2212,18 @@ pub fn entry(args: Vec<String>) -> i32 {
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or_else(|| PathBuf::from("."));
             let mut runner = Runner::new();
+            if std::env::var_os("ROLIDIUM_SETTLE").is_some() {
+                return match run_setup_settled(&text, model.as_deref(), &base, &mut runner) {
+                    Ok(t) => {
+                        print!("{t}");
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        1
+                    }
+                };
+            }
             match run_setup(&text, model.as_deref(), &base, &mut runner) {
                 Ok((t, _)) => {
                     print!("{t}");

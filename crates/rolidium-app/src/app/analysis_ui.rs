@@ -19,6 +19,8 @@ use std::sync::Mutex;
 pub struct FaceSpec {
     pub body: usize,
     pub point: [f64; 3],
+    /// The way the face faces at the point (outward): the face is no longer taken to be there when the body changed and the surface at the point faces another way.
+    pub normal: Option<[f64; 3]>,
     pub label: String,
     /// For a face that is held: the directions that are held (all three: it does not move; fewer: it slides in the others, a symmetry or a guide).
     pub dofs: [bool; 3],
@@ -87,6 +89,8 @@ pub struct GaugeSpec {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Saved {
     pub material: String,
+    /// The material is the one of the body (follows it when it is changed); false once the person chose another in the panel.
+    pub material_follows: bool,
     pub size: String,
     pub fixed: Vec<FaceSpec>,
     pub loads: Vec<LoadSpec>,
@@ -101,6 +105,7 @@ impl Default for Saved {
     fn default() -> Self {
         Saved {
             material: "aluminium 6061-T6".into(),
+            material_follows: true,
             size: String::new(),
             fixed: Vec::new(),
             loads: Vec::new(),
@@ -112,11 +117,14 @@ impl Default for Saved {
 }
 
 fn face_json(f: &FaceSpec) -> Value {
-    if f.dofs == [true; 3] {
-        json!({"body": f.body, "point": f.point, "label": f.label})
-    } else {
-        json!({"body": f.body, "point": f.point, "label": f.label, "dofs": f.dofs})
+    let mut v = json!({"body": f.body, "point": f.point, "label": f.label});
+    if let Some(n) = f.normal {
+        v["normal"] = json!(n);
     }
+    if f.dofs != [true; 3] {
+        v["dofs"] = json!(f.dofs);
+    }
+    v
 }
 
 fn face_from(v: &Value) -> Option<FaceSpec> {
@@ -124,6 +132,7 @@ fn face_from(v: &Value) -> Option<FaceSpec> {
     Some(FaceSpec {
         body: v.get("body")?.as_u64()? as usize,
         point: [p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?],
+        normal: vec3_from(v.get("normal")),
         label: v.get("label").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         dofs: {
             let d = v.get("dofs").and_then(|d| d.as_array());
@@ -143,6 +152,7 @@ impl Saved {
         json!({
             "version": 1,
             "material": self.material,
+            "material_follows": self.material_follows,
             "size": self.size,
             "fixed": self.fixed.iter().map(face_json).collect::<Vec<_>>(),
             "loads": self.loads.iter().map(|l| match l {
@@ -226,6 +236,8 @@ impl Saved {
             })
             .collect();
         Some(Saved {
+            // a file of an earlier version chose its material: it stays
+            material_follows: v.get("material_follows").and_then(|x| x.as_bool()).unwrap_or(false),
             material: v
                 .get("material")
                 .and_then(|x| x.as_str())
@@ -289,8 +301,10 @@ pub(super) struct Shown {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum DirMode {
     Axis(usize),
-    /// Square to the face, pointing into the part (the way a load presses).
-    Normal,
+    /// Square to the faces, pointing into the part (the way a load presses): one direction, the mean of the normals of the marked faces weighted by their areas.
+    NormalIn,
+    /// Square to the faces, pointing out of the part (the way a suction pulls).
+    NormalOut,
     /// By the three numbers of a vector, or the two angles.
     Vector,
 }
@@ -324,6 +338,15 @@ pub struct AnalysisUi {
     pub(super) force_each: bool,
     /// The rectangle of the Select tool takes faces (not bodies) while the analysis is set up.
     pub(super) face_box: bool,
+    /// The panel is open: a click near an edge takes the face unless it is very near (a wing of many strips has an edge every few pixels).
+    pub(super) panel_open: bool,
+    /// The faces that are marked for a force and are held too: the question whether to leave them out is asked; the answer (true: leave them out).
+    pub(super) held_question: Option<Vec<String>>,
+    pub(super) held_answer: Option<bool>,
+    /// The row of the list of loads that is being changed.
+    pub(super) edit_row: Option<usize>,
+    /// The faces of the setup that were found to be on the body still: (the revision of the document, the answers).
+    pub(super) validity: std::cell::RefCell<(u64, std::collections::HashMap<String, bool>)>,
     /// The next click in the view puts the force that is set at the corner (a vertex) of the body that is nearest to it.
     pub(super) pick_point: bool,
     /// The next click in the view puts a virtual strain gauge on the surface where it hits.
@@ -337,6 +360,8 @@ pub struct AnalysisUi {
     pub(super) recalc: bool,
     /// The time that the check of the settling has, in seconds (empty: the program decides by the size of the task).
     pub(super) check_seconds: String,
+    /// The forecast of the calculation shown under the size (the key it was made for, the forecast).
+    pub(super) forecast: Option<(String, Option<rolidium_cli::analyze::Forecast>)>,
     /// "Refine further" was pressed.
     pub(super) refine_more: bool,
     job: Option<Job>,
@@ -374,6 +399,12 @@ impl Default for AnalysisUi {
             span_table: String::new(),
             recalc: false,
             check_seconds: String::new(),
+            forecast: None,
+            panel_open: false,
+            held_question: None,
+            held_answer: None,
+            edit_row: None,
+            validity: Default::default(),
             refine_more: false,
             dir_mode: DirMode::Axis(0),
             vector: [1.0, 0.0, 0.0],
@@ -465,12 +496,37 @@ impl App {
         let t = (0..mesh.tri_face.len()).find(|t| mesh.tri_face[*t] == face)?;
         let p = |k: usize| mesh.positions[mesh.indices[3 * t + k] as usize];
         let c = (p(0) + p(1) + p(2)) / 3.0;
+        let n = (p(1) - p(0)).cross(p(2) - p(0)).normalize_or_zero();
         Some(FaceSpec {
             body: index + 1,
             point: [f64::from(c.x), f64::from(c.y), f64::from(c.z)],
+            normal: Some([f64::from(n.x), f64::from(n.y), f64::from(n.z)]),
             label: format!("{} #{}", self.doc.bodies()[index].name, face),
             dofs: [true; 3],
         })
+    }
+
+    /// Adds to the marked faces all the faces that join them smoothly, up to the sharp edges.
+    fn analysis_select_connected(&mut self) {
+        let marked = self.selection.clone();
+        if marked.is_empty() {
+            self.set_status("Mark a face of the body in the view first", true);
+            return;
+        }
+        for (b, f) in marked {
+            let Some(body) = self.doc.body(b) else { continue };
+            let solid = body.solid.clone();
+            let Ok(surface) = rolidium_cli::analyze::surface_of(&solid, 1.0) else {
+                continue;
+            };
+            for id in rolidium_cli::analyze::faces_connected(&surface, f) {
+                if !self.selection.contains(&(b, id)) {
+                    self.selection.push((b, id));
+                }
+            }
+        }
+        self.layers_changed = true;
+        self.set_status(trf("{} faces selected", &[self.selection.len().to_string()]), false);
     }
 
     /// Adds to the marked faces all the faces of the bodies that are like them (the same kind and lie: the same plane normal, the same axis and radius).
@@ -513,6 +569,43 @@ impl App {
         self.analysis_start_with(None);
     }
 
+    /// The line under the size: how many elements, how long and how much memory the calculation is expected to need, and a button for a coarser size when it would not fit in the memory.
+    fn analysis_forecast_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(sf) = self.analysis.saved.setup_file().ok() else {
+            return;
+        };
+        let Some(body) = self.doc.bodies().get(sf.body.saturating_sub(1)) else {
+            return;
+        };
+        let key = format!("{}|{}|{:?}", body.id, self.analysis.saved.size, sf.size);
+        if self.analysis.forecast.as_ref().is_none_or(|(k, _)| *k != key) {
+            let solid = body.solid.clone();
+            let size = sf.size.or_else(|| rolidium_cli::analyze::automatic_size(&solid).ok());
+            let f = size.and_then(|s| rolidium_cli::analyze::forecast(&solid, s).ok());
+            self.analysis.forecast = Some((key, f));
+        }
+        let Some((_, Some(f))) = self.analysis.forecast.clone() else {
+            return;
+        };
+        let text = trf(rolidium_cli::analyze::FORECAST_PATTERN, &f.args());
+        if f.too_big {
+            ui.colored_label(
+                crate::theme::rgb(255, 120, 90),
+                trf(rolidium_cli::analyze::REFUSAL_PATTERN, &f.refusal_args()),
+            );
+            if let Some(s) = f.suggested_size {
+                if ui
+                    .button(trf("Use elements of {} mm", &[rolidium_fea::mm(s)]))
+                    .clicked()
+                {
+                    self.analysis.saved.size = rolidium_fea::mm(s);
+                }
+            }
+        } else {
+            ui.weak(text);
+        }
+    }
+
     /// Starts the calculation; `resume` is the result of an earlier check of the settling to go on from ("Refine further").
     fn analysis_start_with(&mut self, resume: Option<Settled>) {
         if self.analysis.job.is_some() {
@@ -530,6 +623,27 @@ impl App {
             self.analysis.error = Some(tr("The body of the analysis is not in the document"));
             return;
         };
+        {
+            let saved = &self.analysis.saved;
+            let lost = saved
+                .fixed
+                .iter()
+                .chain(saved.loads.iter().flat_map(|l| match l {
+                    LoadSpec::Force { faces, .. } | LoadSpec::Pressure { faces, .. } | LoadSpec::Span { faces, .. } => {
+                        faces.iter()
+                    }
+                    LoadSpec::Near { .. } => [].iter(),
+                }))
+                .filter(|f| !self.analysis_face_valid(f))
+                .count();
+            if lost > 0 {
+                self.analysis.error = Some(trf(
+                    "{} faces of the setup are not on the body any more (they are red in the list): mark the faces again or remove them",
+                    &[lost.to_string()],
+                ));
+                return;
+            }
+        }
         let (solid, name, body_id) = (body.solid.clone(), body.name.clone(), body.id);
         let size = match sf.size {
             Some(s) => s,
@@ -541,6 +655,14 @@ impl App {
                 }
             },
         };
+        if resume.is_none() {
+            if let Ok(f) = rolidium_cli::analyze::forecast(&solid, size) {
+                if f.too_big {
+                    self.analysis.error = Some(trf(rolidium_cli::analyze::REFUSAL_PATTERN, &f.refusal_args()));
+                    return;
+                }
+            }
+        }
         let limit_s = self
             .analysis
             .check_seconds
@@ -648,6 +770,7 @@ impl App {
             Some(FaceSpec {
                 body,
                 point: c,
+                normal: None,
                 label: format!("{name} #{face}"),
                 dofs,
             })
@@ -662,7 +785,7 @@ impl App {
         };
         let mut saved = Saved {
             material: setup.material.name.clone(),
-            size: format!("{}", setup.size),
+            size: rolidium_fea::mm(setup.size),
             ..Default::default()
         };
         for s in &setup.supports {
@@ -829,7 +952,12 @@ impl App {
                     }
                 }
                 let mut remove_group: Option<usize> = None;
+                let mut mark_again: Option<usize> = None;
                 for (gi, (dofs, members, label)) in groups.iter().enumerate() {
+                    let lost = members
+                        .iter()
+                        .filter(|k| !self.analysis_face_valid(&self.analysis.saved.fixed[**k]))
+                        .count();
                     ui.horizontal(|ui| {
                         let held = if *dofs == [true; 3] {
                             String::new()
@@ -849,11 +977,46 @@ impl App {
                         } else {
                             trn("{} faces", "{} face", members.len())
                         };
-                        ui.label(format!("{} {what}{held}", tr("Held:")));
+                        let text = format!("{} {what}{held}", tr("Held:"));
+                        if lost > 0 {
+                            ui.colored_label(
+                                crate::theme::rgb(240, 120, 110),
+                                format!("{text} - {}", tr("not on the body any more")),
+                            );
+                            if ui
+                                .small_button(tr("Use the marked faces"))
+                                .on_hover_text(tr("The body was changed and this face is not there any more: mark the face that holds the part now and press this"))
+                                .clicked()
+                            {
+                                mark_again = Some(gi);
+                            }
+                        } else {
+                            ui.label(text);
+                        }
                         if ui.small_button("x").clicked() {
                             remove_group = Some(gi);
                         }
                     });
+                }
+                if let Some(gi) = mark_again {
+                    let marked = self.analysis_selected_faces();
+                    if marked.is_empty() {
+                        self.set_status("Mark a face of the body in the view first", true);
+                    } else {
+                        let dofs = groups[gi].0;
+                        let drop: Vec<usize> = groups[gi].1.clone();
+                        let mut k = 0;
+                        self.analysis.saved.fixed.retain(|_| {
+                            let keep = !drop.contains(&k);
+                            k += 1;
+                            keep
+                        });
+                        for mut f in marked {
+                            f.dofs = dofs;
+                            self.analysis.saved.fixed.push(f);
+                        }
+                        self.clear_selection();
+                    }
                 }
                 if let Some(gi) = remove_group {
                     let drop: Vec<usize> = groups[gi].1.clone();
@@ -868,7 +1031,15 @@ impl App {
             }
             _ => {
                 let mut aim = self.analysis.aim;
+                let mut edit = self.analysis.edit_row;
+                let mut mark_again: Option<usize> = None;
                 for (i, l) in self.analysis.saved.loads.iter().enumerate() {
+                    let lost = match l {
+                        LoadSpec::Force { faces, .. }
+                        | LoadSpec::Pressure { faces, .. }
+                        | LoadSpec::Span { faces, .. } => faces.iter().any(|f| !self.analysis_face_valid(f)),
+                        LoadSpec::Near { .. } => false,
+                    };
                     ui.horizontal(|ui| {
                         let text = match l {
                             LoadSpec::Force {
@@ -930,7 +1101,27 @@ impl App {
                                 format!("{} {newtons} N {}{w} - {label}", tr("Force"), dir_text(dir))
                             }
                         };
-                        ui.label(text);
+                        if lost {
+                            ui.colored_label(
+                                crate::theme::rgb(240, 120, 110),
+                                format!("{text} - {}", tr("not on the body any more")),
+                            );
+                            if ui
+                                .small_button(tr("Use the marked faces"))
+                                .on_hover_text(tr("The body was changed and a face of this load is not there any more: mark the faces that carry the load now and press this"))
+                                .clicked()
+                            {
+                                mark_again = Some(i);
+                            }
+                        } else {
+                            let r = ui
+                                .selectable_label(edit == Some(i), text)
+                                .on_hover_text(tr("Click to change the size and the direction of this load"));
+                            self.probe_widget(&format!("analysis_row_{i}"), r.rect);
+                            if r.clicked() {
+                                edit = if edit == Some(i) { None } else { Some(i) };
+                            }
+                        }
                         if !matches!(l, LoadSpec::Pressure { .. }) {
                             let on = aim == Some(i);
                             let r = ui.selectable_label(on, tr("Aim")).on_hover_text(tr(
@@ -947,12 +1138,96 @@ impl App {
                     });
                 }
                 self.analysis.aim = aim;
+                self.analysis.edit_row = edit;
+                if let Some(i) = mark_again {
+                    let marked = self.analysis_selected_faces();
+                    if marked.is_empty() {
+                        self.set_status("Mark a face of the body in the view first", true);
+                    } else {
+                        match &mut self.analysis.saved.loads[i] {
+                            LoadSpec::Force { faces, .. }
+                            | LoadSpec::Pressure { faces, .. }
+                            | LoadSpec::Span { faces, .. } => *faces = marked,
+                            LoadSpec::Near { .. } => {}
+                        }
+                        self.clear_selection();
+                    }
+                }
                 if let Some(i) = remove {
                     self.analysis.saved.loads.remove(i);
                     self.analysis.aim = None;
+                    self.analysis.edit_row = None;
                 }
             }
         }
+    }
+
+    /// The row of a load that is being changed: its size and direction, changed in place (the arrows are drawn again at once; the result is out of date).
+    fn analysis_edit_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(i) = self.analysis.edit_row else { return };
+        let Some(mut load) = self.analysis.saved.loads.get(i).cloned() else {
+            self.analysis.edit_row = None;
+            return;
+        };
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.label(tr("Change"));
+            match &mut load {
+                LoadSpec::Force { newtons, dir, .. } | LoadSpec::Span { newtons, dir, .. } | LoadSpec::Near { newtons, dir, .. } => {
+                    let r = ui.add(egui::DragValue::new(newtons).speed(1.0).suffix(" N"));
+                    self.probe_widget("analysis_edit_value", r.rect);
+                    changed |= r.changed();
+                    for (k, n) in ["x", "y", "z"].iter().enumerate() {
+                        ui.label(*n);
+                        let r = ui.add(egui::DragValue::new(&mut dir[k]).speed(0.02).range(-1.0..=1.0));
+                        self.probe_widget(&format!("analysis_edit_dir_{n}"), r.rect);
+                        if r.changed() {
+                            let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+                            if l > 1e-9 {
+                                for c in dir.iter_mut() {
+                                    *c /= l;
+                                }
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+                LoadSpec::Pressure { mpa, .. } => {
+                    let r = ui.add(egui::DragValue::new(mpa).speed(0.01).suffix(" MPa"));
+                    self.probe_widget("analysis_edit_value", r.rect);
+                    changed |= r.changed();
+                }
+            }
+        });
+        if changed {
+            self.analysis.saved.loads[i] = load;
+            self.layers_changed = true;
+        }
+    }
+
+    /// The question when a force is put on faces that are held too.
+    fn analysis_held_question_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(list) = self.analysis.held_question.clone() else { return };
+        ui.colored_label(
+            crate::theme::rgb(255, 200, 110),
+            trf(
+                "The marked faces include faces that are held ({}). Leave them out of the force?",
+                &[list.join(", ")],
+            ),
+        );
+        ui.horizontal(|ui| {
+            let leave = ui.button(tr("Leave them out"));
+            self.probe_widget("analysis_held_leave", leave.rect);
+            let keep = ui.button(tr("Keep them"));
+            self.probe_widget("analysis_held_keep", keep.rect);
+            let cancel = ui.button(tr("Cancel"));
+            if leave.clicked() || keep.clicked() {
+                self.analysis.held_answer = Some(leave.clicked());
+                self.analysis_add_force(Place::Faces);
+            } else if cancel.clicked() {
+                self.analysis.held_question = None;
+            }
+        });
     }
 
     /// The total force that is set, along the span of the marked faces.
@@ -1193,11 +1468,12 @@ impl App {
             ui.label(tr("Direction"));
             let text = match self.analysis.dir_mode {
                 DirMode::Axis(i) => DIRECTIONS[i].0.to_string(),
-                DirMode::Normal => tr("into the face"),
+                DirMode::NormalIn => tr("Square to the faces, in"),
+                DirMode::NormalOut => tr("Square to the faces, out"),
                 DirMode::Vector => tr("vector"),
             };
             let r = egui::ComboBox::from_id_salt("analysis_dir")
-                .width(90.0)
+                .width(150.0)
                 .selected_text(text)
                 .show_ui(ui, |ui| {
                     for (i, d) in DIRECTIONS.iter().enumerate() {
@@ -1206,8 +1482,14 @@ impl App {
                     }
                     let r = ui.selectable_value(
                         &mut self.analysis.dir_mode,
-                        DirMode::Normal,
-                        tr("into the face"),
+                        DirMode::NormalOut,
+                        tr("Square to the faces, out"),
+                    );
+                    self.probe_widget("analysis_dir_normal_out", r.rect);
+                    let r = ui.selectable_value(
+                        &mut self.analysis.dir_mode,
+                        DirMode::NormalIn,
+                        tr("Square to the faces, in"),
                     );
                     self.probe_widget("analysis_dir_normal", r.rect);
                     let r = ui.selectable_value(&mut self.analysis.dir_mode, DirMode::Vector, tr("vector"));
@@ -1266,11 +1548,32 @@ impl App {
     fn analysis_new_direction(&self, n: Vec3) -> Option<[f64; 3]> {
         let d = match self.analysis.dir_mode {
             DirMode::Axis(i) => DIRECTIONS[i].1,
-            DirMode::Normal => [-f64::from(n.x), -f64::from(n.y), -f64::from(n.z)],
+            DirMode::NormalIn => [-f64::from(n.x), -f64::from(n.y), -f64::from(n.z)],
+            DirMode::NormalOut => [f64::from(n.x), f64::from(n.y), f64::from(n.z)],
             DirMode::Vector => self.analysis.vector,
         };
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         (l > 1e-9).then(|| [d[0] / l, d[1] / l, d[2] / l])
+    }
+
+    /// The area vector of a face (the sum of the normals of its triangles times their areas): the mean normal of several faces weighted by their areas is the sum of these, turned to length 1.
+    fn analysis_area_vector(&self, index: usize, face: u32) -> Vec3 {
+        let Some(e) = self.analysis_entry(index) else {
+            return Vec3::ZERO;
+        };
+        let m = &e.mesh;
+        let mut sum = Vec3::ZERO;
+        for (t, tri) in m.indices.as_chunks::<3>().0.iter().enumerate() {
+            if m.tri_face[t] == face {
+                let (a, b, c) = (
+                    m.positions[tri[0] as usize],
+                    m.positions[tri[1] as usize],
+                    m.positions[tri[2] as usize],
+                );
+                sum += (b - a).cross(c - a) * 0.5;
+            }
+        }
+        sum
     }
 
     /// Puts the force that is set in the fields on the marked faces or on the marked edge (the whole edge, its start, its end or its middle).
@@ -1287,43 +1590,85 @@ impl App {
             return;
         }
         if place == Place::Faces {
-            let faces = self.analysis_selected_faces();
+            let mut faces = self.analysis_selected_faces();
             if faces.is_empty() {
                 self.set_status("Mark a face and give the force in newtons", true);
                 return;
             }
-            // ONE force on all the marked faces (the total, shared by the areas, or `each` in full on every one); "into the face" has a direction of its own on every face, so there it is one force for a face
-            let normal_mode = matches!(self.analysis.dir_mode, DirMode::Normal);
-            if faces.len() > 1 && !normal_mode {
+            // a face that is held and loaded: ask whether to leave it out (the force then does not take part of the faces that hold the part)
+            let is_held = |app: &App, f: &FaceSpec| {
+                app.analysis
+                    .saved
+                    .fixed
+                    .iter()
+                    .any(|h| h.body == f.body && h.point == f.point)
+            };
+            let held: Vec<String> = faces.iter().filter(|f| is_held(self, f)).map(|f| f.label.clone()).collect();
+            if !held.is_empty() {
+                match self.analysis.held_answer.take() {
+                    None => {
+                        self.analysis.held_question = Some(held);
+                        self.set_status("Some of the marked faces are held: leave them out of the force?", true);
+                        return;
+                    }
+                    Some(true) => {
+                        let keep: Vec<FaceSpec> = faces.iter().filter(|f| !is_held(self, f)).cloned().collect();
+                        faces = keep;
+                    }
+                    Some(false) => {}
+                }
+                self.analysis.held_question = None;
+                if faces.is_empty() {
+                    self.set_status("No face is left for the force: all the marked faces are held", true);
+                    return;
+                }
+            }
+            // ONE force on all the marked faces (the total, shared by the areas, or `each` in full on every one); "square to the faces" is one direction, the mean of the normals weighted by the areas
+            let normal_mode = matches!(self.analysis.dir_mode, DirMode::NormalIn | DirMode::NormalOut);
+            let dir = if normal_mode {
+                let mut sum = Vec3::ZERO;
+                for f in &faces {
+                    if let Some((fid, _)) = self.analysis_face_at(f.body, f.point) {
+                        sum += self.analysis_area_vector(f.body, fid);
+                    }
+                }
+                let n = sum.normalize_or_zero();
+                match self.analysis_new_direction(n) {
+                    Some(d) if n != Vec3::ZERO => d,
+                    _ => {
+                        self.set_status("The marked faces have no mean normal (they cancel each other)", true);
+                        return;
+                    }
+                }
+            } else {
                 let first = faces[0].clone();
                 let normal = self
                     .analysis_face_at(first.body, first.point)
                     .map_or(Vec3::Z, |x| x.1);
-                let Some(dir) = self.analysis_new_direction(normal) else {
-                    self.set_status("The direction of the force has length zero", true);
-                    return;
-                };
-                self.analysis.saved.loads.push(LoadSpec::Force {
-                    faces,
-                    newtons: n,
-                    dir,
-                    each: self.analysis.force_each,
-                });
-                return;
-            }
-            for f in faces {
-                let normal = self.analysis_face_at(f.body, f.point).map_or(Vec3::Z, |x| x.1);
-                let Some(dir) = self.analysis_new_direction(normal) else {
-                    self.set_status("The direction of the force has length zero", true);
-                    return;
-                };
-                self.analysis.saved.loads.push(LoadSpec::Force {
-                    faces: vec![f],
-                    newtons: n,
-                    dir,
-                    each: true,
-                });
-            }
+                match self.analysis_new_direction(normal) {
+                    Some(d) => d,
+                    None => {
+                        self.set_status("The direction of the force has length zero", true);
+                        return;
+                    }
+                }
+            };
+            let count = faces.len();
+            self.analysis.saved.loads.push(LoadSpec::Force {
+                faces,
+                newtons: n,
+                dir,
+                each: count == 1 || self.analysis.force_each,
+            });
+            self.analysis.held_question = None;
+            self.clear_selection();
+            self.set_status(
+                trf(
+                    "Force of {} N added on {} faces, direction {}",
+                    &[n.to_string(), count.to_string(), dir_text(&dir)],
+                ),
+                false,
+            );
             return;
         }
         let Some(&(body, edge)) = self.edge_sel.first() else {
@@ -1387,6 +1732,8 @@ impl App {
             width,
             label,
         });
+        self.clear_selection();
+        self.set_status("The force is on the edge", false);
     }
 
     /// What the probe of the window tests says about the analysis.
@@ -1442,20 +1789,50 @@ impl App {
             .default_open(false)
             .show(ui, |ui| {
                 let busy = self.analysis.job.is_some();
-                // the material
+                // the material: the one of the body unless another is chosen here
                 let materials = rolidium_materials::all();
+                let body_material = {
+                    let index = self.analysis.saved.fixed.first().map_or(1, |f| f.body);
+                    self.doc
+                        .bodies()
+                        .get(index.saturating_sub(1))
+                        .or_else(|| self.doc.bodies().first())
+                        .map(|b| b.material_or_default().name.to_string())
+                };
+                if self.analysis.saved.material_follows {
+                    if let Some(name) = &body_material {
+                        if rolidium_materials::by_any_name(name).is_some() && self.analysis.saved.material != *name {
+                            self.analysis.saved.material = name.clone();
+                        }
+                    }
+                }
                 ui.horizontal(|ui| {
                     ui.label(tr("Material"));
-                    let current = self.analysis.saved.material.clone();
+                    let current = if self.analysis.saved.material_follows {
+                        format!("{} ({})", self.analysis.saved.material, tr("of the body"))
+                    } else {
+                        self.analysis.saved.material.clone()
+                    };
                     let r = egui::ComboBox::from_id_salt("analysis_material")
                         .selected_text(current.clone())
                         .show_ui(ui, |ui| {
-                            for m in &materials {
-                                ui.selectable_value(
-                                    &mut self.analysis.saved.material,
-                                    m.name.to_string(),
-                                    m.name.to_string(),
+                            if let Some(name) = &body_material {
+                                let it = ui.selectable_label(
+                                    self.analysis.saved.material_follows,
+                                    format!("{name} ({})", tr("of the body")),
                                 );
+                                self.probe_widget("analysis_material_body", it.rect);
+                                if it.clicked() {
+                                    self.analysis.saved.material_follows = true;
+                                    self.analysis.saved.material = name.clone();
+                                }
+                            }
+                            for m in &materials {
+                                let on = !self.analysis.saved.material_follows && self.analysis.saved.material == m.name;
+                                if ui.selectable_label(on, m.name.to_string()).clicked() {
+                                    self.analysis.saved.material_follows = false;
+                                    self.analysis.saved.material = m.name.to_string();
+                                }
                             }
                         });
                     self.probe_widget("analysis_material", r.response.rect);
@@ -1499,11 +1876,17 @@ impl App {
                         } else if !self.analysis.hold_dofs.iter().any(|d| *d) {
                             self.set_status("Hold the face in at least one direction", true);
                         }
+                        let mut added = 0;
                         for mut f in faces {
                             f.dofs = self.analysis.hold_dofs;
                             if self.analysis.hold_dofs.iter().any(|d| *d) && !self.analysis.saved.fixed.contains(&f) {
                                 self.analysis.saved.fixed.push(f);
+                                added += 1;
                             }
+                        }
+                        if added > 0 {
+                            self.clear_selection();
+                            self.set_status(trf("{} faces are held", &[added.to_string()]), false);
                         }
                     }
                 });
@@ -1515,6 +1898,13 @@ impl App {
                     if r.clicked() {
                         self.analysis_select_similar();
                     }
+                    let r = ui
+                        .button(tr("Select connected faces"))
+                        .on_hover_text(tr("From the marked face selects all the faces that join it smoothly, up to the sharp edges (a wing made of many strips with one click)"));
+                    self.probe_widget("analysis_connected", r.rect);
+                    if r.clicked() {
+                        self.analysis_select_connected();
+                    }
                     let c = ui
                         .checkbox(&mut self.analysis.face_box, tr("Rectangle takes faces"))
                         .on_hover_text(tr("A rectangle dragged in the view with the Select tool marks the faces in it (from left to right: inside; from right to left: also those it crosses; Ctrl adds)"));
@@ -1522,7 +1912,9 @@ impl App {
                 });
                 // the loads
                 self.face_rows(ui, "loads");
+                self.analysis_edit_ui(ui);
                 self.analysis_direction_ui(ui);
+                self.analysis_held_question_ui(ui);
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.analysis.force_newtons).desired_width(46.0));
                     ui.label("N");
@@ -1611,10 +2003,13 @@ impl App {
                             self.set_status("Mark a face and give the pressure in MPa", true);
                         }
                         if !faces.is_empty() && p != 0.0 {
+                            let n = faces.len();
                             self.analysis
                                 .saved
                                 .loads
                                 .push(LoadSpec::Pressure { faces, mpa: p });
+                            self.clear_selection();
+                            self.set_status(trf("Pressure of {} MPa added on {} faces", &[p.to_string(), n.to_string()]), false);
                         }
                     }
                 });
@@ -1709,6 +2104,7 @@ impl App {
                     self.probe_widget("analysis_size", r.rect);
                     ui.label("mm");
                 });
+                self.analysis_forecast_ui(ui);
                 ui.horizontal(|ui| {
                     ui.label(tr("Time for the check"));
                     let r = ui
@@ -1753,6 +2149,7 @@ impl App {
                     self.analysis_start_with(prev.filter(|p| !p.levels.is_empty()));
                 }
             });
+        self.analysis.panel_open = header.body_response.is_some();
         self.probe_widget("analysis_header", header.header_response.rect);
     }
 
@@ -1807,6 +2204,26 @@ impl App {
             "Largest stress {} MPa, largest movement {} mm",
             &[format!("{believed:.1}"), format!("{:.3}", a.max_displacement)],
         ));
+        // the material of the result is not the one of the body: said clearly (the safety is that of the material that is shown here)
+        let used = s.settled.levels.last().map(|l| l.2.material.name.clone());
+        let body_name = s.body_name.clone();
+        let body_material = self
+            .doc
+            .bodies()
+            .iter()
+            .find(|b| b.name == body_name)
+            .map(|b| b.material_or_default().name.to_string());
+        if let (Some(used), Some(have)) = (used, body_material) {
+            if used != have {
+                ui.colored_label(
+                    crate::theme::rgb(255, 200, 110),
+                    trf(
+                        "The body is {}, this result was calculated with {}: the safety is that of {}",
+                        &[have, used.clone(), used],
+                    ),
+                );
+            }
+        }
         let q = if a.peak_is_singular {
             a.max_von_mises_away_at
         } else {

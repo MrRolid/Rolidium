@@ -149,18 +149,29 @@ pub fn metis_order(mesh: &TetMesh) -> Option<Vec<u32>> {
     Some(order)
 }
 
-/// How many threads the factorisation gets (D125). `ROLIDIUM_FEA_THREADS` says (and sets the threads of the other stages as well); otherwise ONE: the library `faer` runs the supernodes one after the other and
-/// splits only the dense blocks inside one among the threads, and for the blocks of this size the threads wait for each other more than they work. Measured on 125 000 unknowns: 3.9 s on one thread, 7.9 s on
-/// two, 11 s on four, 30 s on eight and 75 s on sixteen (a machine with a load of 30); on a quiet Ryzen 7 3700X four threads were as slow as one and sixteen slower. The other stages (the matrix, the
-/// stress) are parallel (`threads_for_assembly`).
-pub fn threads_for_factorisation() -> usize {
+/// How many threads the factorisation gets (D134). `ROLIDIUM_FEA_THREADS` says (and sets the threads of the other stages as well), then the setting "Calculation threads" of the program, else the real cores of the machine for
+/// a system that is big enough. The factorisation is our own layer over the dense kernels of `faer` (`parfactor`): the independent subtrees of the elimination tree go to the threads, the big supernodes near the root are
+/// split among them. (The library alone, which splits only the dense blocks, was slower with every thread added: 3.9 s on one thread, 7.9 s on two, 30 s on eight, measured on 125 000 unknowns.)
+pub fn threads_for_factorisation(unknowns: usize) -> usize {
     if let Some(n) = std::env::var("ROLIDIUM_FEA_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
     {
         return n.max(1);
     }
-    1
+    automatic_threads(THREAD_SETTING.load(std::sync::atomic::Ordering::Relaxed), unknowns)
+}
+
+/// The threads of the factorisation when the setting says `setting` (0: automatic) for a system of `unknowns`: the real cores of the machine (not the logical ones of the simultaneous multithreading: the dense kernels
+/// have nothing to gain from them), at most eight, and one for a small system, where the threads cost more than they save.
+pub fn automatic_threads(setting: usize, unknowns: usize) -> usize {
+    if setting > 0 {
+        return setting.min(64);
+    }
+    if unknowns < 30_000 {
+        return 1;
+    }
+    crate::machine::cores().0.clamp(1, 8)
 }
 
 static THREAD_SETTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -186,9 +197,83 @@ pub fn threads_for_assembly(elements: usize) -> usize {
     if elements < 2000 {
         return 1;
     }
-    std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .clamp(1, 8)
+    crate::machine::cores().0.clamp(1, 8)
+}
+
+
+/// The matrix in the column form from the entries (the entries that fall on one place are added): counted and scattered by column, then the rows of every column sorted and added on `threads` threads. The
+/// builder of the library does the same on one thread and takes seconds for a big mesh.
+pub fn csc_from_triplets(
+    triplets: &[faer::sparse::Triplet<usize, usize, f64>],
+    n: usize,
+    threads: usize,
+) -> SparseColMat<usize, f64> {
+    let mut start = vec![0usize; n + 1];
+    for t in triplets {
+        start[t.col + 1] += 1;
+    }
+    for c in 0..n {
+        start[c + 1] += start[c];
+    }
+    let mut fill = start.clone();
+    let mut entries: Vec<(u32, f64)> = vec![(0, 0.0); triplets.len()];
+    for t in triplets {
+        entries[fill[t.col]] = (t.row as u32, t.val);
+        fill[t.col] += 1;
+    }
+    drop(fill);
+    // sort and add the entries of every column; `lens[c]` is the number left in the column
+    let mut lens = vec![0usize; n];
+    let workers = threads.clamp(1, 16);
+    let chunk = n.div_ceil(workers).max(1);
+    {
+        let start = &start;
+        let mut rest: &mut [(u32, f64)] = &mut entries;
+        let mut lens_rest: &mut [usize] = &mut lens;
+        std::thread::scope(|sc| {
+            let mut c0 = 0;
+            while c0 < n {
+                let c1 = (c0 + chunk).min(n);
+                let len = start[c1] - start[c0];
+                let (mine, others) = rest.split_at_mut(len);
+                rest = others;
+                let (my_lens, other_lens) = lens_rest.split_at_mut(c1 - c0);
+                lens_rest = other_lens;
+                sc.spawn(move || {
+                    let base = start[c0];
+                    for c in c0..c1 {
+                        let col = &mut mine[start[c] - base..start[c + 1] - base];
+                        col.sort_unstable_by_key(|e| e.0);
+                        let mut w = 0usize;
+                        for r in 0..col.len() {
+                            if w > 0 && col[w - 1].0 == col[r].0 {
+                                col[w - 1].1 += col[r].1;
+                            } else {
+                                col[w] = col[r];
+                                w += 1;
+                            }
+                        }
+                        my_lens[c - c0] = w;
+                    }
+                });
+                c0 = c1;
+            }
+        });
+    }
+    let mut col_ptr = Vec::with_capacity(n + 1);
+    col_ptr.push(0usize);
+    let total: usize = lens.iter().sum();
+    let mut row_idx: Vec<usize> = Vec::with_capacity(total);
+    let mut values: Vec<f64> = Vec::with_capacity(total);
+    for c in 0..n {
+        for e in &entries[start[c]..start[c] + lens[c]] {
+            row_idx.push(e.0 as usize);
+            values.push(e.1);
+        }
+        col_ptr.push(row_idx.len());
+    }
+    let symbolic = faer::sparse::SymbolicSparseColMat::new_checked(n, n, col_ptr, None, row_idx);
+    SparseColMat::new(symbolic, values)
 }
 
 /// The time of the stages of one solution (seconds) and the threads that the library was allowed.
@@ -260,8 +345,8 @@ fn factor_and_solve(
 ) -> Result<(Vec<f64>, SolveTimes), SolveError> {
     // the matrix is made from its entries here, on the thread that can be left (it takes seconds for a big mesh)
     let t_build = std::time::Instant::now();
-    let mat = SparseColMat::<usize, f64>::try_new_from_triplets(n, n, &triplets)
-        .map_err(|e| SolveError::Failed(format!("The matrix could not be made: {e:?}")))?;
+    let build_threads = threads_for_assembly(n / 3);
+    let mat = csc_from_triplets(&triplets, n, build_threads);
     drop(triplets);
     let build_s = t_build.elapsed().as_secs_f64();
     let mat = &mat;
@@ -290,19 +375,58 @@ fn factor_and_solve(
     let symbolic_s = t0.elapsed().as_secs_f64();
     let t1 = std::time::Instant::now();
     let mut values = vec![0.0f64; symbolic.len_val()];
+    let threads_wanted = threads_for_factorisation(n);
+    let mut par_info = None;
+    let mut done = false;
+    {
+        if let (faer::sparse::linalg::cholesky::SymbolicCholeskyRaw::Supernodal(sn), Some(perm)) =
+            (symbolic.raw(), symbolic.perm())
+        {
+            // the matrix in the order of the symbolic structure (the new index of an old one is `inverse`), the lower triangle
+            let (_, inv) = perm.arrays();
+            let mut permuted: Vec<faer::sparse::Triplet<usize, usize, f64>> = Vec::with_capacity(mat.compute_nnz());
+            for j in 0..n {
+                for (i, v) in mat.row_idx_of_col(j).zip(mat.val_of_col(j)) {
+                    let (a, b) = (inv[i], inv[j]);
+                    permuted.push(faer::sparse::Triplet {
+                        row: a.max(b),
+                        col: a.min(b),
+                        val: *v,
+                    });
+                }
+            }
+            let pm = csc_from_triplets(&permuted, n, build_threads);
+            drop(permuted);
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            match crate::parfactor::factorize_llt(sn, pm.as_ref(), &mut values, threads_wanted, &cancel) {
+                Ok(info) => {
+                    if std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
+                        eprintln!("parfactor: {info:?}");
+                    }
+                    par_info = Some(info);
+                    done = true;
+                }
+                Err(_) => return Err(SolveError::Failed("not positive definite".into())),
+            }
+        }
+    }
     let mut buffer =
         dyn_stack::MemBuffer::new(symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default()));
-    let llt = symbolic
-        .factorize_numeric_llt::<f64>(
-            &mut values,
-            mat.as_ref(),
-            Side::Lower,
-            Default::default(),
-            par,
-            dyn_stack::MemStack::new(&mut buffer),
-            Default::default(),
-        )
-        .map_err(|_| SolveError::Failed("not positive definite".into()))?;
+    let llt = if done {
+        faer::sparse::linalg::cholesky::LltRef::new(&symbolic, &values)
+    } else {
+        symbolic
+            .factorize_numeric_llt::<f64>(
+                &mut values,
+                mat.as_ref(),
+                Side::Lower,
+                Default::default(),
+                par,
+                dyn_stack::MemStack::new(&mut buffer),
+                Default::default(),
+            )
+            .map_err(|_| SolveError::Failed("not positive definite".into()))?
+    };
     let factor_s = t1.elapsed().as_secs_f64();
     let t2 = std::time::Instant::now();
     let mut x = faer::Mat::<f64>::from_fn(n, 1, |i, _| rhs[i]);
@@ -313,9 +437,12 @@ fn factor_and_solve(
         par,
         dyn_stack::MemStack::new(&mut buffer),
     );
-    let threads = match par {
-        faer::Par::Seq => 1,
-        faer::Par::Rayon(k) => k.get(),
+    let threads = match par_info {
+        Some(i) => i.threads,
+        None => match par {
+            faer::Par::Seq => 1,
+            faer::Par::Rayon(k) => k.get(),
+        },
     };
     Ok((
         (0..n).map(|i| x[(i, 0)]).collect(),

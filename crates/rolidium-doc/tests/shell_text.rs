@@ -295,6 +295,7 @@ fn a_hole_through_a_wall_is_put_back_after_the_shell() {
     .unwrap();
     let tool = d.bodies().iter().find(|x| x.id != b).unwrap().id;
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: b,
         tools: vec![tool],
         op: rolidium_doc::CombineOp::Cut,

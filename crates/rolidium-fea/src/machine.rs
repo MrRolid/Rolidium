@@ -1,0 +1,148 @@
+// Copyright (c) 2026 Rolid spol. s r.o.
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the machine has (the cores, the memory, the load) and what a calculation is expected to cost (D134): the program tells before a calculation how many elements, how long and how much memory, and it
+//! does not start one that would not fit in the memory (the machine would swap, or the program would be killed).
+
+/// The cores that are real (without the logical ones of the simultaneous multithreading), the logical cores.
+pub fn cores() -> (usize, usize) {
+    let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let physical = num_cpus::get_physical().clamp(1, logical.max(1));
+    (physical, logical)
+}
+
+/// The memory that is free for a new calculation (MB): what the system says it can give without swapping. None when the system does not say.
+pub fn available_memory_mb() -> Option<f64> {
+    #[cfg(target_os = "linux")]
+    {
+        let t = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let line = t.lines().find(|l| l.starts_with("MemAvailable:"))?;
+        let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb / 1024.0)
+    }
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct MemoryStatus {
+            length: u32,
+            load: u32,
+            total_phys: u64,
+            avail_phys: u64,
+            total_page: u64,
+            avail_page: u64,
+            total_virtual: u64,
+            avail_virtual: u64,
+            avail_extended: u64,
+        }
+        extern "system" {
+            fn GlobalMemoryStatusEx(buffer: *mut MemoryStatus) -> i32;
+        }
+        let mut m = MemoryStatus {
+            length: std::mem::size_of::<MemoryStatus>() as u32,
+            load: 0,
+            total_phys: 0,
+            avail_phys: 0,
+            total_page: 0,
+            avail_page: 0,
+            total_virtual: 0,
+            avail_virtual: 0,
+            avail_extended: 0,
+        };
+        // SAFETY: the structure has the layout that the function documents and its length is set
+        if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 {
+            return Some(m.avail_phys as f64 / (1024.0 * 1024.0));
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        None
+    }
+}
+
+/// The load of the machine (the processes that want a core now, the mean of the last minute); None when the system does not say.
+pub fn load() -> Option<f64> {
+    #[cfg(target_os = "linux")]
+    {
+        let t = std::fs::read_to_string("/proc/loadavg").ok()?;
+        t.split_whitespace().next()?.parse().ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// The peak memory of this process so far (MB), None when the system does not say.
+pub fn peak_memory_mb() -> Option<f64> {
+    #[cfg(target_os = "linux")]
+    {
+        let t = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = t.lines().find(|l| l.starts_with("VmHWM:"))?;
+        let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb / 1024.0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Gives the memory that the process has freed back to the system (the allocator keeps it otherwise, and a window that did a few calculations holds gigabytes that nobody uses).
+pub fn release_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` only returns free memory of the allocator to the system
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// What a calculation is expected to cost.
+#[derive(Debug, Clone, Copy)]
+pub struct Estimate {
+    pub elements: usize,
+    pub seconds: f64,
+    pub memory_mb: f64,
+}
+
+/// The number of elements that a body of `volume` mm3 gets with the size `size`: Netgen makes about 2.5 times as many as the regular tetrahedra of the edge `size` (the volume of one is `size^3 / 8.49`) because it makes them
+/// smaller on curved surfaces and in thin walls (measured on the bracket, the funnel and the hose adapter).
+pub fn estimate_elements(volume: f64, size: f64) -> usize {
+    (2.5 * 8.49 * volume.abs() / size.powi(3)) as usize
+}
+
+/// The time and the memory of a calculation with `elements` elements on `threads` threads of the factorisation. Fitted to the measured runs of the bracket (24 000 elements 4.2 s of the factorisation on one thread,
+/// 140 000 elements 77 s; the mesh 0.2 ms per element; 28 to 34 KB of memory per element), so it is an estimate within a factor of two.
+pub fn estimate(elements: usize, threads: usize) -> Estimate {
+    let n = elements as f64;
+    let factor = 4.2 * (n / 24_000.0).powf(1.65);
+    let speed = 1.0 + 0.55 * (threads.max(1) as f64 - 1.0).min(7.0);
+    let seconds = 0.2e-3 * n + 0.08e-3 * n + 0.2e-3 * n + factor / speed;
+    Estimate {
+        elements,
+        seconds,
+        memory_mb: 120.0 + 0.034 * n,
+    }
+}
+
+/// The size of elements for which the calculation fits in `memory_mb` (and about `seconds` if that is given).
+pub fn size_for_memory(volume: f64, memory_mb: f64) -> f64 {
+    let n = ((memory_mb - 120.0) / 0.034).max(1000.0);
+    (2.5 * 8.49 * volume.abs() / n).cbrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_estimate_grows_with_the_elements_and_the_size_for_a_memory_fits() {
+        let a = estimate(24_000, 1);
+        let b = estimate(100_000, 1);
+        assert!(b.seconds > 4.0 * a.seconds && b.memory_mb > 3.0 * a.memory_mb);
+        let v = 18_520.0;
+        let h = size_for_memory(v, 500.0);
+        assert!(estimate(estimate_elements(v, h), 1).memory_mb <= 520.0, "{h}");
+        let (p, l) = cores();
+        assert!(p >= 1 && l >= p);
+    }
+}

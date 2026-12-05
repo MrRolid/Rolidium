@@ -135,6 +135,8 @@ pub mod ffi {
 
         fn point_in_solid(shape: &Shape, p: [f64; 3]) -> bool;
         fn point_outside(shape: &Shape, p: [f64; 3]) -> bool;
+        fn max_tolerance(shape: &Shape) -> f64;
+        fn limit_tolerance(shape: &Shape, limit: f64) -> Result<SharedPtr<Shape>>;
         fn solid_at(shape: &Shape, index: u32) -> Result<SharedPtr<Shape>>;
         fn face_count(shape: &Shape) -> u32;
         fn edge_count(shape: &Shape) -> u32;

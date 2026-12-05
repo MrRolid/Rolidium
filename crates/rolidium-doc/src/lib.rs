@@ -454,6 +454,8 @@ pub enum Command {
         keep_tools: bool,
         /// A merge keeps the colour of each source body as the colour of the faces that come from it (when it differs from the colour of the target).
         source_colors: bool,
+        /// The largest gap or overlap (mm) that a merge may fill by a tolerance; 0: the tolerance that is used without asking, 0.05 mm. A merge that would need more is refused with the size of the gap (D134).
+        tolerance: f64,
     },
     /// Rebuild a complete hole or pin with a new diameter.
     SetCylinderDiameter {
@@ -2498,7 +2500,9 @@ impl Job {
                 op,
                 keep_tools,
                 source_colors,
+                tolerance,
             } => {
+                let _tolerance_guard = rolidium_kernel::MaxFuzzy::set(*tolerance);
                 if st.meshes.iter().any(|m| m.id == *target || tools.contains(&m.id)) {
                     return self.combine_with_meshes(st, *target, tools, *op, *keep_tools);
                 }
@@ -2552,6 +2556,7 @@ impl Job {
                 let mut queue: std::collections::VecDeque<(BodyId, Solid)> =
                     tool_solids.iter().cloned().collect();
                 let mut put_off = 0usize;
+                let mut used_tolerance = 0.0f64;
                 let mut i = usize::MAX;
                 while let Some((tool_id_v, tool_v)) = queue.pop_front() {
                     i = i.wrapping_add(1);
@@ -2570,7 +2575,7 @@ impl Job {
                     };
                     let explain = || {
                         let t = std::time::Instant::now();
-                        let text = explain_combine(&cur, tool, &name_of(*target), &name_of(*tool_id), *op);
+                        let text = explain_combine(&cur, tool, &name_of(*target), &name_of(*tool_id), *op, *tolerance);
                         if std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some() {
                             eprintln!("explain_combine took {:.1} s", t.elapsed().as_secs_f64());
                         }
@@ -2608,6 +2613,7 @@ impl Job {
                         }
                         Err(e) => return Err(e.into()),
                     };
+                    used_tolerance = used_tolerance.max(rolidium_kernel::last_fuzzy_used());
                     let after = r.solid.volume()?;
                     if !combine_volume_ok(bop, before, tool_volume, after) {
                         return Err(KernelError::Invalid(explain()).into());
@@ -2700,6 +2706,9 @@ impl Job {
                 }
                 let mut c = self.done(st, "Combine");
                 c.touched_body = Some(first);
+                if used_tolerance > 0.01 {
+                    c.notice = Some(format!("Merged with a tolerance of {used_tolerance:.2} mm (the bodies did not touch exactly)"));
+                }
                 Ok(c)
             }
             Command::EditBlend {
@@ -4700,7 +4709,7 @@ impl Document {
 
 /// Why a combine did not work, in words that say what to do (0.4.2): the input is not a valid solid, the bodies are apart (how far), they only touch (share no volume), they
 /// overlap but the result is not reliable (numerical tolerance). `a` is the target as it is now, `b` the tool.
-pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: CombineOp) -> String {
+pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: CombineOp, tolerance: f64) -> String {
     for (s, n) in [(a, name_a), (b, name_b)] {
         if !s.is_valid() {
             return format!(
@@ -4709,7 +4718,21 @@ pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: Com
         }
     }
     // clearly apart by the meshes (an exact distance of two lofted bodies that touch takes tens of seconds): else they touch or overlap
-    let d = a.quick_distance(b).unwrap_or(0.0);
+    let mut d = a.quick_distance(b).unwrap_or(0.0);
+    // the meshes may be too coarse to see a gap of a tenth of a millimetre: the exact distance (a merge that failed has time for it)
+    if op == CombineOp::Merge && d <= 1e-6 {
+        d = a.distance_to(b).unwrap_or(0.0);
+    }
+    // a gap that is small and meant to be closed: the program does not fill more than 0.05 mm without being asked
+    let allowed = if tolerance > 0.0 { tolerance } else { rolidium_kernel::DEFAULT_MAX_FUZZY };
+    if op == CombineOp::Merge && d > 1e-6 && d <= 0.4 && d > allowed {
+        // the tolerances that the merge tries are 0.1, 0.25, 0.5 and 1 mm: the first that is well above the gap
+        let t = [0.1, 0.25, 0.5, 1.0].into_iter().find(|v| *v > 1.5 * d).unwrap_or(1.0);
+        return format!(
+            "The bodies '{name_a}' and '{name_b}' do not touch exactly: the gap is about {d:.2} mm (a clearance, or a modelling inaccuracy). Merge with a tolerance of {t:.2} mm? (the tool combine_bodies takes `tolerance: {t:.2}`, the window asks)",
+            t = t
+        );
+    }
     if d > 1e-6 {
         return match op {
             CombineOp::Merge => format!(

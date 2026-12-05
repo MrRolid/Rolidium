@@ -85,13 +85,16 @@ impl App {
             return;
         }
         self.pending = None;
-        self.submit(Command::Combine {
+        let cmd = Command::Combine {
+            tolerance: 0.0,
             target,
             tools: self.combine.tools.clone(),
             op: self.combine.op,
             keep_tools: self.combine.keep,
             source_colors: self.combine.source_colors,
-        });
+        };
+        self.combine_sent = Some(cmd.clone());
+        self.submit(cmd);
         self.combine.target = None;
         self.combine.tools.clear();
         self.layers_changed = true;
@@ -222,6 +225,54 @@ impl App {
             self.combine.target = None;
             self.combine.tools.clear();
             self.layers_changed = true;
+        }
+    }
+}
+
+impl App {
+    /// The question when bodies that should be merged do not touch exactly (a gap of a clearance): fill it with a tolerance, or leave the bodies as they are (D134).
+    #[allow(deprecated)]
+    pub(super) fn combine_window(&mut self, ctx: &egui::Context) {
+        let Some((_, gap, _)) = &self.combine_ask else {
+            return;
+        };
+        let gap = *gap;
+        let text = trf(
+            "The bodies do not touch exactly, the gap or overlap is about {} mm. Merge with a tolerance of {} mm?",
+            &[format!("{gap:.2}"), format!("{gap:.2}")],
+        );
+        let mut answer = None;
+        egui::Window::new(tr("The bodies do not touch exactly"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(380.0);
+                ui.label(text);
+                ui.weak(tr("The gap is filled by the merge: the faces on the two sides of it are taken as one. If the gap is a clearance that must stay (a rail and its carriage), leave the bodies as two."));
+                ui.horizontal(|ui| {
+                    let r = ui.button(tr("Merge with the tolerance"));
+                    self.probe_widget("combine_tolerance_yes", r.rect);
+                    if r.clicked() {
+                        answer = Some(true);
+                    }
+                    let c = ui.button(tr("Cancel"));
+                    self.probe_widget("combine_tolerance_no", c.rect);
+                    if c.clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        match answer {
+            Some(true) => {
+                if let Some((cmd, gap, _)) = self.combine_ask.take() {
+                    self.combine_sent = Some(cmd.clone());
+                    self.submit(cmd);
+                    self.set_status(trf("Merging with a tolerance of {} mm", &[format!("{gap:.2}")]), false);
+                }
+            }
+            Some(false) => self.combine_ask = None,
+            None => {}
         }
     }
 }

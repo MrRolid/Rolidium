@@ -42,6 +42,7 @@ fn a_cylinder_cut_through_a_mesh_and_one_undo() {
         Solid::cylinder(5.0, 30.0, DVec3::new(20.0, 15.0, -5.0), DVec3::Z).unwrap(),
     );
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: mesh,
         tools: vec![cyl],
         op: CombineOp::Cut,
@@ -69,6 +70,7 @@ fn join_and_common_part_of_a_mesh_and_a_solid_and_of_two_meshes() {
         Solid::cuboid(DVec3::new(5.0, 5.0, 5.0), DVec3::new(15.0, 15.0, 15.0)).unwrap(),
     );
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: mesh,
         tools: vec![boxy],
         op: CombineOp::Merge,
@@ -79,6 +81,7 @@ fn join_and_common_part_of_a_mesh_and_a_solid_and_of_two_meshes() {
     assert!((volume(&d, mesh) - 1875.0).abs() < 0.5, "{}", volume(&d, mesh));
     d.undo();
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: mesh,
         tools: vec![boxy],
         op: CombineOp::Intersect,
@@ -90,6 +93,7 @@ fn join_and_common_part_of_a_mesh_and_a_solid_and_of_two_meshes() {
     // a solid as the target, a mesh as the tool: the result is a mesh
     d.undo();
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: boxy,
         tools: vec![mesh],
         op: CombineOp::Cut,
@@ -112,6 +116,7 @@ fn a_small_flat_hole_is_patched_and_said_and_a_big_one_is_refused_with_the_reaso
     );
     let c = d
         .apply(Command::Combine {
+            tolerance: 0.0,
             target: mesh,
             tools: vec![cyl],
             op: CombineOp::Cut,
@@ -138,6 +143,7 @@ fn a_small_flat_hole_is_patched_and_said_and_a_big_one_is_refused_with_the_reaso
     );
     let e = d2
         .apply(Command::Combine {
+            tolerance: 0.0,
             target: mesh2,
             tools: vec![c2],
             op: CombineOp::Cut,
@@ -181,6 +187,7 @@ fn a_cylinder_through_the_cat_in_under_two_seconds() {
     for (op, name) in [(CombineOp::Cut, "cut"), (CombineOp::Merge, "union")] {
         let t = std::time::Instant::now();
         let res = d.apply(Command::Combine {
+            tolerance: 0.0,
             target: mesh,
             tools: vec![cyl],
             op,

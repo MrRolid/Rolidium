@@ -22,6 +22,7 @@ fn stepped() -> (Document, BodyId) {
     .unwrap();
     let b = d.bodies()[1].id;
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: a,
         tools: vec![b],
         op: CombineOp::Merge,
@@ -384,6 +385,7 @@ fn box_with_hole() -> (Document, BodyId, rolidium_kernel::FaceId) {
     d.apply(Command::AddSolids { solids: vec![cyl] }).unwrap();
     let tool = d.bodies()[1].id;
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: id,
         tools: vec![tool],
         op: CombineOp::Cut,
@@ -465,6 +467,7 @@ fn a_pulled_pin_grows_and_a_pulled_round_shrinks_and_vanishes() {
     d.apply(Command::AddSolids { solids: vec![pin] }).unwrap();
     let tool = d.bodies()[1].id;
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: id,
         tools: vec![tool],
         op: CombineOp::Merge,

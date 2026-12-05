@@ -236,6 +236,21 @@ pub struct Analysis {
     pub warnings: Vec<String>,
 }
 
+impl Analysis {
+    /// Drops what only the picture of the result needs (the mesh, the movements, the stresses at the nodes, the errors of the elements) and keeps the numbers: the meshes of the earlier rounds of a check are kept
+    /// for their numbers only, and a window that held all of them held gigabytes (D134).
+    pub fn slim(&mut self) {
+        self.mesh.nodes = Vec::new();
+        self.mesh.tets = Vec::new();
+        self.mesh.boundary = Vec::new();
+        self.displacement = Vec::new();
+        self.stress = Vec::new();
+        self.von_mises = Vec::new();
+        self.element_error = Vec::new();
+        self.refine_hint = Vec::new();
+    }
+}
+
 pub fn von_mises(s: &[f64; 6]) -> f64 {
     (0.5 * ((s[0] - s[1]).powi(2) + (s[1] - s[2]).powi(2) + (s[2] - s[0]).powi(2))
         + 3.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]))
@@ -553,12 +568,8 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     }
     // a few threads for the factorisation: with all the threads of a big processor (twenty here) the library spent most of the time waiting for the others on a computer that
     // had other work to do, and the solution took ten times longer than on one thread (measured: 14 s against 0.9 s for 20 000 unknowns)
-    let threads = crate::solve::threads_for_factorisation();
-    faer::set_global_parallelism(if threads <= 1 {
-        faer::Par::Seq
-    } else {
-        faer::Par::rayon(threads)
-    });
+    // the threads of the factorisation are those of our own layer over the library (`parfactor`); the library itself runs on one thread
+    faer::set_global_parallelism(faer::Par::Seq);
     let t0 = Instant::now();
     let mesh = if std::env::var_os("ROLIDIUM_LATTICE_MESH").is_some() {
         mesh_body(surface, setup.size, stop)?
@@ -588,7 +599,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         if !mesh.boundary.iter().any(|b| b.face == f) {
             return Err(FeaError::Invalid(format!(
                 "No element lies on the face {f}: the elements of {} mm are too big for it, ask for smaller ones",
-                setup.size
+                crate::mm(setup.size)
             )));
         }
     }
@@ -909,7 +920,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         crate::solve::SolveError::Stopped => FeaError::Cancelled,
         crate::solve::SolveError::Failed(_) => FeaError::Invalid(format!(
             "The body can move as a whole or the system cannot be solved: the supports hold {held_nodes} nodes of the mesh of {n_nodes} (a fixed face holds the body in all directions; a face that only slides holds it in the directions that it takes away). If the held face is narrower than the elements of {} mm, ask for smaller elements",
-            setup.size
+            crate::mm(setup.size)
         )),
     })?;
     let solve_s = t2.elapsed().as_secs_f64();
@@ -1003,8 +1014,10 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             }
         }
     }
-    let zone = crate::singular::Zone::new(&pieces, false);
+    // the zones of the singularities do not shrink with the elements (half of the thickness of the wall at least): a zone that shrank would let the stress that is believed creep up to the singular place with every
+    // finer mesh (the stress there grows without a limit), and the number would depend on the mesh and not on the part
     let wide_zone = crate::singular::Zone::new(&pieces, true);
+    let zone = &wide_zone;
     let (mut away, mut away_at) = (0.0f64, [0.0; 3]);
     for i in 0..n_nodes {
         if vm[i] > away && !zone.contains(mesh.nodes[i]) {
@@ -1012,15 +1025,8 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             away_at = mesh.nodes[i];
         }
     }
-    // the number that the check of the settling follows: away from the wide zones, which do not shrink with the elements
-    let mut settle_away = 0.0f64;
-    for i in 0..n_nodes {
-        if vm[i] > settle_away && !wide_zone.contains(mesh.nodes[i]) {
-            settle_away = vm[i];
-        }
-    }
-    let settle_stress = if max_vm > 0.0 && settle_away < 0.95 * max_vm {
-        settle_away
+    let settle_stress = if max_vm > 0.0 && away < 0.95 * max_vm {
+        away
     } else {
         max_vm
     };
@@ -1090,7 +1096,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     if unresolved_forces > 0 {
         warnings.push(format!(
             "{unresolved_forces} force(s) on an edge or at a point have no width that the elements of {} mm can show: the force is spread over the elements next to the place and the place is left out of the stress that is believed. Give the force a width (the size of the real contact, at least {:.1} mm) to see what it does",
-            setup.size,
+            crate::mm(setup.size),
             2.0 * setup.size
         ));
     }
@@ -1107,7 +1113,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     if !walls.is_empty() && thin as f64 > 0.02 * walls.len() as f64 {
         warnings.push(format!(
             "The wall of the body is thinner than two elements of {} mm at about {:.0} % of the surface (the thinnest {:.2} mm): bending is stiffer in the result than in the part, and the stress there is not to be trusted; ask for smaller elements",
-            setup.size,
+            crate::mm(setup.size),
             100.0 * thin as f64 / walls.len() as f64,
             walls[0]
         ));
@@ -1160,7 +1166,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
 }
 
 /// The places for a finer mesh (D123): the elements with the largest error of the stress (the estimate of Zienkiewicz and Zhu) outside the zones of the singularities, where more elements do not help; every one
-/// gives its middle and 0.6 of its own size. At most a quarter of the elements and 4000 places, none where the error is under a quarter of the largest.
+/// gives its middle and 0.6 of its own size. At most a sixth of the elements and 20 000 places, none where the error is under an eighth of the largest (a first round that is too timid leaves the stress where the mesh is coarse 10 % short, and the second round then jumps: measured on the bracket).
 fn refinement_hint(mesh: &TetMesh, error: &[f64], zone: &crate::singular::Zone) -> Vec<[f64; 4]> {
     let centre = |t: &[u32; 10]| -> V3 {
         let mut c = [0.0; 3];
@@ -1181,10 +1187,10 @@ fn refinement_hint(mesh: &TetMesh, error: &[f64], zone: &crate::singular::Zone) 
     let Some(&(top, _)) = cand.first() else {
         return Vec::new();
     };
-    let limit = (mesh.tets.len() / 13).min(4000);
+    let limit = (mesh.tets.len() / 6).min(20_000);
     cand.iter()
         .take(limit)
-        .take_while(|(e, _)| *e >= top / 5.0)
+        .take_while(|(e, _)| *e >= top / 8.0)
         .map(|&(_, i)| {
             let t = &mesh.tets[i];
             let p = [

@@ -65,6 +65,7 @@ fn posts_can_be_added_to_a_shell_and_stay_when_the_wall_changes() {
     let shell = vol(&d, b);
     let pole = post(&mut d, 10.0, 10.0);
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: b,
         tools: vec![pole],
         op: CombineOp::Merge,
@@ -99,6 +100,7 @@ fn the_edits_by_hand_are_in_the_file() {
     let (b, mut p) = shell_box(&mut d);
     let pole = post(&mut d, 10.0, 10.0);
     d.apply(Command::Combine {
+        tolerance: 0.0,
         target: b,
         tools: vec![pole],
         op: CombineOp::Merge,

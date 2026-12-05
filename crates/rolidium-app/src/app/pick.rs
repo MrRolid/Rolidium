@@ -230,6 +230,8 @@ impl App {
             }
             best
         };
+        // the strips of a wing are a few pixels wide and have an edge between each two: while the analysis is set up a click takes the face unless it is on the edge
+        let edge_px = if self.analysis.panel_open { 2.5 } else { 6.0 };
         // (sort key, distance, object, point on a body edge)
         let mut found: Vec<(f32, f32, Obj, Vec3)> = Vec::new();
         if entities {
@@ -279,7 +281,7 @@ impl App {
                     }
                     let proj: Vec<Option<Pos2>> = e.points.iter().map(|p| self.project(*p, rect)).collect();
                     let mut it = proj.windows(2).map(|w| (w[0], w[1]));
-                    if let Some((d, t, i)) = near(&mut it, 6.0) {
+                    if let Some((d, t, i)) = near(&mut it, edge_px) {
                         let pt = e.points[i].lerp(e.points[i + 1], t);
                         found.push((d, d, Obj::Edge(m.id, e.edge.0), pt));
                     }

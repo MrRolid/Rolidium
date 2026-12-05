@@ -85,7 +85,8 @@ pub fn mesh_body(surface: &SurfaceMesh, size: f64, stop: &dyn Fn() -> bool) -> R
     let total = (n[0] as u64) * (n[1] as u64) * (n[2] as u64) * 6;
     if total > 4_000_000 {
         return Err(FeaError::Invalid(format!(
-            "The elements of {size} mm would be {total} before the empty ones are left out: ask for bigger elements"
+            "The elements of {} mm would be {total} before the empty ones are left out: ask for bigger elements",
+            crate::mm(size)
         )));
     }
     let hs = [
@@ -137,7 +138,7 @@ pub fn mesh_body(surface: &SurfaceMesh, size: f64, stop: &dyn Fn() -> bool) -> R
     }
     if kept.is_empty() {
         return Err(FeaError::Invalid(format!(
-            "No element of {size} mm fits in the body: ask for smaller elements"
+            "No element of {} mm fits in the body: ask for smaller elements", crate::mm(size)
         )));
     }
     // the lattice points that are used, in order
@@ -224,7 +225,8 @@ pub fn mesh_body(surface: &SurfaceMesh, size: f64, stop: &dyn Fn() -> bool) -> R
     }
     if tets.is_empty() {
         return Err(FeaError::Invalid(format!(
-            "No element of {size} mm is left in the body: ask for smaller elements"
+            "No element of {} mm is left in the body: ask for smaller elements",
+            crate::mm(size)
         )));
     }
     // the nodes that are still used

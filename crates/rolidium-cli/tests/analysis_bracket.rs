@@ -193,3 +193,95 @@ fn the_bend_of_the_bracket_is_not_taken_for_a_singular_place() {
         coarse.safety
     );
 }
+
+/// The refined meshes against the uniform ones on the case of the user (face 1 held, 100 N along +x on face 8): `ROLIDIUM_UNIFORM=3,2,1.5` the uniform sizes, the rounds of the settling at the size `ROLIDIUM_SETTLE_SIZE`.
+#[test]
+#[ignore = "slow: refined and uniform meshes of the bracket"]
+fn refined_against_uniform_on_the_bracket() {
+    use rolidium_cli::analyze::{parse_setup, solve_settled};
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let sizes: Vec<f64> = std::env::var("ROLIDIUM_UNIFORM")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
+    for size in sizes {
+        let text = format!(
+            "model models/01-bracket.rolidium\nmaterial aluminium 6061-T6\nsize {size}\nfix face 1\nforce face 8 100 0 0\n"
+        );
+        let mut runner = Runner::new();
+        let t0 = Instant::now();
+        let a = run_setup(&text, None, &base, &mut runner).unwrap().1;
+        println!(
+            "UNIFORM {size} mm: {} elements, max {:.2} MPa at ({:.1}, {:.1}, {:.1}), believed {:.2}, movement {:.5}, {:.1} s",
+            a.stats.elements, a.max_von_mises, a.max_von_mises_at[0], a.max_von_mises_at[1], a.max_von_mises_at[2],
+            if a.peak_is_singular { a.max_von_mises_away } else { a.max_von_mises },
+            a.max_displacement, t0.elapsed().as_secs_f64()
+        );
+        println!("    bend {:.2} MPa, believed at {:?}", bend_peak(&a), if a.peak_is_singular { a.max_von_mises_away_at } else { a.max_von_mises_at });
+    }
+    if let Some(size) = std::env::var("ROLIDIUM_SETTLE_SIZE").ok().and_then(|v| v.parse::<f64>().ok()) {
+        let mut runner = Runner::new();
+        runner.open_file(&base.join("models/01-bracket.rolidium")).unwrap();
+        let text = format!("material aluminium 6061-T6\nsize {size}\nfix face 1\nforce face 8 100 0 0\n");
+        let sf = parse_setup(&text).unwrap();
+        let solid = runner.doc.bodies()[0].solid.clone();
+        let r = solve_settled(&sf, &solid, size, false, &|m| println!("  ... {m}"), &|| false).unwrap();
+        println!("{}", r.text);
+        for (sz, a, _) in &r.levels {
+            println!("    {sz} mm {} elements: bend {:.2} MPa, quality {:?}", a.stats.elements, bend_peak(a), a.mesh.quality);
+        }
+    }
+}
+
+/// The largest stress in the inside bend of the bracket (x and z between 4.8 and 9.2, away from the ends of the part).
+fn bend_peak(a: &rolidium_fea::Analysis) -> f64 {
+    let mut m = 0.0f64;
+    for (i, p) in a.mesh.nodes.iter().enumerate() {
+        if p[0] > 4.8 && p[0] < 9.2 && p[2] > 4.8 && p[2] < 9.2 && p[1] < -3.0 && p[1] > -37.0 {
+            m = m.max(a.von_mises[i]);
+        }
+    }
+    m
+}
+
+/// How faceted the surface that goes to the mesher is: the angle between the neighbouring triangles of one face (the bend of the bracket).
+#[test]
+#[ignore = "diagnosis"]
+fn facets_of_the_surface() {
+    use rolidium_cli::analyze::surface_of;
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut runner = Runner::new();
+    runner.open_file(&base.join("models/01-bracket.rolidium")).unwrap();
+    let solid = runner.doc.bodies()[0].solid.clone();
+    for size in [3.0, 1.5, 0.95] {
+        let s = surface_of(&solid, size).unwrap();
+        let mut hist = [0usize; 8];
+        let mut edges: std::collections::HashMap<(u32, u32), Vec<usize>> = Default::default();
+        for (t, tri) in s.triangles.iter().enumerate() {
+            for e in 0..3 {
+                let (a, b) = (tri[e], tri[(e + 1) % 3]);
+                edges.entry((a.min(b), a.max(b))).or_default().push(t);
+            }
+        }
+        let nrm = |t: usize| {
+            let p = s.tri(t);
+            let u = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+            let v = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-300);
+            [n[0] / l, n[1] / l, n[2] / l]
+        };
+        let mut maxa = 0.0f64;
+        for (_, ts) in edges {
+            if ts.len() == 2 && s.face_of_tri[ts[0]] == s.face_of_tri[ts[1]] {
+                let (a, b) = (nrm(ts[0]), nrm(ts[1]));
+                let c = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0).acos().to_degrees();
+                maxa = maxa.max(c);
+                let k = if c < 0.5 { 0 } else if c < 1.0 { 1 } else if c < 2.0 { 2 } else if c < 4.0 { 3 } else if c < 8.0 { 4 } else if c < 16.0 { 5 } else { 6 };
+                hist[k] += 1;
+            }
+        }
+        println!("size {size}: {} triangles, kink hist (<0.5,<1,<2,<4,<8,<16,more) {:?}, max {:.1} deg", s.triangles.len(), &hist[..7], maxa);
+    }
+}

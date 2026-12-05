@@ -48,6 +48,8 @@ std::shared_ptr<Shape> solid_from_polygons(rust::Slice<const double> pts, rust::
 uint32_t solid_count(const Shape& shape);
 bool point_in_solid(const Shape& shape, std::array<double, 3> p);
 bool point_outside(const Shape& sh, std::array<double, 3> p);
+double max_tolerance(const Shape& sh);
+std::shared_ptr<Shape> limit_tolerance(const Shape& sh, double limit);
 std::shared_ptr<Shape> solid_at(const Shape& shape, uint32_t index);
 uint32_t face_count(const Shape& shape);
 uint32_t edge_count(const Shape& shape);

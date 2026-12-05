@@ -295,6 +295,7 @@ impl Runner {
             let ids: Vec<BodyId> = self.doc.bodies()[k - n_tools..].iter().map(|b| b.id).collect();
             self.doc
                 .apply(Command::Combine {
+                    tolerance: 0.0,
                     target: id,
                     tools: ids,
                     op: CombineOp::Cut,

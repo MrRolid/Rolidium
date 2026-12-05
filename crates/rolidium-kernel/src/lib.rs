@@ -113,6 +113,44 @@ pub(crate) fn set_native_threads(n: usize) {
     native::set_threads(n.min(256) as i32);
 }
 
+/// The largest tolerance (mm) that a boolean operation may use without being asked (D134): faces that are 0.05 mm apart are taken as one, more than that is a gap that the person has to agree to fill.
+pub const DEFAULT_MAX_FUZZY: f64 = 0.05;
+
+thread_local! {
+    static MAX_FUZZY: std::cell::Cell<f64> = const { std::cell::Cell::new(DEFAULT_MAX_FUZZY) };
+    static USED_FUZZY: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// Sets the largest tolerance that the boolean operations of this thread may use until it is dropped (0: the default of 0.05 mm).
+pub struct MaxFuzzy(f64);
+
+impl MaxFuzzy {
+    pub fn set(v: f64) -> MaxFuzzy {
+        let old = MAX_FUZZY.with(|c| c.get());
+        MAX_FUZZY.with(|c| c.set(if v > 0.0 { v } else { DEFAULT_MAX_FUZZY }));
+        MaxFuzzy(old)
+    }
+}
+
+impl Drop for MaxFuzzy {
+    fn drop(&mut self) {
+        MAX_FUZZY.with(|c| c.set(self.0));
+    }
+}
+
+pub(crate) fn max_fuzzy() -> f64 {
+    MAX_FUZZY.with(|c| c.get())
+}
+
+pub(crate) fn note_fuzzy_used(v: f64) {
+    USED_FUZZY.with(|c| c.set(v));
+}
+
+/// The tolerance (mm) that the last checked boolean operation of this thread used for its result: 0 when the exact operation was right, else the fuzzy value that was needed.
+pub fn last_fuzzy_used() -> f64 {
+    USED_FUZZY.with(|c| c.get())
+}
+
 /// A fuzzy value (mm) for the boolean operations that the calling thread makes (0 takes it away again).
 pub(crate) fn set_fuzzy_value(v: f64) {
     native::set_fuzzy(v);
@@ -523,6 +561,18 @@ impl Solid {
     }
 
     /// Native validity check plus "exactly one solid" check.
+    /// The largest tolerance of an edge or a vertex of the solid (mm). A normal solid has 1e-7; a merge with a fuzzy value can leave larger ones, which the tests of the merges look at.
+    pub fn max_tolerance(&self) -> f64 {
+        native::max_tolerance(&self.shape)
+    }
+
+    /// The same solid with the tolerances of its edges and vertices limited to `limit` mm, when it is still valid so (a merge with a tolerance leaves them as large as the gap it closed); None when it is not.
+    pub fn with_limited_tolerance(&self, limit: f64) -> Option<Solid> {
+        let shape = native::limit_tolerance(&self.shape, limit).ok()?;
+        let s = Solid::from_shape(shape);
+        s.is_valid().then_some(s)
+    }
+
     pub fn is_valid(&self) -> bool {
         native::check_shape(&self.shape) && native::solid_count(&self.shape) == 1
     }

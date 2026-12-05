@@ -71,7 +71,7 @@ pub fn mesh_surface(
             grading,
             loc.as_ptr(),
             local.len() as c_int,
-            3,
+            std::env::var("ROLIDIUM_NG_OPT").ok().and_then(|v| v.parse().ok()).unwrap_or(3),
             &mut out,
         )
     };

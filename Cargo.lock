@@ -3347,7 +3347,9 @@ version = "0.4.3"
 dependencies = [
  "dyn-stack",
  "faer",
+ "libc",
  "metis-sys",
+ "num_cpus",
  "rolidium-materials",
  "rolidium-netgen",
  "thiserror 2.0.21",

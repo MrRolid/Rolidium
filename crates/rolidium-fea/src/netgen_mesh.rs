@@ -110,6 +110,7 @@ pub fn mesh_body_netgen(
             "The size of the elements must be a positive number".into(),
         ));
     }
+    let t_all = std::time::Instant::now();
     let tris: Vec<[[f64; 3]; 3]> = (0..surface.triangles.len()).map(|t| surface.tri(t)).collect();
     let mut local = curvature_sizes(surface, size);
     local.extend_from_slice(extra);
@@ -138,6 +139,7 @@ pub fn mesh_body_netgen(
             }
         }
     };
+    let t_netgen = t_all.elapsed().as_secs_f64();
     let made = made.map_err(|e| FeaError::Invalid(e.to_string()))?;
     let nodes: Vec<V3> = made.points;
     let mut tets: Vec<[u32; 4]> = Vec::with_capacity(made.tets.len());
@@ -161,12 +163,18 @@ pub fn mesh_body_netgen(
     }
     if tets.is_empty() {
         return Err(FeaError::Invalid(format!(
-            "No element of {size} mm fits in the body: ask for smaller elements"
+            "No element of {} mm fits in the body: ask for smaller elements", crate::mm(size)
         )));
     }
+    let t1 = std::time::Instant::now();
     let index = SurfaceIndex::new(surface, size);
+    let t_index = t1.elapsed().as_secs_f64();
     let mut mesh = quadratic(surface, &index, nodes, tets, flat);
+    let t_quad = t1.elapsed().as_secs_f64() - t_index;
     mesh.quality = Some(measure(&mesh, surface, &index));
+    if std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
+        eprintln!("mesh: netgen {t_netgen:.2} s, index {t_index:.2} s, quadratic {t_quad:.2} s, quality {:.2} s", t1.elapsed().as_secs_f64() - t_index - t_quad);
+    }
     Ok(mesh)
 }
 

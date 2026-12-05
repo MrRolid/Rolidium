@@ -416,6 +416,7 @@ impl Solid {
     /// they do not, the other ways of getting the result are tried, and when no two agree the operation is refused.
     /// `history` of a result got by an other way is empty (the rounds and chamfers of the target are then not kept).
     pub fn boolean_checked(&self, other: &Solid, op: BooleanOp) -> Result<OpResult> {
+        crate::note_fuzzy_used(0.0);
         let t0 = std::time::Instant::now();
         let log = std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some();
         let lap = |what: &str| {
@@ -529,13 +530,15 @@ impl Solid {
         // faces that lie on each other (two bodies that touch with a face, a part cut to the shape of its neighbour) make the exact operation fail or give a wrong volume: the same operation with
         // a fuzzy value, so that faces that are within a ten thousandth or a thousandth of a millimetre of each other are taken as one
         // (D125: the fuzzy value grows step by step, then the faces that lie on each other are glued, with the fuzzy value and without it; the person never has to move a body)
-        let tries: [(f64, i32); 10] = [
+        let tries: [(f64, i32); 12] = [
             (1e-4, 0),
             (1e-3, 0),
             (1e-2, 0),
             (5e-2, 0),
             (0.1, 0),
             (0.25, 0),
+            (0.5, 0),
+            (1.0, 0),
             (0.0, 1),
             (1e-3, 1),
             (0.0, 2),
@@ -545,6 +548,10 @@ impl Solid {
         for (fuzzy, glue) in tries {
             if budget.expired() {
                 break;
+            }
+            // a tolerance above what may be used without asking is not tried (the caller says how big a gap there is and asks)
+            if fuzzy > crate::max_fuzzy() + 1e-12 {
+                continue;
             }
             // once a plausible result is there from the smallest value that gave one, a larger one is not tried
             if alts
@@ -602,12 +609,12 @@ impl Solid {
             lap("the other ways ran out of time");
             return Err(KernelError::InvalidResult);
         }
-        let mut candidates: Vec<(f64, Option<OpResult>)> = Vec::new();
+        let mut candidates: Vec<(f64, Option<OpResult>, f64)> = Vec::new();
         if let (Some(x), Ok(r)) = (x1, first) {
-            candidates.push((x, Some(r)));
+            candidates.push((x, Some(r), 0.0));
         }
         if let Some(x) = x_other {
-            candidates.push((x, None));
+            candidates.push((x, None, 0.0));
         }
         for (fuzzy, a) in alts {
             if let Ok(mut r) = a {
@@ -618,7 +625,7 @@ impl Solid {
                     let ok_here = x.is_finite() && x >= -tol_here && x <= va.min(vb) + tol_here;
                     if ok_here && op_volume_ok(op, va, vb, v, tol_here) {
                         r.history = History::default();
-                        candidates.push((x.max(0.0), Some(r)));
+                        candidates.push((x.max(0.0), Some(r), fuzzy.unwrap_or(0.0)));
                     }
                 }
             }
@@ -627,9 +634,11 @@ impl Solid {
         if op == BooleanOp::Fuse && x1.is_none() && x_other.is_none() {
             if let Some(i) = candidates
                 .iter()
-                .position(|(x, r)| r.is_some() && x.abs() <= 10.0 * tol)
+                .position(|(x, r, _)| r.is_some() && x.abs() <= 10.0 * tol)
             {
-                if let Some(r) = candidates.swap_remove(i).1 {
+                let (_, r, used) = candidates.swap_remove(i);
+                if let Some(r) = r {
+                    crate::note_fuzzy_used(used);
                     return Ok(r);
                 }
             }
@@ -640,7 +649,9 @@ impl Solid {
                 if agree(candidates[i].0, candidates[j].0) {
                     let pick = if candidates[i].1.is_some() { i } else { j };
                     if candidates[pick].1.is_some() {
-                        return Ok(candidates.swap_remove(pick).1.unwrap());
+                        let (_, r, used) = candidates.swap_remove(pick);
+                        crate::note_fuzzy_used(used);
+                        return Ok(r.unwrap());
                     }
                 }
             }

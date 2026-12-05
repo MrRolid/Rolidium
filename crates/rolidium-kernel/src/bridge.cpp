@@ -87,6 +87,7 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <ShapeFix_ShapeTolerance.hxx>
 #include <BRepCheck_Result.hxx>
 #include <BRepCheck_ListOfStatus.hxx>
 #include <cstdio>
@@ -1322,6 +1323,29 @@ bool point_outside(const Shape& sh, std::array<double, 3> p) {
     return guarded("point_outside", [&] {
         BRepClass3d_SolidClassifier cl(sh.s, gp_Pnt(p[0], p[1], p[2]), 1e-6);
         return cl.State() == TopAbs_OUT;
+    });
+}
+
+// the shape with the tolerances of its edges and vertices limited to `limit` (a copy): a merge with a fuzzy value leaves them as large as the gap that it closed. An empty answer (an error) when the shape is not valid with them limited.
+std::shared_ptr<Shape> limit_tolerance(const Shape& sh, double limit) {
+    return guarded("limit_tolerance", [&] {
+        BRepBuilderAPI_Copy cp(sh.s);
+        TopoDS_Shape c = cp.Shape();
+        ShapeFix_ShapeTolerance fix;
+        fix.LimitTolerance(c, 1e-7, limit);
+        BRepCheck_Analyzer an(c, /*GeomControls=*/false, /*isParallel=*/true);
+        if (!an.IsValid()) fail("the shape is not valid with small tolerances");
+        return wrap(c);
+    });
+}
+
+// the largest tolerance of an edge or a vertex of the shape (mm): a boolean operation with a fuzzy value raises them, and an edge with a large tolerance is not a good base for a round
+double max_tolerance(const Shape& sh) {
+    return guarded("max_tolerance", [&] {
+        double m = 0.0;
+        for (TopExp_Explorer ex(sh.s, TopAbs_EDGE); ex.More(); ex.Next()) m = std::max(m, BRep_Tool::Tolerance(TopoDS::Edge(ex.Current())));
+        for (TopExp_Explorer ex(sh.s, TopAbs_VERTEX); ex.More(); ex.Next()) m = std::max(m, BRep_Tool::Tolerance(TopoDS::Vertex(ex.Current())));
+        return m;
     });
 }
 

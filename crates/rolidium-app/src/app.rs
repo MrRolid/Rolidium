@@ -268,6 +268,10 @@ pub struct App {
     pending: Option<PendingPull>,
     /// A command that edits a body made by a link, waiting for the answer: (command, link, link name, body name).
     derived_ask: Option<(Command, rolidium_doc::LinkId, String, String)>,
+    /// The merge that was refused because the bodies do not touch exactly: the command with the tolerance that would make it work, the gap (mm), the question that is asked.
+    combine_ask: Option<(Command, f64, String)>,
+    /// The last merge that was sent, for the question about the tolerance.
+    combine_sent: Option<Command>,
     /// The command to run once the link is removed.
     after_unlink: Option<Command>,
     meshes: Arc<Vec<MeshEntry>>,
@@ -799,6 +803,8 @@ impl App {
             link_ui: Default::default(),
             link_sel: None,
             derived_ask: None,
+            combine_ask: None,
+            combine_sent: None,
             after_unlink: None,
             hover_body: None,
             pick_cycle: None,
@@ -1148,7 +1154,20 @@ impl App {
                                 match meshtool::parse_repair_notice(&n) {
                                     Some((merged, turned, split)) => self
                                         .set_status(meshtool::repair_sentence(merged, turned, split), false),
-                                    None => self.set_status(n, true),
+                                    None => match n
+                                        .strip_prefix("Merged with a tolerance of ")
+                                        .and_then(|r| r.split(' ').next())
+                                    {
+                                        // the tolerance that a merge used above 0.01 mm: said in the status line (no error)
+                                        Some(t) => self.set_status(
+                                            trf(
+                                                "Merged with a tolerance of {} mm (the bodies did not touch exactly)",
+                                                &[t.to_string()],
+                                            ),
+                                            false,
+                                        ),
+                                        None => self.set_status(n, true),
+                                    },
                                 }
                             }
                         }
@@ -1184,7 +1203,24 @@ impl App {
                     self.reselect_blend = None;
                     self.pending = None;
                     self.busy = Busy::No;
-                    if !self.was_cancelled(&msg) {
+                    // a merge of bodies that do not touch exactly: the program asks whether to fill the gap
+                    let combine = self.combine_sent.take();
+                    if let (Some(Command::Combine { target, tools, op, keep_tools, source_colors, .. }), Some(gap)) =
+                        (combine, combine_gap_in(&msg))
+                    {
+                        self.combine_ask = Some((
+                            Command::Combine {
+                                tolerance: gap,
+                                target,
+                                tools,
+                                op,
+                                keep_tools,
+                                source_colors,
+                            },
+                            gap,
+                            msg,
+                        ));
+                    } else if !self.was_cancelled(&msg) {
                         self.history_push(history::HistKind::Error, "", &msg);
                         self.set_status(msg, true);
                     }
@@ -6530,6 +6566,7 @@ impl eframe::App for App {
         prof!("guide_window", self.guide_window(&ctx));
         prof!("rename_window", self.rename_window(&ctx));
         prof!("derived_window", self.derived_window(&ctx));
+        prof!("combine_window", self.combine_window(&ctx));
         prof!("dialogs", self.dialogs(&ctx));
         self.import_dialog_ui(&ctx);
         self.reselect_moved_hole();
@@ -7007,4 +7044,17 @@ mod marks_tests {
         let m = marks_for(Tool::Pull, &[], false, None, None, &[], None, slot);
         assert!(m.is_empty());
     }
+}
+
+/// The tolerance that a refused merge asks for ("... Merge with a tolerance of 0.11 mm? ..."): None when the message is another one.
+fn combine_gap_in(msg: &str) -> Option<f64> {
+    if !msg.contains("do not touch exactly") {
+        return None;
+    }
+    msg.split("Merge with a tolerance of ")
+        .nth(1)?
+        .split(' ')
+        .next()?
+        .parse()
+        .ok()
 }

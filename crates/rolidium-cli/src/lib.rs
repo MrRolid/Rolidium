@@ -1507,15 +1507,30 @@ impl Runner {
                     o => return Err(format!("unknown operation '{o}'")),
                 };
                 let keep = w.contains(&"keep");
-                let nums: Vec<usize> = w[2..].iter().filter_map(|x| x.parse().ok()).collect();
+                // `tolerance <mm>`: the gap that a merge may fill (not a body number)
+                let mut tolerance = 0.0f64;
+                let mut body_words: Vec<&str> = Vec::new();
+                let mut k = 2;
+                while k < w.len() {
+                    if w[k] == "tolerance" {
+                        tolerance = w.get(k + 1).and_then(|x| x.parse().ok()).ok_or("tolerance needs a number in mm")?;
+                        k += 2;
+                    } else {
+                        body_words.push(w[k]);
+                        k += 1;
+                    }
+                }
+                let nums: Vec<usize> = body_words.iter().filter_map(|x| x.parse().ok()).collect();
                 if nums.len() < 2 {
                     return Err("combine needs a target and at least one tool (body numbers from 1)".into());
                 }
                 let id_of = |n: usize| self.body_by_number(n);
                 let target = id_of(nums[0])?;
                 let tools: Vec<_> = nums[1..].iter().map(|n| id_of(*n)).collect::<Result<_, _>>()?;
-                self.doc
+                let c = self
+                    .doc
                     .apply(Command::Combine {
+                        tolerance,
                         target,
                         tools,
                         op,
@@ -1523,6 +1538,9 @@ impl Runner {
                         source_colors: !w.contains(&"target_colors"),
                     })
                     .map_err(|e| e.to_string())?;
+                if let Some(n) = &c.notice {
+                    self.say(format!("note: {n}"));
+                }
                 let vol: f64 = self
                     .doc
                     .bodies()

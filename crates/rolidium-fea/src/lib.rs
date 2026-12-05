@@ -8,9 +8,11 @@
 
 pub mod analysis;
 pub mod gen;
+pub mod machine;
 pub mod material;
 pub mod mesh;
 pub mod netgen_mesh;
+pub mod parfactor;
 pub mod quality;
 pub mod singular;
 pub mod solve;
@@ -24,3 +26,30 @@ pub use material::Material;
 pub use mesh::{mesh_body, FeaError, MeshQuality, TetMesh};
 pub use netgen_mesh::mesh_body_netgen;
 pub use surface::SurfaceMesh;
+
+/// A length in millimetres for a text: three significant digits, no trailing zeros (`2.55`, `0.8`, `12`), so that a size that the program worked out never shows as `2.5465005334390347`.
+pub fn mm(x: f64) -> String {
+    if !x.is_finite() || x == 0.0 {
+        return "0".into();
+    }
+    let digits = 2 - x.abs().log10().floor() as i32;
+    let places = digits.clamp(0, 6) as usize;
+    let s = format!("{x:.places$}");
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        s
+    }
+}
+
+#[cfg(test)]
+mod mm_tests {
+    #[test]
+    fn lengths_are_rounded_for_texts() {
+        assert_eq!(super::mm(2.5465005334390347), "2.55");
+        assert_eq!(super::mm(0.8), "0.8");
+        assert_eq!(super::mm(12.0), "12");
+        assert_eq!(super::mm(123.456), "123");
+        assert_eq!(super::mm(0.0123456), "0.0123");
+    }
+}
