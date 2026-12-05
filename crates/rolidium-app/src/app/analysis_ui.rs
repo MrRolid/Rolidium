@@ -371,7 +371,7 @@ impl Default for AnalysisUi {
             face_box: false,
             pick_point: false,
             pick_gauge: false,
-            span_axis: 1,
+            span_axis: 0,
             span_shape: 2,
             span_tip: "0.3".into(),
             span_table: String::new(),
@@ -930,11 +930,35 @@ impl App {
                 SpanKind::Table(t)
             }
         };
+        // auto: the longest side of the box of the marked faces is the span
+        let axis = if self.analysis.span_axis == 0 {
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for f in &faces {
+                let Some(id) = self.doc.bodies().get(f.body.saturating_sub(1)).map(|b| b.id) else { continue };
+                let Some(m) = self.meshes.iter().find(|m| m.id == id) else { continue };
+                let Some((face, _)) = self.analysis_face_at(f.body, f.point) else { continue };
+                for (t, tri) in m.mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+                    if m.mesh.tri_face[t] != face {
+                        continue;
+                    }
+                    for v in tri {
+                        let p = m.mesh.positions[*v as usize];
+                        for k in 0..3 {
+                            lo[k] = lo[k].min(p[k]);
+                            hi[k] = hi[k].max(p[k]);
+                        }
+                    }
+                }
+            }
+            (0..3).max_by(|a, b| (hi[*a] - lo[*a]).total_cmp(&(hi[*b] - lo[*b]))).unwrap_or(1)
+        } else {
+            self.analysis.span_axis.min(3) - 1
+        };
         self.analysis.saved.loads.push(LoadSpec::Span {
             faces,
             newtons: n,
             dir,
-            axis: self.analysis.span_axis.min(2),
+            axis,
             shape,
         });
         self.layers_changed = true;
@@ -1294,6 +1318,12 @@ impl App {
             }).collect::<Vec<_>>(),
             "fixed_dofs": a.saved.fixed.iter().map(|f| f.dofs).collect::<Vec<_>>(),
             "cap": a.view.as_ref().is_some_and(|v| v.cap_plane.is_some()),
+            "gauges": a.saved.gauges.iter().map(|g| json!({"at": g.at, "dir": g.dir})).collect::<Vec<_>>(),
+            "safety_ultimate": result.map(|(_, an, _)| an.safety_ultimate),
+            "gauge_readings": a.shown.as_ref().and_then(|s| s.settled.levels.last()).map_or(Vec::new(), |(_, an, setup)| {
+                let list: Vec<rolidium_fea::Gauge> = a.saved.gauges.iter().map(|g| rolidium_fea::Gauge { at: g.at, dir: Some(g.dir) }).collect();
+                rolidium_fea::gauge_results(an, setup, &list).iter().map(|g| json!({"microstrain": g.microstrain, "stress_along": g.stress_along, "von_mises": g.von_mises})).collect()
+            }),
             "levels": result.map_or(0, |_| a.shown.as_ref().map_or(0, |s| s.settled.levels.len())),
             "settled": a.shown.as_ref().and_then(|s| s.settled.settled),
             "check_seconds": a.check_seconds,
@@ -1490,14 +1520,17 @@ impl App {
                 // the load of a wing or a beam along the span: the total force, spread by a shape
                 ui.horizontal(|ui| {
                     ui.label(tr("Along the span"));
-                    egui::ComboBox::from_id_salt("span_axis")
-                        .width(40.0)
-                        .selected_text(["X", "Y", "Z"][self.analysis.span_axis.min(2)])
+                    let axes = [tr("auto"), "X".to_string(), "Y".to_string(), "Z".to_string()];
+                    let r = egui::ComboBox::from_id_salt("span_axis")
+                        .width(56.0)
+                        .selected_text(axes[self.analysis.span_axis.min(3)].clone())
                         .show_ui(ui, |ui| {
-                            for (i, n) in ["X", "Y", "Z"].iter().enumerate() {
-                                ui.selectable_value(&mut self.analysis.span_axis, i, *n);
+                            for (i, n) in axes.iter().enumerate() {
+                                let it = ui.selectable_value(&mut self.analysis.span_axis, i, n.clone());
+                                self.probe_widget(&format!("analysis_span_axis_{i}"), it.rect);
                             }
                         });
+                    self.probe_widget("analysis_span_axis", r.response.rect);
                     let names = [tr("uniform"), tr("linear"), tr("elliptic"), tr("table")];
                     let r = egui::ComboBox::from_id_salt("span_shape")
                         .width(80.0)
