@@ -1128,7 +1128,9 @@ impl App {
                                 notice.is_none(),
                                 label.starts_with("Pull") || label.starts_with("Extrude"),
                             ) {
-                                if let Some(b) = touched.and_then(|id| self.doc.bodies().iter().find(|b| b.id == id)) {
+                                if let Some(b) =
+                                    touched.and_then(|id| self.doc.bodies().iter().find(|b| b.id == id))
+                                {
                                     if self.doc.bodies().len() == count {
                                         if let Ok(p) = b.solid.props() {
                                             let name = b.name.clone();
@@ -3286,7 +3288,10 @@ impl App {
             Key::G => self.activate_text(),
             // D (Drill) is free in the 3D view (in a sketch it leaves the sketch)
             // a second D pressed at once after the D that left a sketch is the same tap twice: it does not start the Hole
-            Key::D if self.left_sketch_by_d.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(700)) => {}
+            Key::D
+                if self
+                    .left_sketch_by_d
+                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(700)) => {}
             Key::D => self.activate_hole(),
             Key::K => self.enter_sketch(),
             // the drawing tools from the 3D view (L stays the Loft here: the line is Shift+L or its button)

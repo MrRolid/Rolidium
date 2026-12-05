@@ -35,10 +35,7 @@ pub enum LoadSpec {
         each: bool,
     },
     /// A pressure on one face or on several.
-    Pressure {
-        faces: Vec<FaceSpec>,
-        mpa: f64,
-    },
+    Pressure { faces: Vec<FaceSpec>, mpa: f64 },
     /// The TOTAL force of a wing or a beam on its skin (the faces), spread along the span (the axis 0 to 2) by the shape.
     Span {
         faces: Vec<FaceSpec>,
@@ -569,7 +566,9 @@ impl App {
                 };
                 let stop = || c2.load(Ordering::Relaxed);
                 let options = rolidium_cli::analyze::SettleOptions { limit_s, resume };
-                let r = rolidium_cli::analyze::solve_settled_with(&sf, &solid, size, false, &options, &tell, &stop);
+                let r = rolidium_cli::analyze::solve_settled_with(
+                    &sf, &solid, size, false, &options, &tell, &stop,
+                );
                 let _ = tx.send(r);
                 ctx.request_repaint();
             });
@@ -626,7 +625,12 @@ impl App {
     }
 
     /// The setup of the panel that says what `setup` (of a calculation that the agent asked for) says: the faces are found by a point of their surface mesh.
-    fn analysis_saved_from_setup(&self, body: usize, a: &rolidium_fea::Analysis, setup: &rolidium_fea::Setup) -> Saved {
+    fn analysis_saved_from_setup(
+        &self,
+        body: usize,
+        a: &rolidium_fea::Analysis,
+        setup: &rolidium_fea::Setup,
+    ) -> Saved {
         use rolidium_fea::Load;
         let spec = |face: u32, dofs: [bool; 3]| -> Option<FaceSpec> {
             let b = a.mesh.boundary.iter().find(|b| b.face == face)?;
@@ -636,7 +640,11 @@ impl App {
                 (p(0)[1] + p(1)[1] + p(2)[1]) / 3.0,
                 (p(0)[2] + p(1)[2] + p(2)[2]) / 3.0,
             ];
-            let name = self.doc.bodies().get(body.saturating_sub(1)).map_or(String::new(), |b| b.name.clone());
+            let name = self
+                .doc
+                .bodies()
+                .get(body.saturating_sub(1))
+                .map_or(String::new(), |b| b.name.clone());
             Some(FaceSpec {
                 body,
                 point: c,
@@ -667,22 +675,40 @@ impl App {
                 Load::Force { face, force } => {
                     let (newtons, dir) = split(*force);
                     if let Some(f) = spec(*face, [true; 3]) {
-                        saved.loads.push(LoadSpec::Force { faces: vec![f], newtons, dir, each: true });
+                        saved.loads.push(LoadSpec::Force {
+                            faces: vec![f],
+                            newtons,
+                            dir,
+                            each: true,
+                        });
                     }
                 }
                 Load::ForceMany { faces, force } => {
                     let (newtons, dir) = split(*force);
                     let list: Vec<FaceSpec> = faces.iter().filter_map(|f| spec(*f, [true; 3])).collect();
                     if !list.is_empty() {
-                        saved.loads.push(LoadSpec::Force { faces: list, newtons, dir, each: false });
+                        saved.loads.push(LoadSpec::Force {
+                            faces: list,
+                            newtons,
+                            dir,
+                            each: false,
+                        });
                     }
                 }
                 Load::Pressure { face, pressure } => {
                     if let Some(f) = spec(*face, [true; 3]) {
-                        saved.loads.push(LoadSpec::Pressure { faces: vec![f], mpa: *pressure });
+                        saved.loads.push(LoadSpec::Pressure {
+                            faces: vec![f],
+                            mpa: *pressure,
+                        });
                     }
                 }
-                Load::Span { faces, axis, shape, force } => {
+                Load::Span {
+                    faces,
+                    axis,
+                    shape,
+                    force,
+                } => {
                     let (newtons, dir) = split(*force);
                     let list: Vec<FaceSpec> = faces.iter().filter_map(|f| spec(*f, [true; 3])).collect();
                     if !list.is_empty() {
@@ -690,11 +716,20 @@ impl App {
                             rolidium_fea::SpanShape::Uniform => SpanKind::Uniform,
                             rolidium_fea::SpanShape::Linear { tip } => SpanKind::Linear(*tip),
                             rolidium_fea::SpanShape::Elliptic => SpanKind::Elliptic,
-                            rolidium_fea::SpanShape::Table(t) => {
-                                SpanKind::Table(t.iter().map(|(a, b)| format!("{a}:{b}")).collect::<Vec<_>>().join(","))
-                            }
+                            rolidium_fea::SpanShape::Table(t) => SpanKind::Table(
+                                t.iter()
+                                    .map(|(a, b)| format!("{a}:{b}"))
+                                    .collect::<Vec<_>>()
+                                    .join(","),
+                            ),
                         };
-                        saved.loads.push(LoadSpec::Span { faces: list, newtons, dir, axis: *axis, shape });
+                        saved.loads.push(LoadSpec::Span {
+                            faces: list,
+                            newtons,
+                            dir,
+                            axis: *axis,
+                            shape,
+                        });
                     }
                 }
                 Load::ForceNear { curve, force, width } => {
@@ -711,7 +746,9 @@ impl App {
             }
         }
         if let Some(p) = &setup.print {
-            saved.print_axis = (0..3).max_by(|i, j| p.axis[*i].abs().total_cmp(&p.axis[*j].abs())).unwrap_or(2);
+            saved.print_axis = (0..3)
+                .max_by(|i, j| p.axis[*i].abs().total_cmp(&p.axis[*j].abs()))
+                .unwrap_or(2);
             saved.print_percent = p.factor * 100.0;
         }
         saved
@@ -834,24 +871,41 @@ impl App {
                 for (i, l) in self.analysis.saved.loads.iter().enumerate() {
                     ui.horizontal(|ui| {
                         let text = match l {
-                            LoadSpec::Force { faces, newtons, dir, each } => {
+                            LoadSpec::Force {
+                                faces,
+                                newtons,
+                                dir,
+                                each,
+                            } => {
                                 let what = if faces.len() == 1 {
                                     faces[0].label.clone()
                                 } else if *each {
-                                    trf("{} faces, {} N on each", &[faces.len().to_string(), newtons.to_string()])
+                                    trf(
+                                        "{} faces, {} N on each",
+                                        &[faces.len().to_string(), newtons.to_string()],
+                                    )
                                 } else {
-                                    trf("{} faces, {} N in all", &[faces.len().to_string(), newtons.to_string()])
+                                    trf(
+                                        "{} faces, {} N in all",
+                                        &[faces.len().to_string(), newtons.to_string()],
+                                    )
                                 };
                                 format!("{} {newtons} N {} - {what}", tr("Force"), dir_text(dir))
                             }
-                            LoadSpec::Span { faces, newtons, dir, axis, shape } => format!(
+                            LoadSpec::Span {
+                                faces,
+                                newtons,
+                                dir,
+                                axis,
+                                shape,
+                            } => format!(
                                 "{} {newtons} N {} - {} {}, {} {}",
                                 tr("Force along the span"),
                                 dir_text(dir),
                                 trn("{} faces", "{} face", faces.len()),
                                 ["X", "Y", "Z"][(*axis).min(2)],
                                 tr("shape"),
-                                tr(&shape.word().split_whitespace().next().unwrap_or("uniform").to_string())
+                                tr(shape.word().split_whitespace().next().unwrap_or("uniform"))
                             ),
                             LoadSpec::Pressure { faces, mpa } => {
                                 let what = if faces.len() == 1 {
@@ -903,26 +957,48 @@ impl App {
 
     /// The total force that is set, along the span of the marked faces.
     fn analysis_add_span(&mut self) {
-        let n = self.analysis.force_newtons.replace(',', ".").trim().parse::<f64>().unwrap_or(0.0);
+        let n = self
+            .analysis
+            .force_newtons
+            .replace(',', ".")
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(0.0);
         let faces = self.analysis_selected_faces();
         if n == 0.0 || faces.is_empty() {
-            self.set_status("Mark the faces of the skin and give the total force in newtons", true);
+            self.set_status(
+                "Mark the faces of the skin and give the total force in newtons",
+                true,
+            );
             return;
         }
         let first = faces[0].clone();
-        let normal = self.analysis_face_at(first.body, first.point).map_or(Vec3::Z, |x| x.1);
+        let normal = self
+            .analysis_face_at(first.body, first.point)
+            .map_or(Vec3::Z, |x| x.1);
         let Some(dir) = self.analysis_new_direction(normal) else {
             self.set_status("The direction of the force has length zero", true);
             return;
         };
         let shape = match self.analysis.span_shape {
             0 => SpanKind::Uniform,
-            1 => SpanKind::Linear(self.analysis.span_tip.replace(',', ".").trim().parse::<f64>().unwrap_or(0.0).max(0.0)),
+            1 => SpanKind::Linear(
+                self.analysis
+                    .span_tip
+                    .replace(',', ".")
+                    .trim()
+                    .parse::<f64>()
+                    .unwrap_or(0.0)
+                    .max(0.0),
+            ),
             2 => SpanKind::Elliptic,
             _ => {
                 let t = self.analysis.span_table.replace(' ', "");
                 let ok = t.split(',').filter(|p| !p.is_empty()).count() >= 2
-                    && t.split(',').filter(|p| !p.is_empty()).all(|p| p.split_once(':').is_some_and(|(a, b)| a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok()));
+                    && t.split(',').filter(|p| !p.is_empty()).all(|p| {
+                        p.split_once(':')
+                            .is_some_and(|(a, b)| a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok())
+                    });
                 if !ok {
                     self.set_status("The table is pairs position:intensity separated by commas, at least two (0:1,300:0.6)", true);
                     return;
@@ -934,9 +1010,15 @@ impl App {
         let axis = if self.analysis.span_axis == 0 {
             let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
             for f in &faces {
-                let Some(id) = self.doc.bodies().get(f.body.saturating_sub(1)).map(|b| b.id) else { continue };
-                let Some(m) = self.meshes.iter().find(|m| m.id == id) else { continue };
-                let Some((face, _)) = self.analysis_face_at(f.body, f.point) else { continue };
+                let Some(id) = self.doc.bodies().get(f.body.saturating_sub(1)).map(|b| b.id) else {
+                    continue;
+                };
+                let Some(m) = self.meshes.iter().find(|m| m.id == id) else {
+                    continue;
+                };
+                let Some((face, _)) = self.analysis_face_at(f.body, f.point) else {
+                    continue;
+                };
                 for (t, tri) in m.mesh.indices.as_chunks::<3>().0.iter().enumerate() {
                     if m.mesh.tri_face[t] != face {
                         continue;
@@ -950,7 +1032,9 @@ impl App {
                     }
                 }
             }
-            (0..3).max_by(|a, b| (hi[*a] - lo[*a]).total_cmp(&(hi[*b] - lo[*b]))).unwrap_or(1)
+            (0..3)
+                .max_by(|a, b| (hi[*a] - lo[*a]).total_cmp(&(hi[*b] - lo[*b])))
+                .unwrap_or(1)
         } else {
             self.analysis.span_axis.min(3) - 1
         };
@@ -977,10 +1061,16 @@ impl App {
             if !body.visible {
                 continue;
             }
-            let Some(e) = self.meshes.iter().find(|m| m.id == body.id) else { continue };
+            let Some(e) = self.meshes.iter().find(|m| m.id == body.id) else {
+                continue;
+            };
             let m = &e.mesh;
             for t in m.indices.as_chunks::<3>().0 {
-                let (a, b, c) = (m.positions[t[0] as usize], m.positions[t[1] as usize], m.positions[t[2] as usize]);
+                let (a, b, c) = (
+                    m.positions[t[0] as usize],
+                    m.positions[t[1] as usize],
+                    m.positions[t[2] as usize],
+                );
                 let (e1, e2) = (b - a, c - a);
                 let p = d.cross(e2);
                 let det = e1.dot(p);
@@ -1033,7 +1123,9 @@ impl App {
             if !body.visible {
                 continue;
             }
-            let Some(e) = self.meshes.iter().find(|m| m.id == body.id) else { continue };
+            let Some(e) = self.meshes.iter().find(|m| m.id == body.id) else {
+                continue;
+            };
             for poly in &e.mesh.edges {
                 for p in [poly.points.first(), poly.points.last()].into_iter().flatten() {
                     if let Some(s) = self.project(*p, rect) {
@@ -1066,7 +1158,14 @@ impl App {
             self.set_status("The direction of the force has length zero", true);
             return;
         };
-        let width = self.analysis.width.replace(',', ".").trim().parse::<f64>().unwrap_or(0.0).max(0.0);
+        let width = self
+            .analysis
+            .width
+            .replace(',', ".")
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(0.0)
+            .max(0.0);
         let label = format!(
             "{} {} ({:.1}, {:.1}, {:.1})",
             self.doc.bodies()[bi].name,
@@ -1197,7 +1296,9 @@ impl App {
             let normal_mode = matches!(self.analysis.dir_mode, DirMode::Normal);
             if faces.len() > 1 && !normal_mode {
                 let first = faces[0].clone();
-                let normal = self.analysis_face_at(first.body, first.point).map_or(Vec3::Z, |x| x.1);
+                let normal = self
+                    .analysis_face_at(first.body, first.point)
+                    .map_or(Vec3::Z, |x| x.1);
                 let Some(dir) = self.analysis_new_direction(normal) else {
                     self.set_status("The direction of the force has length zero", true);
                     return;
@@ -1666,7 +1767,10 @@ impl App {
             Some((_, an, setup)) => {
                 let list: Vec<rolidium_fea::Gauge> = gauges_now
                     .iter()
-                    .map(|g| rolidium_fea::Gauge { at: g.at, dir: Some(g.dir) })
+                    .map(|g| rolidium_fea::Gauge {
+                        at: g.at,
+                        dir: Some(g.dir),
+                    })
                     .collect();
                 rolidium_fea::gauge_results(an, setup, &list)
             }
@@ -1680,9 +1784,9 @@ impl App {
                 crate::theme::rgb(240, 200, 110),
                 tr("The model changed after the calculation: calculate again"),
             );
-            let r = ui
-                .button(tr("Recalculate"))
-                .on_hover_text(tr("Calculates again with the same setup (the faces are found again on the changed body)"));
+            let r = ui.button(tr("Recalculate")).on_hover_text(tr(
+                "Calculates again with the same setup (the faces are found again on the changed body)",
+            ));
             recalc_rect = Some(r.rect);
             recalc = r.clicked();
         }
@@ -1799,9 +1903,11 @@ impl App {
                     "{} {}: {}{:.1} MPa, {:.4} mm",
                     tr("Gauge"),
                     i + 1,
-                    g.microstrain.map_or(String::new(), |m| format!("{m:.0} \u{b5}\u{3b5}, ")),
+                    g.microstrain
+                        .map_or(String::new(), |m| format!("{m:.0} \u{b5}\u{3b5}, ")),
                     g.stress_along.unwrap_or(g.von_mises),
-                    (g.displacement[0].powi(2) + g.displacement[1].powi(2) + g.displacement[2].powi(2)).sqrt()
+                    (g.displacement[0].powi(2) + g.displacement[1].powi(2) + g.displacement[2].powi(2))
+                        .sqrt()
                 ));
             }
         }

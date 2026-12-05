@@ -9,7 +9,8 @@ use std::time::Duration;
 
 fn machine() -> Server {
     let mut s = Server::new(None, Duration::from_secs(300)).unwrap();
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/demos/10-cnc-router/10-cnc-router.rolidium");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/demos/10-cnc-router/10-cnc-router.rolidium");
     s.runner.open_file(&path).unwrap();
     s
 }
@@ -27,13 +28,24 @@ fn number_of(s: &Server, name: &str) -> usize {
 #[test]
 fn the_clamp_of_the_spindle_and_the_housing_are_merged_without_moving_anything() {
     let mut s = machine();
-    let (a, b) = (number_of(&s, "Spindle housing"), number_of(&s, "Spindle clamp mount"));
+    let (a, b) = (
+        number_of(&s, "Spindle housing"),
+        number_of(&s, "Spindle clamp mount"),
+    );
     let before = s.runner.doc.bodies().len();
     let t0 = std::time::Instant::now();
     let r = s
-        .call_tool("combine_bodies", &json!({"op": "merge", "target": a, "tools": [b]}))
+        .call_tool(
+            "combine_bodies",
+            &json!({"op": "merge", "target": a, "tools": [b]}),
+        )
         .unwrap();
-    println!("merge of the housing and the clamp: error {}, {:.1} s: {}", r.is_error, t0.elapsed().as_secs_f64(), r.text.lines().next().unwrap_or(""));
+    println!(
+        "merge of the housing and the clamp: error {}, {:.1} s: {}",
+        r.is_error,
+        t0.elapsed().as_secs_f64(),
+        r.text.lines().next().unwrap_or("")
+    );
     assert!(!r.is_error, "{}", r.text);
     assert_eq!(s.runner.doc.bodies().len(), before - 1);
 }
@@ -48,17 +60,28 @@ fn touching_pairs_merge(step: usize) -> (usize, Vec<String>) {
         .unwrap()
         .iter()
         .filter(|p| p["kind"] == "touch")
-        .map(|p| (p["a"].as_u64().unwrap() as usize, p["b"].as_u64().unwrap() as usize))
+        .map(|p| {
+            (
+                p["a"].as_u64().unwrap() as usize,
+                p["b"].as_u64().unwrap() as usize,
+            )
+        })
         .collect();
     let mut failed = Vec::new();
     let mut done = 0;
     for (a, b) in pairs.iter().copied().step_by(step.max(1)) {
         let r = s
-            .call_tool("combine_bodies", &json!({"op": "merge", "target": a, "tools": [b]}))
+            .call_tool(
+                "combine_bodies",
+                &json!({"op": "merge", "target": a, "tools": [b]}),
+            )
             .unwrap();
         done += 1;
         if r.is_error {
-            let (na, nb) = (s.runner.doc.bodies()[a - 1].name.clone(), s.runner.doc.bodies()[b - 1].name.clone());
+            let (na, nb) = (
+                s.runner.doc.bodies()[a - 1].name.clone(),
+                s.runner.doc.bodies()[b - 1].name.clone(),
+            );
             failed.push(format!("{na} + {nb}: {}", r.text.lines().next().unwrap_or("")));
         } else {
             let u = s.call_tool("undo", &json!({})).unwrap();
@@ -83,11 +106,32 @@ fn the_pairs_of_the_machine_that_touch_are_merged() {
 fn one_pair() {
     let mut s = machine();
     let (a, b) = (number_of(&s, "X rail right"), number_of(&s, "X carriage right 1"));
-    let r = s.call_tool("combine_bodies", &json!({"op": "merge", "target": a, "tools": [b]})).unwrap();
-    println!("first: error {}: {}", r.is_error, r.text.lines().next().unwrap_or(""));
+    let r = s
+        .call_tool(
+            "combine_bodies",
+            &json!({"op": "merge", "target": a, "tools": [b]}),
+        )
+        .unwrap();
+    println!(
+        "first: error {}: {}",
+        r.is_error,
+        r.text.lines().next().unwrap_or("")
+    );
     let u = s.call_tool("undo", &json!({})).unwrap();
     println!("undo: {}", u.text.lines().next().unwrap_or(""));
-    let (a, b) = (number_of(&s, "X carriage right 1"), number_of(&s, "X carriage right 1 end cap front"));
-    let r = s.call_tool("combine_bodies", &json!({"op": "merge", "target": a, "tools": [b]})).unwrap();
-    println!("second: error {}: {}", r.is_error, r.text.lines().next().unwrap_or(""));
+    let (a, b) = (
+        number_of(&s, "X carriage right 1"),
+        number_of(&s, "X carriage right 1 end cap front"),
+    );
+    let r = s
+        .call_tool(
+            "combine_bodies",
+            &json!({"op": "merge", "target": a, "tools": [b]}),
+        )
+        .unwrap();
+    println!(
+        "second: error {}: {}",
+        r.is_error,
+        r.text.lines().next().unwrap_or("")
+    );
 }

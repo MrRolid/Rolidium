@@ -11,7 +11,12 @@ static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn bar() -> Server {
     let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
-    let r = s.call_tool("add_box", &json!({"x": 60.0, "y": 10.0, "z": 10.0, "name": "Bar"})).unwrap();
+    let r = s
+        .call_tool(
+            "add_box",
+            &json!({"x": 60.0, "y": 10.0, "z": 10.0, "name": "Bar"}),
+        )
+        .unwrap();
     assert!(!r.is_error, "{}", r.text);
     s
 }
@@ -72,10 +77,18 @@ fn a_job_is_cancelled() {
         let st = s.call_tool("job_status", &json!({})).unwrap();
         if st.text.starts_with("done:") {
             println!("{}", st.text.lines().take(3).collect::<Vec<_>>().join("\n"));
-            assert!(st.is_error || st.text.to_lowercase().contains("cancel"), "{}", st.text);
+            assert!(
+                st.is_error || st.text.to_lowercase().contains("cancel"),
+                "{}",
+                st.text
+            );
             break;
         }
-        assert!(t0.elapsed().as_secs() < 120, "the cancel did not stop the job: {}", st.text);
+        assert!(
+            t0.elapsed().as_secs() < 120,
+            "the cancel did not stop the job: {}",
+            st.text
+        );
         std::thread::sleep(Duration::from_millis(300));
     }
 }

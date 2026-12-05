@@ -238,11 +238,22 @@ fn lofted_analysis(held: [f64; 3], loaded: [f64; 3], pressure: bool) -> Analysis
     let setup = Setup {
         material: by_name("steel S235").unwrap(),
         size,
-        supports: vec![Support { face: fh, x: true, y: true, z: true }],
+        supports: vec![Support {
+            face: fh,
+            x: true,
+            y: true,
+            z: true,
+        }],
         loads: vec![if pressure {
-            Load::Pressure { face: fl, pressure: 1.0 }
+            Load::Pressure {
+                face: fl,
+                pressure: 1.0,
+            }
         } else {
-            Load::Force { face: fl, force: [0.0, 0.0, -100.0] }
+            Load::Force {
+                face: fl,
+                force: [0.0, 0.0, -100.0],
+            }
         }],
         print: None,
         refine: Vec::new(),
@@ -254,12 +265,18 @@ fn lofted_analysis(held: [f64; 3], loaded: [f64; 3], pressure: bool) -> Analysis
 fn a_support_on_a_curved_face_of_a_loft_holds_the_body_and_a_force_on_a_curved_face_is_carried() {
     // the sides held, the end pressed
     let a = lofted_analysis([75.0, 0.0, 6.5], [100.0, 0.0, 0.0], true);
-    println!("sides held, end pressed: reaction {:?} applied {:?}, movement {:.5} mm", a.reaction, a.applied, a.max_displacement);
+    println!(
+        "sides held, end pressed: reaction {:?} applied {:?}, movement {:.5} mm",
+        a.reaction, a.applied, a.max_displacement
+    );
     assert!((a.reaction[0] + a.applied[0]).abs() < 1e-3 * a.applied[0].abs().max(1.0));
     assert!(a.applied[0].abs() > 10.0);
     // the end held, the force on the curved side
     let b = lofted_analysis([0.0, 0.0, 0.0], [75.0, 0.0, 6.5], false);
-    println!("end held, force on the side: reaction {:?} applied {:?}, movement {:.5} mm", b.reaction, b.applied, b.max_displacement);
+    println!(
+        "end held, force on the side: reaction {:?} applied {:?}, movement {:.5} mm",
+        b.reaction, b.applied, b.max_displacement
+    );
     assert!((b.applied[2] + 100.0).abs() < 1e-6);
     assert!((b.reaction[2] - 100.0).abs() < 0.1);
 }
@@ -268,12 +285,18 @@ fn a_support_on_a_curved_face_of_a_loft_holds_the_body_and_a_force_on_a_curved_f
 fn plate_with_holes() -> rolidium_kernel::Solid {
     let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
     let r = s
-        .call_tool("add_box", &json!({"x": 200.0, "y": 30.0, "z": 6.0, "name": "Plate"}))
+        .call_tool(
+            "add_box",
+            &json!({"x": 200.0, "y": 30.0, "z": 6.0, "name": "Plate"}),
+        )
         .unwrap();
     assert!(!r.is_error, "{}", r.text);
     let points: Vec<f64> = (0..30).flat_map(|i| [10.0 + 6.0 * i as f64, 15.0, 6.0]).collect();
     let r = s
-        .call_tool("add_hole", &json!({"points": points, "diameter": 3.0, "through": true}))
+        .call_tool(
+            "add_hole",
+            &json!({"points": points, "diameter": 3.0, "through": true}),
+        )
         .unwrap();
     assert!(!r.is_error, "{}", r.text);
     s.runner.doc.bodies()[0].solid.clone()
@@ -289,7 +312,10 @@ fn one_force_on_thirty_faces_is_one_force_shared_by_their_areas_and_the_reaction
     // a point on the wall of the first hole (radius 1.5 mm, the centre at x = 10, y = 15)
     let wall = face_near(&surface, &index, [11.5, 15.0, 3.0]);
     let like = rolidium_cli::analyze::faces_like(&solid, surface.face_ids(), wall);
-    println!("the wall of the first hole is the face {wall}; {} faces are like it", like.len());
+    println!(
+        "the wall of the first hole is the face {wall}; {} faces are like it",
+        like.len()
+    );
     assert!(like.len() >= 30, "{}", like.len());
     let run = |text: &str| {
         let sf = parse_setup(text).unwrap();
@@ -299,13 +325,25 @@ fn one_force_on_thirty_faces_is_one_force_shared_by_their_areas_and_the_reaction
     let head = "material steel S235\nsize 4\nfix face near 0 15 3\n";
     // 300 N in all: the reaction is 300 N, not 30 times as much
     let total = run(&format!("{head}force faces like face {wall} 0 0 -300\n"));
-    println!("one force of 300 N on {} faces: applied {:?}, reaction {:?}", like.len(), total.applied, total.reaction);
+    println!(
+        "one force of 300 N on {} faces: applied {:?}, reaction {:?}",
+        like.len(),
+        total.applied,
+        total.reaction
+    );
     assert!((total.applied[2] + 300.0).abs() < 1e-6, "{:?}", total.applied);
     assert!((total.reaction[2] - 300.0).abs() < 0.5, "{:?}", total.reaction);
     // `each`: 300 N on every face
     let each = run(&format!("{head}force faces like face {wall} 0 0 -300 each\n"));
-    println!("300 N on each of the faces: applied {:?}, reaction {:?}", each.applied, each.reaction);
-    assert!((each.applied[2] + 300.0 * like.len() as f64).abs() < 1e-3, "{:?}", each.applied);
+    println!(
+        "300 N on each of the faces: applied {:?}, reaction {:?}",
+        each.applied, each.reaction
+    );
+    assert!(
+        (each.applied[2] + 300.0 * like.len() as f64).abs() < 1e-3,
+        "{:?}",
+        each.applied
+    );
     assert!((each.reaction[2] - 300.0 * like.len() as f64).abs() < 1.0);
 }
 
@@ -320,7 +358,12 @@ fn span_cantilever(shape: rolidium_fea::SpanShape) -> (Analysis, Setup) {
     let setup = Setup {
         material: by_name("steel S235").unwrap(),
         size,
-        supports: vec![Support { face: at([0.0, 5.0, 5.0]), x: true, y: true, z: true }],
+        supports: vec![Support {
+            face: at([0.0, 5.0, 5.0]),
+            x: true,
+            y: true,
+            z: true,
+        }],
         loads: vec![Load::Span {
             faces: vec![at([50.0, 5.0, 10.0])],
             axis: 0,
@@ -349,18 +392,44 @@ fn beam_tip(w: &dyn Fn(f64) -> f64) -> f64 {
 #[test]
 fn a_load_along_the_span_bends_the_cantilever_as_the_beam_theory_says() {
     use rolidium_fea::SpanShape;
-    let cases: Vec<(&str, SpanShape, Box<dyn Fn(f64) -> f64>)> = vec![
+    type Case<'a> = (&'a str, SpanShape, Box<dyn Fn(f64) -> f64>);
+    let cases: Vec<Case> = vec![
         ("uniform", SpanShape::Uniform, Box::new(|_| 1.0)),
-        ("linear to zero at the tip", SpanShape::Linear { tip: 0.0 }, Box::new(|s| 1.0 - s / 100.0)),
-        ("elliptic", SpanShape::Elliptic, Box::new(|s| (1.0 - (s / 100.0).powi(2)).max(0.0).sqrt())),
-        ("a table", SpanShape::Table(vec![(0.0, 1.0), (50.0, 0.8), (100.0, 0.1)]), Box::new(|s| if s < 50.0 { 1.0 - 0.2 * s / 50.0 } else { 0.8 - 0.7 * (s - 50.0) / 50.0 })),
+        (
+            "linear to zero at the tip",
+            SpanShape::Linear { tip: 0.0 },
+            Box::new(|s| 1.0 - s / 100.0),
+        ),
+        (
+            "elliptic",
+            SpanShape::Elliptic,
+            Box::new(|s| (1.0 - (s / 100.0).powi(2)).max(0.0).sqrt()),
+        ),
+        (
+            "a table",
+            SpanShape::Table(vec![(0.0, 1.0), (50.0, 0.8), (100.0, 0.1)]),
+            Box::new(|s| {
+                if s < 50.0 {
+                    1.0 - 0.2 * s / 50.0
+                } else {
+                    0.8 - 0.7 * (s - 50.0) / 50.0
+                }
+            }),
+        ),
     ];
     for (name, shape, w) in cases {
         let (a, _) = span_cantilever(shape);
         let want = beam_tip(&*w);
         let err = (a.max_displacement - want) / want * 100.0;
-        println!("{name}: tip {:.4} mm, beam theory {want:.4} mm, {err:+.2} %; applied {:?}", a.max_displacement, a.applied);
-        assert!((a.applied[2] + 1000.0).abs() < 1e-6, "the total of the load is the total asked for: {:?}", a.applied);
+        println!(
+            "{name}: tip {:.4} mm, beam theory {want:.4} mm, {err:+.2} %; applied {:?}",
+            a.max_displacement, a.applied
+        );
+        assert!(
+            (a.applied[2] + 1000.0).abs() < 1e-6,
+            "the total of the load is the total asked for: {:?}",
+            a.applied
+        );
         assert!(err.abs() < 4.0, "{name}: {err} %");
     }
 }
@@ -374,14 +443,44 @@ fn a_virtual_gauge_reads_the_strain_of_the_beam_and_the_ultimate_reserve_is_coun
     let x: f64 = 20.0;
     let m = q * (100.0 - x).powi(2) / 2.0;
     let want_strain = m * 5.0 / EI * 1e6;
-    let r = gauge_results(&a, &setup, &[Gauge { at: [x, 5.0, 10.0], dir: Some([1.0, 0.0, 0.0]) }]);
+    let r = gauge_results(
+        &a,
+        &setup,
+        &[Gauge {
+            at: [x, 5.0, 10.0],
+            dir: Some([1.0, 0.0, 0.0]),
+        }],
+    );
     let g = &r[0];
-    println!("gauge: {:.0} microstrain, beam theory {want_strain:.0}, stress {:.1} MPa, movement {:?}", g.microstrain.unwrap(), g.stress_along.unwrap(), g.displacement);
-    assert!((g.microstrain.unwrap() - want_strain).abs() / want_strain < 0.08, "{} against {want_strain}", g.microstrain.unwrap());
-    assert!((g.stress_along.unwrap() - want_strain * 1e-6 * 210_000.0).abs() / (want_strain * 1e-6 * 210_000.0) < 0.12);
+    println!(
+        "gauge: {:.0} microstrain, beam theory {want_strain:.0}, stress {:.1} MPa, movement {:?}",
+        g.microstrain.unwrap(),
+        g.stress_along.unwrap(),
+        g.displacement
+    );
+    assert!(
+        (g.microstrain.unwrap() - want_strain).abs() / want_strain < 0.08,
+        "{} against {want_strain}",
+        g.microstrain.unwrap()
+    );
+    assert!(
+        (g.stress_along.unwrap() - want_strain * 1e-6 * 210_000.0).abs() / (want_strain * 1e-6 * 210_000.0)
+            < 0.12
+    );
     // the ultimate reserve: the ultimate strength over 1.5 times the stress that is believed
-    let believed = if a.peak_is_singular { a.max_von_mises_away } else { a.max_von_mises };
+    let believed = if a.peak_is_singular {
+        a.max_von_mises_away
+    } else {
+        a.max_von_mises
+    };
     let want = setup.material.ultimate / (1.5 * believed);
-    assert!((a.safety_ultimate - want).abs() < 1e-9, "{} against {want}", a.safety_ultimate);
-    assert!(a.safety_ultimate < a.safety * setup.material.ultimate / setup.material.yield_strength, "1.5 times the load costs");
+    assert!(
+        (a.safety_ultimate - want).abs() < 1e-9,
+        "{} against {want}",
+        a.safety_ultimate
+    );
+    assert!(
+        a.safety_ultimate < a.safety * setup.material.ultimate / setup.material.yield_strength,
+        "1.5 times the load costs"
+    );
 }

@@ -277,11 +277,24 @@ pub fn render_png(
             .marks
             .iter()
             .filter_map(|(p, min, text, write)| {
-                let (x, y) = rolidium_cli::analyze::project_pixel(&camera, p.to_array(), size[0] as i32, size[1] as i32)?;
+                let (x, y) = rolidium_cli::analyze::project_pixel(
+                    &camera,
+                    p.to_array(),
+                    size[0] as i32,
+                    size[1] as i32,
+                )?;
                 Some(if *min {
-                    Note::MinSafety { x, y, text: text.clone() }
+                    Note::MinSafety {
+                        x,
+                        y,
+                        text: text.clone(),
+                    }
                 } else {
-                    Note::Singular { x, y, text: write.then(|| text.clone()) }
+                    Note::Singular {
+                        x,
+                        y,
+                        text: write.then(|| text.clone()),
+                    }
                 })
             })
             .collect();

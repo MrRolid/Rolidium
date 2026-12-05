@@ -521,7 +521,10 @@ impl Solid {
         let fuzzy_tol = (10.0 * tol).max(2e-3 * (va + vb));
         let fuzzy_ok = |v: f64| {
             let x = implied(v);
-            x.is_finite() && x >= -fuzzy_tol && x <= va.min(vb) + fuzzy_tol && op_volume_ok(op, va, vb, v, fuzzy_tol)
+            x.is_finite()
+                && x >= -fuzzy_tol
+                && x <= va.min(vb) + fuzzy_tol
+                && op_volume_ok(op, va, vb, v, fuzzy_tol)
         };
         // faces that lie on each other (two bodies that touch with a face, a part cut to the shape of its neighbour) make the exact operation fail or give a wrong volume: the same operation with
         // a fuzzy value, so that faces that are within a ten thousandth or a thousandth of a millimetre of each other are taken as one
@@ -544,7 +547,10 @@ impl Solid {
                 break;
             }
             // once a plausible result is there from the smallest value that gave one, a larger one is not tried
-            if alts.iter().any(|(_, r)| r.as_ref().is_ok_and(|r| r.solid.volume().is_ok_and(|v| fuzzy_ok(v)))) {
+            if alts
+                .iter()
+                .any(|(_, r)| r.as_ref().is_ok_and(|r| r.solid.volume().is_ok_and(fuzzy_ok)))
+            {
                 break;
             }
             crate::set_fuzzy_value(fuzzy);
@@ -619,7 +625,10 @@ impl Solid {
         }
         // the exact way failed and the independent one gave nothing (the bodies only touch, their common part is empty): a fuzzy or glued merge whose volume is the sum of the two is the answer
         if op == BooleanOp::Fuse && x1.is_none() && x_other.is_none() {
-            if let Some(i) = candidates.iter().position(|(x, r)| r.is_some() && x.abs() <= 10.0 * tol) {
+            if let Some(i) = candidates
+                .iter()
+                .position(|(x, r)| r.is_some() && x.abs() <= 10.0 * tol)
+            {
                 if let Some(r) = candidates.swap_remove(i).1 {
                     return Ok(r);
                 }

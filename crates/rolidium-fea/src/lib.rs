@@ -16,7 +16,10 @@ pub mod singular;
 pub mod solve;
 pub mod surface;
 
-pub use analysis::{analyze, gauge_results, Analysis, Gauge, GaugeResult, Load, PrintSetup, Setup, SpanShape, Stats, Support, ULTIMATE_FACTOR};
+pub use analysis::{
+    analyze, gauge_results, Analysis, Gauge, GaugeResult, Load, PrintSetup, Setup, SpanShape, Stats, Support,
+    ULTIMATE_FACTOR,
+};
 pub use material::Material;
 pub use mesh::{mesh_body, FeaError, MeshQuality, TetMesh};
 pub use netgen_mesh::mesh_body_netgen;

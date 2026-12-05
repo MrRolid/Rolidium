@@ -9,6 +9,9 @@ use crate::mesh::{jacobian, mesh_body, FeaError, TetMesh, GAUSS_A, GAUSS_B, TET_
 use crate::surface::{cross, dot, len, sub, SurfaceMesh, V3};
 use std::time::Instant;
 
+/// The entries of a part of the matrix (row, column, value).
+type Triplets = Vec<faer::sparse::Triplet<usize, usize, f64>>;
+
 /// The ultimate load over the limit load (the load that is applied is the limit load, the largest that the structure meets in service).
 pub const ULTIMATE_FACTOR: f64 = 1.5;
 
@@ -37,7 +40,11 @@ pub enum SpanShape {
 impl SpanShape {
     /// The relative intensity at the coordinate `c` of a span from `lo` to `hi`.
     pub fn intensity(&self, c: f64, lo: f64, hi: f64) -> f64 {
-        let eta = if hi > lo { ((c - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
+        let eta = if hi > lo {
+            ((c - lo) / (hi - lo)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         match self {
             SpanShape::Uniform => 1.0,
             SpanShape::Linear { tip } => (1.0 + (tip - 1.0) * eta).max(0.0),
@@ -51,7 +58,11 @@ impl SpanShape {
                 }
                 for w in t.windows(2) {
                     if c <= w[1].0 {
-                        let f = if w[1].0 > w[0].0 { (c - w[0].0) / (w[1].0 - w[0].0) } else { 0.0 };
+                        let f = if w[1].0 > w[0].0 {
+                            (c - w[0].0) / (w[1].0 - w[0].0)
+                        } else {
+                            0.0
+                        };
                         return (w[0].1 + (w[1].1 - w[0].1) * f).max(0.0);
                     }
                 }
@@ -71,7 +82,12 @@ pub enum Load {
     ForceMany { faces: Vec<u32>, force: V3 },
     /// A force in newtons that is the TOTAL on the faces of a wing or a beam and varies along the span (the axis `axis`, 0 to 2): the faces are cut into strips across the span, a strip carries the part of the total that
     /// the shape says (`SpanShape`), and inside a strip the force is shared by the area. The load of a wing in a static test is of this kind: the lift per unit of span is not even.
-    Span { faces: Vec<u32>, axis: usize, shape: SpanShape, force: V3 },
+    Span {
+        faces: Vec<u32>,
+        axis: usize,
+        shape: SpanShape,
+        force: V3,
+    },
     /// A force in newtons on an edge or at a point: `curve` is the polyline of the edge (one point: a vertex). It is spread over the surface within half of `width` from it (the size of the contact: a line or
     /// a point that carries a force has an infinite stress in the theory). A `width` that the elements cannot resolve (under two of them) is not believed: the force is spread over the elements next to
     /// the curve and the place is left out of the stress that is believed, like the end of a support.
@@ -629,8 +645,14 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                     }
                 }
             }
-            Load::Span { faces, axis, shape, force: f } => {
-                let tris: Vec<&crate::mesh::BoundaryTri> = mesh.boundary.iter().filter(|b| faces.contains(&b.face)).collect();
+            Load::Span {
+                faces,
+                axis,
+                shape,
+                force: f,
+            } => {
+                let tris: Vec<&crate::mesh::BoundaryTri> =
+                    mesh.boundary.iter().filter(|b| faces.contains(&b.face)).collect();
                 let area_of = |b: &crate::mesh::BoundaryTri| {
                     triangle_area_normal(
                         mesh.nodes[b.nodes[0] as usize],
@@ -640,7 +662,10 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                     .0
                 };
                 let coord = |b: &crate::mesh::BoundaryTri| {
-                    (0..3).map(|k| mesh.nodes[b.nodes[k] as usize][*axis]).sum::<f64>() / 3.0
+                    (0..3)
+                        .map(|k| mesh.nodes[b.nodes[k] as usize][*axis])
+                        .sum::<f64>()
+                        / 3.0
                 };
                 let (mut lo, mut hi) = (f64::MAX, f64::MIN);
                 for b in &tris {
@@ -651,11 +676,17 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                     }
                 }
                 if tris.is_empty() || hi <= lo {
-                    return Err(FeaError::Invalid("The faces of the load along the span have no extent along the axis".into()));
+                    return Err(FeaError::Invalid(
+                        "The faces of the load along the span have no extent along the axis".into(),
+                    ));
                 }
                 // the strips across the span
                 const STRIPS: usize = 48;
-                let strip_of = |c: f64| (((c - lo) / (hi - lo)) * STRIPS as f64).floor().clamp(0.0, STRIPS as f64 - 1.0) as usize;
+                let strip_of = |c: f64| {
+                    (((c - lo) / (hi - lo)) * STRIPS as f64)
+                        .floor()
+                        .clamp(0.0, STRIPS as f64 - 1.0) as usize
+                };
                 let mut strip_area = [0.0f64; STRIPS];
                 for b in &tris {
                     strip_area[strip_of(coord(b))] += area_of(b);
@@ -670,7 +701,9 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                 }
                 let total_w: f64 = weights.iter().sum();
                 if total_w <= 0.0 {
-                    return Err(FeaError::Invalid("The load along the span is zero everywhere on the faces".into()));
+                    return Err(FeaError::Invalid(
+                        "The load along the span is zero everywhere on the faces".into(),
+                    ));
                 }
                 for (b, w) in tris.iter().zip(&weights) {
                     for &n in &b.nodes[3..] {
@@ -773,7 +806,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     // the matrix is put together by several threads, every one for a run of the elements (the parts are joined in the order of the elements, so the sums are the same as on one thread)
     let workers = crate::solve::threads_for_assembly(mesh.tets.len());
     let chunk = mesh.tets.len().div_ceil(workers).max(1);
-    let parts: Vec<Result<Vec<faer::sparse::Triplet<usize, usize, f64>>, FeaError>> = std::thread::scope(|sc| {
+    let parts: Vec<Result<Triplets, FeaError>> = std::thread::scope(|sc| {
         let handles: Vec<_> = mesh
             .tets
             .chunks(chunk)
@@ -809,7 +842,10 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             .collect();
         handles
             .into_iter()
-            .map(|h| h.join().unwrap_or(Err(FeaError::Invalid("A thread of the assembly failed".into()))))
+            .map(|h| {
+                h.join()
+                    .unwrap_or(Err(FeaError::Invalid("A thread of the assembly failed".into())))
+            })
             .collect()
     });
     let mut triplets: Vec<faer::sparse::Triplet<usize, usize, f64>> = Vec::new();
@@ -1171,7 +1207,11 @@ fn singular_places(
         let (a, b, k) = (&pc.a, &pc.b, &pc.kind);
         let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0];
         let found = groups.iter_mut().find(|g| {
-            let c = [g.sum[0] / g.n as f64, g.sum[1] / g.n as f64, g.sum[2] / g.n as f64];
+            let c = [
+                g.sum[0] / g.n as f64,
+                g.sum[1] / g.n as f64,
+                g.sum[2] / g.n as f64,
+            ];
             len(sub(m, c)) <= radius
         });
         match found {
@@ -1196,7 +1236,11 @@ fn singular_places(
     let mut out: Vec<SingularPlace> = groups
         .into_iter()
         .map(|g| {
-            let c = [g.sum[0] / g.n as f64, g.sum[1] / g.n as f64, g.sum[2] / g.n as f64];
+            let c = [
+                g.sum[0] / g.n as f64,
+                g.sum[1] / g.n as f64,
+                g.sum[2] / g.n as f64,
+            ];
             let zone = crate::singular::Zone::new(&g.pieces, false);
             let (mut best, mut at) = (0.0f64, c);
             for (i, p) in nodes.iter().enumerate() {
@@ -1233,7 +1277,6 @@ fn singular_places(
 fn list(v: &[u32]) -> String {
     v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")
 }
-
 
 /// A virtual strain gauge: a point on the part, and the direction in which the strain is read (None: the three directions of the axes and the stress only).
 #[derive(Debug, Clone, PartialEq)]
@@ -1336,12 +1379,22 @@ pub fn gauge_results(a: &Analysis, setup: &Setup, gauges: &[Gauge]) -> Vec<Gauge
         let along = |tensor: &[f64; 6], shear_half: f64, n: V3| -> f64 {
             // the order xx, yy, zz, yz, zx, xy; a shear stored as the engineering one is halved for the tensor
             let (xx, yy, zz) = (tensor[0], tensor[1], tensor[2]);
-            let (yz, zx, xy) = (tensor[3] * shear_half, tensor[4] * shear_half, tensor[5] * shear_half);
-            n[0] * (xx * n[0] + xy * n[1] + zx * n[2]) + n[1] * (xy * n[0] + yy * n[1] + yz * n[2]) + n[2] * (zx * n[0] + yz * n[1] + zz * n[2])
+            let (yz, zx, xy) = (
+                tensor[3] * shear_half,
+                tensor[4] * shear_half,
+                tensor[5] * shear_half,
+            );
+            n[0] * (xx * n[0] + xy * n[1] + zx * n[2])
+                + n[1] * (xy * n[0] + yy * n[1] + yz * n[2])
+                + n[2] * (zx * n[0] + yz * n[1] + zz * n[2])
         };
         let unit = g.dir.map(|v| {
             let l = len(v);
-            if l > 0.0 { [v[0] / l, v[1] / l, v[2] / l] } else { [1.0, 0.0, 0.0] }
+            if l > 0.0 {
+                [v[0] / l, v[1] / l, v[2] / l]
+            } else {
+                [1.0, 0.0, 0.0]
+            }
         });
         out.push(GaugeResult {
             at: g.at,

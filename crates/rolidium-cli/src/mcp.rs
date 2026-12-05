@@ -420,7 +420,11 @@ impl Server {
     /// When the job in the background is done, the server comes back from its thread (with the document as the job left it) and the answer is kept for `job_status`.
     fn bg_poll(&mut self) {
         let done = match &self.bg {
-            Some(job) => job.rx.try_recv().ok().map(|r| (job.tool.clone(), job.started.elapsed().as_secs_f64(), r)),
+            Some(job) => job
+                .rx
+                .try_recv()
+                .ok()
+                .map(|r| (job.tool.clone(), job.started.elapsed().as_secs_f64(), r)),
             None => None,
         };
         if let Some((tool, secs, (server, out))) = done {

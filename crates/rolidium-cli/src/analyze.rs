@@ -98,14 +98,19 @@ fn face_ref(w: &[&str], i: usize, line: usize) -> Result<(FaceRef, usize), Strin
         for part in list.split(',').filter(|p| !p.is_empty()) {
             let bad = || format!("line {line}: '{part}' is not the number of a face or a range such as 9-12");
             if let Some((a, b)) = part.split_once('-') {
-                let (a, b) = (a.parse::<u32>().map_err(|_| bad())?, b.parse::<u32>().map_err(|_| bad())?);
+                let (a, b) = (
+                    a.parse::<u32>().map_err(|_| bad())?,
+                    b.parse::<u32>().map_err(|_| bad())?,
+                );
                 out.extend((a.min(b)..=a.max(b)).map(FaceRef::Id));
             } else {
                 out.push(FaceRef::Id(part.parse::<u32>().map_err(|_| bad())?));
             }
         }
         if out.is_empty() {
-            return Err(format!("line {line}: the numbers of the faces are missing (faces 3,5,9-12)"));
+            return Err(format!(
+                "line {line}: the numbers of the faces are missing (faces 3,5,9-12)"
+            ));
         }
         return Ok((FaceRef::List(out), i + 2));
     }
@@ -327,7 +332,12 @@ fn resolve_face(surface: &SurfaceMesh, index: &SurfaceIndex, f: &FaceRef) -> u32
 }
 
 /// The faces of the body that a reference means (one, several, or all that are like one).
-fn resolve_faces(solid: &rolidium_kernel::Solid, surface: &SurfaceMesh, index: &SurfaceIndex, f: &FaceRef) -> Vec<u32> {
+fn resolve_faces(
+    solid: &rolidium_kernel::Solid,
+    surface: &SurfaceMesh,
+    index: &SurfaceIndex,
+    f: &FaceRef,
+) -> Vec<u32> {
     match f {
         FaceRef::Id(_) | FaceRef::Near(_) => vec![resolve_face(surface, index, f)],
         FaceRef::List(l) => {
@@ -355,11 +365,14 @@ pub fn faces_like(solid: &rolidium_kernel::Solid, ids: Vec<u32>, face: u32) -> V
         if id == face {
             continue;
         }
-        let Ok(i) = solid.face_info(rolidium_kernel::FaceId(id)) else { continue };
+        let Ok(i) = solid.face_info(rolidium_kernel::FaceId(id)) else {
+            continue;
+        };
         if i.kind != base.kind {
             continue;
         }
-        let same_way = i.normal.dot(base.normal).abs() > 0.999_9 || (i.normal.length() < 1e-9 && base.normal.length() < 1e-9);
+        let same_way = i.normal.dot(base.normal).abs() > 0.999_9
+            || (i.normal.length() < 1e-9 && base.normal.length() < 1e-9);
         let same_radius = (i.radius - base.radius).abs() <= 1e-3 * base.radius.abs().max(1.0);
         let plane = matches!(base.kind, rolidium_kernel::FaceKind::Plane);
         // a plane: the normal points the same way (not the opposite: the other side of the body); a round face: the same axis and radius
@@ -417,9 +430,9 @@ pub fn gauge_text(a: &Analysis, setup: &Setup, gauges: &[rolidium_fea::Gauge]) -
     }
     let _ = writeln!(t, "Virtual strain gauges (the strain from the movement of the nodes of the element at the point, the stress from the smoothed field; at the limit load):");
     for (i, g) in rolidium_fea::gauge_results(a, setup, gauges).iter().enumerate() {
-        let dir = g
-            .dir
-            .map_or(String::new(), |d| format!(" along ({:.2}, {:.2}, {:.2})", d[0], d[1], d[2]));
+        let dir = g.dir.map_or(String::new(), |d| {
+            format!(" along ({:.2}, {:.2}, {:.2})", d[0], d[1], d[2])
+        });
         let _ = writeln!(
             t,
             "  gauge {} at ({:.1}, {:.1}, {:.1}){dir}: {}stress {:.1} MPa{}, von Mises {:.1} MPa, movement ({:.4}, {:.4}, {:.4}) mm, strain xx {:.0} yy {:.0} zz {:.0} microstrain{}",
@@ -628,7 +641,11 @@ impl ResultSurface {
                     let lerp = |x: f64, y: f64| x + (y - x) * f;
                     let pos = [lerp(pi[0], pj[0]), lerp(pi[1], pj[1]), lerp(pi[2], pj[2])];
                     let u = |k: usize, m: usize| a.displacement[3 * c[k] as usize + m];
-                    let mov = [lerp(u(i, 0), u(j, 0)), lerp(u(i, 1), u(j, 1)), lerp(u(i, 2), u(j, 2))];
+                    let mov = [
+                        lerp(u(i, 0), u(j, 0)),
+                        lerp(u(i, 1), u(j, 1)),
+                        lerp(u(i, 2), u(j, 2)),
+                    ];
                     let v = lerp(a.von_mises[c[i] as usize], a.von_mises[c[j] as usize]);
                     pts.push((pos, mov, v));
                 }
@@ -1170,23 +1187,44 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
                 let word = l.get("shape").and_then(|x| x.as_str()).unwrap_or("uniform");
                 let w: Vec<&str> = word.split_whitespace().collect();
                 let shape = match w.first().copied() {
-                    Some("linear") => rolidium_fea::SpanShape::Linear { tip: w.get(1).and_then(|t| t.parse().ok()).unwrap_or(0.0) },
+                    Some("linear") => rolidium_fea::SpanShape::Linear {
+                        tip: w.get(1).and_then(|t| t.parse().ok()).unwrap_or(0.0),
+                    },
                     Some("elliptic") => rolidium_fea::SpanShape::Elliptic,
                     Some("table") => {
                         let mut t: Vec<(f64, f64)> = w
                             .get(1)
-                            .map(|s| s.split(',').filter_map(|p| p.split_once(':')).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect())
+                            .map(|s| {
+                                s.split(',')
+                                    .filter_map(|p| p.split_once(':'))
+                                    .filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+                                    .collect()
+                            })
                             .unwrap_or_default();
                         t.sort_by(|a, b| a.0.total_cmp(&b.0));
                         rolidium_fea::SpanShape::Table(t)
                     }
                     _ => rolidium_fea::SpanShape::Uniform,
                 };
-                sf.loads.push((face_ref, LoadKind::Span { axis, shape, force: force_vector()? }));
+                sf.loads.push((
+                    face_ref,
+                    LoadKind::Span {
+                        axis,
+                        shape,
+                        force: force_vector()?,
+                    },
+                ));
             }
             Some("force") => {
                 let v = force_vector()?;
-                sf.loads.push((face_ref, if each { LoadKind::ForceEach(v) } else { LoadKind::Force(v) }));
+                sf.loads.push((
+                    face_ref,
+                    if each {
+                        LoadKind::ForceEach(v)
+                    } else {
+                        LoadKind::Force(v)
+                    },
+                ));
             }
             Some("pressure") => sf.loads.push((
                 face_ref,
@@ -1200,8 +1238,17 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
             let at = g.get("at").and_then(|a| a.as_array()).filter(|a| a.len() == 3);
             let dir = g.get("dir").and_then(|a| a.as_array()).filter(|a| a.len() == 3);
             if let Some(at) = at {
-                let n = |a: &Vec<serde_json::Value>| [a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0), a[2].as_f64().unwrap_or(0.0)];
-                sf.gauges.push(rolidium_fea::Gauge { at: n(at), dir: dir.map(n) });
+                let n = |a: &Vec<serde_json::Value>| {
+                    [
+                        a[0].as_f64().unwrap_or(0.0),
+                        a[1].as_f64().unwrap_or(0.0),
+                        a[2].as_f64().unwrap_or(0.0),
+                    ]
+                };
+                sf.gauges.push(rolidium_fea::Gauge {
+                    at: n(at),
+                    dir: dir.map(n),
+                });
             }
         }
     }
@@ -1269,7 +1316,11 @@ pub fn solve_settled_with(
     let first = loop {
         if let Some(r) = &options.resume {
             // going on: the meshes that are there stay, the first mesh is not made again
-            let (sz, a, s) = r.levels.first().cloned().ok_or("There is nothing to go on from")?;
+            let (sz, a, s) = r
+                .levels
+                .first()
+                .cloned()
+                .ok_or("There is nothing to go on from")?;
             break (a, s, sz);
         }
         progress(&format!("mesh|{size:.2}"));
@@ -1300,7 +1351,11 @@ pub fn solve_settled_with(
     if !quick {
         let mut verdict: Option<String> = None;
         // the places that are finer, from every round (a place that was finer stays so)
-        let mut refine: Vec<[f64; 4]> = options.resume.as_ref().map(|r| r.refine.clone()).unwrap_or_default();
+        let mut refine: Vec<[f64; 4]> = options
+            .resume
+            .as_ref()
+            .map(|r| r.refine.clone())
+            .unwrap_or_default();
         let done_rounds = levels.len() - 1;
         for round in (done_rounds + 1)..=(done_rounds + MAX_ROUNDS) {
             let last = &levels.last().unwrap().1;
@@ -1334,7 +1389,11 @@ pub fn solve_settled_with(
                 settled_flag = Some(false);
                 break;
             }
-            progress(&format!("round|{round}|{}|{}", done_rounds + MAX_ROUNDS, refine.len()));
+            progress(&format!(
+                "round|{round}|{}|{}",
+                done_rounds + MAX_ROUNDS,
+                refine.len()
+            ));
             match solve_at(sf, solid, size, &refine, stop) {
                 Ok((a2, s2)) => levels.push((size, a2, s2)),
                 Err(e) if e.contains("Cancelled") => return Err(e),
@@ -1448,10 +1507,10 @@ pub fn request_analysis_cancel() {
 
 /// A copy of the analysis of the last `analyze` (the finest mesh), for `render_view` with `result` (it stays: the window takes its own with `take_last_result`).
 pub fn last_analysis() -> Option<Analysis> {
-    LAST_RESULT
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().and_then(|l| l.settled.levels.last().map(|x| x.1.clone())))
+    LAST_RESULT.lock().ok().and_then(|g| {
+        g.as_ref()
+            .and_then(|l| l.settled.levels.last().map(|x| x.1.clone()))
+    })
 }
 
 pub fn take_last_result() -> Option<LastResult> {
@@ -1470,7 +1529,10 @@ fn analyze_tail(
     let quick = args.get("quick").and_then(|v| v.as_bool()).unwrap_or(false);
     let started = std::time::Instant::now();
     let options = SettleOptions {
-        limit_s: args.get("check_seconds").and_then(|v| v.as_f64()).filter(|v| *v > 0.0),
+        limit_s: args
+            .get("check_seconds")
+            .and_then(|v| v.as_f64())
+            .filter(|v| *v > 0.0),
         resume: None,
     };
     let settled = solve_settled_with(

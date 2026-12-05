@@ -186,7 +186,9 @@ pub fn threads_for_assembly(elements: usize) -> usize {
     if elements < 2000 {
         return 1;
     }
-    std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8)
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 8)
 }
 
 /// The time of the stages of one solution (seconds) and the threads that the library was allowed.

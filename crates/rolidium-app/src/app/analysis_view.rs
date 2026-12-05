@@ -214,7 +214,12 @@ impl App {
         };
         for (i, l) in a.saved.loads.iter().enumerate() {
             match l {
-                LoadSpec::Force { faces, newtons, dir, each } => {
+                LoadSpec::Force {
+                    faces,
+                    newtons,
+                    dir,
+                    each,
+                } => {
                     let d = Vec3::new(dir[0] as f32, dir[1] as f32, dir[2] as f32).normalize_or_zero();
                     for (k, face) in faces.iter().enumerate() {
                         let Some((fid, n)) = self.analysis_face_at(face.body, face.point) else {
@@ -229,14 +234,26 @@ impl App {
                         // the first arrow can be aimed and carries the number; the others show where the force acts (the labels are the total, or the force on each)
                         if k == 0 {
                             let _ = each;
-                            self.force_arrow(i, at, d, n, len, *newtons, &mut loads, &mut labels, &mut handles);
+                            self.force_arrow(
+                                i,
+                                at,
+                                d,
+                                n,
+                                len,
+                                *newtons,
+                                &mut loads,
+                                &mut labels,
+                                &mut handles,
+                            );
                         } else {
                             let tail = at - d * len;
                             arrow(tail, at, FORCE_COLOR, &mut loads);
                         }
                     }
                 }
-                LoadSpec::Span { faces, newtons, dir, .. } => {
+                LoadSpec::Span {
+                    faces, newtons, dir, ..
+                } => {
                     // an arrow at the middle of every face; the first carries the number
                     let d = Vec3::new(dir[0] as f32, dir[1] as f32, dir[2] as f32).normalize_or_zero();
                     for (k, face) in faces.iter().enumerate() {
@@ -246,7 +263,17 @@ impl App {
                         let diag = self.analysis_diag(face.body);
                         for (j, (at, _)) in self.analysis_samples(face.body, fid, 6).into_iter().enumerate() {
                             if k == 0 && j == 0 {
-                                self.force_arrow(i, at, d, n, diag * 0.18, *newtons, &mut loads, &mut labels, &mut handles);
+                                self.force_arrow(
+                                    i,
+                                    at,
+                                    d,
+                                    n,
+                                    diag * 0.18,
+                                    *newtons,
+                                    &mut loads,
+                                    &mut labels,
+                                    &mut handles,
+                                );
                             } else {
                                 arrow(at - d * diag * 0.12, at, FORCE_COLOR, &mut loads);
                             }
@@ -259,7 +286,8 @@ impl App {
                             continue;
                         };
                         let diag = self.analysis_diag(face.body);
-                        let samples = self.analysis_samples(face.body, fid, if faces.len() > 6 { 2 } else { 5 });
+                        let samples =
+                            self.analysis_samples(face.body, fid, if faces.len() > 6 { 2 } else { 5 });
                         for (p, n) in &samples {
                             // a pressure presses on the face (a negative one pulls): the arrows point into the part, or away from it
                             let (tail, tip) = if *mpa > 0.0 {
@@ -465,7 +493,12 @@ impl App {
                 let write = min || std::mem::take(&mut first);
                 // the short name for a picture (the long sentence is for the view of the window)
                 let short = m.text.split(':').next().unwrap_or(&m.text).trim().to_string();
-                (pos(m.vertex), min, if min { m.text.clone() } else { short }, write)
+                (
+                    pos(m.vertex),
+                    min,
+                    if min { m.text.clone() } else { short },
+                    write,
+                )
             })
             .collect();
         Some(crate::worker::ResultNotes {
@@ -565,7 +598,10 @@ impl App {
         let has_view = self.analysis.view.is_some();
         let painter = ui.painter().with_clip_rect(rect);
         // the places that texts must not cover: the marks of the singular places and of the smallest safety, and the texts that are written (the buttons are in the corner)
-        let mut taken: Vec<Rect> = vec![Rect::from_min_size(rect.min + Vec2::new(8.0, 8.0), Vec2::new(300.0, 70.0))];
+        let mut taken: Vec<Rect> = vec![Rect::from_min_size(
+            rect.min + Vec2::new(8.0, 8.0),
+            Vec2::new(300.0, 70.0),
+        )];
         if self.analysis.view.is_some() {
             taken.push(Rect::from_min_size(
                 Pos2::new(rect.max.x - 135.0, rect.center().y - rect.height() * 0.25),
@@ -575,7 +611,8 @@ impl App {
         if let Some(v) = &self.analysis.view {
             let scale = self.analysis_scale(ctx);
             for m in &v.markers {
-                let p = Vec3::from(v.surface.draw.positions[m.vertex]) + Vec3::from(v.surface.draw.movements[m.vertex]) * scale;
+                let p = Vec3::from(v.surface.draw.positions[m.vertex])
+                    + Vec3::from(v.surface.draw.movements[m.vertex]) * scale;
                 if let Some(s) = self.project(p, rect) {
                     taken.push(Rect::from_center_size(s, Vec2::splat(26.0)));
                 }
@@ -711,7 +748,15 @@ impl App {
                 MarkerKind::MinSafety => {
                     painter.circle_stroke(s, 8.0, Stroke::new(2.5, crate::theme::rgb(255, 255, 255)));
                     painter.circle_stroke(s, 10.5, Stroke::new(1.5, crate::theme::rgb(20, 20, 20)));
-                    place_text(&painter, &mut taken, rect, s, &m.text, &font, crate::theme::rgb(255, 255, 255));
+                    place_text(
+                        &painter,
+                        &mut taken,
+                        rect,
+                        s,
+                        &m.text,
+                        &font,
+                        crate::theme::rgb(255, 255, 255),
+                    );
                 }
                 MarkerKind::Singular => {
                     let tri = [
@@ -736,7 +781,15 @@ impl App {
                     } else if first_singular {
                         // the first one says in the view what it is, the others when the pointer is on them
                         first_singular = false;
-                        place_text(&painter, &mut taken, rect, s, &m.text, &font, crate::theme::rgb(255, 224, 120));
+                        place_text(
+                            &painter,
+                            &mut taken,
+                            rect,
+                            s,
+                            &m.text,
+                            &font,
+                            crate::theme::rgb(255, 224, 120),
+                        );
                     }
                 }
             }
@@ -749,15 +802,38 @@ impl App {
                     .saved
                     .gauges
                     .iter()
-                    .map(|g| rolidium_fea::Gauge { at: g.at, dir: Some(g.dir) })
+                    .map(|g| rolidium_fea::Gauge {
+                        at: g.at,
+                        dir: Some(g.dir),
+                    })
                     .collect();
                 for (i, g) in rolidium_fea::gauge_results(an, setup, &list).iter().enumerate() {
-                    let at = Vec3::new(g.at[0] as f32, g.at[1] as f32, g.at[2] as f32) + Vec3::new(g.displacement[0] as f32, g.displacement[1] as f32, g.displacement[2] as f32) * scale;
+                    let at = Vec3::new(g.at[0] as f32, g.at[1] as f32, g.at[2] as f32)
+                        + Vec3::new(
+                            g.displacement[0] as f32,
+                            g.displacement[1] as f32,
+                            g.displacement[2] as f32,
+                        ) * scale;
                     if let Some(s) = self.project(at, rect) {
                         painter.circle_stroke(s, 6.0, Stroke::new(2.0, crate::theme::rgb(80, 230, 255)));
                         painter.circle_filled(s, 2.0, crate::theme::rgb(80, 230, 255));
-                        let text = format!("G{} {}", i + 1, g.microstrain.map_or(format!("{:.1} MPa", g.von_mises), |m| format!("{m:.0} \u{b5}\u{3b5}")));
-                        place_text(&painter, &mut taken, rect, s, &text, &font, crate::theme::rgb(120, 235, 255));
+                        let text = format!(
+                            "G{} {}",
+                            i + 1,
+                            g.microstrain
+                                .map_or(format!("{:.1} MPa", g.von_mises), |m| format!(
+                                    "{m:.0} \u{b5}\u{3b5}"
+                                ))
+                        );
+                        place_text(
+                            &painter,
+                            &mut taken,
+                            rect,
+                            s,
+                            &text,
+                            &font,
+                            crate::theme::rgb(120, 235, 255),
+                        );
                     }
                 }
             }
@@ -851,7 +927,9 @@ impl App {
         }
         let d = [dir[0] / l, dir[1] / l, dir[2] / l];
         match self.analysis.saved.loads.get_mut(i) {
-            Some(LoadSpec::Force { dir, .. }) | Some(LoadSpec::Near { dir, .. }) | Some(LoadSpec::Span { dir, .. }) => *dir = d,
+            Some(LoadSpec::Force { dir, .. })
+            | Some(LoadSpec::Near { dir, .. })
+            | Some(LoadSpec::Span { dir, .. }) => *dir = d,
             _ => {}
         }
         self.layers_changed = true;
@@ -869,7 +947,6 @@ impl App {
         h.finish()
     }
 }
-
 
 /// Writes a text near `anchor` where it does not cover the marks and the texts that are already there (`taken`): the first of the places right, left, above and below it that is free and inside `bounds`.
 fn place_text(
@@ -902,5 +979,12 @@ fn place_text(
         }
     }
     taken.push(chosen);
-    crate::viewlabel::text(painter, chosen.min + Vec2::new(4.0, 2.0), egui::Align2::LEFT_TOP, text, font.clone(), color);
+    crate::viewlabel::text(
+        painter,
+        chosen.min + Vec2::new(4.0, 2.0),
+        egui::Align2::LEFT_TOP,
+        text,
+        font.clone(),
+        color,
+    );
 }

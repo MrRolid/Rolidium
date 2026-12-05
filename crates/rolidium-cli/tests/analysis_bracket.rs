@@ -167,15 +167,29 @@ fn the_bend_of_the_bracket_is_not_taken_for_a_singular_place() {
         // no place twice
         for (i, p) in a.singular.iter().enumerate() {
             for q in &a.singular[i + 1..] {
-                let d = ((p.at[0] - q.at[0]).powi(2) + (p.at[1] - q.at[1]).powi(2) + (p.at[2] - q.at[2]).powi(2)).sqrt();
+                let d =
+                    ((p.at[0] - q.at[0]).powi(2) + (p.at[1] - q.at[1]).powi(2) + (p.at[2] - q.at[2]).powi(2))
+                        .sqrt();
                 assert!(d > 1e-6, "twice: {:?}", p.at);
             }
         }
     }
     let (c, f) = (
-        if coarse.peak_is_singular { coarse.max_von_mises_away } else { coarse.max_von_mises },
-        if fine.peak_is_singular { fine.max_von_mises_away } else { fine.max_von_mises },
+        if coarse.peak_is_singular {
+            coarse.max_von_mises_away
+        } else {
+            coarse.max_von_mises
+        },
+        if fine.peak_is_singular {
+            fine.max_von_mises_away
+        } else {
+            fine.max_von_mises
+        },
     );
     assert!((c - f).abs() / f < 0.25, "3 mm {c}, 1.5 mm {f}");
-    assert!(coarse.safety < 30.0, "the safety of the bend is about 19: {}", coarse.safety);
+    assert!(
+        coarse.safety < 30.0,
+        "the safety of the bend is about 19: {}",
+        coarse.safety
+    );
 }

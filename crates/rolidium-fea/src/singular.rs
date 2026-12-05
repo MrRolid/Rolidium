@@ -64,7 +64,11 @@ pub fn reach_for(size: f64, thickness: f64) -> f64 {
 fn thickness_at(surface: &SurfaceMesh, at: V3, n1: V3, n2: V3, eps: f64, diag: f64) -> f64 {
     let sum = [n1[0] + n2[0], n1[1] + n2[1], n1[2] + n2[2]];
     let l = len(sum);
-    let bis = if l > 1e-6 { mul(sum, -1.0 / l) } else { mul(n1, -1.0) };
+    let bis = if l > 1e-6 {
+        mul(sum, -1.0 / l)
+    } else {
+        mul(n1, -1.0)
+    };
     let tilt = |n: V3| {
         let d = [
             -n[0] + 0.15 * bis[0],
@@ -195,9 +199,9 @@ pub fn singular_pieces(surface: &SurfaceMesh, held: &[u32], size: f64) -> Vec<Pi
                 (mid[1] / (3.0 * size)).floor() as i64,
                 (mid[2] / (3.0 * size)).floor() as i64,
             ];
-            let thick = *thickness.entry(cell).or_insert_with(|| {
-                thickness_at(surface, mid, n1, n2, 0.05 * size, diag)
-            });
+            let thick = *thickness
+                .entry(cell)
+                .or_insert_with(|| thickness_at(surface, mid, n1, n2, 0.05 * size, diag));
             out.push(Piece {
                 a: p0,
                 b: p1,
@@ -220,11 +224,7 @@ impl Zone {
     /// The zone of the reach of every piece (`wide`: of its wide reach).
     pub fn new(pieces: &[Piece], wide: bool) -> Zone {
         let reach_of = |p: &Piece| if wide { p.wide } else { p.reach };
-        let cell = pieces
-            .iter()
-            .map(reach_of)
-            .fold(0.0f64, f64::max)
-            .max(1e-9);
+        let cell = pieces.iter().map(reach_of).fold(0.0f64, f64::max).max(1e-9);
         let mut grid: HashMap<[i64; 3], Vec<(V3, V3, f64)>> = HashMap::new();
         let cell_of = |p: V3| {
             [

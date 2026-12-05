@@ -34,9 +34,11 @@ fn the_picture_of_the_stress_has_the_scale_and_the_marks() {
     println!("bottom of the scale: {r} {g} {b}");
     assert!(b > 180 && r < 60, "{r} {g} {b}");
     // some white pixels of the numbers beside the bar
-    let ink = (0..60).flat_map(|dx| (top_y - 20..top_y + 20).map(move |y| (bar_x + 20 + dx, y))).filter(|(x, y)| {
-        let (r, g, b) = px(*x, *y);
-        r > 220 && g > 220 && b > 220
-    });
+    let ink = (0..60)
+        .flat_map(|dx| (top_y - 20..top_y + 20).map(move |y| (bar_x + 20 + dx, y)))
+        .filter(|(x, y)| {
+            let (r, g, b) = px(*x, *y);
+            r > 220 && g > 220 && b > 220
+        });
     assert!(ink.count() > 10, "no numbers by the scale");
 }
