@@ -106,3 +106,27 @@ fn the_tools_of_the_mcp_that_look_do_not_write_the_file() {
     call(&mut s, "add_box", json!({"x": 5, "y": 5, "z": 5}));
     assert!(fingerprint(&f) == before, "an edit wrote the file before `save`");
 }
+
+/// A copy of the model that was written by mistake by a command that only looked (a private file: `ROLIDIUM_TEST_TUNNEL`): it opens, is one valid closed solid with 328 faces and the volume of the original, and
+/// reading it again does not change the file.
+#[test]
+fn the_model_of_the_tunnel_is_one_valid_closed_solid_and_reading_does_not_change_it() {
+    let Ok(p) = std::env::var("ROLIDIUM_TEST_TUNNEL") else {
+        eprintln!("ROLIDIUM_TEST_TUNNEL is not set: skipped");
+        return;
+    };
+    let path = PathBuf::from(p);
+    let before = fingerprint(&path);
+    let mut s = Server::new(None, Duration::from_secs(300)).unwrap();
+    s.runner.open_file(&path).unwrap();
+    assert_eq!(s.runner.doc.bodies().len(), 1);
+    let b = &s.runner.doc.bodies()[0];
+    assert!(b.solid.is_valid(), "the body is a valid solid");
+    assert_eq!(b.solid.face_count(), 328);
+    let v = b.solid.volume().unwrap();
+    assert!((v - 158_674.343).abs() < 0.01, "volume {v}");
+    let t = call(&mut s, "check_topology", json!({}));
+    eprintln!("{t}");
+    assert!(t.to_lowercase().contains("closed"), "{t}");
+    assert!(fingerprint(&path) == before, "reading changed the file");
+}
