@@ -1,4 +1,4 @@
-# A cantilever beam: held at the end x = 0, 100 N across the end x = 100 (rolidium cli run beam-build.txt --file beam.rolidium)
+# A cantilever beam: held at the end x = 0, 100 N across the end x = 100 (rolidium cli run beam-build.txt --file beam.rolidium --save)
 model beam.rolidium
 material steel S235
 size 2.5

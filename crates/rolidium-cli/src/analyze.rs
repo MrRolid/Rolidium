@@ -157,11 +157,45 @@ fn face_ref_single(w: &[&str], i: usize, line: usize) -> Result<(FaceRef, usize)
     }
 }
 
+/// The size of a unit of force in newtons (`N`, `kN`, `MN`), or of pressure in MPa (`Pa`, `kPa`, `MPa`); the names are not case sensitive but the M of mega and m of milli are told apart by the unit.
+pub fn unit_factor(unit: &str, pressure: bool) -> Option<f64> {
+    let u = unit.trim();
+    if pressure {
+        match u {
+            "Pa" | "pa" => Some(1.0e-6),
+            "kPa" | "kpa" => Some(1.0e-3),
+            "MPa" | "mpa" => Some(1.0),
+            _ => None,
+        }
+    } else {
+        match u {
+            "N" | "n" => Some(1.0),
+            "kN" | "kn" => Some(1.0e3),
+            "MN" | "mn" => Some(1.0e6),
+            _ => None,
+        }
+    }
+}
+
+/// The loads of the setup in the base units (newtons, MPa) from the ones that were given in `force_factor` newtons and `pressure_factor` MPa.
+fn scale_loads(s: &mut SetupFile, force_factor: f64, pressure_factor: f64) {
+    let mul = |v: &mut [f64; 3]| v.iter_mut().for_each(|c| *c *= force_factor);
+    for (_, k) in &mut s.loads {
+        match k {
+            LoadKind::Force(v) | LoadKind::ForceEach(v) => mul(v),
+            LoadKind::Span { force, .. } | LoadKind::Near { force, .. } => mul(force),
+            LoadKind::ForceNormal { newtons, .. } => *newtons *= force_factor,
+            LoadKind::Pressure(p) => *p *= pressure_factor,
+        }
+    }
+}
+
 pub fn parse_setup(text: &str) -> Result<SetupFile, String> {
     let mut s = SetupFile {
         body: 1,
         ..Default::default()
     };
+    let (mut force_unit, mut pressure_unit) = (1.0f64, 1.0f64);
     for (n, raw) in text.lines().enumerate() {
         let line = n + 1;
         let t = raw.split('#').next().unwrap_or("").trim();
@@ -338,9 +372,25 @@ pub fn parse_setup(text: &str) -> Result<SetupFile, String> {
                     w.get(4).map_or(Ok(720.0), |_| num(&w, 4, line))? as u32,
                 ));
             }
-            other => return Err(format!("line {line}: '{other}' is not a line of the setup (model, body, material, size, fix, force, pressure, print, image)")),
+            "unit" => {
+                // unit force N|kN|MN   /   unit pressure Pa|kPa|MPa: the numbers of the forces and the pressures of the whole setup are in that unit (the file keeps newtons and MPa)
+                let (kind, name) = (w.get(1).copied().unwrap_or(""), w.get(2).copied().unwrap_or(""));
+                match kind {
+                    "force" => {
+                        force_unit = unit_factor(name, false)
+                            .ok_or_else(|| format!("line {line}: the unit of a force is N, kN or MN (not '{name}')"))?
+                    }
+                    "pressure" => {
+                        pressure_unit = unit_factor(name, true)
+                            .ok_or_else(|| format!("line {line}: the unit of a pressure is Pa, kPa or MPa (not '{name}')"))?
+                    }
+                    _ => return Err(format!("line {line}: `unit force N|kN|MN` or `unit pressure Pa|kPa|MPa` is expected")),
+                }
+            }
+            other => return Err(format!("line {line}: '{other}' is not a line of the setup (model, body, material, size, fix, force, pressure, print, image, unit)")),
         }
     }
+    scale_loads(&mut s, force_unit, pressure_unit);
     Ok(s)
 }
 
@@ -376,7 +426,12 @@ fn resolve_face(surface: &SurfaceMesh, index: &SurfaceIndex, f: &FaceRef) -> u32
 }
 
 /// A point on a face of a mesh that is shown and the way the face faces there, for the reference of a setup: the middle of the largest triangle of the face (a triangle in the middle of the face, not a sliver at its edge).
-pub fn face_reference(positions: &[glam::Vec3], indices: &[u32], tri_face: &[u32], face: u32) -> Option<([f64; 3], [f64; 3])> {
+pub fn face_reference(
+    positions: &[glam::Vec3],
+    indices: &[u32],
+    tri_face: &[u32],
+    face: u32,
+) -> Option<([f64; 3], [f64; 3])> {
     let mut best: Option<(f64, [f64; 3], [f64; 3])> = None;
     for (t, f) in tri_face.iter().enumerate() {
         if *f != face {
@@ -389,12 +444,20 @@ pub fn face_reference(positions: &[glam::Vec3], indices: &[u32], tri_face: &[u32
         let (a, b, c) = (p(0), p(1), p(2));
         let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        let n = [
+            u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0],
+        ];
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         if l > 0.0 && best.as_ref().is_none_or(|x| l > x.0) {
             best = Some((
                 l,
-                [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0],
+                [
+                    (a[0] + b[0] + c[0]) / 3.0,
+                    (a[1] + b[1] + c[1]) / 3.0,
+                    (a[2] + b[2] + c[2]) / 3.0,
+                ],
                 [n[0] / l, n[1] / l, n[2] / l],
             ));
         }
@@ -403,19 +466,34 @@ pub fn face_reference(positions: &[glam::Vec3], indices: &[u32], tri_face: &[u32
 }
 
 /// The distance and the cosine of the angle between the way the reference faces and the way the surface faces at its nearest point.
-pub fn reference_fit(surface: &SurfaceMesh, index: &SurfaceIndex, point: [f64; 3], normal: [f64; 3]) -> (u32, f64, f64) {
+pub fn reference_fit(
+    surface: &SurfaceMesh,
+    index: &SurfaceIndex,
+    point: [f64; 3],
+    normal: [f64; 3],
+) -> (u32, f64, f64) {
     let (_, t, d) = index.closest(point);
     let n = surface.tri(t as usize);
     let a = [n[1][0] - n[0][0], n[1][1] - n[0][1], n[1][2] - n[0][2]];
     let b = [n[2][0] - n[0][0], n[2][1] - n[0][1], n[2][2] - n[0][2]];
-    let c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let c = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
     let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-300);
     let cos = (c[0] * normal[0] + c[1] * normal[1] + c[2] * normal[2]) / l;
     (surface.face_of_tri[t as usize], d, cos)
 }
 
 /// The face that a reference (a point and the way it faces) leads to on the mesh of the surface, `None` when the body is not there any more (the point is off the surface or the surface faces another way).
-pub fn face_found(surface: &SurfaceMesh, index: &SurfaceIndex, point: [f64; 3], normal: [f64; 3], size: f64) -> Option<u32> {
+pub fn face_found(
+    surface: &SurfaceMesh,
+    index: &SurfaceIndex,
+    point: [f64; 3],
+    normal: [f64; 3],
+    size: f64,
+) -> Option<u32> {
     let (face, d, cos) = reference_fit(surface, index, point, normal);
     (d <= reference_tolerance(size) && cos >= 0.7).then_some(face)
 }
@@ -810,6 +888,7 @@ pub fn stress_image_with(a: &Analysis, view: &str, w: u32, h: u32, exaggeration:
         a.peak_is_singular,
         &notes,
     );
+    crate::picture_text::draw_disclaimer(&mut rgba, w as i32, h as i32, crate::verdict::DISCLAIMER);
     rgba
 }
 
@@ -1033,14 +1112,33 @@ fn believed_at(a: &Analysis) -> [f64; 3] {
 }
 
 pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String {
+    report_with(a, setup, body_name, size, None)
+}
+
+/// The text of a result; `settled` is what the check of the settling found (`None`: it was not made).
+pub fn report_with(a: &Analysis, setup: &Setup, body_name: &str, size: f64, settled: Option<bool>) -> String {
+    report_text(a, setup, body_name, size, Some(settled))
+}
+
+/// The text of a result; `verdict` is the verdict lines at the top (`Some(settled)`) or none (the caller put them elsewhere).
+fn report_text(
+    a: &Analysis,
+    setup: &Setup,
+    body_name: &str,
+    size: f64,
+    verdict: Option<Option<bool>>,
+) -> String {
     use std::fmt::Write;
     let m = &setup.material;
     let mut t = String::new();
     let _ = writeln!(t, "Strength analysis (a prototype, linear, one material, ideal connections: an estimate, see docs/SIMULATION.md)");
+    if let Some(settled) = verdict {
+        t.push_str(&crate::verdict::verdict(a, setup, settled).text());
+    }
     let _ = writeln!(
         t,
-        "Body: {body_name}. Material: {} (E {} MPa, nu {}, yield {} MPa; {})",
-        m.name, m.e, m.nu, m.yield_strength, m.source
+        "Body: {body_name}. Material: {} (E {} MPa, nu {}, yield strength {} MPa, ultimate strength {} MPa; {})",
+        m.name, m.e, m.nu, m.yield_strength, m.ultimate, m.source
     );
     let s = &a.stats;
     let _ = writeln!(
@@ -1144,8 +1242,11 @@ pub fn report(a: &Analysis, setup: &Setup, body_name: &str, size: f64) -> String
     }
     let _ = writeln!(
         t,
-        "Check: the forces that act ({:.3}, {:.3}, {:.3}) N and the reactions of the supports ({:.3}, {:.3}, {:.3}) N",
-        a.applied[0], a.applied[1], a.applied[2], a.reaction[0], a.reaction[1], a.reaction[2]
+        "Check: the forces that act ({:.3}, {:.3}, {:.3}) N ({}) and the reactions of the supports ({:.3}, {:.3}, {:.3}) N ({})",
+        a.applied[0], a.applied[1], a.applied[2],
+        crate::verdict::force_text((a.applied[0].powi(2) + a.applied[1].powi(2) + a.applied[2].powi(2)).sqrt()),
+        a.reaction[0], a.reaction[1], a.reaction[2],
+        crate::verdict::force_text((a.reaction[0].powi(2) + a.reaction[1].powi(2) + a.reaction[2].powi(2)).sqrt())
     );
     if m.printed {
         let _ = writeln!(
@@ -1330,16 +1431,17 @@ pub struct Forecast {
 }
 
 pub fn forecast(solid: &rolidium_kernel::Solid, size: f64) -> Result<Forecast, String> {
-    let volume = solid.props().map_err(|e| e.to_string())?.volume.abs();
-    let elements = rolidium_fea::machine::estimate_elements(volume, size);
+    let volume = solid.volume().map_err(|e| e.to_string())?.abs();
+    let surface = surface_of(solid, size)?;
+    let elements = rolidium_fea::netgen_mesh::estimate_elements(&surface, volume, size);
     let threads = rolidium_fea::solve::automatic_threads(0, elements * 5);
     let estimate = rolidium_fea::machine::estimate(elements, threads);
     let free_mb = rolidium_fea::machine::available_memory_mb();
-    // a refined mesh has up to a third more elements than the first, and the window holds the result
-    let need = estimate.memory_mb * 1.3;
+    // the first mesh must fit (with a third more for the window that holds the result); the finer ones of the check stop where the memory is used up (`solve_settled_with`)
+    let need = estimate.memory_first_mb * 1.3;
     let too_big = free_mb.is_some_and(|f| need > 0.9 * f);
     let suggested_size = if too_big {
-        free_mb.map(|f| rolidium_fea::machine::size_for_memory(volume, 0.5 * f / 1.3))
+        free_mb.map(|f| size_for_memory(&surface, volume, size, 0.5 * f / 1.3))
     } else {
         None
     };
@@ -1353,8 +1455,23 @@ pub fn forecast(solid: &rolidium_kernel::Solid, size: f64) -> Result<Forecast, S
     })
 }
 
+/// The size of elements for which the first mesh fits in `memory_mb` (found from the estimate of the elements, a few steps).
+fn size_for_memory(surface: &SurfaceMesh, volume: f64, from: f64, memory_mb: f64) -> f64 {
+    let wanted = ((memory_mb - 150.0) / 0.040).max(2000.0);
+    let mut h = from;
+    for _ in 0..6 {
+        let n = rolidium_fea::netgen_mesh::estimate_elements(surface, volume, h) as f64;
+        if n <= wanted * 1.02 && n >= wanted * 0.8 {
+            break;
+        }
+        h *= (n / wanted).powf(1.0 / 2.2);
+    }
+    h
+}
+
 /// The pattern of the line that tells what a calculation is expected to cost (the window translates the pattern; `{}` are the values).
-pub const FORECAST_PATTERN: &str = "About {} elements, about {}, about {} of memory";
+pub const FORECAST_PATTERN: &str =
+    "About {} elements in the first mesh, up to {} with the finer ones, about {} in all, about {} of memory";
 /// The pattern of the refusal of a calculation that does not fit in the memory.
 pub const REFUSAL_PATTERN: &str = "The calculation with elements of {} mm needs about {} of memory ({} elements) and the machine has {} free: it was not started. Elements of {} mm or more fit";
 
@@ -1386,14 +1503,19 @@ impl Forecast {
         } else {
             format!("{:.0} min", e.seconds / 60.0)
         };
-        vec![e.elements.to_string(), t, memory_text(e.memory_mb)]
+        vec![
+            e.elements.to_string(),
+            e.elements_max.to_string(),
+            t,
+            memory_text(e.memory_mb),
+        ]
     }
 
     /// The values of `REFUSAL_PATTERN`.
     pub fn refusal_args(&self) -> Vec<String> {
         vec![
             rolidium_fea::mm(self.size),
-            memory_text(self.estimate.memory_mb * 1.3),
+            memory_text(self.estimate.memory_first_mb * 1.3),
             self.estimate.elements.to_string(),
             memory_text(self.free_mb.unwrap_or(0.0)),
             rolidium_fea::mm(self.suggested_size.unwrap_or(self.size)),
@@ -1655,9 +1777,59 @@ pub struct SettleOptions {
     pub resume: Option<Settled>,
 }
 
+/// Why the check of the settling ended where it did (the window says it in words, the list of the meshes of the panel and the text of the answer).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Ended {
+    /// Only one mesh was asked for.
+    #[default]
+    Quick,
+    /// The safety is large: no finer mesh was made (or the last two agreed within the looser limits of a large reserve).
+    Reserve,
+    /// The finer meshes agree.
+    Agreed,
+    /// The error of the stress is small everywhere.
+    NoHints,
+    /// A finer mesh would have too many elements.
+    Elements,
+    /// A finer mesh would not fit in the free memory.
+    Memory,
+    /// The time of the check is used up.
+    Time,
+    /// A finer mesh could not be made.
+    Failed,
+    /// The most rounds were made.
+    Rounds,
+}
+
+impl Ended {
+    /// The sentence for the person (English pattern; the window translates it).
+    pub fn text(self) -> &'static str {
+        match self {
+            Ended::Quick => "Only one mesh was made",
+            Ended::Reserve => {
+                "No more rounds: the safety is large, a finer mesh would not change the verdict"
+            }
+            Ended::Agreed => "No more rounds: the finer meshes agree",
+            Ended::NoHints => "No more rounds: the error of the stress is small everywhere",
+            Ended::Elements => {
+                "The rounds ended: a finer mesh would have too many elements (more than 150 000)"
+            }
+            Ended::Memory => "The rounds ended: a finer mesh would not fit in the free memory",
+            Ended::Time => "The rounds ended: the time for the check is used up",
+            Ended::Failed => "The rounds ended: a finer mesh could not be made",
+            Ended::Rounds => "The rounds ended: the most that the check makes (three finer meshes) were made",
+        }
+    }
+}
+
 /// The result of a solution on one or more meshes.
 #[derive(Clone)]
 pub struct Settled {
+    /// Why the rounds ended.
+    pub ended: Ended,
+    /// Seconds in all (what the call took) and seconds spent on a finer mesh that did not give a result (it could not be made or solved): the list of the meshes does not show them.
+    pub total_s: f64,
+    pub wasted_s: f64,
     /// The places that were made finer in the rounds so far (a place that was finer stays so).
     pub refine: Vec<[f64; 4]>,
     /// The size, the analysis and the setup of every mesh, the coarsest first.
@@ -1738,9 +1910,12 @@ pub fn solve_settled_with(
     };
     let limit = options.limit_s.unwrap_or_else(|| (5.0 * first_s).max(120.0));
     let mut refine_out: Vec<[f64; 4]> = Vec::new();
+    let mut ended = if quick { Ended::Quick } else { Ended::Rounds };
+    let mut wasted_s = 0.0f64;
     // a part with a large reserve is not made finer for nothing (D134): where the stress is a few percent of the yield strength, an error of tens of percent of the mesh changes nothing about the verdict
     let reserve_skip = levels[0].1.safety >= RESERVE_SAFETY && levels.len() == 1 && !quick;
     if reserve_skip {
+        ended = Ended::Reserve;
         settled_flag = Some(true);
         text.push_str(&format!(
             "MESH {} mm: {} elements, stress {:.2} MPa, largest movement {:.4} mm\nSETTLING: The result is SETTLED by the reserve: the safety {:.1} is above {RESERVE_SAFETY:.0}, so even a stress that is 50 % larger (more than the mesh can be wrong by) leaves a reserve of {:.0}; no finer mesh was made (it would take minutes and change nothing about the verdict).\n",
@@ -1768,6 +1943,7 @@ pub fn solve_settled_with(
                     "The check was not made further: the error of the stress is small everywhere away from the singular places (round {round}). The result is SETTLED."
                 ));
                 settled_flag = Some(true);
+                ended = Ended::NoHints;
                 break;
             }
             refine.extend_from_slice(&last.refine_hint);
@@ -1780,7 +1956,26 @@ pub fn solve_settled_with(
                     last.stats.elements
                 ));
                 settled_flag = Some(false);
+                ended = Ended::Elements;
                 break;
+            }
+            // the memory: the finer mesh must fit in what the machine has free now (D142): the check stops, the result of the meshes that are there stays
+            if std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none() {
+                if let Some(free) = rolidium_fea::machine::available_memory_mb() {
+                    let need = rolidium_fea::machine::memory_mb(expected as usize) * 1.15;
+                    if need > 0.85 * free {
+                        verdict = Some(format!(
+                            "The check with a finer mesh was not made: it would have about {} elements and need about {} of memory, and the machine has {} free. The result with {} elements is NOT SETTLED (not checked); give `size` a bigger value, or close other programs and use \"Refine further\".",
+                            expected as usize,
+                            memory_text(need),
+                            memory_text(free),
+                            last.stats.elements
+                        ));
+                        settled_flag = Some(false);
+                        ended = Ended::Memory;
+                        break;
+                    }
+                }
             }
             let last_s = {
                 let st = &levels.last().unwrap().1.stats;
@@ -1791,6 +1986,7 @@ pub fn solve_settled_with(
                     "The check with a finer mesh was not made: the time that it has ({limit:.0} s) would be used up (the last mesh took {last_s:.0} s). NOT SETTLED (not checked); \"Refine further\" goes on."
                 ));
                 settled_flag = Some(false);
+                ended = Ended::Time;
                 break;
             }
             progress(&format!(
@@ -1798,6 +1994,7 @@ pub fn solve_settled_with(
                 done_rounds + MAX_ROUNDS,
                 refine.len()
             ));
+            let attempt = std::time::Instant::now();
             match solve_at(sf, solid, size, &refine, stop) {
                 Ok((a2, s2)) => {
                     levels.push((size, a2, s2));
@@ -1808,8 +2005,10 @@ pub fn solve_settled_with(
                 }
                 Err(e) if e.contains("Cancelled") => return Err(e),
                 Err(e) => {
+                    wasted_s += attempt.elapsed().as_secs_f64();
                     verdict = Some(format!("The check with a finer mesh could not be made ({e}); the result is NOT SETTLED (not checked). Try another `size`."));
                     settled_flag = Some(false);
+                    ended = Ended::Failed;
                     break;
                 }
             }
@@ -1822,6 +2021,7 @@ pub fn solve_settled_with(
                     (cur.max_displacement - prev.max_displacement).abs() / cur.max_displacement.max(1e-12);
                 if cur.safety >= RESERVE_SAFETY && ds <= 0.10 && dm <= 0.05 {
                     settled_flag = Some(true);
+                    ended = Ended::Reserve;
                     verdict = Some(format!(
                         "The result is SETTLED by the reserve: the safety {:.1} is above {RESERVE_SAFETY:.0} and the last two meshes differ by {:.1} % in the stress and {:.1} % in the movement; more rounds would take minutes and change nothing about the verdict.",
                         cur.safety,
@@ -1851,6 +2051,7 @@ pub fn solve_settled_with(
             let dm = (m2 - m1).abs() / m2.max(1e-12);
             if ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT {
                 settled_flag = Some(true);
+                ended = Ended::Agreed;
                 verdict = Some(format!(
                     "The result is SETTLED: the mesh with {} elements and the one with {} differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement (limits 5 % and 3 %).",
                     levels[base].1.stats.elements,
@@ -1897,7 +2098,26 @@ pub fn solve_settled_with(
         }
         text.push_str(&format!("SETTLING: {}\n", verdict.unwrap_or_default()));
     }
+    let listed: f64 = levels
+        .iter()
+        .map(|l| l.1.stats.mesh_s + l.1.stats.assemble_s + l.1.stats.solve_s + l.1.stats.recover_s)
+        .sum();
+    let total_s = started.elapsed().as_secs_f64();
+    text.push_str(&format!("ROUNDS: {}\n", ended.text()));
+    text.push_str(&format!(
+        "TIME: {total_s:.0} s in all: the {} meshes {listed:.0} s{}, the rest {:.0} s (the forecast, the surface of the body, the faces of the setup)\n",
+        levels.len(),
+        if wasted_s > 0.0 {
+            format!(", a finer mesh that did not give a result {wasted_s:.0} s")
+        } else {
+            String::new()
+        },
+        (total_s - listed - wasted_s).max(0.0)
+    ));
     Ok(Settled {
+        total_s,
+        wasted_s,
+        ended,
         refine: if quick { Vec::new() } else { refine_out },
         levels,
         text,
@@ -1987,7 +2207,11 @@ fn analyze_tail(
         },
         &|| rolidium_kernel::cancel_requested() || CANCEL.load(std::sync::atomic::Ordering::SeqCst),
     )?;
-    let mut text = String::new();
+    // the verdict first: the warning, the accuracy, what happens to the part, the multiples of the load
+    let mut text = match settled.levels.last() {
+        Some((_, a, s)) => crate::verdict::verdict(a, s, settled.settled).text(),
+        None => String::new(),
+    };
     if let Ok(f) = forecast(solid, size) {
         text.push_str(&format!(
             "Forecast before the start: {} (elements of {} mm; the machine has {} physical cores{})\n",
@@ -2005,6 +2229,9 @@ fn analyze_tail(
         *g = Some(LastResult {
             body: body_number,
             settled: Settled {
+                total_s: settled.total_s,
+                wasted_s: settled.wasted_s,
+                ended: settled.ended,
                 refine: settled.refine.clone(),
                 levels: settled.levels.clone(),
                 text: settled.text.clone(),
@@ -2014,7 +2241,7 @@ fn analyze_tail(
         });
     }
     let (size_best, best, setup_best) = settled.levels.into_iter().last().unwrap();
-    text.push_str(&report(&best, &setup_best, body_name, size_best));
+    text.push_str(&report_text(&best, &setup_best, body_name, size_best, None));
     text.push_str(&gauge_text(&best, &setup_best, &sf.gauges));
     let image = if args.get("image").and_then(|v| v.as_bool()).unwrap_or(true) {
         Some(stress_image(&best, "iso", 960, 540))
@@ -2155,6 +2382,12 @@ pub fn mcp_analyze(
     if let Some(p) = text_arg("print") {
         lines.push(format!("print {p}"));
     }
+    if let Some(u) = text_arg("force_unit") {
+        lines.push(format!("unit force {u}"));
+    }
+    if let Some(u) = text_arg("pressure_unit") {
+        lines.push(format!("unit pressure {u}"));
+    }
     let sf = parse_setup(&lines.join("\n"))?;
     if sf.supports.is_empty() {
         return Err("analyze needs `fix`: at least one face that is held (for example \"-z@0\"); without a support the part would fly away".into());
@@ -2224,7 +2457,7 @@ USAGE:
 
 The setup file (lines; # starts a note): model, body, material, size, fix face, force face, pressure face, print, image. Units: mm, N, MPa.";
 
-const EXAMPLE: &str = "# A cantilever beam: a box 100 x 10 x 10 mm (rolidium cli exec \"box 100 10 10\" --file beam.rolidium), held at one end, loaded at the other
+const EXAMPLE: &str = "# A cantilever beam: a box 100 x 10 x 10 mm (rolidium cli exec \"box 100 10 10\" --file beam.rolidium --save), held at one end, loaded at the other
 model beam.rolidium
 material steel S235
 size 2.5
@@ -2253,7 +2486,7 @@ fn run_setup_settled(
     let r = solve_settled(&sf, &solid, size, false, &|m| eprintln!("  ... {m}"), &|| false)?;
     let (sz, a, s) = r.levels.last().ok_or("no result")?;
     let mut t = r.text.clone();
-    t.push_str(&report(a, s, "Body", *sz));
+    t.push_str(&report_with(a, s, "Body", *sz, r.settled));
     Ok(t)
 }
 

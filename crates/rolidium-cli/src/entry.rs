@@ -9,7 +9,8 @@ const CLI_HELP: &str = "rolidium-cli - headless Rolidium
 USAGE:
     rolidium-cli run <scenario.txt>     run a scenario file
     rolidium-cli exec \"<command>\" ...   run commands given on the command line
-    ... --file model.rolidium           (run/exec) open the file first if it exists and save it afterwards
+    ... --file model.rolidium           (run/exec) open the file first if it exists; it is NOT changed unless the script says `save` or `--save` is given
+    ... --file model.rolidium --save    (run/exec) and save the document to the file afterwards
     rolidium-cli analyze <setup.txt>    strength analysis of a body (a prototype; `analyze help`, docs/SIMULATION.md)
     rolidium-cli analyze-bench          the speed of the strength analysis on this machine (stages, threads, memory), written to a file to send
     rolidium-cli bench                  measure the performance targets
@@ -25,6 +26,14 @@ pub fn cli(mut args: Vec<String>) -> i32 {
     // the number of threads: one per core less one, or ROLIDIUM_THREADS
     rolidium_kernel::par::configure(0);
     // `--file <path>`: work on a document file
+    // `--save`: write the document to that file when the script is done (without it a file is only read: looking at a model never changes it)
+    let save = match args.iter().position(|a| a == "--save") {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
+    };
     let file = args.iter().position(|a| a == "--file").and_then(|i| {
         if i + 1 < args.len() {
             let p = args.remove(i + 1);
@@ -36,13 +45,13 @@ pub fn cli(mut args: Vec<String>) -> i32 {
     });
     let code = match args.first().map(String::as_str) {
         Some("run") if args.len() == 2 => match std::fs::read_to_string(&args[1]) {
-            Ok(text) => report(work(file.as_deref(), &text)),
+            Ok(text) => report(work(file.as_deref(), save, &text)),
             Err(e) => {
                 eprintln!("cannot read {}: {e}", args[1]);
                 2
             }
         },
-        Some("exec") if args.len() >= 2 => report(work(file.as_deref(), &args[1..].join("\n"))),
+        Some("exec") if args.len() >= 2 => report(work(file.as_deref(), save, &args[1..].join("\n"))),
         Some("--version") | Some("-V") => {
             println!(
                 "rolidium-cli {} {}",
@@ -78,8 +87,8 @@ fn report(r: Result<(), crate::CliError>) -> i32 {
     }
 }
 
-/// Runs a script, optionally on top of a document file that is saved afterwards.
-fn work(file: Option<&std::path::Path>, script: &str) -> Result<(), crate::CliError> {
+/// Runs a script, optionally on top of a document file; the file is written afterwards only when `save` is set (`--save`).
+fn work(file: Option<&std::path::Path>, save: bool, script: &str) -> Result<(), crate::CliError> {
     let mut r = Runner::new();
     if let Some(f) = file {
         if f.exists() {
@@ -89,7 +98,7 @@ fn work(file: Option<&std::path::Path>, script: &str) -> Result<(), crate::CliEr
         }
     }
     r.run_script(script)?;
-    if let Some(f) = file {
+    if let Some(f) = file.filter(|_| save) {
         r.run_line(&format!("save {}", f.display()))
             .map_err(crate::CliError::Other)?;
     }

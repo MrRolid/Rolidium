@@ -327,6 +327,9 @@ pub struct AnalysisUi {
     /// The document the setup was read from (a new or opened document is read again).
     lineage: Option<u64>,
     force_newtons: String,
+    /// The unit of the force that is typed (0 N, 1 kN, 2 MN) and of the pressure (0 Pa, 1 kPa, 2 MPa).
+    force_unit: usize,
+    pressure_unit: usize,
     pub(super) dir_mode: DirMode,
     /// The vector of a force by components, and by two angles (the direction in the plane XY from +X, and the elevation from that plane; degrees).
     pub(super) vector: [f64; 3],
@@ -392,6 +395,8 @@ impl Default for AnalysisUi {
             saved: Saved::default(),
             lineage: None,
             force_newtons: "100".into(),
+            force_unit: 0,
+            pressure_unit: 2,
             force_each: false,
             face_box: false,
             pick_point: false,
@@ -454,6 +459,51 @@ fn dir_text(d: &[f64; 3]) -> String {
     }
 }
 
+/// The units of the force and the pressure that can be typed, and the size of each (pressure: in MPa).
+const FORCE_UNITS: [&str; 3] = ["N", "kN", "MN"];
+const FORCE_N: [f64; 3] = [1.0, 1.0e3, 1.0e6];
+const PRESSURE_UNITS: [&str; 3] = ["Pa", "kPa", "MPa"];
+const PRESSURE_MPA: [f64; 3] = [1.0e-6, 1.0e-3, 1.0];
+
+/// A pressure (MPa) in the unit that reads well: Pa below a kilopascal, kPa below a megapascal, MPa above.
+fn pressure_text(mpa: f64) -> String {
+    let (v, unit) = if mpa.abs() < 1.0e-3 && mpa != 0.0 {
+        (mpa * 1.0e6, "Pa")
+    } else if mpa.abs() < 1.0 && mpa != 0.0 {
+        (mpa * 1.0e3, "kPa")
+    } else {
+        (mpa, "MPa")
+    };
+    let digits = if v.abs() >= 100.0 {
+        0
+    } else if v.abs() >= 10.0 {
+        1
+    } else {
+        2
+    };
+    format!("{v:.digits$} {unit}")
+}
+
+/// A number with an optional unit (`12 kN`, `3500`, `2,5MN`) to newtons; a number without a unit is in newtons.
+fn parse_force(text: &str) -> Option<f64> {
+    parse_with_unit(text, &[("mn", 1.0e6), ("kn", 1.0e3), ("n", 1.0)], 1.0)
+}
+
+/// A number with an optional unit (`300 kPa`, `0,2 MPa`, `50 Pa`) to MPa; a number without a unit is in MPa.
+fn parse_pressure(text: &str) -> Option<f64> {
+    parse_with_unit(text, &[("mpa", 1.0), ("kpa", 1.0e-3), ("pa", 1.0e-6)], 1.0)
+}
+
+fn parse_with_unit(text: &str, units: &[(&str, f64)], default: f64) -> Option<f64> {
+    let t = text.trim().replace(',', ".").to_lowercase();
+    for (u, f) in units {
+        if let Some(num) = t.strip_suffix(u) {
+            return num.trim().parse::<f64>().ok().map(|v| v * f);
+        }
+    }
+    t.parse::<f64>().ok().map(|v| v * default)
+}
+
 const IMAGE_W: usize = 560;
 const IMAGE_H: usize = 320;
 
@@ -496,7 +546,8 @@ impl App {
         let index = self.doc.bodies().iter().position(|b| b.id == body)?;
         let m = self.meshes.iter().find(|m| m.id == body)?;
         let mesh = &m.mesh;
-        let (point, normal) = rolidium_cli::analyze::face_reference(&mesh.positions, &mesh.indices, &mesh.tri_face, face)?;
+        let (point, normal) =
+            rolidium_cli::analyze::face_reference(&mesh.positions, &mesh.indices, &mesh.tri_face, face)?;
         Some(FaceSpec {
             body: index + 1,
             point,
@@ -559,6 +610,17 @@ impl App {
         self.layers_changed = true;
         let n = self.selection.len();
         self.set_status(trf("{} faces selected", &[n.to_string()]), false);
+    }
+
+    /// The force that is typed, in newtons (the unit chosen next to the field).
+    fn analysis_force_value(&self) -> f64 {
+        self.analysis
+            .force_newtons
+            .replace(',', ".")
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(0.0)
+            * FORCE_N[self.analysis.force_unit.min(2)]
     }
 
     fn analysis_selected_faces(&self) -> Vec<FaceSpec> {
@@ -709,6 +771,9 @@ impl App {
         });
         self.analysis.shown = Some(Shown {
             settled: Settled {
+                ended: rolidium_cli::analyze::Ended::default(),
+                total_s: 0.0,
+                wasted_s: 0.0,
                 refine: Vec::new(),
                 levels: Vec::new(),
                 text: String::new(),
@@ -1058,16 +1123,16 @@ impl App {
                                     faces[0].label.clone()
                                 } else if *each {
                                     trf(
-                                        "{} faces, {} N on each",
-                                        &[faces.len().to_string(), newtons.to_string()],
+                                        "{} faces, {} on each",
+                                        &[faces.len().to_string(), rolidium_cli::verdict::force_text(*newtons)],
                                     )
                                 } else {
                                     trf(
-                                        "{} faces, {} N in all",
-                                        &[faces.len().to_string(), newtons.to_string()],
+                                        "{} faces, {} in all",
+                                        &[faces.len().to_string(), rolidium_cli::verdict::force_text(*newtons)],
                                     )
                                 };
-                                format!("{} {newtons} N {} - {what}", tr("Force"), dir_text(dir))
+                                format!("{} {} {} - {what}", tr("Force"), rolidium_cli::verdict::force_text(*newtons), dir_text(dir))
                             }
                             LoadSpec::Span {
                                 faces,
@@ -1076,8 +1141,9 @@ impl App {
                                 axis,
                                 shape,
                             } => format!(
-                                "{} {newtons} N {} - {} {}, {} {}",
+                                "{} {} {} - {} {}, {} {}",
                                 tr("Force along the span"),
+                                rolidium_cli::verdict::force_text(*newtons),
                                 dir_text(dir),
                                 trn("{} faces", "{} face", faces.len()),
                                 ["X", "Y", "Z"][(*axis).min(2)],
@@ -1090,7 +1156,7 @@ impl App {
                                 } else {
                                     trn("{} faces", "{} face", faces.len())
                                 };
-                                format!("{} {mpa} MPa - {what}", tr("Pressure"))
+                                format!("{} {} - {what}", tr("Pressure"), pressure_text(*mpa))
                             }
                             LoadSpec::Near {
                                 newtons,
@@ -1104,7 +1170,7 @@ impl App {
                                 } else {
                                     String::new()
                                 };
-                                format!("{} {newtons} N {}{w} - {label}", tr("Force"), dir_text(dir))
+                                format!("{} {} {}{w} - {label}", tr("Force"), rolidium_cli::verdict::force_text(*newtons), dir_text(dir))
                             }
                         };
                         if lost {
@@ -1182,7 +1248,13 @@ impl App {
                 LoadSpec::Force { newtons, dir, .. }
                 | LoadSpec::Span { newtons, dir, .. }
                 | LoadSpec::Near { newtons, dir, .. } => {
-                    let r = ui.add(egui::DragValue::new(newtons).speed(1.0).suffix(" N"));
+                    let speed = (newtons.abs() * 0.01).max(1.0);
+                    let r = ui.add(
+                        egui::DragValue::new(newtons)
+                            .speed(speed)
+                            .custom_formatter(|n, _| rolidium_cli::verdict::force_text(n))
+                            .custom_parser(parse_force),
+                    );
                     self.probe_widget("analysis_edit_value", r.rect);
                     changed |= r.changed();
                     for (k, n) in ["x", "y", "z"].iter().enumerate() {
@@ -1201,7 +1273,13 @@ impl App {
                     }
                 }
                 LoadSpec::Pressure { mpa, .. } => {
-                    let r = ui.add(egui::DragValue::new(mpa).speed(0.01).suffix(" MPa"));
+                    let speed = (mpa.abs() * 0.01).max(1e-6);
+                    let r = ui.add(
+                        egui::DragValue::new(mpa)
+                            .speed(speed)
+                            .custom_formatter(|n, _| pressure_text(n))
+                            .custom_parser(parse_pressure),
+                    );
                     self.probe_widget("analysis_edit_value", r.rect);
                     changed |= r.changed();
                 }
@@ -1242,19 +1320,10 @@ impl App {
 
     /// The total force that is set, along the span of the marked faces.
     fn analysis_add_span(&mut self) {
-        let n = self
-            .analysis
-            .force_newtons
-            .replace(',', ".")
-            .trim()
-            .parse::<f64>()
-            .unwrap_or(0.0);
+        let n = self.analysis_force_value();
         let faces = self.analysis_selected_faces();
         if n == 0.0 || faces.is_empty() {
-            self.set_status(
-                "Mark the faces of the skin and give the total force in newtons",
-                true,
-            );
+            self.set_status("Mark the faces of the skin and give the total force", true);
             return;
         }
         let first = faces[0].clone();
@@ -1426,15 +1495,9 @@ impl App {
             self.set_status("Click near a corner of the body (the end of an edge)", true);
             return;
         };
-        let n = self
-            .analysis
-            .force_newtons
-            .replace(',', ".")
-            .trim()
-            .parse::<f64>()
-            .unwrap_or(0.0);
+        let n = self.analysis_force_value();
         if n == 0.0 {
-            self.set_status("Give the force in newtons", true);
+            self.set_status("Give the force", true);
             return;
         }
         let at = [f64::from(p.x), f64::from(p.y), f64::from(p.z)];
@@ -1588,21 +1651,15 @@ impl App {
 
     /// Puts the force that is set in the fields on the marked faces or on the marked edge (the whole edge, its start, its end or its middle).
     fn analysis_add_force(&mut self, place: Place) {
-        let n = self
-            .analysis
-            .force_newtons
-            .replace(',', ".")
-            .trim()
-            .parse::<f64>()
-            .unwrap_or(0.0);
+        let n = self.analysis_force_value();
         if n == 0.0 {
-            self.set_status("Give the force in newtons", true);
+            self.set_status("Give the force", true);
             return;
         }
         if place == Place::Faces {
             let mut faces = self.analysis_selected_faces();
             if faces.is_empty() {
-                self.set_status("Mark a face and give the force in newtons", true);
+                self.set_status("Mark a face and give the force", true);
                 return;
             }
             // a face that is held and loaded: ask whether to leave it out (the force then does not take part of the faces that hold the part)
@@ -1688,8 +1745,12 @@ impl App {
             self.clear_selection();
             self.set_status(
                 trf(
-                    "Force of {} N added on {} faces, direction {}",
-                    &[n.to_string(), count.to_string(), dir_text(&dir)],
+                    "Force of {} added on {} faces, direction {}",
+                    &[
+                        rolidium_cli::verdict::force_text(n),
+                        count.to_string(),
+                        dir_text(&dir),
+                    ],
                 ),
                 false,
             );
@@ -1827,7 +1888,11 @@ impl App {
                         .bodies()
                         .get(index.saturating_sub(1))
                         .or_else(|| self.doc.bodies().first())
-                        .map(|b| b.material_or_default().name.to_string())
+                        .map(|b| {
+                            // the full name of the table ("steel S235", not the short name of the preset)
+                            let n = b.material_or_default().name.to_string();
+                            rolidium_materials::by_any_name(&n).map_or(n, |m| m.name.to_string())
+                        })
                 };
                 if self.analysis.saved.material_follows {
                     if let Some(name) = &body_material {
@@ -1946,8 +2011,15 @@ impl App {
                 self.analysis_direction_ui(ui);
                 self.analysis_held_question_ui(ui);
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.analysis.force_newtons).desired_width(46.0));
-                    ui.label("N");
+                    ui.add(egui::TextEdit::singleline(&mut self.analysis.force_newtons).desired_width(84.0));
+                    egui::ComboBox::from_id_salt("force_unit")
+                        .width(48.0)
+                        .selected_text(FORCE_UNITS[self.analysis.force_unit.min(2)])
+                        .show_ui(ui, |ui| {
+                            for (i, u) in FORCE_UNITS.iter().enumerate() {
+                                ui.selectable_value(&mut self.analysis.force_unit, i, *u);
+                            }
+                        });
                     let r = ui
                         .add_enabled(!busy, egui::Button::new(tr("Force on the marked faces")))
                         .on_hover_text(tr(
@@ -2012,8 +2084,15 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.analysis.pressure_mpa).desired_width(46.0));
-                    ui.label("MPa");
+                    ui.add(egui::TextEdit::singleline(&mut self.analysis.pressure_mpa).desired_width(84.0));
+                    egui::ComboBox::from_id_salt("pressure_unit")
+                        .width(52.0)
+                        .selected_text(PRESSURE_UNITS[self.analysis.pressure_unit.min(2)])
+                        .show_ui(ui, |ui| {
+                            for (i, u) in PRESSURE_UNITS.iter().enumerate() {
+                                ui.selectable_value(&mut self.analysis.pressure_unit, i, *u);
+                            }
+                        });
                     let r = ui
                         .add_enabled(!busy, egui::Button::new(tr("Pressure on the marked faces")))
                         .on_hover_text(tr(
@@ -2028,9 +2107,10 @@ impl App {
                             .replace(',', ".")
                             .trim()
                             .parse::<f64>()
-                            .unwrap_or(0.0);
+                            .unwrap_or(0.0)
+                            * PRESSURE_MPA[self.analysis.pressure_unit.min(2)];
                         if faces.is_empty() || p == 0.0 {
-                            self.set_status("Mark a face and give the pressure in MPa", true);
+                            self.set_status("Mark a face and give the pressure", true);
                         }
                         if !faces.is_empty() && p != 0.0 {
                             let n = faces.len();
@@ -2039,7 +2119,7 @@ impl App {
                                 .loads
                                 .push(LoadSpec::Pressure { faces, mpa: p });
                             self.clear_selection();
-                            self.set_status(trf("Pressure of {} MPa added on {} faces", &[p.to_string(), n.to_string()]), false);
+                            self.set_status(trf("Pressure of {} added on {} faces", &[pressure_text(p), n.to_string()]), false);
                         }
                     }
                 });
@@ -2220,6 +2300,31 @@ impl App {
         if recalc {
             self.analysis.recalc = true;
         }
+        // the warning stays at the result, and what the result says in words (the accuracy of the calculation apart from what happens to the part)
+        ui.colored_label(
+            crate::theme::rgb(255, 214, 120),
+            tr(rolidium_cli::verdict::DISCLAIMER),
+        );
+        if let Some((_, a, setup)) = s.settled.levels.last() {
+            use rolidium_cli::verdict::{verdict, PartState};
+            let v = verdict(a, setup, s.settled.settled);
+            let acc_color = match s.settled.settled {
+                Some(true) => crate::theme::rgb(120, 220, 130),
+                _ => crate::theme::rgb(240, 200, 110),
+            };
+            ui.colored_label(acc_color, tr(v.accuracy));
+            let state_color = match v.state {
+                PartState::Elastic => crate::theme::rgb(120, 220, 130),
+                PartState::Yields => crate::theme::rgb(240, 200, 110),
+                PartState::Breaks => crate::theme::rgb(255, 120, 90),
+            };
+            ui.colored_label(state_color, tr(v.state_line()));
+            let (pattern, args) = v.multiples();
+            ui.label(trf(pattern, &args));
+            if v.linear_note() {
+                ui.weak(tr(rolidium_cli::verdict::LINEAR_NOTE));
+            }
+        }
         ui.horizontal(|ui| {
             ui.label(tr("Deformation"));
             let r = ui.add(egui::Slider::new(&mut s.exaggeration, 0.0..=3.0).show_value(false));
@@ -2234,6 +2339,19 @@ impl App {
             "Largest stress {} MPa, largest movement {} mm",
             &[format!("{believed:.1}"), format!("{:.3}", a.max_displacement)],
         ));
+        // the material with its values: the table of the program, not a guess
+        if let Some((_, _, setup)) = s.settled.levels.last() {
+            let m = &setup.material;
+            ui.weak(trf(
+                "Material {}: modulus {} MPa, yield strength {} MPa, ultimate strength {} MPa",
+                &[
+                    m.name.to_string(),
+                    format!("{:.0}", m.e),
+                    format!("{:.0}", m.yield_strength),
+                    format!("{:.0}", m.ultimate),
+                ],
+            ));
+        }
         // the material of the result is not the one of the body: said clearly (the safety is that of the material that is shown here)
         let used = s.settled.levels.last().map(|l| l.2.material.name.clone());
         let body_name = s.body_name.clone();
@@ -2360,11 +2478,6 @@ impl App {
                 ));
             }
         }
-        let (word, color) = match s.settled.settled {
-            Some(true) => (tr("SETTLED"), crate::theme::rgb(120, 220, 130)),
-            Some(false) => (tr("NOT SETTLED"), crate::theme::rgb(240, 200, 110)),
-            None => (tr("NOT SETTLED (not checked)"), crate::theme::rgb(240, 200, 110)),
-        };
         let levels: Vec<String> = s
             .settled
             .levels
@@ -2389,7 +2502,7 @@ impl App {
             .find(|l| l.starts_with("SETTLING:"))
             .unwrap_or("")
             .to_string();
-        ui.colored_label(color, word)
+        ui.label(tr("Meshes calculated:"))
             .on_hover_text(format!("{}\n{verdict}", levels.join("\n")));
         // the meshes of every round, in the panel (not only in the hint): the size, the number of elements, the stress and the time
         for (i, (sz, an, _)) in s.settled.levels.iter().enumerate() {
@@ -2402,6 +2515,37 @@ impl App {
                 an.settle_stress.max(0.0),
                 st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
             ));
+        }
+        // why the rounds ended, and where the time went (a finer mesh that failed is not in the list above)
+        ui.weak(tr(s.settled.ended.text()));
+        {
+            let listed: f64 = s
+                .settled
+                .levels
+                .iter()
+                .map(|l| l.1.stats.mesh_s + l.1.stats.assemble_s + l.1.stats.solve_s + l.1.stats.recover_s)
+                .sum();
+            let total = if s.settled.total_s > 0.0 {
+                s.settled.total_s
+            } else {
+                s.seconds
+            };
+            let rest = (total - listed - s.settled.wasted_s).max(0.0);
+            if s.settled.wasted_s > 0.5 {
+                ui.weak(trf(
+                    "Time: {} s in all, the meshes {} s, a finer mesh that did not give a result {} s, the rest {} s",
+                    &[format!("{total:.0}"), format!("{listed:.0}"), format!("{:.0}", s.settled.wasted_s), format!("{rest:.0}")],
+                ));
+            } else {
+                ui.weak(trf(
+                    "Time: {} s in all, the meshes {} s, the rest {} s",
+                    &[
+                        format!("{total:.0}"),
+                        format!("{listed:.0}"),
+                        format!("{rest:.0}"),
+                    ],
+                ));
+            }
         }
         // not settled: the check can go on from the meshes that are there (it has the time again)
         let more_rect = if s.settled.settled != Some(true) && !s.settled.levels.is_empty() {

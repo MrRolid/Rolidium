@@ -279,6 +279,34 @@ impl Zone {
     }
 }
 
+/// The thickness of the body at the middle of about `samples` triangles of the surface, not sorted: the index of the triangle and the thickness (see `thickness_samples`).
+pub fn thickness_by_triangle(surface: &SurfaceMesh, samples: usize) -> Vec<(usize, f64)> {
+    let n = surface.triangles.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let (lo, hi) = surface.bounds();
+    let diag = len(sub(hi, lo));
+    let step = (n / samples.max(1)).max(1);
+    let mut out = Vec::new();
+    for t in (0..n).step_by(step) {
+        let p = surface.tri(t);
+        let nrm = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+        let l = len(nrm);
+        if l <= 0.0 {
+            continue;
+        }
+        let d = mul(nrm, -1.0 / l);
+        let c = [
+            (p[0][0] + p[1][0] + p[2][0]) / 3.0,
+            (p[0][1] + p[1][1] + p[2][1]) / 3.0,
+            (p[0][2] + p[1][2] + p[2][2]) / 3.0,
+        ];
+        out.push((t, ray_hit(surface, c, d, 1e-6 * diag).unwrap_or(diag)));
+    }
+    out
+}
+
 /// The thickness of the body at about `samples` places of its surface: the distance from the centre of a triangle to the other side of the body along the inward normal (sorted, smallest first). Places where
 /// the ray leaves through a thin neighbour of its own face are not told apart: it is an estimate of how thin the walls are, to see whether the elements can resolve them.
 pub fn thickness_samples(surface: &SurfaceMesh, samples: usize) -> Vec<f64> {

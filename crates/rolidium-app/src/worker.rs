@@ -307,6 +307,12 @@ pub fn render_png(
             n.plus,
             &notes,
         );
+        rolidium_cli::picture_text::draw_disclaimer(
+            &mut rgba,
+            size[0] as i32,
+            size[1] as i32,
+            rolidium_cli::verdict::DISCLAIMER,
+        );
     }
     rolidium_render::encode_png(&rgba, size[0], size[1]).ok()
 }

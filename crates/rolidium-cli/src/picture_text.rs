@@ -401,6 +401,39 @@ pub enum Note {
 
 /// The scale of the colours with its numbers at the right edge, and the marks, over a picture of the result of the analysis. `colors` are the colours of the scale from the top to the bottom (the value 1 down to 0),
 /// `top` the value at the top (MPa), `plus` writes a "+" after it (the peak is in a singular place and goes above).
+/// The warning that goes with a result, along the bottom of the picture: a dark band with the text wrapped to the width of the picture (the letters of the plain font have no accents, so the text of a picture is English).
+pub fn draw_disclaimer(rgba: &mut [u8], w: i32, h: i32, text: &str) {
+    let mut pic = Picture { rgba, w, h };
+    let scale = if w >= 1500 { 2 } else { 1 };
+    let per_line = ((w - 12 * scale) / (6 * scale)).max(10) as usize;
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.len() + 1 + word.len() > per_line {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    let lh = 10 * scale;
+    let top = h - lines.len() as i32 * lh - 6 * scale;
+    pic.rect(0, top, w, h, [10, 10, 10], 0.75);
+    for (i, l) in lines.iter().enumerate() {
+        pic.text(
+            6 * scale,
+            top + 3 * scale + i as i32 * lh,
+            l,
+            scale,
+            [255, 214, 120],
+        );
+    }
+}
+
 pub fn draw_result_notes(
     rgba: &mut [u8],
     w: i32,

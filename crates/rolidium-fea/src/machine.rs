@@ -133,39 +133,52 @@ pub fn release_memory() {
     }
 }
 
-/// What a calculation is expected to cost.
+/// What a calculation is expected to cost, the whole of it: the first mesh and the finer ones of the check of the settling.
 #[derive(Debug, Clone, Copy)]
 pub struct Estimate {
+    /// The elements of the first mesh.
     pub elements: usize,
+    /// The elements of the finest mesh that the check can make.
+    pub elements_max: usize,
+    /// The time of all the meshes.
     pub seconds: f64,
+    /// The memory at the finest mesh, in MB.
     pub memory_mb: f64,
+    /// The memory of the first mesh alone, in MB.
+    pub memory_first_mb: f64,
 }
 
-/// The number of elements that a body of `volume` mm3 gets with the size `size`. Measured on the bracket (volume 18 520 mm3): 10 757 elements at 3 mm, 16 565 at 2, 24 282 at 1.5, 34 067 at 1.2, 84 756 at 0.95, 139 556 at 0.8, 230 668
-/// at 0.65 mm: for fine meshes 3.9 to 4.3 times the volume over the cube of the size (Netgen's tetrahedra are larger than the regular ones of that edge), and a floor of a few thousand where the holes and rounds make the
-/// elements smaller than the size. Thin walls make more (the hose adapter, the tunnel model): the estimate is for a body that is not thin.
-pub fn estimate_elements(volume: f64, size: f64) -> usize {
-    (4.5 * volume.abs() / size.powi(3) + 5000.0) as usize
+/// How many times more elements the rounds of the check have than the first mesh (the bracket: 1, 1.18, 1.45, 2.9 times; the tunnel model: 1, 1.09, 1.46): the rounds that the check makes at most.
+pub const ROUND_GROWTH: [f64; 4] = [1.0, 1.2, 1.5, 2.0];
+
+/// The memory of a calculation with `elements` elements, in MB (28 to 40 KB per element, measured: 31 000 elements 1.2 GB, 112 000 4.4 GB, 139 000 5.7 GB).
+pub fn memory_mb(elements: usize) -> f64 {
+    150.0 + 0.040 * elements as f64
 }
 
-/// The time and the memory of a calculation with `elements` elements on `threads` threads of the factorisation. Fitted to the measured runs of the bracket (24 000 elements 4.2 s of the factorisation on one thread,
-/// 140 000 elements 77 s; the mesh 0.2 ms per element; 28 to 34 KB of memory per element), so it is an estimate within a factor of two.
-pub fn estimate(elements: usize, threads: usize) -> Estimate {
+/// The time of one mesh with `elements` elements on `threads` threads of the factorisation, in seconds: the mesher (one thread), the matrix and the stress, and the factorisation that grows with the elements to the power
+/// of 1.65. Fitted to the measured runs of the bracket and of the tunnel model (docs/SIMULATION.md); the machine in the measuring was loaded, so it is an estimate within a factor of two.
+pub fn round_seconds(elements: usize, threads: usize) -> f64 {
     let n = elements as f64;
     let factor = 4.2 * (n / 24_000.0).powf(1.65);
     let speed = 1.0 + 0.55 * (threads.max(1) as f64 - 1.0).min(7.0);
-    let seconds = 0.2e-3 * n + 0.08e-3 * n + 0.2e-3 * n + factor / speed;
-    Estimate {
-        elements,
-        seconds,
-        memory_mb: 120.0 + 0.034 * n,
-    }
+    0.22e-3 * n + factor / speed
 }
 
-/// The size of elements for which the calculation fits in `memory_mb`.
-pub fn size_for_memory(volume: f64, memory_mb: f64) -> f64 {
-    let n = ((memory_mb - 120.0) / 0.034 - 5000.0).max(1000.0);
-    (4.5 * volume.abs() / n).cbrt()
+/// The cost of a calculation whose first mesh has `elements` elements: the first mesh and the rounds of the check (`ROUND_GROWTH`) on `threads` threads of the factorisation.
+pub fn estimate(elements: usize, threads: usize) -> Estimate {
+    let max = (elements as f64 * ROUND_GROWTH[3]) as usize;
+    let seconds = ROUND_GROWTH
+        .iter()
+        .map(|g| round_seconds((elements as f64 * g) as usize, threads))
+        .sum();
+    Estimate {
+        elements,
+        elements_max: max,
+        seconds,
+        memory_mb: memory_mb(max),
+        memory_first_mb: memory_mb(elements),
+    }
 }
 
 #[cfg(test)]
@@ -173,16 +186,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_estimate_grows_with_the_elements_and_the_size_for_a_memory_fits() {
+    fn the_estimate_grows_with_the_elements() {
         let a = estimate(24_000, 1);
         let b = estimate(100_000, 1);
         assert!(b.seconds > 4.0 * a.seconds && b.memory_mb > 3.0 * a.memory_mb);
-        let v = 18_520.0;
-        let h = size_for_memory(v, 500.0);
-        assert!(estimate(estimate_elements(v, h), 1).memory_mb <= 520.0, "{h}");
-        // the bracket: 84 756 elements at 0.95 mm
-        let n = estimate_elements(v, 0.95) as f64;
-        assert!(n > 0.6 * 84_756.0 && n < 1.6 * 84_756.0, "{n}");
+        assert!(a.elements_max > a.elements && a.memory_mb > a.memory_first_mb);
         let (p, l) = cores();
         assert!(p >= 1 && l >= p);
     }

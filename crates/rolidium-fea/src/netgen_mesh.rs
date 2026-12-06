@@ -95,6 +95,93 @@ pub fn curvature_sizes(surface: &SurfaceMesh, size: f64) -> Vec<[f64; 4]> {
     out
 }
 
+/// What decides how many elements the mesher makes of a surface, for the forecast: the area of the surface in units of the square of the local size of the elements (smaller than `size` where the surface is
+/// curved, the same rule as `curvature_sizes`).
+pub fn local_sizes(surface: &SurfaceMesh, size: f64) -> (Vec<f64>, Vec<f64>) {
+    let (lo, hi) = surface.bounds();
+    let scale = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]).max(1e-9);
+    let key = |p: V3| -> [i64; 3] {
+        [
+            (p[0] / scale * 1e7).round() as i64,
+            (p[1] / scale * 1e7).round() as i64,
+            (p[2] / scale * 1e7).round() as i64,
+        ]
+    };
+    let n = surface.triangles.len();
+    let mut normal = Vec::with_capacity(n);
+    let mut centre = Vec::with_capacity(n);
+    let mut area = Vec::with_capacity(n);
+    for t in 0..n {
+        let p = surface.tri(t);
+        let c = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+        let l = len(c);
+        area.push(0.5 * l);
+        normal.push(if l > 0.0 { mul(c, 1.0 / l) } else { [0.0; 3] });
+        centre.push([
+            (p[0][0] + p[1][0] + p[2][0]) / 3.0,
+            (p[0][1] + p[1][1] + p[2][1]) / 3.0,
+            (p[0][2] + p[1][2] + p[2][2]) / 3.0,
+        ]);
+    }
+    let mut edges: HashMap<([i64; 3], [i64; 3]), Vec<u32>> = HashMap::new();
+    for t in 0..n {
+        let p = surface.tri(t);
+        for e in 0..3 {
+            let (a, b) = (key(p[e]), key(p[(e + 1) % 3]));
+            edges
+                .entry(if a < b { (a, b) } else { (b, a) })
+                .or_default()
+                .push(t as u32);
+        }
+    }
+    let mut h = vec![size; n];
+    for u in edges.into_values().filter(|u| u.len() == 2) {
+        let (a, b) = (u[0] as usize, u[1] as usize);
+        if surface.face_of_tri[a] != surface.face_of_tri[b] {
+            continue;
+        }
+        let theta = dot(normal[a], normal[b]).clamp(-1.0, 1.0).acos();
+        if theta < 0.5f64.to_radians() || theta > 40f64.to_radians() {
+            continue;
+        }
+        let r = len(sub(centre[a], centre[b])) / theta;
+        let local = (0.35 * r).clamp(size / 6.0, size);
+        h[a] = h[a].min(local);
+        h[b] = h[b].min(local);
+    }
+    (area, h)
+}
+
+/// How many tetrahedra the mesher makes of a body with elements of about `size` (the first mesh, before any refinement). The body is `volume` mm3 of regular elements (about 3.8 per h^3) and, near the surface,
+/// elements that are smaller where the surface is curved and where the wall is thin (the local size is the thickness over 1.2, but not below a sixth of `size`): a layer of two sizes beside the surface counts
+/// with its local size. Fitted on the examples of the program and on a thin-walled model (the elements of the first mesh within 1.3 times, docs/SIMULATION.md).
+pub fn estimate_elements(surface: &SurfaceMesh, volume: f64, size: f64) -> usize {
+    const PER_CUBE: f64 = 3.8;
+    const THICKNESS_OVER: f64 = 1.2;
+    const LAYER: f64 = 2.0;
+    const LOWEST: f64 = 1.0 / 6.0;
+    let (area, curved) = local_sizes(surface, size);
+    let total: f64 = area.iter().sum();
+    let samples = crate::singular::thickness_by_triangle(surface, 400);
+    let covered: f64 = samples.iter().map(|(t, _)| area[*t]).sum();
+    let mut extra = 0.0;
+    if covered > 0.0 {
+        for (t, thickness) in &samples {
+            let local = curved[*t]
+                .min((thickness / THICKNESS_OVER).max(size * LOWEST))
+                .max(size * LOWEST);
+            let depth = (thickness / 2.0).min(LAYER * size);
+            extra += (area[*t] / covered * total) * depth * (1.0 / local.powi(3) - 1.0 / size.powi(3));
+        }
+    }
+    (PER_CUBE * (volume.abs() / size.powi(3) + extra)).max(500.0) as usize
+}
+
+pub fn surface_load(surface: &SurfaceMesh, size: f64) -> f64 {
+    let (a, h) = local_sizes(surface, size);
+    a.iter().zip(&h).map(|(a, h)| a / (h * h)).sum()
+}
+
 /// Meshes the body with Netgen, elements of about `size`; `extra` are more places (x, y, z, size) where the elements have to be smaller.
 pub fn mesh_body_netgen(
     surface: &SurfaceMesh,

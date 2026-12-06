@@ -424,7 +424,7 @@ impl App {
         };
         arrow(tail, tip, FORCE_COLOR, out);
         let end = if pulls { tip } else { tail };
-        labels.push((end, format!("{newtons} N"), FORCE_COLOR));
+        labels.push((end, rolidium_cli::verdict::force_text(newtons), FORCE_COLOR));
         handles.push(AimHandle {
             load: index,
             point: at,
@@ -794,6 +794,23 @@ impl App {
             font.clone(),
             ink,
         );
+        // the warning that goes with every result stays in the picture (a screenshot of the view has it too)
+        {
+            let galley = painter.layout(
+                tr(rolidium_cli::verdict::DISCLAIMER),
+                egui::FontId::proportional(12.0),
+                crate::theme::rgb(255, 214, 120),
+                (rect.width() - 24.0).max(100.0),
+            );
+            let size = galley.size();
+            let at = Pos2::new(rect.min.x + 8.0, rect.max.y - size.y - 8.0);
+            painter.rect_filled(
+                Rect::from_min_size(at - Vec2::new(4.0, 3.0), size + Vec2::new(8.0, 6.0)),
+                3.0,
+                Color32::from_rgba_unmultiplied(10, 10, 10, 190),
+            );
+            painter.galley(at, galley, crate::theme::rgb(255, 214, 120));
+        }
         // the marks
         let pos = |i: usize| -> Vec3 {
             Vec3::from(v.surface.draw.positions[i]) + Vec3::from(v.surface.draw.movements[i]) * scale

@@ -35,13 +35,13 @@ for t in "${TESTS[@]}"; do
       IFS=';' read -ra CMDS <<< "$FIXTURE"
       ARGS=()
       for c in "${CMDS[@]}"; do ARGS+=("$(echo "$c" | sed 's/^ *//; s/ *$//')"); done
-      "$BIN" cli exec "${ARGS[@]}" --file "$MODEL" >"$W/fixture.log" 2>&1 || { echo "FIXTURE FAILED for $t"; cat "$W/fixture.log"; fail=1; continue; }
+      "$BIN" cli exec "${ARGS[@]}" --file "$MODEL" --save >"$W/fixture.log" 2>&1 || { echo "FIXTURE FAILED for $t"; cat "$W/fixture.log"; fail=1; continue; }
     fi
   elif [ -n "$FIXTURE" ]; then
     IFS=';' read -ra CMDS <<< "$FIXTURE"
     ARGS=()
     for c in "${CMDS[@]}"; do ARGS+=("$(echo "$c" | sed 's/^ *//; s/ *$//')"); done
-    "$BIN" cli exec "${ARGS[@]}" --file "$MODEL" >"$W/fixture.log" 2>&1 || { echo "FIXTURE FAILED for $t"; cat "$W/fixture.log"; fail=1; continue; }
+    "$BIN" cli exec "${ARGS[@]}" --file "$MODEL" --save >"$W/fixture.log" 2>&1 || { echo "FIXTURE FAILED for $t"; cat "$W/fixture.log"; fail=1; continue; }
   fi
   echo "== $t"
   mkdir -p "$W/rolidium"; printf 'check_updates=no\nsound=false\nlanguage=en\n' > "$W/rolidium/settings.conf"

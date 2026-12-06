@@ -10,7 +10,19 @@ use std::path::PathBuf;
 fn files() -> Vec<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut v: Vec<PathBuf> = Vec::new();
-    for dir in ["models", "demos/01-electronics-box", "demos/02-hose-adapter", "demos/03-knurled-knob", "demos/04-finger-joint-box", "demos/05-bearing-block", "demos/06-stepper-motor", "demos/07-linear-guide", "demos/08-machine-vise", "demos/09-spindle-mount", "demos/10-cnc-router"] {
+    for dir in [
+        "models",
+        "demos/01-electronics-box",
+        "demos/02-hose-adapter",
+        "demos/03-knurled-knob",
+        "demos/04-finger-joint-box",
+        "demos/05-bearing-block",
+        "demos/06-stepper-motor",
+        "demos/07-linear-guide",
+        "demos/08-machine-vise",
+        "demos/09-spindle-mount",
+        "demos/10-cnc-router",
+    ] {
         if let Ok(rd) = std::fs::read_dir(root.join(dir)) {
             for e in rd.flatten() {
                 if e.path().extension().is_some_and(|x| x == "rolidium") {
@@ -38,7 +50,11 @@ fn check(path: &std::path::Path, deviation: f64, size: f64) -> (usize, Vec<Strin
         ids.dedup();
         for f in ids {
             faces += 1;
-            let r = if std::env::var("ROLIDIUM_OLDREF").is_ok() { first_triangle(&shown, f) } else { face_reference(&shown.positions, &shown.indices, &shown.tri_face, f) };
+            let r = if std::env::var("ROLIDIUM_OLDREF").is_ok() {
+                first_triangle(&shown, f)
+            } else {
+                face_reference(&shown.positions, &shown.indices, &shown.tri_face, f)
+            };
             let Some((p, n)) = r else {
                 bad.push(format!("{} #{f}: no reference", b.name));
                 continue;
@@ -48,7 +64,10 @@ fn check(path: &std::path::Path, deviation: f64, size: f64) -> (usize, Vec<Strin
                 Some(g) => bad.push(format!("{} #{f}: found as #{g}", b.name)),
                 None => {
                     let (g, d, c) = rolidium_cli::analyze::reference_fit(&surface, &index, p, n);
-                    bad.push(format!("{} #{f}: not found (nearest #{g}, {d:.4} mm, cos {c:.2})", b.name));
+                    bad.push(format!(
+                        "{} #{f}: not found (nearest #{g}, {d:.4} mm, cos {c:.2})",
+                        b.name
+                    ));
                 }
             }
         }
@@ -67,12 +86,20 @@ fn every_face_of_every_example_is_found_again_by_its_reference() {
                 total += n;
             }
             for b in bad {
-                all_bad.push(format!("{} (dev {dev}, size {size}): {b}", f.file_name().unwrap().to_string_lossy()));
+                all_bad.push(format!(
+                    "{} (dev {dev}, size {size}): {b}",
+                    f.file_name().unwrap().to_string_lossy()
+                ));
             }
         }
     }
     eprintln!("{total} faces");
-    assert!(all_bad.is_empty(), "{} lost: {:#?}", all_bad.len(), &all_bad[..all_bad.len().min(30)]);
+    assert!(
+        all_bad.is_empty(),
+        "{} lost: {:#?}",
+        all_bad.len(),
+        &all_bad[..all_bad.len().min(30)]
+    );
 }
 
 /// The copy of the model of the tunnel (a private file, so the path comes from the environment) has 328 faces and they are all found again.
@@ -85,7 +112,12 @@ fn every_face_of_the_tunnel_is_found_again() {
     for (dev, size) in [(0.02, 3.23), (0.02, 1.5), (0.05, 3.23)] {
         let (n, bad) = check(std::path::Path::new(&p), dev, size);
         assert_eq!(n, 328);
-        assert!(bad.is_empty(), "dev {dev} size {size}: {} lost: {:#?}", bad.len(), &bad[..bad.len().min(30)]);
+        assert!(
+            bad.is_empty(),
+            "dev {dev} size {size}: {} lost: {:#?}",
+            bad.len(),
+            &bad[..bad.len().min(30)]
+        );
     }
 }
 
@@ -95,5 +127,8 @@ fn first_triangle(m: &rolidium_kernel::Mesh, face: u32) -> Option<([f64; 3], [f6
     let p = |k: usize| m.positions[m.indices[3 * t + k] as usize];
     let c = (p(0) + p(1) + p(2)) / 3.0;
     let n = (p(1) - p(0)).cross(p(2) - p(0)).normalize_or_zero();
-    Some(([f64::from(c.x), f64::from(c.y), f64::from(c.z)], [f64::from(n.x), f64::from(n.y), f64::from(n.z)]))
+    Some((
+        [f64::from(c.x), f64::from(c.y), f64::from(c.z)],
+        [f64::from(n.x), f64::from(n.y), f64::from(n.z)],
+    ))
 }

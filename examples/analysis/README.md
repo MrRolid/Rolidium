@@ -3,7 +3,7 @@
 Run from this folder (the program is `rolidium`, or `rolidium-cli` in the tar.gz; `rolidium cli analyze` also works):
 
 ```
-rolidium cli run beam-build.txt --file beam.rolidium
+rolidium cli run beam-build.txt --file beam.rolidium --save
 rolidium analyze beam.txt
 ```
 
