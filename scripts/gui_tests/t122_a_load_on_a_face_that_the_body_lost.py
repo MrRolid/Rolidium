@@ -75,6 +75,13 @@ settle(0.6)
 check(len(probe()["selection"]) == 1, "the new top is marked")
 down()
 shot("02-before-use-the-marked-faces")
+# the result below the list of the loads is long now: scroll back until the button is in the panel
+for _ in range(12):
+    v = probe()["widgets"].get("analysis_use_marked_0")
+    if v and 80 < v[1] < 700:
+        break
+    scroll(4, 1060, 420)
+    settle(0.5)
 click(*screen(probe(), "analysis_use_marked_0"))
 settle(0.8)
 check(probe()["analysis"]["lost_faces"] == 0, f"the load is on the new top: {probe()['analysis']['lost_faces']}")
