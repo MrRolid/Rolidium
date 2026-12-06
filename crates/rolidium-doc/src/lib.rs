@@ -974,10 +974,25 @@ thread_local! {
     pub(crate) static TOOL_LOG: std::cell::RefCell<Vec<(BodyId, Solid, BooleanOp)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// A tool of a merge that needed a tolerance: the names of the tool and of what it was joined to, the tolerance, and the two solids (for the exact gap).
+type MergeGap = (String, String, f64, Solid, Solid);
+
 thread_local! {
     /// The tools of the merge being computed that needed a tolerance to join the others (the body, the tolerance that was used): a gap between them and what they touch. Read when the result is refused for open edges, to say which
     /// pairs have a gap and how big.
-    pub(crate) static MERGE_GAPS: std::cell::RefCell<Vec<(BodyId, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static MERGE_GAPS: std::cell::RefCell<Vec<MergeGap>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// A merge of many bodies is several commands (a tree of the groups, then the rest): while this is set the list above is not cleared at the start of each of them.
+    static KEEP_GAPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Starts the list of the pairs that needed a tolerance for a merge that is made of several commands (`end_merge_gaps` ends it).
+pub fn begin_merge_gaps() {
+    KEEP_GAPS.with(|k| k.set(true));
+    MERGE_GAPS.with(|g| g.borrow_mut().clear());
+}
+
+pub fn end_merge_gaps() {
+    KEEP_GAPS.with(|k| k.set(false));
 }
 
 fn log_tool(body: BodyId, tool: &Solid, op: BooleanOp) {
@@ -1422,45 +1437,30 @@ impl Job {
 
     /// The pairs of bodies of a merge that have a gap (a distance above a micron and up to a millimetre), with the gap, for the message of a merge that was refused: 'A' and 'B' 0.10 mm, ... (at most eight, the time is limited).
     fn gap_pairs(&self) -> String {
-        let Command::Combine { target, tools, .. } = &self.command else {
+        let Command::Combine { .. } = &self.command else {
             return String::new();
         };
-        let mut parts: Vec<(BodyId, &str, &Solid)> = Vec::new();
-        for id in std::iter::once(target).chain(tools.iter()) {
-            if let Some(b) = self.base.bodies.iter().find(|b| b.id == *id) {
-                parts.push((b.id, b.name.as_str(), &b.solid));
-            }
-        }
-        let started = std::time::Instant::now();
-        let mut found: Vec<(f64, String)> = Vec::new();
-        let records: Vec<(BodyId, f64)> = MERGE_GAPS.with(|g| g.borrow().clone());
+        // the tools that needed a tolerance to join what they touch: the pair and the tolerance (the gap is at most that, and the tolerance of the edges of the result about the gap)
+        let mut records: Vec<MergeGap> = MERGE_GAPS.with(|g| g.borrow().clone());
+        records.sort_by(|a, b| b.2.total_cmp(&a.2));
         let count = records.len();
-        // the tools that needed a tolerance: the body that each of them has the gap to (the nearest within a little more than the tolerance) and the gap
-        for (id, fuzzy) in records.iter().take(40) {
-            if started.elapsed().as_secs_f64() > 20.0 {
-                break;
-            }
-            let Some((_, name, solid)) = parts.iter().find(|p| p.0 == *id) else {
-                continue;
+        let started = std::time::Instant::now();
+        let mut text: Vec<String> = Vec::new();
+        for (tool, target, tolerance, tool_solid, target_solid) in records.iter().take(8) {
+            // the gap itself (the exact distance of the tool from what it was joined to), when there is time for it; else the tolerance that the merge needed
+            let gap = if started.elapsed().as_secs_f64() < 20.0 {
+                tool_solid.distance_to(target_solid).ok().filter(|d| *d > 1e-6)
+            } else {
+                None
             };
-            let mut best: Option<(f64, &str)> = None;
-            for (other_id, other_name, other) in &parts {
-                if other_id == id || !solid.may_be_within(other, fuzzy * 2.0 + 0.05) {
-                    continue;
-                }
-                if let Ok(d) = solid.distance_to(other) {
-                    if d > 1e-6 && best.is_none_or(|b| d < b.0) {
-                        best = Some((d, other_name));
-                    }
-                }
-            }
-            match best {
-                Some((d, other)) => found.push((d, format!("'{name}' and '{other}' {} mm", fmt_gap(d)))),
-                None => found.push((*fuzzy, format!("'{name}' (merged only with a tolerance of {} mm)", fmt_gap(*fuzzy)))),
-            }
+            text.push(match gap {
+                Some(d) => format!("'{tool}' and '{target}' {} mm", fmt_gap(d)),
+                None => format!(
+                    "'{tool}' and '{target}' (a tolerance of {} mm was needed)",
+                    fmt_gap(*tolerance)
+                ),
+            });
         }
-        found.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut text: Vec<String> = found.iter().take(8).map(|f| f.1.clone()).collect();
         if count > text.len() {
             text.push(format!("and {} more", count - text.len()));
         }
@@ -2619,7 +2619,9 @@ impl Job {
                     tool_solids.iter().cloned().collect();
                 let mut put_off = 0usize;
                 let mut used_tolerance = 0.0f64;
-                MERGE_GAPS.with(|g| g.borrow_mut().clear());
+                if !KEEP_GAPS.with(|k| k.get()) {
+                    MERGE_GAPS.with(|g| g.borrow_mut().clear());
+                }
                 let mut i = usize::MAX;
                 while let Some((tool_id_v, tool_v)) = queue.pop_front() {
                     i = i.wrapping_add(1);
@@ -2685,7 +2687,15 @@ impl Job {
                     };
                     let step_fuzzy = rolidium_kernel::last_fuzzy_used();
                     if step_fuzzy > 1e-4 {
-                        MERGE_GAPS.with(|g| g.borrow_mut().push((*tool_id, step_fuzzy)));
+                        MERGE_GAPS.with(|g| {
+                            g.borrow_mut().push((
+                                name_of(*tool_id),
+                                name_of(*target),
+                                step_fuzzy,
+                                tool.clone(),
+                                cur.clone(),
+                            ))
+                        });
                     }
                     used_tolerance = used_tolerance.max(step_fuzzy);
                     let after = r.solid.volume()?;

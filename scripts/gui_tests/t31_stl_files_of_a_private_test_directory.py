@@ -1,21 +1,16 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Rolid spol. s r.o.
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Every STL file of the directory ~/rolidium-private/stl-test (or $ROLIDIUM_STL_TEST_DIR) is dropped into the window, imported, its walls and holes are found, the document is
+"""Every STL file of the directory $ROLIDIUM_STL_TEST_DIR is dropped into the window, imported, its walls and holes are found, the document is
 saved and the size of the .rolidium file is compared with the STL. The files are somebody else's: they are not copied, and the screenshots and the table name them by number only.
 Without the directory the test says so and passes. A 3MF file is imported the same way (every object a mesh); a file of another kind is refused with a sentence."""
 # FIXTURE: box 20 20 20
 # ENV: ROLIDIUM_DROP_POLL=1
 from guitest import *
 
-d = os.environ.get("ROLIDIUM_STL_TEST_DIR", os.path.expanduser("~/rolidium-private/stl-test"))
-# the program runs with another HOME: the real one is in the variable of the harness
+d = os.environ.get("ROLIDIUM_STL_TEST_DIR", "")
 if not os.path.isdir(d):
-    real = os.environ.get("ROLIDIUM_REAL_HOME")
-    if real and os.path.isdir(os.path.join(real, "rolidium-private/stl-test")):
-        d = os.path.join(real, "rolidium-private/stl-test")
-if not os.path.isdir(d):
-    print("PERF the directory ~/rolidium-private/stl-test does not exist: nothing was tried")
+    print("PERF ROLIDIUM_STL_TEST_DIR is not set or is not a directory: nothing was tried")
     sys.exit(0)
 time.sleep(1.0)
 focus_app_window()

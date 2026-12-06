@@ -155,14 +155,15 @@ fn a_small_flat_hole_is_patched_and_said_and_a_big_one_is_refused_with_the_reaso
     assert!(msg.contains("hole") && msg.contains("curved"), "{msg}");
 }
 
-/// A cylinder through the cat of the private test directory (493 772 triangles): the time of the cut and of the union, with the preparation (check, mending) included.
+/// A cylinder through the cat (a scan, the file in `ROLIDIUM_STL_TEST_FILE`) (493 772 triangles): the time of the cut and of the union, with the preparation (check, mending) included.
 #[test]
 #[ignore]
 fn a_cylinder_through_the_cat_in_under_two_seconds() {
-    let path = format!(
-        "{}/rolidium-private/stl-test/cat4.stl",
-        std::env::var("HOME").unwrap()
-    );
+    // the file is somebody else's and is not in the repository: its path is in the environment
+    let Ok(path) = std::env::var("ROLIDIUM_STL_TEST_FILE") else {
+        eprintln!("ROLIDIUM_STL_TEST_FILE is not set: skipped");
+        return;
+    };
     let Ok(bytes) = std::fs::read(&path) else {
         eprintln!("no {path}");
         return;
@@ -212,10 +213,11 @@ fn a_cylinder_through_the_cat_in_under_two_seconds() {
 #[ignore]
 fn where_the_time_of_the_cat_goes() {
     use rolidium_doc::meshbool;
-    let path = format!(
-        "{}/rolidium-private/stl-test/cat4.stl",
-        std::env::var("HOME").unwrap()
-    );
+    // the file is somebody else's and is not in the repository: its path is in the environment
+    let Ok(path) = std::env::var("ROLIDIUM_STL_TEST_FILE") else {
+        eprintln!("ROLIDIUM_STL_TEST_FILE is not set: skipped");
+        return;
+    };
     let Ok(bytes) = std::fs::read(&path) else { return };
     let mut m = rolidium_mesh::stl::parse(&bytes).unwrap();
     let tol = rolidium_mesh::check::merge_tolerance(&m);

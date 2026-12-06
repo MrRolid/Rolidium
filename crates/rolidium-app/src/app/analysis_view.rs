@@ -341,7 +341,17 @@ impl App {
                         let diag = self.analysis_diag(body);
                         let len = diag * if spots.len() > 1 { 0.12 } else { 0.18 };
                         if k == 0 {
-                            self.force_arrow(i, at, d, n, len, *newtons, &mut loads, &mut labels, &mut handles);
+                            self.force_arrow(
+                                i,
+                                at,
+                                d,
+                                n,
+                                len,
+                                *newtons,
+                                &mut loads,
+                                &mut labels,
+                                &mut handles,
+                            );
                         } else {
                             arrow(at - d * len, at, FORCE_COLOR, &mut loads);
                         }
@@ -366,7 +376,17 @@ impl App {
                         let (at, n, body) = spots[idx];
                         let diag = self.analysis_diag(body);
                         if k == 0 {
-                            self.force_arrow(i, at, d, n, diag * 0.14, *newtons, &mut loads, &mut labels, &mut handles);
+                            self.force_arrow(
+                                i,
+                                at,
+                                d,
+                                n,
+                                diag * 0.14,
+                                *newtons,
+                                &mut loads,
+                                &mut labels,
+                                &mut handles,
+                            );
                         } else {
                             arrow(at - d * diag * 0.14, at, FORCE_COLOR, &mut loads);
                         }
@@ -379,7 +399,9 @@ impl App {
                         let Some((fid, _)) = self.analysis_face_at(face.body, face.point) else {
                             continue;
                         };
-                        for (p, n) in self.analysis_samples(face.body, fid, if faces.len() > 6 { 2 } else { 5 }) {
+                        for (p, n) in
+                            self.analysis_samples(face.body, fid, if faces.len() > 6 { 2 } else { 5 })
+                        {
                             spots.push((p, n, face.body));
                         }
                     }

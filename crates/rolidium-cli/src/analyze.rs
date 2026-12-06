@@ -431,7 +431,9 @@ fn resolve_face(surface: &SurfaceMesh, index: &SurfaceIndex, f: &FaceRef) -> u32
         FaceRef::Id(i) => *i,
         FaceRef::Near(p) | FaceRef::At { point: p, .. } => surface.face_of_tri[index.closest(*p).1 as usize],
         FaceRef::List(l) => l.first().map_or(0, |f| resolve_face(surface, index, f)),
-        FaceRef::Like(f) | FaceRef::Connected(f) | FaceRef::ConnectedAll(f) => resolve_face(surface, index, f),
+        FaceRef::Like(f) | FaceRef::Connected(f) | FaceRef::ConnectedAll(f) => {
+            resolve_face(surface, index, f)
+        }
     }
 }
 
@@ -2349,7 +2351,11 @@ pub fn mcp_analyze(
         } else if let Some(one) = sel.strip_prefix("like:") {
             Ok(format!("faces like face {}", face_of(one)?))
         } else if let Some(one) = sel.strip_prefix("connected:") {
-            Ok(format!("faces connected{} face {}", if same_side { "" } else { " all" }, face_of(one)?))
+            Ok(format!(
+                "faces connected{} face {}",
+                if same_side { "" } else { " all" },
+                face_of(one)?
+            ))
         } else {
             Ok(format!("face {}", face_of(sel)?))
         }

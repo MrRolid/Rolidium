@@ -59,6 +59,10 @@ check(a["levels"] >= 2, f"two meshes at least: {a['levels']}")
 check(a["peak"] is not None and 5 < a["peak"] < 200, f"the largest stress is a number of the order of tens of MPa: {a['peak']}")
 check(a["movement"] is not None and 0.02 < a["movement"] < 1.0, f"the movement is a fraction of a millimetre: {a['movement']}")
 check(a["settled"] in (True, False) and a["safety"] and a["safety"] > 1, f"the state of the settling and the safety factor: {a}")
+v = a["verdict"]
+check(v and v["accuracy"].startswith("Accuracy of the calculation: ") and v["state"], f"the verdict has the accuracy and the state of the part: {v}")
+check(v["warning"].startswith("Experimental feature."), "the warning is with the result")
+check(v["yield_at"] > 1.0 and v["load_n"] > 0, f"the multiples of the load: {v}")
 shot("02-the-result")
 # the colours of the stress are on the body: a part of the view that is neither grey nor the background has the red-to-blue colours
 n = color_count("02-the-result", "560x560+220+80")

@@ -424,10 +424,11 @@ fn debug_one() {
 #[test]
 #[ignore]
 fn private_files() {
-    let dir = std::path::PathBuf::from(
-        std::env::var("STL_DIR")
-            .unwrap_or_else(|_| format!("{}/rolidium-private/stl-test", std::env::var("HOME").unwrap())),
-    );
+    let Ok(dir) = std::env::var("STL_DIR") else {
+        eprintln!("STL_DIR is not set: skipped");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
     let Ok(rd) = std::fs::read_dir(&dir) else {
         eprintln!("no {dir:?}");
         return;

@@ -648,7 +648,13 @@ impl App {
         let Some(body) = self.doc.bodies().get(sf.body.saturating_sub(1)) else {
             return;
         };
-        let key = format!("{}|{}|{:?}|{}", body.id, self.analysis.saved.size, sf.size, self.doc.revision());
+        let key = format!(
+            "{}|{}|{:?}|{}",
+            body.id,
+            self.analysis.saved.size,
+            sf.size,
+            self.doc.revision()
+        );
         if self.analysis.forecast.as_ref().is_none_or(|(k, _)| *k != key)
             && self.analysis.forecast_job.as_ref().is_none_or(|(k, _)| *k != key)
         {
@@ -674,7 +680,8 @@ impl App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ui.weak(tr("Estimating the elements, the time and the memory ..."));
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                    self.egui_ctx
+                        .request_repaint_after(std::time::Duration::from_millis(250));
                 }
                 Err(_) => self.analysis.forecast_job = None,
             }
@@ -773,7 +780,9 @@ impl App {
                         .map_err(|_| tr("The size of the body is not known")),
                 };
                 let r = size.and_then(|size| {
-                    rolidium_cli::analyze::solve_settled_with(&sf, &solid, size, false, &options, &tell, &stop)
+                    rolidium_cli::analyze::solve_settled_with(
+                        &sf, &solid, size, false, &options, &tell, &stop,
+                    )
                 });
                 let _ = tx.send(r);
                 ctx.request_repaint();
@@ -1854,6 +1863,10 @@ impl App {
             "error": a.error,
             "levels": a.shown.as_ref().map_or(0, |s| s.settled.levels.len()),
             "settled": a.shown.as_ref().and_then(|s| s.settled.settled),
+            "verdict": a.shown.as_ref().and_then(|s| s.settled.levels.last().map(|(_, an, setup)| {
+                let v = rolidium_cli::verdict::verdict(an, setup, s.settled.settled);
+                json!({"accuracy": v.accuracy, "state": v.state_line(), "yield_at": v.yield_at, "break_at": v.break_at, "load_n": v.load_n, "warning": rolidium_cli::verdict::DISCLAIMER, "ended": s.settled.ended.text()})
+            })),
             "has_image": a.view.is_some(),
             "has_view": a.view.is_some(),
             "view_active": self.analysis_active(),

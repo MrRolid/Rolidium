@@ -140,10 +140,13 @@ impl App {
                     let volume = b
                         .solid
                         .cached_volume()
-                        .or_else(|| self.entry(body).map(|m| f64::from(m.mesh.signed_volume()).abs()));
+                        .or_else(|| self.entry(body).map(|m| m.mesh.signed_volume().abs()));
                     if let Some(v) = volume {
                         out.push(prop("Body volume", fmt_volume(v)));
-                        out.push(prop("Body mass", fmt_mass(v / 1000.0 * b.material_or_default().density)));
+                        out.push(prop(
+                            "Body mass",
+                            fmt_mass(v / 1000.0 * b.material_or_default().density),
+                        ));
                     }
                 }
             }

@@ -1646,6 +1646,15 @@ impl Runner {
                 let mut tools: Vec<_> = nums[1..].iter().map(|n| id_of(*n)).collect::<Result<_, _>>()?;
                 // many bodies are merged by a tree of the bodies that touch (D141): the pairs first, then the pairs of the pairs, so that the big solid is not made again for every small body
                 let backup = self.doc.clone();
+                // the pairs that need a tolerance are noted over all the steps of this merge (a refusal names them)
+                rolidium_doc::begin_merge_gaps();
+                struct EndGaps;
+                impl Drop for EndGaps {
+                    fn drop(&mut self) {
+                        rolidium_doc::end_merge_gaps();
+                    }
+                }
+                let _end_gaps = EndGaps;
                 if op == rolidium_doc::CombineOp::Merge && tools.len() >= 6 && !w.contains(&"sequential") {
                     let (merged, left) =
                         self.tree_merge(target, &tools, tolerance, keep, !w.contains(&"target_colors"))?;

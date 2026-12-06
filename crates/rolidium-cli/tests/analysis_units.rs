@@ -99,20 +99,46 @@ fn the_verdict_says_what_happens_to_the_part_apart_from_how_accurate_the_calcula
     };
     // a light load: elastic, and the multiples of the load are told with the force at which the part yields and breaks
     let light = run(&mut s, "+x@100 0 0 -50");
-    assert!(light.contains("Elastic range: the part returns to its original shape after the load is taken off"), "{light}");
-    assert!(light.contains("Yield at ") && light.contains(" times the load given (") && light.contains("break at "), "{light}");
-    assert!(!light.contains("Above the yield strength the calculation is linear"), "{light}");
+    assert!(
+        light.contains("Elastic range: the part returns to its original shape after the load is taken off"),
+        "{light}"
+    );
+    assert!(
+        light.contains("Yield at ")
+            && light.contains(" times the load given (")
+            && light.contains("break at "),
+        "{light}"
+    );
+    assert!(
+        !light.contains("Above the yield strength the calculation is linear"),
+        "{light}"
+    );
     // the accuracy and the state of the part are two lines, the first is not "the part broke"
-    assert!(light.contains("Accuracy of the calculation: not checked"), "{light}");
+    assert!(
+        light.contains("Accuracy of the calculation: not checked"),
+        "{light}"
+    );
     // a load over the yield strength (S235: 235 MPa) but not over the ultimate one (360 MPa): 1 kN across the end of 100 mm gives about 600 MPa at the root of the beam, so use 450 N for about 270 MPa
     let bent = run(&mut s, "+x@100 0 0 -450");
-    assert!(bent.contains("Yield strength exceeded: the part is permanently deformed"), "{bent}");
-    assert!(bent.contains("Above the yield strength the calculation is linear"), "{bent}");
+    assert!(
+        bent.contains("Yield strength exceeded: the part is permanently deformed"),
+        "{bent}"
+    );
+    assert!(
+        bent.contains("Above the yield strength the calculation is linear"),
+        "{bent}"
+    );
     let broken = run(&mut s, "+x@100 0 0 -3000");
-    assert!(broken.contains("Ultimate strength exceeded: the part probably breaks"), "{broken}");
+    assert!(
+        broken.contains("Ultimate strength exceeded: the part probably breaks"),
+        "{broken}"
+    );
     // the force at which the part yields: about 235 / 270 of 450 N, read back from the line (in N or kN)
     let line = bent.lines().find(|l| l.starts_with("Yield at ")).unwrap();
     assert!(line.contains(" N)") || line.contains(" kN)"), "{line}");
     // the material with its values
-    assert!(light.contains("yield strength 235 MPa") && light.contains("ultimate strength"), "{light}");
+    assert!(
+        light.contains("yield strength 235 MPa") && light.contains("ultimate strength"),
+        "{light}"
+    );
 }

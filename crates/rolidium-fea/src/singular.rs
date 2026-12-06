@@ -270,7 +270,11 @@ impl Zone {
             .map(|(a, b, reach)| {
                 let ab = sub(*b, *a);
                 let l2 = dot(ab, ab);
-                let t = if l2 > 0.0 { (dot(sub(p, *a), ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let t = if l2 > 0.0 {
+                    (dot(sub(p, *a), ab) / l2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 let q = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
                 len(sub(p, q)) / reach.max(1e-12)
             })

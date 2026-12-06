@@ -623,9 +623,17 @@ fn connected_faces_on_the_same_side_stop_where_the_surface_turns_away() {
     let top = face_near(&surface, &index, [0.0, -15.0, 19.9]);
     let both = faces_connected(&surface, top, false);
     let same = faces_connected(&surface, top, true);
-    println!("{} strips on both sides, {} on the same side", both.len(), same.len());
+    println!(
+        "{} strips on both sides, {} on the same side",
+        both.len(),
+        same.len()
+    );
     assert_eq!(both.len(), 36, "all the strips are smooth neighbours");
-    assert!((16..=19).contains(&same.len()), "{}: the strips whose normal is within 90 degrees of the top one", same.len());
+    assert!(
+        (16..=19).contains(&same.len()),
+        "{}: the strips whose normal is within 90 degrees of the top one",
+        same.len()
+    );
     assert!(same.contains(&top));
     let bottom = face_near(&surface, &index, [0.0, -15.0, -19.9]);
     assert!(!same.contains(&bottom), "the opposite side is not taken");

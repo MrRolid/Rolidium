@@ -459,7 +459,12 @@ fn the_gaps_of_the_group() {
             }
         }
     }
-    println!("{} bodies, {near} near pairs in {:.1} s: {zero} touch or overlap, {} with a gap, {over} farther", bodies.len(), t0.elapsed().as_secs_f64(), gap.len());
+    println!(
+        "{} bodies, {near} near pairs in {:.1} s: {zero} touch or overlap, {} with a gap, {over} farther",
+        bodies.len(),
+        t0.elapsed().as_secs_f64(),
+        gap.len()
+    );
     for g in gap.iter().take(12) {
         println!("  {:.4} mm: {} / {}", g.0, g.1, g.2);
     }
