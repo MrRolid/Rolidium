@@ -14,9 +14,22 @@ click(*steady("fit_all"))
 settle(1.0)
 click(*screen(probe(), "analysis_header"))
 settle(1.0)
-cx, cy = 480, 430
-for _ in range(6):
-    scroll(3, cx, cy)
+# find a place of the model that is a face: a grid of clicks over the view until one marks a face
+cx = cy = None
+for gy in range(120, 700, 36):
+    for gx in range(230, 740, 36):
+        click(gx, gy)
+        settle(0.3)
+        if probe()["selection"]:
+            cx, cy = gx, gy
+            break
+    if cx is not None:
+        break
+check(cx is not None, "a click on the model marks a face")
+key("Escape")
+settle(0.4)
+for _ in range(3):
+    scroll(2, cx, cy)
     settle(0.4)
 settle(1.0)
 print("click points around", cx, cy)
@@ -27,9 +40,11 @@ button(1, True)
 button(1, False)
 settle(0.8)
 print("selection after the first click", probe()["selection"])
+check(len(probe()["selection"]) >= 1, "the first click marks a face")
 click(*screen(probe(), "analysis_connected"))
 settle(1.0)
 print("connected faces", len(probe()["selection"]))
+check(len(probe()["selection"]) >= 1, "the connected faces are marked")
 click(*screen(probe(), "analysis_force"))
 settle(1.0)
 print("loads", probe()["analysis"]["loads"], "selection", len(probe()["selection"]))
