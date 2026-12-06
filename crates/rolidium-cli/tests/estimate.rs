@@ -104,3 +104,24 @@ fn the_whole_calculation_of_the_bracket_is_forecast_within_one_and_a_half_times_
     );
     within("bracket time", f.estimate.seconds, seconds, 2.0);
 }
+
+/// The whole calculation of the model of the tunnel (a private file: `ROLIDIUM_TEST_TUNNEL`): 95 249 elements in the first mesh, 139 000 in the finest, 5 minutes on a machine with a load of 17 and about 90 s on a quiet one.
+#[test]
+#[ignore = "runs the whole analysis of the model of the tunnel (minutes)"]
+fn the_whole_calculation_of_the_tunnel_is_forecast_within_one_and_a_half_times_the_elements_and_twice_the_time() {
+    let Ok(p) = std::env::var("ROLIDIUM_TEST_TUNNEL") else {
+        eprintln!("ROLIDIUM_TEST_TUNNEL is not set: skipped");
+        return;
+    };
+    let solid = body_of(Path::new(&p));
+    let size = automatic_size(&solid).unwrap();
+    let f = forecast(&solid, size).unwrap();
+    let setup = rolidium_cli::analyze::parse_setup("material PLA\nfix face 21\nforce face 61 0 0 -10000\n").unwrap();
+    let t = std::time::Instant::now();
+    let r = rolidium_cli::analyze::solve_settled(&setup, &solid, size, false, &|_| {}, &|| false).unwrap();
+    let seconds = t.elapsed().as_secs_f64();
+    let finest = r.levels.iter().map(|l| l.1.stats.elements).max().unwrap();
+    within("tunnel first mesh", f.estimate.elements as f64, r.levels[0].1.stats.elements as f64, 1.5);
+    within("tunnel finest mesh", f.estimate.elements_max as f64, finest as f64, 1.5);
+    within("tunnel time", f.estimate.seconds, seconds, 2.0);
+}

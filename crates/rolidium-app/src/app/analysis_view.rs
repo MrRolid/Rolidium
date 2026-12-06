@@ -464,7 +464,11 @@ impl App {
                     format!("{:.1}", rolidium_cli::analyze::believed_stress(a)),
                 ],
             ),
-            advice: String::new(),
+            advice: if a.believed_at_zone_edge {
+                tr("This number is taken at the edge of the place where the stress is not believed (about half a wall thickness from the end of the support or the sharp edge): the stress rises towards that place, so the number grows a little with the width that is left out. Read it as a guide")
+            } else {
+                String::new()
+            },
         });
         for p in a.singular.iter().take(5) {
             markers.push(Marker {

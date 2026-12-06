@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Rolid spol. s r.o.
+# SPDX-License-Identifier: AGPL-3.0-only
+"""With the panel Analysis open, a click on a face of a big model marks the face at once and the program answers the next click at once (under 150 ms from the click to the mark, and the work of a frame
+after it small). Measured on the bent tube of the examples (66 000 triangles); with GUI_MODELFILE it can be measured on any other model."""
+# MODELFILE: examples/models/07-bent-tube.rolidium
+from guitest import *
+
+time.sleep(1.0)
+focus_app_window()
+p = wait_for(lambda q: len(q["bodies"]) >= 1 and not q["busy"], "the model is shown", 300)
+p = settle(2.0)
+click(*steady("fit_all"))
+settle(1.0)
+click(*screen(probe(), "analysis_header"))
+settle(1.0)
+cx, cy = 480, 430
+for _ in range(6):
+    scroll(3, cx, cy)
+    settle(0.4)
+settle(1.0)
+print("click points around", cx, cy)
+worst = []
+for k, (dx, dy) in enumerate([(0, 0), (30, 10), (-30, 15), (15, -25), (-10, -20), (40, 30)]):
+    move(cx + dx, cy + dy)
+    time.sleep(0.5)
+    probe()  # the longest frame since the last reading is read and reset by the probe
+    time.sleep(0.2)
+    probe()
+    button(1, True)
+    button(1, False)
+    time.sleep(1.0)
+    q = probe()
+    pf = q["extra"]["perf"]
+    print("  selection", q["selection"][:5], "edges", q["edge_sel"][:3])
+    worst.append(pf["worst_frame_ms"])
+    print(f"click {k}: longest frame work after the click {pf['worst_frame_ms']} ms, parts {pf['parts']}, worst kernel {pf['worst_kernel']}")
+shot("01-marked")
+check(max(worst) < 100.0, f"the longest frame after a click is under 100 ms: {worst}")
+finish()

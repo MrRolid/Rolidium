@@ -208,6 +208,9 @@ pub struct Analysis {
     /// The largest stress away from the places where it is singular (the ends of the supports and of the loads, the sharp inner edges), and where: the number that the settling check follows.
     pub max_von_mises_away: f64,
     pub max_von_mises_away_at: V3,
+    /// The largest stress that can be believed lies at the edge of a place that is left out (within a third of its reach beyond it): the stress rises towards such a place, so the number is the value at the edge of the zone
+    /// and depends a little on how wide the zone is.
+    pub believed_at_zone_edge: bool,
     /// True when the largest stress of all is in the zone of a singularity (it grows with every refinement and is not to be believed).
     pub peak_is_singular: bool,
     /// The stress that the check of the settling follows: the largest stress outside the wide zones of the singularities (half of the thickness, not shrinking with the elements).
@@ -1144,6 +1147,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         max_von_mises_at: at_vm,
         max_von_mises_away: away,
         max_von_mises_away_at: away_at,
+        believed_at_zone_edge: max_vm > 0.0 && away < 0.95 * max_vm && wide_zone.nearness(away_at) <= 1.35,
         peak_is_singular,
         settle_stress,
         max_displacement: max_u,

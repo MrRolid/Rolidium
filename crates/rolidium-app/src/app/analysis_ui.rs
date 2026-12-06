@@ -355,6 +355,8 @@ pub struct AnalysisUi {
     pub(super) validity: std::cell::RefCell<(u64, std::collections::HashMap<String, bool>)>,
     /// The next click in the view puts the force that is set at the corner (a vertex) of the body that is nearest to it.
     pub(super) pick_point: bool,
+    /// "Select connected faces" takes the faces of the same side only (the normal turns away from the marked face by less than 90 degrees).
+    pub(super) same_side: bool,
     /// The next click in the view puts a virtual strain gauge on the surface where it hits.
     pub(super) pick_gauge: bool,
     /// The load along the span: the axis (0 to 2), the shape (0 uniform, 1 linear, 2 elliptic, 3 table), the intensity at the tip over the root, the table.
@@ -368,6 +370,8 @@ pub struct AnalysisUi {
     pub(super) check_seconds: String,
     /// The forecast of the calculation shown under the size (the key it was made for, the forecast).
     pub(super) forecast: Option<(String, Option<rolidium_cli::analyze::Forecast>)>,
+    /// The forecast that is being worked out on a thread of its own (the key, the answer): the size of the elements and the estimate take seconds on a big body and must not stop the window.
+    pub(super) forecast_job: Option<(String, Receiver<Option<rolidium_cli::analyze::Forecast>>)>,
     /// "Refine further" was pressed.
     pub(super) refine_more: bool,
     job: Option<Job>,
@@ -400,6 +404,7 @@ impl Default for AnalysisUi {
             force_each: false,
             face_box: false,
             pick_point: false,
+            same_side: true,
             pick_gauge: false,
             span_axis: 0,
             span_shape: 2,
@@ -408,6 +413,7 @@ impl Default for AnalysisUi {
             recalc: false,
             check_seconds: String::new(),
             forecast: None,
+            forecast_job: None,
             panel_open: false,
             held_question: None,
             held_answer: None,
@@ -570,7 +576,7 @@ impl App {
             let Ok(surface) = rolidium_cli::analyze::surface_of(&solid, 1.0) else {
                 continue;
             };
-            for id in rolidium_cli::analyze::faces_connected(&surface, f) {
+            for id in rolidium_cli::analyze::faces_connected(&surface, f, self.analysis.same_side) {
                 if !self.selection.contains(&(b, id)) {
                     self.selection.push((b, id));
                 }
@@ -642,14 +648,36 @@ impl App {
         let Some(body) = self.doc.bodies().get(sf.body.saturating_sub(1)) else {
             return;
         };
-        let key = format!("{}|{}|{:?}", body.id, self.analysis.saved.size, sf.size);
-        if self.analysis.forecast.as_ref().is_none_or(|(k, _)| *k != key) {
+        let key = format!("{}|{}|{:?}|{}", body.id, self.analysis.saved.size, sf.size, self.doc.revision());
+        if self.analysis.forecast.as_ref().is_none_or(|(k, _)| *k != key)
+            && self.analysis.forecast_job.as_ref().is_none_or(|(k, _)| *k != key)
+        {
             let solid = body.solid.clone();
-            let size = sf
-                .size
-                .or_else(|| rolidium_cli::analyze::automatic_size(&solid).ok());
-            let f = size.and_then(|s| rolidium_cli::analyze::forecast(&solid, s).ok());
-            self.analysis.forecast = Some((key, f));
+            let size = sf.size;
+            let (tx, rx) = channel();
+            let ctx = self.egui_ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("rolidium-forecast".into())
+                .stack_size(64 << 20)
+                .spawn(move || {
+                    let size = size.or_else(|| rolidium_cli::analyze::automatic_size(&solid).ok());
+                    let _ = tx.send(size.and_then(|s| rolidium_cli::analyze::forecast(&solid, s).ok()));
+                    ctx.request_repaint();
+                });
+            self.analysis.forecast_job = Some((key.clone(), rx));
+        }
+        if let Some((k, rx)) = &self.analysis.forecast_job {
+            match rx.try_recv() {
+                Ok(f) => {
+                    self.analysis.forecast = Some((k.clone(), f));
+                    self.analysis.forecast_job = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ui.weak(tr("Estimating the elements, the time and the memory ..."));
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                }
+                Err(_) => self.analysis.forecast_job = None,
+            }
         }
         let Some((_, Some(f))) = self.analysis.forecast.clone() else {
             return;
@@ -712,25 +740,8 @@ impl App {
             }
         }
         let (solid, name, body_id) = (body.solid.clone(), body.name.clone(), body.id);
-        let size = match sf.size {
-            Some(s) => s,
-            None => match rolidium_cli::analyze::automatic_size(&solid) {
-                Ok(s) => s,
-                Err(_) => {
-                    self.analysis.error = Some(tr("The size of the body is not known"));
-                    return;
-                }
-            },
-        };
-        if resume.is_none() {
-            if let Ok(f) = rolidium_cli::analyze::forecast(&solid, size) {
-                if f.too_big {
-                    self.analysis.error =
-                        Some(trf(rolidium_cli::analyze::REFUSAL_PATTERN, &f.refusal_args()));
-                    return;
-                }
-            }
-        }
+        // the size of the elements, the forecast and the refusal for the memory are worked out in the thread of the calculation (a big body takes seconds to say)
+        let size_given = sf.size;
         let limit_s = self
             .analysis
             .check_seconds
@@ -756,9 +767,14 @@ impl App {
                 };
                 let stop = || c2.load(Ordering::Relaxed);
                 let options = rolidium_cli::analyze::SettleOptions { limit_s, resume };
-                let r = rolidium_cli::analyze::solve_settled_with(
-                    &sf, &solid, size, false, &options, &tell, &stop,
-                );
+                let size = match size_given {
+                    Some(s) => Ok(s),
+                    None => rolidium_cli::analyze::automatic_size(&solid)
+                        .map_err(|_| tr("The size of the body is not known")),
+                };
+                let r = size.and_then(|size| {
+                    rolidium_cli::analyze::solve_settled_with(&sf, &solid, size, false, &options, &tell, &stop)
+                });
                 let _ = tx.send(r);
                 ctx.request_repaint();
             });
@@ -2000,6 +2016,10 @@ impl App {
                     if r.clicked() {
                         self.analysis_select_connected();
                     }
+                    let side = ui
+                        .checkbox(&mut self.analysis.same_side, tr("Same side only"))
+                        .on_hover_text(tr("Only the faces that face the same way as the marked one (the normal turns away by less than 90 degrees): the upper surface of a wing is taken, the lower one is not"));
+                    self.probe_widget("analysis_same_side", side.rect);
                     let c = ui
                         .checkbox(&mut self.analysis.face_box, tr("Rectangle takes faces"))
                         .on_hover_text(tr("A rectangle dragged in the view with the Select tool marks the faces in it (from left to right: inside; from right to left: also those it crosses; Ctrl adds)"));

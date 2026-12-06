@@ -336,6 +336,8 @@ pub struct App {
     show_debug: bool,
     last_op_ms: Option<f32>,
     frame_ms: f32,
+    /// The longest work of one frame since the probe was read (the smoothed number hides a single slow frame).
+    work_peak: std::cell::Cell<f32>,
     /// Smoothed work of the window per frame in ms: the whole `ui`, the viewport, and the part of it that finds what is under the pointer.
     work_ms: [f32; 3],
     last_ui_ms: std::rc::Rc<std::cell::Cell<f32>>,
@@ -687,6 +689,7 @@ impl App {
             show_debug: false,
             last_op_ms: None,
             frame_ms: 0.0,
+            work_peak: std::cell::Cell::new(0.0),
             work_ms: [0.0; 3],
             last_ui_ms: Default::default(),
             last_pace_ms: 0.0,
@@ -4135,7 +4138,9 @@ impl App {
             self.layers_changed = true;
         }
         let layers = if std::mem::take(&mut self.layers_changed) {
+            let t_layers = Instant::now();
             let l = self.build_layers();
+            crate::prof::add("build_layers", t_layers.elapsed().as_secs_f32() * 1000.0);
             self.drawn_curve_vertices = l
                 .iter()
                 .filter(|d| d.thick_color == curvetools::CURVE_COLOR)
@@ -5812,6 +5817,7 @@ impl eframe::App for App {
         // the work of the frame before, without the time it waited for the ceiling of the frame rate (that is not work: the program sleeps then)
         let work = (self.last_ui_ms.get() - self.last_pace_ms).max(0.0);
         self.work_ms[0] = self.work_ms[0] * 0.9 + work * 0.1;
+        self.work_peak.set(self.work_peak.get().max(work));
         crate::prof::add("waiting for the frame rate ceiling (not work)", self.last_pace_ms);
         if self.last_work_log.elapsed().as_secs() >= 2 && std::env::var_os("ROLIDIUM_FRAME_LOG").is_some() {
             self.last_work_log = Instant::now();

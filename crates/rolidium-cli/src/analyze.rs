@@ -56,6 +56,8 @@ pub enum FaceRef {
     Like(Box<FaceRef>),
     /// The face and all the faces that join it smoothly, up to the sharp edges (`faces connected 3`): a wing made of many strips with one click.
     Connected(Box<FaceRef>),
+    /// The same, to both sides: also the faces that turn away from the first one by 90 degrees or more (the lower side of a wing profile too; `faces connected all 3`).
+    ConnectedAll(Box<FaceRef>),
     /// A face found again by a point on it and the way it faces (the setup that the window saved): when the body was changed and no face is there any more, the setup is refused with the name of the face and does not
     /// turn silently to another face (D134).
     At {
@@ -107,8 +109,16 @@ fn face_ref(w: &[&str], i: usize, line: usize) -> Result<(FaceRef, usize), Strin
             return Ok((FaceRef::Like(Box::new(inner)), next));
         }
         if w.get(i + 1) == Some(&"connected") {
-            let (inner, next) = face_ref_single(w, i + 2, line)?;
-            return Ok((FaceRef::Connected(Box::new(inner)), next));
+            let all = w.get(i + 2) == Some(&"all");
+            let (inner, next) = face_ref_single(w, i + 2 + usize::from(all), line)?;
+            return Ok((
+                if all {
+                    FaceRef::ConnectedAll(Box::new(inner))
+                } else {
+                    FaceRef::Connected(Box::new(inner))
+                },
+                next,
+            ));
         }
         let list = w
             .get(i + 1)
@@ -421,7 +431,7 @@ fn resolve_face(surface: &SurfaceMesh, index: &SurfaceIndex, f: &FaceRef) -> u32
         FaceRef::Id(i) => *i,
         FaceRef::Near(p) | FaceRef::At { point: p, .. } => surface.face_of_tri[index.closest(*p).1 as usize],
         FaceRef::List(l) => l.first().map_or(0, |f| resolve_face(surface, index, f)),
-        FaceRef::Like(f) | FaceRef::Connected(f) => resolve_face(surface, index, f),
+        FaceRef::Like(f) | FaceRef::Connected(f) | FaceRef::ConnectedAll(f) => resolve_face(surface, index, f),
     }
 }
 
@@ -508,7 +518,7 @@ fn check_faces(sf: &SetupFile, surface: &SurfaceMesh, index: &SurfaceIndex, size
     fn walk<'a>(f: &'a FaceRef, out: &mut Vec<&'a FaceRef>) {
         match f {
             FaceRef::List(l) => l.iter().for_each(|x| walk(x, out)),
-            FaceRef::Like(x) | FaceRef::Connected(x) => walk(x, out),
+            FaceRef::Like(x) | FaceRef::Connected(x) | FaceRef::ConnectedAll(x) => walk(x, out),
             other => out.push(other),
         }
     }
@@ -560,7 +570,8 @@ fn resolve_faces(
             out
         }
         FaceRef::Like(f) => faces_like(solid, surface.face_ids(), resolve_face(surface, index, f)),
-        FaceRef::Connected(f) => faces_connected(surface, resolve_face(surface, index, f)),
+        FaceRef::Connected(f) => faces_connected(surface, resolve_face(surface, index, f), true),
+        FaceRef::ConnectedAll(f) => faces_connected(surface, resolve_face(surface, index, f), false),
     }
 }
 
@@ -604,7 +615,7 @@ pub const SMOOTH_EDGE_DEGREES: f64 = 20.0;
 
 /// The faces that join `start` smoothly: from a face the search goes over every edge that it shares with another face if the two faces turn by less than `SMOOTH_EDGE_DEGREES` along most of the edge, and stops at the
 /// sharp edges. Found on the triangles of the surface (the normals of the two triangles on the two sides of every edge between faces).
-pub fn faces_connected(surface: &SurfaceMesh, start: u32) -> Vec<u32> {
+pub fn faces_connected(surface: &SurfaceMesh, start: u32, same_side: bool) -> Vec<u32> {
     use std::collections::{BTreeMap, HashMap, HashSet};
     let normal = |t: usize| {
         let p = surface.tri(t);
@@ -666,9 +677,28 @@ pub fn faces_connected(surface: &SurfaceMesh, start: u32) -> Vec<u32> {
             next.entry(b).or_default().push(a);
         }
     }
+    // the way a face faces: the normals of its triangles added by their areas (the sum of the area vectors)
+    let mut facing: HashMap<u32, [f64; 3]> = HashMap::new();
+    for t in 0..surface.triangles.len() {
+        let p = surface.tri(t);
+        let a = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+        let b = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+        let e = facing.entry(surface.face_of_tri[t]).or_insert([0.0; 3]);
+        e[0] += a[1] * b[2] - a[2] * b[1];
+        e[1] += a[2] * b[0] - a[0] * b[2];
+        e[2] += a[0] * b[1] - a[1] * b[0];
+    }
+    let first = facing.get(&start).copied().unwrap_or([0.0; 3]);
     let mut seen: HashSet<u32> = HashSet::new();
     let mut stack = vec![start];
     while let Some(f) = stack.pop() {
+        // on the same side: the face does not turn away from the first one by 90 degrees or more (a profile of a wing: the lower side is not taken with the upper one)
+        if same_side {
+            let n = facing.get(&f).copied().unwrap_or([0.0; 3]);
+            if f != start && n[0] * first[0] + n[1] * first[1] + n[2] * first[2] <= 0.0 {
+                continue;
+            }
+        }
         if !seen.insert(f) {
             continue;
         }
@@ -1198,6 +1228,12 @@ fn report_text(
         "Smallest safety factor (yield / largest stress that can be believed): {:.2} at ({:.1}, {:.1}, {:.1})",
         a.safety, q[0], q[1], q[2]
     );
+    if a.believed_at_zone_edge {
+        let _ = writeln!(
+            t,
+            "Note: the largest stress that can be believed lies at the edge of the place that is left out (about half a wall thickness from the end of a support or a sharp edge): the stress rises towards that place, so the number grows a little with the width that is left out; read it as a guide"
+        );
+    }
     let _ = writeln!(
         t,
         "Static test (the loads are the limit loads): the yield strength {:.0} MPa over the largest stress gives {:.2} at the limit load (1 or more: nothing yields); at the ultimate load, {:.1} times the limit load, the ultimate strength {:.0} MPa over {:.1} times the stress gives the reserve factor {:.2} (1 or more: the part carries it without breaking{})",
@@ -1396,8 +1432,15 @@ fn solve_at(
 /// (the tenth smallest part of the thickness found by rays from the surface), as long as the mesh stays under about 100 000 elements: a body with walls of a millimetre and a half and elements of twelve
 /// millimetres cannot be calculated at all.
 pub fn automatic_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
-    let p = solid.props().map_err(|e| e.to_string())?;
-    let ext = p.max - p.min;
+    // the extent from a coarse mesh and the volume that the body remembers: the full properties of the kernel (the exact box, the area) take seconds on a body of hundreds of faces
+    let coarse = solid.mesh_private(0.5, 0.5).map_err(|e| e.to_string())?;
+    let (mut lo, mut hi) = (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN));
+    for q in &coarse.positions {
+        lo = lo.min(*q);
+        hi = hi.max(*q);
+    }
+    let ext = (hi - lo).as_dvec3();
+    let volume = solid.volume().map_err(|e| e.to_string())?;
     let base = (ext.max_element() / 20.0)
         .min(ext.min_element() / 3.0)
         .max(ext.max_element() / 60.0);
@@ -1410,7 +1453,7 @@ pub fn automatic_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
     }
     let thin = t[(t.len() - 1) / 10];
     // the volume of a regular tetrahedron of the edge h is h^3 / 8.49; the mesh has about 2.5 times as many elements as that (the elements are smaller where the surface is curved and where the walls are thin): 40 000 of them make about 100 000
-    let cap = (8.49 * p.volume.abs() / 40_000.0).cbrt();
+    let cap = (8.49 * volume.abs() / 40_000.0).cbrt();
     Ok(base.min(thin).max(cap.min(base)))
 }
 
@@ -2298,13 +2341,15 @@ pub fn mcp_analyze(
     }
     let face_of = |sel: &str| -> Result<u32, String> { crate::select_face(solid, sel.trim()).map(|f| f.0) };
     // a face, or several: `faces:3,5,9-12` (the numbers of the faces), `like:<selector>` (the face and all the faces that are like it: the same plane normal, the same axis and radius); as the text of a setup file
+    // `connected:` takes the faces of the same side only (the normal turns by less than 90 degrees from the first face); `same_side: false` takes both sides
+    let same_side = args.get("same_side").and_then(|v| v.as_bool()).unwrap_or(true);
     let faces_of = |sel: &str| -> Result<String, String> {
         if let Some(list) = sel.strip_prefix("faces:") {
             Ok(format!("faces {list}"))
         } else if let Some(one) = sel.strip_prefix("like:") {
             Ok(format!("faces like face {}", face_of(one)?))
         } else if let Some(one) = sel.strip_prefix("connected:") {
-            Ok(format!("faces connected face {}", face_of(one)?))
+            Ok(format!("faces connected{} face {}", if same_side { "" } else { " all" }, face_of(one)?))
         } else {
             Ok(format!("face {}", face_of(sel)?))
         }

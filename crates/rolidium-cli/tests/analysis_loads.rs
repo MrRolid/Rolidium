@@ -500,7 +500,7 @@ fn the_connected_faces_of_a_skin_and_the_directions_square_to_them_and_by_two_an
     let surface = surface_of(&solid, size).unwrap();
     let index = SurfaceIndex::new(&surface, size);
     let strip = face_near(&surface, &index, [39.0, -15.0, 6.0]);
-    let skin = faces_connected(&surface, strip);
+    let skin = faces_connected(&surface, strip, true);
     println!(
         "the strip {strip}: {} connected faces of {}",
         skin.len(),
@@ -509,7 +509,7 @@ fn the_connected_faces_of_a_skin_and_the_directions_square_to_them_and_by_two_an
     assert_eq!(skin.len(), 40, "the 40 strips of the skin and no other face (the ends, the sides and the bottom are across sharp edges)");
     let bottom = face_near(&surface, &index, [40.0, -15.0, -8.0]);
     assert_eq!(
-        faces_connected(&surface, bottom),
+        faces_connected(&surface, bottom, true),
         vec![bottom],
         "a flat face between sharp edges is alone"
     );
@@ -595,4 +595,38 @@ fn a_face_that_the_change_of_the_body_took_away_is_named_and_not_turned_to_anoth
         .err()
         .unwrap();
     assert!(e.contains("no longer on the body"), "{e}");
+}
+
+/// A prism with a profile of 36 sides (a round body of 36 strips: every edge turns by 10 degrees, so every strip joins the next smoothly).
+fn round_of_strips() -> rolidium_kernel::Solid {
+    let mut script = String::from("sketch xz\n");
+    let p = |k: usize| {
+        let a = (k % 36) as f64 * 10.0f64.to_radians();
+        (20.0 * a.cos(), 20.0 * a.sin())
+    };
+    for k in 0..36 {
+        let (a, b) = (p(k), p(k + 1));
+        script.push_str(&format!("line {:.4} {:.4} {:.4} {:.4}\n", a.0, a.1, b.0, b.1));
+    }
+    script.push_str("pull-region 0 30\n");
+    let mut runner = rolidium_cli::Runner::new();
+    runner.run_script(&script).unwrap();
+    runner.doc.bodies()[0].solid.clone()
+}
+
+#[test]
+fn connected_faces_on_the_same_side_stop_where_the_surface_turns_away() {
+    use rolidium_cli::analyze::faces_connected;
+    let solid = round_of_strips();
+    let surface = surface_of(&solid, 4.0).unwrap();
+    let index = SurfaceIndex::new(&surface, 4.0);
+    let top = face_near(&surface, &index, [0.0, -15.0, 19.9]);
+    let both = faces_connected(&surface, top, false);
+    let same = faces_connected(&surface, top, true);
+    println!("{} strips on both sides, {} on the same side", both.len(), same.len());
+    assert_eq!(both.len(), 36, "all the strips are smooth neighbours");
+    assert!((16..=19).contains(&same.len()), "{}: the strips whose normal is within 90 degrees of the top one", same.len());
+    assert!(same.contains(&top));
+    let bottom = face_near(&surface, &index, [0.0, -15.0, -19.9]);
+    assert!(!same.contains(&bottom), "the opposite side is not taken");
 }

@@ -256,6 +256,27 @@ impl Zone {
         Zone { cell, grid }
     }
 
+    /// How far `p` is from the nearest singular piece in units of the reach of that piece (below 1: inside the zone; `f64::MAX` when no piece is near).
+    pub fn nearness(&self, p: V3) -> f64 {
+        let k = [
+            (p[0] / self.cell).floor() as i64,
+            (p[1] / self.cell).floor() as i64,
+            (p[2] / self.cell).floor() as i64,
+        ];
+        let Some(list) = self.grid.get(&k) else {
+            return f64::MAX;
+        };
+        list.iter()
+            .map(|(a, b, reach)| {
+                let ab = sub(*b, *a);
+                let l2 = dot(ab, ab);
+                let t = if l2 > 0.0 { (dot(sub(p, *a), ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let q = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+                len(sub(p, q)) / reach.max(1e-12)
+            })
+            .fold(f64::MAX, f64::min)
+    }
+
     pub fn contains(&self, p: V3) -> bool {
         let k = [
             (p[0] / self.cell).floor() as i64,
