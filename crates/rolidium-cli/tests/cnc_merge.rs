@@ -248,3 +248,39 @@ fn the_merged_pairs_of_the_machine_are_sound_bodies_that_take_a_round() {
     }
     println!("{} pairs, {asked} asked for a tolerance, the worst tolerance of an edge {worst_tol:.4} mm", pairs.len().div_ceil(3));
 }
+
+/// How long the merge of many bodies takes: the first `n` bodies of the machine that form a connected group (one `combine_bodies` call).
+#[test]
+#[ignore = "measures the merge of many bodies"]
+fn merge_of_many_bodies_time() {
+    let mut s = machine();
+    let r = s.call_tool("check_collisions", &json!({})).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&r.text).unwrap();
+    let pairs: Vec<(usize, usize)> = v["pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["kind"] == "touch")
+        .map(|p| (p["a"].as_u64().unwrap() as usize, p["b"].as_u64().unwrap() as usize))
+        .collect();
+    // the connected group of the body 1
+    let mut group = vec![1usize];
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (a, b) in &pairs {
+            if group.contains(a) != group.contains(b) {
+                group.push(if group.contains(a) { *b } else { *a });
+                grew = true;
+            }
+        }
+    }
+    let n: usize = std::env::var("ROLIDIUM_MERGE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(group.len());
+    let tools: Vec<usize> = group.iter().copied().skip(1).take(n.saturating_sub(1)).collect();
+    println!("{} bodies in the group of the body 1, merging {}", group.len(), tools.len() + 1);
+    let t0 = std::time::Instant::now();
+    let r = s
+        .call_tool("combine_bodies", &json!({"op": "merge", "target": 1, "tools": tools, "tolerance": 0.25}))
+        .unwrap();
+    println!("error {}, {:.1} s: {}", r.is_error, t0.elapsed().as_secs_f64(), r.text.lines().next().unwrap_or(""));
+}

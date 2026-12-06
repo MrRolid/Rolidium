@@ -484,3 +484,74 @@ fn a_virtual_gauge_reads_the_strain_of_the_beam_and_the_ultimate_reserve_is_coun
         "1.5 times the load costs"
     );
 }
+
+/// A wing made of 40 strips (a cambered skin on a box): the skin is one click with "connected", a force square to it is one force in the mean direction, a direction by two angles is the vector that it says.
+fn wing() -> rolidium_kernel::Solid {
+    let mut runner = rolidium_cli::Runner::new();
+    runner.run_script("sketch xz\nline 0 0.0 2 0.4708\nline 2 0.4708 4 0.9386\nline 4 0.9386 6 1.4007\nline 6 1.4007 8 1.8541\nline 8 1.8541 10 2.2961\nline 10 2.2961 12 2.7239\nline 12 2.7239 14 3.135\nline 14 3.135 16 3.5267\nline 16 3.5267 18 3.8967\nline 18 3.8967 20 4.2426\nline 20 4.2426 22 4.5624\nline 22 4.5624 24 4.8541\nline 24 4.8541 26 5.1158\nline 26 5.1158 28 5.346\nline 28 5.346 30 5.5433\nline 30 5.5433 32 5.7063\nline 32 5.7063 34 5.8342\nline 34 5.8342 36 5.9261\nline 36 5.9261 38 5.9815\nline 38 5.9815 40 6.0\nline 40 6.0 42 5.9815\nline 42 5.9815 44 5.9261\nline 44 5.9261 46 5.8342\nline 46 5.8342 48 5.7063\nline 48 5.7063 50 5.5433\nline 50 5.5433 52 5.346\nline 52 5.346 54 5.1158\nline 54 5.1158 56 4.8541\nline 56 4.8541 58 4.5624\nline 58 4.5624 60 4.2426\nline 60 4.2426 62 3.8967\nline 62 3.8967 64 3.5267\nline 64 3.5267 66 3.135\nline 66 3.135 68 2.7239\nline 68 2.7239 70 2.2961\nline 70 2.2961 72 1.8541\nline 72 1.8541 74 1.4007\nline 74 1.4007 76 0.9386\nline 76 0.9386 78 0.4708\nline 78 0.4708 80 0.0\nline 80 0.0 80 -8\nline 80 -8 0 -8\nline 0 -8 0 0.0\npull-region 0 30\n").unwrap();
+    runner.doc.bodies()[0].solid.clone()
+}
+
+#[test]
+fn the_connected_faces_of_a_skin_and_the_directions_square_to_them_and_by_two_angles() {
+    use rolidium_cli::analyze::{faces_connected, parse_setup, solve_settled};
+    let solid = wing();
+    let size = 4.0;
+    let surface = surface_of(&solid, size).unwrap();
+    let index = SurfaceIndex::new(&surface, size);
+    let strip = face_near(&surface, &index, [39.0, -15.0, 6.0]);
+    let skin = faces_connected(&surface, strip);
+    println!("the strip {strip}: {} connected faces of {}", skin.len(), surface.face_ids().len());
+    assert_eq!(skin.len(), 40, "the 40 strips of the skin and no other face (the ends, the sides and the bottom are across sharp edges)");
+    let bottom = face_near(&surface, &index, [40.0, -15.0, -8.0]);
+    assert_eq!(faces_connected(&surface, bottom), vec![bottom], "a flat face between sharp edges is alone");
+    let run = |text: &str| {
+        let sf = parse_setup(text).unwrap();
+        let r = solve_settled(&sf, &solid, size, true, &|_| {}, &|| false).unwrap();
+        r.levels.into_iter().last().unwrap().1
+    };
+    let head = format!("material steel S235\nsize 4\nfix face {bottom}\n");
+    // 1000 N square to the skin, out of the part: the mean normal weighted by the areas is +Z for a symmetric skin
+    let out = run(&format!("{head}force faces connected face {strip} normal out 1000\n"));
+    println!("normal out: applied {:?}, reaction {:?}", out.applied, out.reaction);
+    assert!(out.applied[2] > 999.0 && out.applied[0].abs() < 1.0 && out.applied[1].abs() < 1e-6, "{:?}", out.applied);
+    assert!((out.reaction[2] + out.applied[2]).abs() < 0.01 * out.applied[2], "the reactions equal the force: {:?}", out.reaction);
+    // in: the other way
+    let inward = run(&format!("{head}force faces connected face {strip} normal in 1000\n"));
+    assert!(inward.applied[2] < -999.0, "{:?}", inward.applied);
+    // two angles: 30 degrees from +X in the plane XY, 60 degrees up from it
+    let ang = run(&format!("{head}force faces connected face {strip} angles 30 60 800\n"));
+    let (az, el) = (30f64.to_radians(), 60f64.to_radians());
+    let want = [800.0 * el.cos() * az.cos(), 800.0 * el.cos() * az.sin(), 800.0 * el.sin()];
+    println!("angles: applied {:?}, wanted {:?}", ang.applied, want);
+    for k in 0..3 {
+        assert!((ang.applied[k] - want[k]).abs() < 0.5, "{k}: {:?} against {:?}", ang.applied, want);
+    }
+}
+
+#[test]
+fn a_face_that_the_change_of_the_body_took_away_is_named_and_not_turned_to_another() {
+    use rolidium_cli::analyze::setup_from_saved;
+    let solid = wing();
+    let size = 4.0;
+    // the setup as the window saves it: a point on the bottom and the way it faces
+    let saved = |point: [f64; 3], normal: [f64; 3]| {
+        json!({
+            "material": "steel S235", "size": "4",
+            "fixed": [{"body": 1, "point": [40.0, -15.0, -8.0], "normal": [0.0, 0.0, -1.0], "label": "Wing #bottom"}],
+            "loads": [{"kind": "force", "faces": [{"body": 1, "point": point, "normal": normal, "label": "Wing #skin"}], "newtons": 100.0, "dir": [0.0, 0.0, 1.0], "each": true}]
+        })
+    };
+    let sf = setup_from_saved(&saved([39.0, -15.0, 5.9954], [0.0, 0.0, 1.0])).unwrap();
+    let ok = rolidium_cli::analyze::solve_settled(&sf, &solid, size, true, &|_| {}, &|| false);
+    assert!(ok.is_ok(), "the face is where it was: {:?}", ok.err());
+    // a point that is not on the surface any more (a rib that stands over the place now): refused with the name, not moved to a face that is near
+    let sf = setup_from_saved(&saved([39.0, -15.0, 12.0], [0.0, 0.0, 1.0])).unwrap();
+    let e = rolidium_cli::analyze::solve_settled(&sf, &solid, size, true, &|_| {}, &|| false).err().unwrap();
+    println!("{e}");
+    assert!(e.contains("no longer on the body") && e.contains("Wing #skin"), "{e}");
+    // a face that faces the other way at the point: the same
+    let sf = setup_from_saved(&saved([39.0, -15.0, 5.9954], [0.0, 0.0, -1.0])).unwrap();
+    let e = rolidium_cli::analyze::solve_settled(&sf, &solid, size, true, &|_| {}, &|| false).err().unwrap();
+    assert!(e.contains("no longer on the body"), "{e}");
+}

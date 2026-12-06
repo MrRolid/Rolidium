@@ -124,7 +124,9 @@ impl App {
     /// Whether the face of the setup is still where it was: the point lies on the surface (to a small tolerance) and the surface faces the way it did. A body that was changed (a rib added over the face, a fillet that
     /// took the face away) leaves the face of the setup where it is not: it is not silently turned to a face that is near (D134).
     pub(super) fn analysis_face_valid(&self, f: &super::analysis_ui::FaceSpec) -> bool {
-        let rev = self.doc.revision();
+        // the version of what is looked at: the document and the mesh of the body that is shown (the mesh comes a little after the command)
+        let stamp = self.analysis_entry(f.body).map_or(0, |e| e.stamp);
+        let rev = self.doc.revision().wrapping_mul(1_000_003) ^ stamp;
         let key = format!("{}|{:?}", f.body, f.point.map(f64::to_bits));
         {
             let mut c = self.analysis.validity.borrow_mut();

@@ -801,7 +801,10 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                 is_error: false,
             },
             Err(e) => ToolOutput {
-                text: if timed_out || e.to_lowercase().contains("cancelled") {
+                text: if !timed_out && e.to_lowercase().contains("cancelled") {
+                    // stopped by the person or by job_cancel, not by the time limit
+                    "The analysis was cancelled; nothing was changed.".to_string()
+                } else if timed_out || e.to_lowercase().contains("cancelled") {
                     format!(
                         "The analysis took longer than the time limit ({:.0} s) and was cancelled. Make the elements larger (`size`) or use `quick`.",
                         self.timeout.as_secs_f64()

@@ -983,11 +983,11 @@ impl App {
                                 crate::theme::rgb(240, 120, 110),
                                 format!("{text} - {}", tr("not on the body any more")),
                             );
-                            if ui
+                            let r = ui
                                 .small_button(tr("Use the marked faces"))
-                                .on_hover_text(tr("The body was changed and this face is not there any more: mark the face that holds the part now and press this"))
-                                .clicked()
-                            {
+                                .on_hover_text(tr("The body was changed and this face is not there any more: mark the face that holds the part now and press this"));
+                            self.probe_widget(&format!("analysis_use_marked_fixed_{gi}"), r.rect);
+                            if r.clicked() {
                                 mark_again = Some(gi);
                             }
                         } else {
@@ -1106,11 +1106,11 @@ impl App {
                                 crate::theme::rgb(240, 120, 110),
                                 format!("{text} - {}", tr("not on the body any more")),
                             );
-                            if ui
+                            let r = ui
                                 .small_button(tr("Use the marked faces"))
-                                .on_hover_text(tr("The body was changed and a face of this load is not there any more: mark the faces that carry the load now and press this"))
-                                .clicked()
-                            {
+                                .on_hover_text(tr("The body was changed and a face of this load is not there any more: mark the faces that carry the load now and press this"));
+                            self.probe_widget(&format!("analysis_use_marked_{i}"), r.rect);
+                            if r.clicked() {
                                 mark_again = Some(i);
                             }
                         } else {
@@ -1742,6 +1742,12 @@ impl App {
         let result = a.shown.as_ref().and_then(|s| s.settled.levels.last());
         json!({
             "running": a.job.is_some(),
+            "material": a.saved.material,
+            "lost_faces": a.saved.fixed.iter().chain(a.saved.loads.iter().flat_map(|l| match l {
+                LoadSpec::Force { faces, .. } | LoadSpec::Pressure { faces, .. } | LoadSpec::Span { faces, .. } => faces.iter(),
+                LoadSpec::Near { .. } => [].iter(),
+            })).filter(|f| !self.analysis_face_valid(f)).count(),
+            "held_question": a.held_question.is_some(),
             "fixed": a.saved.fixed.len(),
             "loads": a.saved.loads.len(),
             "error": a.error,
@@ -2213,7 +2219,9 @@ impl App {
             .iter()
             .find(|b| b.name == body_name)
             .map(|b| b.material_or_default().name.to_string());
-        if let (Some(used), Some(have)) = (used, body_material) {
+        // the same material under another name (the preset "steel" is "steel S235" of the table) is not a difference
+        let canon = |n: String| rolidium_materials::by_any_name(&n).map_or(n, |m| m.name.to_string());
+        if let (Some(used), Some(have)) = (used.map(canon), body_material.map(canon)) {
             if used != have {
                 ui.colored_label(
                     crate::theme::rgb(255, 200, 110),
