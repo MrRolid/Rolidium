@@ -20,6 +20,19 @@ for _ in range(6):
     settle(0.4)
 settle(1.0)
 print("click points around", cx, cy)
+# a face, its connected faces and a force on them: the clicks after that are the ones that were slow
+move(cx, cy)
+time.sleep(0.5)
+button(1, True)
+button(1, False)
+settle(0.8)
+print("selection after the first click", probe()["selection"])
+click(*screen(probe(), "analysis_connected"))
+settle(1.0)
+print("connected faces", len(probe()["selection"]))
+click(*screen(probe(), "analysis_force"))
+settle(1.0)
+print("loads", probe()["analysis"]["loads"], "selection", len(probe()["selection"]))
 worst = []
 for k, (dx, dy) in enumerate([(0, 0), (30, 10), (-30, 15), (15, -25), (-10, -20), (40, 30)]):
     move(cx + dx, cy + dy)

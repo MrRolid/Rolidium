@@ -136,11 +136,14 @@ impl App {
                 if let Some(b) = self.doc.body(body) {
                     let name: String = b.name.chars().take(16).collect();
                     out.push(prop("Body", name));
-                    if let Some(p) = body_props(&b.solid) {
-                        out.push(prop("Body volume", fmt_volume(p.volume)));
-                        if let Some(g) = b.mass_g() {
-                            out.push(prop("Body mass", fmt_mass(g)));
-                        }
+                    // the volume that the body remembers, else that of the mesh that is shown (a click on a face must not wait for the kernel to integrate a body of hundreds of faces)
+                    let volume = b
+                        .solid
+                        .cached_volume()
+                        .or_else(|| self.entry(body).map(|m| f64::from(m.mesh.signed_volume()).abs()));
+                    if let Some(v) = volume {
+                        out.push(prop("Body volume", fmt_volume(v)));
+                        out.push(prop("Body mass", fmt_mass(v / 1000.0 * b.material_or_default().density)));
                     }
                 }
             }

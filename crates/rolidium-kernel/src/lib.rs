@@ -545,6 +545,11 @@ impl Solid {
         Ok(native::pair_shared(&self.shape, &other.shape)?)
     }
 
+    /// The volume when it was worked out before (no kernel call), else `None`.
+    pub fn cached_volume(&self) -> Option<f64> {
+        self.volume.get().copied()
+    }
+
     pub fn volume(&self) -> Result<f64> {
         if let Some(v) = self.volume.get() {
             return Ok(*v);
