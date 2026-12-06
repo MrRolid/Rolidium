@@ -290,8 +290,8 @@ network only through a VPN or an SSH tunnel.
 3. **Shell elements** for thin-walled structures (the skin of a wing): the middle surface of a thin body, MITC triangles, the join of a shell and a solid; the checks are the roof of Scordelis and Lo, the pinched cylinder and the hemisphere of MacNeal and Harder. 15 to 25 days.
 4. **A nonlinear solver** (the total Lagrangian formulation with Newton and load steps): the large deflections of a wing tip, then the plasticity up to failure (J2, a hardening curve), then the static contact (a bolt in a hole, a snap fit, a press fit). 40 to 65 days.
 5. **Explicit dynamics with contact** (a drop test of a print), the materials that depend on the rate of strain, the erosion of elements (an impact on a laminated glass). 50 to 80 days; the results are qualitative and say so.
-6. **A parallel factorisation** by the tree of elimination (a solver of our own) if the sizes of the problems need it (D128); a computer with many cores gives nothing now for the factorisation.
-7. **The merge of many bodies** by a tree of the groups that touch, **the faces of the analysis in the setup of the MCP by the numbers that last**, and a 100 000 element calculation on gandalf with the table of the threads.
+6. **The mesh that is not made again in every round** and a faster mesh: Netgen makes the whole mesh again for every round of the check (25 to 77 s of 326 s for the tunnel model on a busy machine); a local refinement of a mesh that exists, or a mesh with a size field made once, would cut the time to a half. The parallel factorisation by the subtrees is done (D135); the preconditioned conjugate gradients for the largest sizes were not compared.
+7. **The merge of many bodies** (77 bodies took 104 s and were refused after tolerances up to 0.25 mm: D139) by a tree of the groups that touch, **the faces of the analysis in the setup of the MCP by the numbers that last**, and a 100 000 element calculation on gandalf with the table of the threads.
 
 ## After 0.3.2
 
@@ -315,3 +315,7 @@ What is finished is listed in the [changelog](../CHANGELOG.md). Items that were 
 ## State after the step 0.4.3 (development)
 
 Done: the strength analysis has a mesher that follows the surface (Netgen, D121), the recovery of the stress over patches, a check of settling over three meshes, the panel Analysis in the window with the setup in the file (D122) and a verification table (the beam, the plate with a hole, the thick pipe, the bracket). Also done (0.5 step, D123, D124): the map of the stress on the part in the 3D view, forces on an edge or at a point and in any direction, holds in one or two directions, the safety across the layers, the refinement by the error of the elements, a faster solution (METIS) that Cancel can stop, the Hole tool and the Spline tool in the window. Open: a hole and a spline as links that remember their parameters, the face numbers through the history of the kernel, a long operation of the MCP as a background job, the merge of many bodies by a tree, the stress map inside a section, the check against a real part.
+
+## The graphics processor (an intention, D140)
+
+The linear static analysis stays on the processor (double precision, memory, and most of the time is the mesh). The graphics processor through `wgpu` is for the virtual wind tunnel (the lattice Boltzmann method) and for the explicit dynamics of an impact; an iterative solver in mixed precision on it is a possible later experiment, to be measured, not a plan. No code for it yet.
