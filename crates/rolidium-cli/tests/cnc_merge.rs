@@ -138,11 +138,19 @@ fn one_pair() {
 #[ignore = "diagnosis"]
 fn the_rail_and_the_carriage_distance() {
     let s = machine();
-    for (na, nb) in [("X rail right", "X carriage right 1"), ("Spindle housing", "Spindle clamp mount")] {
+    for (na, nb) in [
+        ("X rail right", "X carriage right 1"),
+        ("Spindle housing", "Spindle clamp mount"),
+    ] {
         let (a, b) = (number_of(&s, na), number_of(&s, nb));
-        let (sa, sb) = (&s.runner.doc.bodies()[a - 1].solid, &s.runner.doc.bodies()[b - 1].solid);
+        let (sa, sb) = (
+            &s.runner.doc.bodies()[a - 1].solid,
+            &s.runner.doc.bodies()[b - 1].solid,
+        );
         let d = sa.distance_to(sb);
-        let common = sa.boolean(sb, rolidium_kernel::BooleanOp::Common).map(|r| r.solid.volume());
+        let common = sa
+            .boolean(sb, rolidium_kernel::BooleanOp::Common)
+            .map(|r| r.solid.volume());
         println!("{na} / {nb}: distance {d:?}, common volume {common:?}");
     }
 }
@@ -150,7 +158,10 @@ fn the_rail_and_the_carriage_distance() {
 /// Merges one pair, with the tolerance that the refusal asks for: the gap that was filled (0: none asked), and the target body after it.
 fn merge_pair(s: &mut Server, a: usize, b: usize) -> Result<f64, String> {
     let r = s
-        .call_tool("combine_bodies", &json!({"op": "merge", "target": a, "tools": [b]}))
+        .call_tool(
+            "combine_bodies",
+            &json!({"op": "merge", "target": a, "tools": [b]}),
+        )
         .unwrap();
     if !r.is_error {
         return Ok(0.0);
@@ -172,7 +183,11 @@ fn merge_pair(s: &mut Server, a: usize, b: usize) -> Result<f64, String> {
     if r.is_error {
         return Err(r.text.lines().next().unwrap_or("").to_string());
     }
-    assert!(r.text.contains("tolerance"), "the answer names the tolerance that was used: {}", r.text);
+    assert!(
+        r.text.contains("tolerance"),
+        "the answer names the tolerance that was used: {}",
+        r.text
+    );
     Ok(gap)
 }
 
@@ -182,7 +197,10 @@ fn a_merge_that_needs_more_than_a_twentieth_of_a_millimetre_asks_and_the_result_
     let (a, b) = (number_of(&s, "X rail right"), number_of(&s, "X carriage right 1"));
     // without the tolerance: refused, with the size of the gap
     let r = s
-        .call_tool("combine_bodies", &json!({"op": "merge", "target": a, "tools": [b]}))
+        .call_tool(
+            "combine_bodies",
+            &json!({"op": "merge", "target": a, "tools": [b]}),
+        )
         .unwrap();
     assert!(r.is_error, "a gap of 0.1 mm is not filled silently");
     assert!(
@@ -194,14 +212,31 @@ fn a_merge_that_needs_more_than_a_twentieth_of_a_millimetre_asks_and_the_result_
     assert!((gap - 0.25).abs() < 1e-9, "{gap}");
     let body = &s.runner.doc.bodies()[a - 1];
     let solid = &body.solid;
-    println!("rail + carriage: valid {}, tolerance of the edges {:.4} mm, {} faces", solid.is_valid(), solid.max_tolerance(), solid.face_count());
+    println!(
+        "rail + carriage: valid {}, tolerance of the edges {:.4} mm, {} faces",
+        solid.is_valid(),
+        solid.max_tolerance(),
+        solid.face_count()
+    );
     assert!(solid.is_valid());
     // the tolerance of the edges is the size of the gap that was closed and no more (limiting it would open the gap: the solid is not valid then)
-    assert!(solid.max_tolerance() <= 1.05 * gap.max(0.01), "the tolerances of the edges are not larger than the tolerance of the merge: {}", solid.max_tolerance());
-    assert!(solid.with_limited_tolerance(0.01).is_none(), "the gap is really closed by the tolerance");
+    assert!(
+        solid.max_tolerance() <= 1.05 * gap.max(0.01),
+        "the tolerances of the edges are not larger than the tolerance of the merge: {}",
+        solid.max_tolerance()
+    );
+    assert!(
+        solid.with_limited_tolerance(0.01).is_none(),
+        "the gap is really closed by the tolerance"
+    );
     // the surface for a file and for the analysis is closed
     let (m, _, open) = solid.mesh_closed(0.01, 0.1).unwrap();
-    assert_eq!(open, 0, "the STL at 0.01 mm is closed ({} triangles)", m.indices.len() / 3);
+    assert_eq!(
+        open,
+        0,
+        "the STL at 0.01 mm is closed ({} triangles)",
+        m.indices.len() / 3
+    );
     // the volume is the sum of the two, to two thousandths
     let rail_v = 1.0;
     let _ = rail_v;
@@ -217,14 +252,22 @@ fn the_merged_pairs_of_the_machine_are_sound_bodies_that_take_a_round() {
         .unwrap()
         .iter()
         .filter(|p| p["kind"] == "touch")
-        .map(|p| (p["a"].as_u64().unwrap() as usize, p["b"].as_u64().unwrap() as usize))
+        .map(|p| {
+            (
+                p["a"].as_u64().unwrap() as usize,
+                p["b"].as_u64().unwrap() as usize,
+            )
+        })
         .collect();
     let mut worst_tol = 0.0f64;
     let mut asked = 0;
     for (a, b) in pairs.iter().copied().step_by(3) {
         let (va, vb) = {
             let bodies = s.runner.doc.bodies();
-            (bodies[a - 1].solid.volume().unwrap(), bodies[b - 1].solid.volume().unwrap())
+            (
+                bodies[a - 1].solid.volume().unwrap(),
+                bodies[b - 1].solid.volume().unwrap(),
+            )
         };
         let gap = merge_pair(&mut s, a, b).unwrap_or_else(|e| panic!("pair {a} {b}: {e}"));
         if gap > 0.0 {
@@ -233,9 +276,19 @@ fn the_merged_pairs_of_the_machine_are_sound_bodies_that_take_a_round() {
         let solid = &s.runner.doc.bodies()[a - 1].solid;
         assert!(solid.is_valid(), "pair {a} {b}");
         let vol = solid.volume().unwrap();
-        assert!(vol <= (va + vb) * 1.003 && vol >= va.max(vb) * 0.999, "pair {a} {b}: volume {vol} of {va} and {vb}");
-        println!("pair {a} {b}: tolerance asked {gap}, tolerance of the edges {:.4}", solid.max_tolerance());
-        assert!(solid.max_tolerance() <= 1.1 * gap.max(0.05), "pair {a} {b}: the tolerance of the edges {} is larger than the merge allowed", solid.max_tolerance());
+        assert!(
+            vol <= (va + vb) * 1.003 && vol >= va.max(vb) * 0.999,
+            "pair {a} {b}: volume {vol} of {va} and {vb}"
+        );
+        println!(
+            "pair {a} {b}: tolerance asked {gap}, tolerance of the edges {:.4}",
+            solid.max_tolerance()
+        );
+        assert!(
+            solid.max_tolerance() <= 1.1 * gap.max(0.05),
+            "pair {a} {b}: the tolerance of the edges {} is larger than the merge allowed",
+            solid.max_tolerance()
+        );
         worst_tol = worst_tol.max(solid.max_tolerance());
         // a round on an edge of the result works
         let edges = solid.edges();
@@ -246,7 +299,10 @@ fn the_merged_pairs_of_the_machine_are_sound_bodies_that_take_a_round() {
         let u = s.call_tool("undo", &json!({})).unwrap();
         assert!(!u.is_error, "{}", u.text);
     }
-    println!("{} pairs, {asked} asked for a tolerance, the worst tolerance of an edge {worst_tol:.4} mm", pairs.len().div_ceil(3));
+    println!(
+        "{} pairs, {asked} asked for a tolerance, the worst tolerance of an edge {worst_tol:.4} mm",
+        pairs.len().div_ceil(3)
+    );
 }
 
 /// How long the merge of many bodies takes: the first `n` bodies of the machine that form a connected group (one `combine_bodies` call).
@@ -261,7 +317,12 @@ fn merge_of_many_bodies_time() {
         .unwrap()
         .iter()
         .filter(|p| p["kind"] == "touch")
-        .map(|p| (p["a"].as_u64().unwrap() as usize, p["b"].as_u64().unwrap() as usize))
+        .map(|p| {
+            (
+                p["a"].as_u64().unwrap() as usize,
+                p["b"].as_u64().unwrap() as usize,
+            )
+        })
         .collect();
     // the connected group of the body 1
     let mut group = vec![1usize];
@@ -275,14 +336,29 @@ fn merge_of_many_bodies_time() {
             }
         }
     }
-    let n: usize = std::env::var("ROLIDIUM_MERGE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(group.len());
+    let n: usize = std::env::var("ROLIDIUM_MERGE_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(group.len());
     let tools: Vec<usize> = group.iter().copied().skip(1).take(n.saturating_sub(1)).collect();
-    println!("{} bodies in the group of the body 1, merging {}", group.len(), tools.len() + 1);
+    println!(
+        "{} bodies in the group of the body 1, merging {}",
+        group.len(),
+        tools.len() + 1
+    );
     let t0 = std::time::Instant::now();
     let r = s
-        .call_tool("combine_bodies", &json!({"op": "merge", "target": 1, "tools": tools, "tolerance": 0.25}))
+        .call_tool(
+            "combine_bodies",
+            &json!({"op": "merge", "target": 1, "tools": tools, "tolerance": 0.25}),
+        )
         .unwrap();
-    println!("error {}, {:.1} s: {}", r.is_error, t0.elapsed().as_secs_f64(), r.text.lines().next().unwrap_or(""));
+    println!(
+        "error {}, {:.1} s: {}",
+        r.is_error,
+        t0.elapsed().as_secs_f64(),
+        r.text.lines().next().unwrap_or("")
+    );
 }
 
 /// Twelve boxes in a row that touch face to face: a tree merge gives one valid body with the volume of the sum, in fewer steps of Undo than bodies (one), and the same as a sequential merge.
@@ -291,10 +367,20 @@ fn many_bodies_that_touch_are_merged_by_a_tree_into_one_sound_body() {
     let build = || {
         let mut s = Server::new(None, Duration::from_secs(300)).unwrap();
         for i in 0..12 {
-            let r = s.call_tool("add_box", &json!({"x": 10, "y": 10, "z": 10, "name": format!("Box {i}")})).unwrap();
+            let r = s
+                .call_tool(
+                    "add_box",
+                    &json!({"x": 10, "y": 10, "z": 10, "name": format!("Box {i}")}),
+                )
+                .unwrap();
             assert!(!r.is_error, "{}", r.text);
             if i > 0 {
-                let r = s.call_tool("move_body", &json!({"dx": 10.0 * i as f64, "dy": 0, "dz": 0, "body": i + 1})).unwrap();
+                let r = s
+                    .call_tool(
+                        "move_body",
+                        &json!({"dx": 10.0 * i as f64, "dy": 0, "dz": 0, "body": i + 1}),
+                    )
+                    .unwrap();
                 assert!(!r.is_error, "{}", r.text);
             }
         }
@@ -304,9 +390,16 @@ fn many_bodies_that_touch_are_merged_by_a_tree_into_one_sound_body() {
     let mut tree = build();
     let t0 = std::time::Instant::now();
     let r = tree
-        .call_tool("combine_bodies", &json!({"op": "merge", "target": 1, "tools": tools}))
+        .call_tool(
+            "combine_bodies",
+            &json!({"op": "merge", "target": 1, "tools": tools}),
+        )
         .unwrap();
-    println!("tree: {:.2} s: {}", t0.elapsed().as_secs_f64(), r.text.lines().next().unwrap_or(""));
+    println!(
+        "tree: {:.2} s: {}",
+        t0.elapsed().as_secs_f64(),
+        r.text.lines().next().unwrap_or("")
+    );
     assert!(!r.is_error, "{}", r.text);
     assert!(r.text.contains("tree merge"), "{}", r.text);
     assert_eq!(tree.runner.doc.bodies().len(), 1);
@@ -316,7 +409,11 @@ fn many_bodies_that_touch_are_merged_by_a_tree_into_one_sound_body() {
     // one step of Undo brings the twelve bodies back
     let u = tree.call_tool("undo", &json!({})).unwrap();
     assert!(!u.is_error, "{}", u.text);
-    assert_eq!(tree.runner.doc.bodies().len(), 12, "one Undo undoes the whole tree merge");
+    assert_eq!(
+        tree.runner.doc.bodies().len(),
+        12,
+        "one Undo undoes the whole tree merge"
+    );
     // the same sequentially
     let mut seq = build();
     let r = seq

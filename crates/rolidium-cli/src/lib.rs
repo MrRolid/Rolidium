@@ -524,7 +524,7 @@ impl Runner {
         keep: bool,
         source_colors: bool,
     ) -> Result<(usize, Vec<BodyId>), String> {
-        use rolidium_doc::{Command, CombineOp};
+        use rolidium_doc::{CombineOp, Command};
         let _ = keep;
         let solid = |doc: &rolidium_doc::Document, id: BodyId| doc.body(id).map(|b| b.solid.clone());
         let mut ids: Vec<BodyId> = vec![target];
@@ -535,7 +535,9 @@ impl Runner {
         let solids: Vec<_> = ids.iter().map(|i| solid(&self.doc, *i)).collect();
         for a in 0..n {
             for b in a + 1..n {
-                let (Some(x), Some(y)) = (&solids[a], &solids[b]) else { continue };
+                let (Some(x), Some(y)) = (&solids[a], &solids[b]) else {
+                    continue;
+                };
                 if !x.may_be_within(y, 0.3) {
                     continue;
                 }
@@ -1624,7 +1626,10 @@ impl Runner {
                 let mut k = 2;
                 while k < w.len() {
                     if w[k] == "tolerance" {
-                        tolerance = w.get(k + 1).and_then(|x| x.parse().ok()).ok_or("tolerance needs a number in mm")?;
+                        tolerance = w
+                            .get(k + 1)
+                            .and_then(|x| x.parse().ok())
+                            .ok_or("tolerance needs a number in mm")?;
                         k += 2;
                     } else {
                         body_words.push(w[k]);
@@ -1641,11 +1646,17 @@ impl Runner {
                 // many bodies are merged by a tree of the bodies that touch (D141): the pairs first, then the pairs of the pairs, so that the big solid is not made again for every small body
                 let backup = self.doc.clone();
                 if op == rolidium_doc::CombineOp::Merge && tools.len() >= 6 && !w.contains(&"sequential") {
-                    let (merged, left) = self.tree_merge(target, &tools, tolerance, keep, !w.contains(&"target_colors"))?;
+                    let (merged, left) =
+                        self.tree_merge(target, &tools, tolerance, keep, !w.contains(&"target_colors"))?;
                     let tree_done = merged;
                     tools = left;
                     if tools.is_empty() {
-                        let vol: f64 = self.doc.bodies().iter().filter_map(|b| b.solid.volume().ok()).sum();
+                        let vol: f64 = self
+                            .doc
+                            .bodies()
+                            .iter()
+                            .filter_map(|b| b.solid.volume().ok())
+                            .sum();
                         self.say(format!(
                             "combine: {} body(ies), total volume {vol:.3} mm3 (a tree merge: {tree_done} bodies joined in groups that touch)",
                             self.doc.bodies().len()

@@ -13,7 +13,10 @@ fn find_model() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let mut dir = exe.parent()?.to_path_buf();
     for _ in 0..5 {
-        for rel in ["examples/models/01-bracket.rolidium", "examples/demos/01-bracket/01-bracket.rolidium"] {
+        for rel in [
+            "examples/models/01-bracket.rolidium",
+            "examples/demos/01-bracket/01-bracket.rolidium",
+        ] {
             let p = dir.join(rel);
             if p.is_file() {
                 return Some(p);
@@ -88,14 +91,24 @@ pub fn run(args: &[String]) -> i32 {
             "--model" => model = it.next().map(PathBuf::from),
             "--sizes" => {
                 if let Some(v) = it.next() {
-                    sizes = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                    sizes = v
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
                 }
             }
             "--threads" => {
                 if let Some(v) = it.next() {
                     threads = v
                         .split(',')
-                        .filter_map(|s| if s.trim() == "all" { Some(logical) } else { s.trim().parse().ok() })
+                        .filter_map(|s| {
+                            if s.trim() == "all" {
+                                Some(logical)
+                            } else {
+                                s.trim().parse().ok()
+                            }
+                        })
                         .collect();
                 }
             }
@@ -120,7 +133,10 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     // the window program takes the command line commands after `cli`
-    let prefix: Vec<&str> = if exe.file_stem().is_some_and(|s| s == "rolidium" || s == "rolidium.exe") {
+    let prefix: Vec<&str> = if exe
+        .file_stem()
+        .is_some_and(|s| s == "rolidium" || s == "rolidium.exe")
+    {
         vec!["cli"]
     } else {
         Vec::new()

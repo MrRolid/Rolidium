@@ -1205,8 +1205,17 @@ impl App {
                     self.busy = Busy::No;
                     // a merge of bodies that do not touch exactly: the program asks whether to fill the gap
                     let combine = self.combine_sent.take();
-                    if let (Some(Command::Combine { target, tools, op, keep_tools, source_colors, .. }), Some(gap)) =
-                        (combine, combine_gap_in(&msg))
+                    if let (
+                        Some(Command::Combine {
+                            target,
+                            tools,
+                            op,
+                            keep_tools,
+                            source_colors,
+                            ..
+                        }),
+                        Some(gap),
+                    ) = (combine, combine_gap_in(&msg))
                     {
                         self.combine_ask = Some((
                             Command::Combine {

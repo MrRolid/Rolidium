@@ -2575,7 +2575,14 @@ impl Job {
                     };
                     let explain = || {
                         let t = std::time::Instant::now();
-                        let text = explain_combine(&cur, tool, &name_of(*target), &name_of(*tool_id), *op, *tolerance);
+                        let text = explain_combine(
+                            &cur,
+                            tool,
+                            &name_of(*target),
+                            &name_of(*tool_id),
+                            *op,
+                            *tolerance,
+                        );
                         if std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some() {
                             eprintln!("explain_combine took {:.1} s", t.elapsed().as_secs_f64());
                         }
@@ -4709,7 +4716,14 @@ impl Document {
 
 /// Why a combine did not work, in words that say what to do (0.4.2): the input is not a valid solid, the bodies are apart (how far), they only touch (share no volume), they
 /// overlap but the result is not reliable (numerical tolerance). `a` is the target as it is now, `b` the tool.
-pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: CombineOp, tolerance: f64) -> String {
+pub fn explain_combine(
+    a: &Solid,
+    b: &Solid,
+    name_a: &str,
+    name_b: &str,
+    op: CombineOp,
+    tolerance: f64,
+) -> String {
     for (s, n) in [(a, name_a), (b, name_b)] {
         if !s.is_valid() {
             return format!(
@@ -4724,10 +4738,17 @@ pub fn explain_combine(a: &Solid, b: &Solid, name_a: &str, name_b: &str, op: Com
         d = a.distance_to(b).unwrap_or(0.0);
     }
     // a gap that is small and meant to be closed: the program does not fill more than 0.05 mm without being asked
-    let allowed = if tolerance > 0.0 { tolerance } else { rolidium_kernel::DEFAULT_MAX_FUZZY };
+    let allowed = if tolerance > 0.0 {
+        tolerance
+    } else {
+        rolidium_kernel::DEFAULT_MAX_FUZZY
+    };
     if op == CombineOp::Merge && d > 1e-6 && d <= 0.4 && d > allowed {
         // the tolerances that the merge tries are 0.1, 0.25, 0.5 and 1 mm: the first that is well above the gap
-        let t = [0.1, 0.25, 0.5, 1.0].into_iter().find(|v| *v > 1.5 * d).unwrap_or(1.0);
+        let t = [0.1, 0.25, 0.5, 1.0]
+            .into_iter()
+            .find(|v| *v > 1.5 * d)
+            .unwrap_or(1.0);
         return format!(
             "The bodies '{name_a}' and '{name_b}' do not touch exactly: the gap is about {d:.2} mm (a clearance, or a modelling inaccuracy). Merge with a tolerance of {t:.2} mm? (the tool combine_bodies takes `tolerance: {t:.2}`, the window asks)",
             t = t
@@ -6389,6 +6410,7 @@ mod phase1h_tests {
         ] {
             let (mut d, a, b) = two_cubes();
             d.apply(Command::Combine {
+                tolerance: 0.0,
                 target: a,
                 tools: vec![b],
                 op,
@@ -6423,6 +6445,7 @@ mod phase1h_tests {
             let rev = d.revision();
             let e = d
                 .apply(Command::Combine {
+                    tolerance: 0.0,
                     target: a,
                     tools: vec![b],
                     op,
@@ -6454,6 +6477,7 @@ mod phase1h_tests {
         .unwrap();
         let (p, s) = (d.bodies()[0].id, d.bodies()[1].id);
         d.apply(Command::Combine {
+            tolerance: 0.0,
             target: p,
             tools: vec![s],
             op: CombineOp::Cut,
@@ -6488,6 +6512,7 @@ mod phase1h_tests {
         })
         .unwrap();
         d.apply(Command::Combine {
+            tolerance: 0.0,
             target: a,
             tools: vec![b],
             op: CombineOp::Merge,
@@ -7460,6 +7485,7 @@ mod naming_tests {
         let a = named_box(&mut d, "Base", 0.0);
         let b = named_box(&mut d, "Tool", 10.0); // touches a face of Base
         d.apply(Command::Combine {
+            tolerance: 0.0,
             target: a,
             tools: vec![b],
             op: CombineOp::Merge,

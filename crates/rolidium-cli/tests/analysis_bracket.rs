@@ -218,18 +218,36 @@ fn refined_against_uniform_on_the_bracket() {
             if a.peak_is_singular { a.max_von_mises_away } else { a.max_von_mises },
             a.max_displacement, t0.elapsed().as_secs_f64()
         );
-        println!("    bend {:.2} MPa, believed at {:?}", bend_peak(&a), if a.peak_is_singular { a.max_von_mises_away_at } else { a.max_von_mises_at });
+        println!(
+            "    bend {:.2} MPa, believed at {:?}",
+            bend_peak(&a),
+            if a.peak_is_singular {
+                a.max_von_mises_away_at
+            } else {
+                a.max_von_mises_at
+            }
+        );
     }
-    if let Some(size) = std::env::var("ROLIDIUM_SETTLE_SIZE").ok().and_then(|v| v.parse::<f64>().ok()) {
+    if let Some(size) = std::env::var("ROLIDIUM_SETTLE_SIZE")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+    {
         let mut runner = Runner::new();
-        runner.open_file(&base.join("models/01-bracket.rolidium")).unwrap();
+        runner
+            .open_file(&base.join("models/01-bracket.rolidium"))
+            .unwrap();
         let text = format!("material aluminium 6061-T6\nsize {size}\nfix face 1\nforce face 8 100 0 0\n");
         let sf = parse_setup(&text).unwrap();
         let solid = runner.doc.bodies()[0].solid.clone();
         let r = solve_settled(&sf, &solid, size, false, &|m| println!("  ... {m}"), &|| false).unwrap();
         println!("{}", r.text);
         for (sz, a, _) in &r.levels {
-            println!("    {sz} mm {} elements: bend {:.2} MPa, quality {:?}", a.stats.elements, bend_peak(a), a.mesh.quality);
+            println!(
+                "    {sz} mm {} elements: bend {:.2} MPa, quality {:?}",
+                a.stats.elements,
+                bend_peak(a),
+                a.mesh.quality
+            );
         }
     }
 }
@@ -252,7 +270,9 @@ fn facets_of_the_surface() {
     use rolidium_cli::analyze::surface_of;
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut runner = Runner::new();
-    runner.open_file(&base.join("models/01-bracket.rolidium")).unwrap();
+    runner
+        .open_file(&base.join("models/01-bracket.rolidium"))
+        .unwrap();
     let solid = runner.doc.bodies()[0].solid.clone();
     for size in [3.0, 1.5, 0.95] {
         let s = surface_of(&solid, size).unwrap();
@@ -268,7 +288,11 @@ fn facets_of_the_surface() {
             let p = s.tri(t);
             let u = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
             let v = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
-            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
             let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-300);
             [n[0] / l, n[1] / l, n[2] / l]
         };
@@ -276,13 +300,35 @@ fn facets_of_the_surface() {
         for (_, ts) in edges {
             if ts.len() == 2 && s.face_of_tri[ts[0]] == s.face_of_tri[ts[1]] {
                 let (a, b) = (nrm(ts[0]), nrm(ts[1]));
-                let c = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0).acos().to_degrees();
+                let c = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2])
+                    .clamp(-1.0, 1.0)
+                    .acos()
+                    .to_degrees();
                 maxa = maxa.max(c);
-                let k = if c < 0.5 { 0 } else if c < 1.0 { 1 } else if c < 2.0 { 2 } else if c < 4.0 { 3 } else if c < 8.0 { 4 } else if c < 16.0 { 5 } else { 6 };
+                let k = if c < 0.5 {
+                    0
+                } else if c < 1.0 {
+                    1
+                } else if c < 2.0 {
+                    2
+                } else if c < 4.0 {
+                    3
+                } else if c < 8.0 {
+                    4
+                } else if c < 16.0 {
+                    5
+                } else {
+                    6
+                };
                 hist[k] += 1;
             }
         }
-        println!("size {size}: {} triangles, kink hist (<0.5,<1,<2,<4,<8,<16,more) {:?}, max {:.1} deg", s.triangles.len(), &hist[..7], maxa);
+        println!(
+            "size {size}: {} triangles, kink hist (<0.5,<1,<2,<4,<8,<16,more) {:?}, max {:.1} deg",
+            s.triangles.len(),
+            &hist[..7],
+            maxa
+        );
     }
 }
 
@@ -310,8 +356,14 @@ fn the_threads_of_the_factorisation_give_the_same_numbers_as_one() {
                     .zip(&a.displacement)
                     .fold(0.0f64, |m, (x, y)| m.max((x - y).abs()))
                     / scale;
-                assert!(worst < 1e-8, "{threads} threads: the movements differ by {worst:e}");
-                assert!((vm - a.max_von_mises).abs() / vm < 1e-8, "{threads} threads: the stress differs");
+                assert!(
+                    worst < 1e-8,
+                    "{threads} threads: the movements differ by {worst:e}"
+                );
+                assert!(
+                    (vm - a.max_von_mises).abs() / vm < 1e-8,
+                    "{threads} threads: the stress differs"
+                );
             }
         }
     }
@@ -329,21 +381,40 @@ fn the_refined_result_agrees_with_a_uniform_fine_mesh() {
         let text = "model models/01-bracket.rolidium\nmaterial aluminium 6061-T6\nsize 0.95\nfix face 1\nforce face 8 100 0 0\n";
         let mut runner = Runner::new();
         let a = run_setup(text, None, &base, &mut runner).unwrap().1;
-        if a.peak_is_singular { a.max_von_mises_away } else { a.max_von_mises }
+        if a.peak_is_singular {
+            a.max_von_mises_away
+        } else {
+            a.max_von_mises
+        }
     };
     let mut runner = Runner::new();
-    runner.open_file(&base.join("models/01-bracket.rolidium")).unwrap();
+    runner
+        .open_file(&base.join("models/01-bracket.rolidium"))
+        .unwrap();
     let sf = parse_setup("material aluminium 6061-T6\nsize 3\nfix face 1\nforce face 8 100 0 0\n").unwrap();
     let solid = runner.doc.bodies()[0].solid.clone();
     let r = solve_settled(&sf, &solid, 3.0, false, &|_| {}, &|| false).unwrap();
     println!("{}", r.text);
     let last = &r.levels.last().unwrap().1;
-    let refined = if last.peak_is_singular { last.max_von_mises_away } else { last.max_von_mises };
+    let refined = if last.peak_is_singular {
+        last.max_von_mises_away
+    } else {
+        last.max_von_mises
+    };
     println!("uniform 0.95 mm: {fine:.2} MPa, refined: {refined:.2} MPa");
-    assert!((refined - fine).abs() / fine < 0.03, "refined {refined}, uniform {fine}");
+    assert!(
+        (refined - fine).abs() / fine < 0.03,
+        "refined {refined}, uniform {fine}"
+    );
     let n = r.levels.len();
-    let (prev, cur) = (rolidium_cli::analyze::believed_stress(&r.levels[n - 2].1), rolidium_cli::analyze::believed_stress(&r.levels[n - 1].1));
-    assert!((cur - prev).abs() / cur < 0.08, "the last two rounds differ: {prev} and {cur}");
+    let (prev, cur) = (
+        rolidium_cli::analyze::believed_stress(&r.levels[n - 2].1),
+        rolidium_cli::analyze::believed_stress(&r.levels[n - 1].1),
+    );
+    assert!(
+        (cur - prev).abs() / cur < 0.08,
+        "the last two rounds differ: {prev} and {cur}"
+    );
     // the labels and the panel say the same number
     assert!((rolidium_cli::analyze::believed_stress(last) - refined).abs() < 1e-12);
 }

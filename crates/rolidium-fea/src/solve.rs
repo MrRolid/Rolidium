@@ -159,7 +159,10 @@ pub fn threads_for_factorisation(unknowns: usize) -> usize {
     {
         return n.max(1);
     }
-    automatic_threads(THREAD_SETTING.load(std::sync::atomic::Ordering::Relaxed), unknowns)
+    automatic_threads(
+        THREAD_SETTING.load(std::sync::atomic::Ordering::Relaxed),
+        unknowns,
+    )
 }
 
 /// The threads of the factorisation when the setting says `setting` (0: automatic) for a system of `unknowns`: the real cores of the machine (not the logical ones of the simultaneous multithreading: the dense kernels
@@ -199,7 +202,6 @@ pub fn threads_for_assembly(elements: usize) -> usize {
     }
     crate::machine::cores().0.clamp(1, 8)
 }
-
 
 /// The matrix in the column form from the entries (the entries that fall on one place are added): counted and scattered by column, then the rows of every column sorted and added on `threads` threads. The
 /// builder of the library does the same on one thread and takes seconds for a big mesh.
@@ -384,7 +386,8 @@ fn factor_and_solve(
         {
             // the matrix in the order of the symbolic structure (the new index of an old one is `inverse`), the lower triangle
             let (_, inv) = perm.arrays();
-            let mut permuted: Vec<faer::sparse::Triplet<usize, usize, f64>> = Vec::with_capacity(mat.compute_nnz());
+            let mut permuted: Vec<faer::sparse::Triplet<usize, usize, f64>> =
+                Vec::with_capacity(mat.compute_nnz());
             for j in 0..n {
                 for (i, v) in mat.row_idx_of_col(j).zip(mat.val_of_col(j)) {
                     let (a, b) = (inv[i], inv[j]);

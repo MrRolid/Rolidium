@@ -11,9 +11,9 @@
 
 use faer::linalg::cholesky::llt::factor::{cholesky_in_place, cholesky_in_place_scratch, LltRegularization};
 use faer::mat::{MatMut, MatRef};
+use faer::reborrow::{Reborrow, ReborrowMut};
 use faer::sparse::linalg::cholesky::supernodal::SymbolicSupernodalCholesky;
 use faer::sparse::SparseColMatRef;
-use faer::reborrow::{Reborrow, ReborrowMut};
 use faer::{Accum, Par};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -112,7 +112,6 @@ fn plan(sym: &SymbolicSupernodalCholesky<usize>) -> Plan {
     }
 }
 
-
 /// The updates of the columns `c0..c1` of the supernode `s` from the supernodes that update it (left-looking): `W = L_d(rows below) * L_d(rows of these columns)^T` and the subtraction of it at the places of the supernode.
 /// Several threads may work on different column ranges of one supernode: they write different columns.
 #[allow(clippy::too_many_arguments)]
@@ -136,8 +135,9 @@ fn apply_updates(
         let d_ncols = d_end - d_start;
         let d_nrows = d_pattern.len() + d_ncols;
         // SAFETY: the block of a finished supernode is only read
-        let ld_slice =
-            unsafe { std::slice::from_raw_parts(values.0.add(pl.val[d]) as *const f64, pl.val[d + 1] - pl.val[d]) };
+        let ld_slice = unsafe {
+            std::slice::from_raw_parts(values.0.add(pl.val[d]) as *const f64, pl.val[d + 1] - pl.val[d])
+        };
         let ld = MatRef::from_column_major_slice(ld_slice, d_nrows, d_ncols);
         let start = d_pattern.partition_point(|&r| r < s_start);
         let mid = d_pattern[start..].partition_point(|&r| r < s_end);
@@ -180,7 +180,14 @@ fn apply_updates(
 /// A view of the block of the supernode that starts at (`r0`, `c0`), `nr` x `nc`, with the column stride `ld`.
 ///
 /// SAFETY: the caller keeps the views that are used at the same time (one of them mutable) off each other's elements, and inside the block.
-unsafe fn view_mut<'a>(base: *mut f64, ld: usize, r0: usize, c0: usize, nr: usize, nc: usize) -> MatMut<'a, f64> {
+unsafe fn view_mut<'a>(
+    base: *mut f64,
+    ld: usize,
+    r0: usize,
+    c0: usize,
+    nr: usize,
+    nc: usize,
+) -> MatMut<'a, f64> {
     let len = if nc == 0 || nr == 0 { 0 } else { (nc - 1) * ld + nr };
     MatMut::from_column_major_slice_with_stride_mut(
         std::slice::from_raw_parts_mut(base.add(r0 + c0 * ld), len),
@@ -190,14 +197,33 @@ unsafe fn view_mut<'a>(base: *mut f64, ld: usize, r0: usize, c0: usize, nr: usiz
     )
 }
 
-unsafe fn view<'a>(base: *const f64, ld: usize, r0: usize, c0: usize, nr: usize, nc: usize) -> MatRef<'a, f64> {
+unsafe fn view<'a>(
+    base: *const f64,
+    ld: usize,
+    r0: usize,
+    c0: usize,
+    nr: usize,
+    nc: usize,
+) -> MatRef<'a, f64> {
     let len = if nc == 0 || nr == 0 { 0 } else { (nc - 1) * ld + nr };
-    MatRef::from_column_major_slice_with_stride(std::slice::from_raw_parts(base.add(r0 + c0 * ld), len), nr, nc, ld)
+    MatRef::from_column_major_slice_with_stride(
+        std::slice::from_raw_parts(base.add(r0 + c0 * ld), len),
+        nr,
+        nc,
+        ld,
+    )
 }
 
 /// The dense Cholesky factorisation of the `nrows` x `ncols` block of a supernode (the top `ncols` x `ncols` triangle is factorised, the rows below it are solved), by blocks of columns: the diagonal block on one
 /// thread, the panel below it and the update of the columns behind it shared among `workers` threads (the textbook right-looking blocked algorithm, Golub and Van Loan, "Matrix Computations", 4th ed., 4.2.5).
-fn dense_llt(base: Shared, ld: usize, nrows: usize, ncols: usize, workers: usize, first_column: usize) -> Result<(), usize> {
+fn dense_llt(
+    base: Shared,
+    ld: usize,
+    nrows: usize,
+    ncols: usize,
+    workers: usize,
+    first_column: usize,
+) -> Result<(), usize> {
     const BS: usize = 128;
     let mut k = 0;
     while k < ncols {
@@ -205,7 +231,8 @@ fn dense_llt(base: Shared, ld: usize, nrows: usize, ncols: usize, workers: usize
         // SAFETY: the views of this step are disjoint, see the comments
         unsafe {
             let diag = view_mut(base.0, ld, k, k, kb, kb);
-            let mut buffer = dyn_stack::MemBuffer::new(cholesky_in_place_scratch::<f64>(kb, Par::Seq, Default::default()));
+            let mut buffer =
+                dyn_stack::MemBuffer::new(cholesky_in_place_scratch::<f64>(kb, Par::Seq, Default::default()));
             cholesky_in_place(
                 diag,
                 LltRegularization::default(),
@@ -230,7 +257,11 @@ fn dense_llt(base: Shared, ld: usize, nrows: usize, ncols: usize, workers: usize
                         unsafe {
                             let l = view(l11.p(), ld, k, k, kb, kb);
                             let mut a = view_mut(l11.p(), ld, r0, k, h, kb);
-                            faer::linalg::triangular_solve::solve_lower_triangular_in_place(l, a.rb_mut().transpose_mut(), Par::Seq);
+                            faer::linalg::triangular_solve::solve_lower_triangular_in_place(
+                                l,
+                                a.rb_mut().transpose_mut(),
+                                Par::Seq,
+                            );
                         }
                     });
                     r += h;
@@ -262,7 +293,14 @@ fn dense_llt(base: Shared, ld: usize, nrows: usize, ncols: usize, workers: usize
                                 let dst = view_mut(b.p(), ld, c0, c0, nrows - c0, c1 - c0);
                                 let lhs = view(b.p(), ld, c0, k, nrows - c0, kb);
                                 let rhs = view(b.p(), ld, c0, k, c1 - c0, kb);
-                                faer::linalg::matmul::matmul(dst, Accum::Add, lhs, rhs.transpose(), -1.0, Par::Seq);
+                                faer::linalg::matmul::matmul(
+                                    dst,
+                                    Accum::Add,
+                                    lhs,
+                                    rhs.transpose(),
+                                    -1.0,
+                                    Par::Seq,
+                                );
                             }
                         });
                     }
@@ -352,8 +390,11 @@ fn factor_range(
             dense_llt(ls_ptr, s_nrows, s_nrows, s_ncols, workers, s_start)?;
         } else {
             let (mut top, mut bot) = ls.rb_mut().split_at_row_mut(s_ncols);
-            let mut buffer =
-                dyn_stack::MemBuffer::new(cholesky_in_place_scratch::<f64>(s_ncols, Par::Seq, Default::default()));
+            let mut buffer = dyn_stack::MemBuffer::new(cholesky_in_place_scratch::<f64>(
+                s_ncols,
+                Par::Seq,
+                Default::default(),
+            ));
             cholesky_in_place(
                 top.rb_mut(),
                 LltRegularization::default(),
@@ -362,10 +403,18 @@ fn factor_range(
                 Default::default(),
             )
             .map_err(|_| s_start)?;
-            faer::linalg::triangular_solve::solve_lower_triangular_in_place(top.rb(), bot.rb_mut().transpose_mut(), Par::Seq);
+            faer::linalg::triangular_solve::solve_lower_triangular_in_place(
+                top.rb(),
+                bot.rb_mut().transpose_mut(),
+                Par::Seq,
+            );
         }
         if pl.cost[s] >= 5.0e8 && std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
-            eprintln!("  supernode {s}: {s_ncols} x {s_nrows}, {:.1} Gflop, updates {t_upd:.2} s, factor {:.2} s", pl.cost[s] / 1e9, t_sn.elapsed().as_secs_f64() - t_upd);
+            eprintln!(
+                "  supernode {s}: {s_ncols} x {s_nrows}, {:.1} Gflop, updates {t_upd:.2} s, factor {:.2} s",
+                pl.cost[s] / 1e9,
+                t_sn.elapsed().as_secs_f64() - t_upd
+            );
         }
         for &row in s_pattern {
             ids[row] = NONE;
@@ -418,7 +467,7 @@ pub fn factorize_llt(
                 .copied()
                 .enumerate()
                 .max_by(|a, b| sub[a.1].total_cmp(&sub[b.1]))
-                .map_or((0, NONE), |(k, s)| (k, s));
+                .unwrap_or((0, NONE));
             if big == NONE || sub[big] <= limit || children[big].is_empty() {
                 break;
             }
@@ -436,9 +485,19 @@ pub fn factorize_llt(
         let mut big: Vec<usize> = top.clone();
         big.sort_by(|a, b| pl.cost[*b].total_cmp(&pl.cost[*a]));
         for &s in big.iter().take(8) {
-            eprintln!("  top supernode {s}: {} columns, {} rows, {:.2} Gflop", pl.begin[s + 1] - pl.begin[s], pl.begin[s + 1] - pl.begin[s] + pl.pattern[s].1, pl.cost[s] / 1e9);
+            eprintln!(
+                "  top supernode {s}: {} columns, {} rows, {:.2} Gflop",
+                pl.begin[s + 1] - pl.begin[s],
+                pl.begin[s + 1] - pl.begin[s] + pl.pattern[s].1,
+                pl.cost[s] / 1e9
+            );
         }
-        eprintln!("  total {:.1} Gflop, top {:.1} Gflop, {} tasks", total / 1e9, top_cost / 1e9, tasks.len());
+        eprintln!(
+            "  total {:.1} Gflop, top {:.1} Gflop, {} tasks",
+            total / 1e9,
+            top_cost / 1e9,
+            tasks.len()
+        );
     }
     // the supernodes of the top, in the order that the factorisation needs (ascending)
     top.sort_unstable();
@@ -470,8 +529,18 @@ pub fn factorize_llt(
                         }
                         members.sort_unstable();
                         let it = members.into_iter();
-                        match factor_range(sym, &pl, a_lower, shared, &mut ids, &mut work, it, f64::INFINITY, 1, cancel)
-                        {
+                        match factor_range(
+                            sym,
+                            &pl,
+                            a_lower,
+                            shared,
+                            &mut ids,
+                            &mut work,
+                            it,
+                            f64::INFINITY,
+                            1,
+                            cancel,
+                        ) {
                             Ok(()) => {}
                             Err(NONE) => {
                                 stopped.store(true, Ordering::Relaxed);
@@ -502,7 +571,9 @@ pub fn factorize_llt(
     // the work of a supernode that is worth the threads: about a tenth of a second of one core
     let big = if threads > 1 { 2.0e8 } else { f64::INFINITY };
     let it = top.iter().copied();
-    match factor_range(sym, &pl, a_lower, shared, &mut ids, &mut work, it, big, threads, cancel) {
+    match factor_range(
+        sym, &pl, a_lower, shared, &mut ids, &mut work, it, big, threads, cancel,
+    ) {
         Ok(()) => {}
         Err(NONE) => return Err(None),
         Err(c) => return Err(Some(c)),
@@ -529,7 +600,18 @@ fn factorize_one_thread(
     let mut work: Vec<f64> = Vec::new();
     let it = 0..sym.n_supernodes();
     let _ = total;
-    match factor_range(sym, pl, a, shared, &mut ids, &mut work, it, f64::INFINITY, 1, cancel) {
+    match factor_range(
+        sym,
+        pl,
+        a,
+        shared,
+        &mut ids,
+        &mut work,
+        it,
+        f64::INFINITY,
+        1,
+        cancel,
+    ) {
         Ok(()) => Ok(ParInfo {
             threads: 1,
             subtrees: 0,

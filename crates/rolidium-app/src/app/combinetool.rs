@@ -268,7 +268,10 @@ impl App {
                 if let Some((cmd, gap, _)) = self.combine_ask.take() {
                     self.combine_sent = Some(cmd.clone());
                     self.submit(cmd);
-                    self.set_status(trf("Merging with a tolerance of {} mm", &[format!("{gap:.2}")]), false);
+                    self.set_status(
+                        trf("Merging with a tolerance of {} mm", &[format!("{gap:.2}")]),
+                        false,
+                    );
                 }
             }
             Some(false) => self.combine_ask = None,

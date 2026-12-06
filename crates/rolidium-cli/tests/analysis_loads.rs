@@ -501,10 +501,18 @@ fn the_connected_faces_of_a_skin_and_the_directions_square_to_them_and_by_two_an
     let index = SurfaceIndex::new(&surface, size);
     let strip = face_near(&surface, &index, [39.0, -15.0, 6.0]);
     let skin = faces_connected(&surface, strip);
-    println!("the strip {strip}: {} connected faces of {}", skin.len(), surface.face_ids().len());
+    println!(
+        "the strip {strip}: {} connected faces of {}",
+        skin.len(),
+        surface.face_ids().len()
+    );
     assert_eq!(skin.len(), 40, "the 40 strips of the skin and no other face (the ends, the sides and the bottom are across sharp edges)");
     let bottom = face_near(&surface, &index, [40.0, -15.0, -8.0]);
-    assert_eq!(faces_connected(&surface, bottom), vec![bottom], "a flat face between sharp edges is alone");
+    assert_eq!(
+        faces_connected(&surface, bottom),
+        vec![bottom],
+        "a flat face between sharp edges is alone"
+    );
     let run = |text: &str| {
         let sf = parse_setup(text).unwrap();
         let r = solve_settled(&sf, &solid, size, true, &|_| {}, &|| false).unwrap();
@@ -512,20 +520,46 @@ fn the_connected_faces_of_a_skin_and_the_directions_square_to_them_and_by_two_an
     };
     let head = format!("material steel S235\nsize 4\nfix face {bottom}\n");
     // 1000 N square to the skin, out of the part: the mean normal weighted by the areas is +Z for a symmetric skin
-    let out = run(&format!("{head}force faces connected face {strip} normal out 1000\n"));
-    println!("normal out: applied {:?}, reaction {:?}", out.applied, out.reaction);
-    assert!(out.applied[2] > 999.0 && out.applied[0].abs() < 1.0 && out.applied[1].abs() < 1e-6, "{:?}", out.applied);
-    assert!((out.reaction[2] + out.applied[2]).abs() < 0.01 * out.applied[2], "the reactions equal the force: {:?}", out.reaction);
+    let out = run(&format!(
+        "{head}force faces connected face {strip} normal out 1000\n"
+    ));
+    println!(
+        "normal out: applied {:?}, reaction {:?}",
+        out.applied, out.reaction
+    );
+    assert!(
+        out.applied[2] > 999.0 && out.applied[0].abs() < 1.0 && out.applied[1].abs() < 1e-6,
+        "{:?}",
+        out.applied
+    );
+    assert!(
+        (out.reaction[2] + out.applied[2]).abs() < 0.01 * out.applied[2],
+        "the reactions equal the force: {:?}",
+        out.reaction
+    );
     // in: the other way
-    let inward = run(&format!("{head}force faces connected face {strip} normal in 1000\n"));
+    let inward = run(&format!(
+        "{head}force faces connected face {strip} normal in 1000\n"
+    ));
     assert!(inward.applied[2] < -999.0, "{:?}", inward.applied);
     // two angles: 30 degrees from +X in the plane XY, 60 degrees up from it
-    let ang = run(&format!("{head}force faces connected face {strip} angles 30 60 800\n"));
+    let ang = run(&format!(
+        "{head}force faces connected face {strip} angles 30 60 800\n"
+    ));
     let (az, el) = (30f64.to_radians(), 60f64.to_radians());
-    let want = [800.0 * el.cos() * az.cos(), 800.0 * el.cos() * az.sin(), 800.0 * el.sin()];
+    let want = [
+        800.0 * el.cos() * az.cos(),
+        800.0 * el.cos() * az.sin(),
+        800.0 * el.sin(),
+    ];
     println!("angles: applied {:?}, wanted {:?}", ang.applied, want);
     for k in 0..3 {
-        assert!((ang.applied[k] - want[k]).abs() < 0.5, "{k}: {:?} against {:?}", ang.applied, want);
+        assert!(
+            (ang.applied[k] - want[k]).abs() < 0.5,
+            "{k}: {:?} against {:?}",
+            ang.applied,
+            want
+        );
     }
 }
 
@@ -547,11 +581,18 @@ fn a_face_that_the_change_of_the_body_took_away_is_named_and_not_turned_to_anoth
     assert!(ok.is_ok(), "the face is where it was: {:?}", ok.err());
     // a point that is not on the surface any more (a rib that stands over the place now): refused with the name, not moved to a face that is near
     let sf = setup_from_saved(&saved([39.0, -15.0, 12.0], [0.0, 0.0, 1.0])).unwrap();
-    let e = rolidium_cli::analyze::solve_settled(&sf, &solid, size, true, &|_| {}, &|| false).err().unwrap();
+    let e = rolidium_cli::analyze::solve_settled(&sf, &solid, size, true, &|_| {}, &|| false)
+        .err()
+        .unwrap();
     println!("{e}");
-    assert!(e.contains("no longer on the body") && e.contains("Wing #skin"), "{e}");
+    assert!(
+        e.contains("no longer on the body") && e.contains("Wing #skin"),
+        "{e}"
+    );
     // a face that faces the other way at the point: the same
     let sf = setup_from_saved(&saved([39.0, -15.0, 5.9954], [0.0, 0.0, -1.0])).unwrap();
-    let e = rolidium_cli::analyze::solve_settled(&sf, &solid, size, true, &|_| {}, &|| false).err().unwrap();
+    let e = rolidium_cli::analyze::solve_settled(&sf, &solid, size, true, &|_| {}, &|| false)
+        .err()
+        .unwrap();
     assert!(e.contains("no longer on the body"), "{e}");
 }

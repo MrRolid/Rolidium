@@ -152,8 +152,15 @@ impl App {
                 let q = rolidium_fea::surface::closest_on_triangle(p, a, b, c);
                 let d = ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt();
                 if d < best.0 {
-                    let (u, w) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
-                    let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+                    let (u, w) = (
+                        [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                        [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+                    );
+                    let n = [
+                        u[1] * w[2] - u[2] * w[1],
+                        u[2] * w[0] - u[0] * w[2],
+                        u[0] * w[1] - u[1] * w[0],
+                    ];
                     let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-300);
                     best = (d, [n[0] / l, n[1] / l, n[2] / l]);
                 }
@@ -452,7 +459,10 @@ impl App {
             kind: MarkerKind::MinSafety,
             text: trf(
                 "Smallest safety {} ({} MPa)",
-                &[format!("{:.2}", a.safety), format!("{:.1}", rolidium_cli::analyze::believed_stress(a))],
+                &[
+                    format!("{:.2}", a.safety),
+                    format!("{:.1}", rolidium_cli::analyze::believed_stress(a)),
+                ],
             ),
             advice: String::new(),
         });

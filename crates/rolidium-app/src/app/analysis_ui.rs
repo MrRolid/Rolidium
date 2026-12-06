@@ -237,7 +237,10 @@ impl Saved {
             .collect();
         Some(Saved {
             // a file of an earlier version chose its material: it stays
-            material_follows: v.get("material_follows").and_then(|x| x.as_bool()).unwrap_or(false),
+            material_follows: v
+                .get("material_follows")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false),
             material: v
                 .get("material")
                 .and_then(|x| x.as_str())
@@ -526,7 +529,10 @@ impl App {
             }
         }
         self.layers_changed = true;
-        self.set_status(trf("{} faces selected", &[self.selection.len().to_string()]), false);
+        self.set_status(
+            trf("{} faces selected", &[self.selection.len().to_string()]),
+            false,
+        );
     }
 
     /// Adds to the marked faces all the faces of the bodies that are like them (the same kind and lie: the same plane normal, the same axis and radius).
@@ -580,7 +586,9 @@ impl App {
         let key = format!("{}|{}|{:?}", body.id, self.analysis.saved.size, sf.size);
         if self.analysis.forecast.as_ref().is_none_or(|(k, _)| *k != key) {
             let solid = body.solid.clone();
-            let size = sf.size.or_else(|| rolidium_cli::analyze::automatic_size(&solid).ok());
+            let size = sf
+                .size
+                .or_else(|| rolidium_cli::analyze::automatic_size(&solid).ok());
             let f = size.and_then(|s| rolidium_cli::analyze::forecast(&solid, s).ok());
             self.analysis.forecast = Some((key, f));
         }
@@ -629,9 +637,9 @@ impl App {
                 .fixed
                 .iter()
                 .chain(saved.loads.iter().flat_map(|l| match l {
-                    LoadSpec::Force { faces, .. } | LoadSpec::Pressure { faces, .. } | LoadSpec::Span { faces, .. } => {
-                        faces.iter()
-                    }
+                    LoadSpec::Force { faces, .. }
+                    | LoadSpec::Pressure { faces, .. }
+                    | LoadSpec::Span { faces, .. } => faces.iter(),
                     LoadSpec::Near { .. } => [].iter(),
                 }))
                 .filter(|f| !self.analysis_face_valid(f))
@@ -658,7 +666,8 @@ impl App {
         if resume.is_none() {
             if let Ok(f) = rolidium_cli::analyze::forecast(&solid, size) {
                 if f.too_big {
-                    self.analysis.error = Some(trf(rolidium_cli::analyze::REFUSAL_PATTERN, &f.refusal_args()));
+                    self.analysis.error =
+                        Some(trf(rolidium_cli::analyze::REFUSAL_PATTERN, &f.refusal_args()));
                     return;
                 }
             }
@@ -1173,7 +1182,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(tr("Change"));
             match &mut load {
-                LoadSpec::Force { newtons, dir, .. } | LoadSpec::Span { newtons, dir, .. } | LoadSpec::Near { newtons, dir, .. } => {
+                LoadSpec::Force { newtons, dir, .. }
+                | LoadSpec::Span { newtons, dir, .. }
+                | LoadSpec::Near { newtons, dir, .. } => {
                     let r = ui.add(egui::DragValue::new(newtons).speed(1.0).suffix(" N"));
                     self.probe_widget("analysis_edit_value", r.rect);
                     changed |= r.changed();
@@ -1207,7 +1218,9 @@ impl App {
 
     /// The question when a force is put on faces that are held too.
     fn analysis_held_question_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(list) = self.analysis.held_question.clone() else { return };
+        let Some(list) = self.analysis.held_question.clone() else {
+            return;
+        };
         ui.colored_label(
             crate::theme::rgb(255, 200, 110),
             trf(
@@ -1603,23 +1616,34 @@ impl App {
                     .iter()
                     .any(|h| h.body == f.body && h.point == f.point)
             };
-            let held: Vec<String> = faces.iter().filter(|f| is_held(self, f)).map(|f| f.label.clone()).collect();
+            let held: Vec<String> = faces
+                .iter()
+                .filter(|f| is_held(self, f))
+                .map(|f| f.label.clone())
+                .collect();
             if !held.is_empty() {
                 match self.analysis.held_answer.take() {
                     None => {
                         self.analysis.held_question = Some(held);
-                        self.set_status("Some of the marked faces are held: leave them out of the force?", true);
+                        self.set_status(
+                            "Some of the marked faces are held: leave them out of the force?",
+                            true,
+                        );
                         return;
                     }
                     Some(true) => {
-                        let keep: Vec<FaceSpec> = faces.iter().filter(|f| !is_held(self, f)).cloned().collect();
+                        let keep: Vec<FaceSpec> =
+                            faces.iter().filter(|f| !is_held(self, f)).cloned().collect();
                         faces = keep;
                     }
                     Some(false) => {}
                 }
                 self.analysis.held_question = None;
                 if faces.is_empty() {
-                    self.set_status("No face is left for the force: all the marked faces are held", true);
+                    self.set_status(
+                        "No face is left for the force: all the marked faces are held",
+                        true,
+                    );
                     return;
                 }
             }
@@ -1636,7 +1660,10 @@ impl App {
                 match self.analysis_new_direction(n) {
                     Some(d) if n != Vec3::ZERO => d,
                     _ => {
-                        self.set_status("The marked faces have no mean normal (they cancel each other)", true);
+                        self.set_status(
+                            "The marked faces have no mean normal (they cancel each other)",
+                            true,
+                        );
                         return;
                     }
                 }

@@ -163,7 +163,8 @@ pub fn mesh_body_netgen(
     }
     if tets.is_empty() {
         return Err(FeaError::Invalid(format!(
-            "No element of {} mm fits in the body: ask for smaller elements", crate::mm(size)
+            "No element of {} mm fits in the body: ask for smaller elements",
+            crate::mm(size)
         )));
     }
     let t1 = std::time::Instant::now();
@@ -173,7 +174,10 @@ pub fn mesh_body_netgen(
     let t_quad = t1.elapsed().as_secs_f64() - t_index;
     mesh.quality = Some(measure(&mesh, surface, &index));
     if std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
-        eprintln!("mesh: netgen {t_netgen:.2} s, index {t_index:.2} s, quadratic {t_quad:.2} s, quality {:.2} s", t1.elapsed().as_secs_f64() - t_index - t_quad);
+        eprintln!(
+            "mesh: netgen {t_netgen:.2} s, index {t_index:.2} s, quadratic {t_quad:.2} s, quality {:.2} s",
+            t1.elapsed().as_secs_f64() - t_index - t_quad
+        );
     }
     Ok(mesh)
 }

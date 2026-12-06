@@ -399,7 +399,11 @@ fn check_faces(sf: &SetupFile, surface: &SurfaceMesh, index: &SurfaceIndex, size
             let n = surface.tri(t as usize);
             let a = [n[1][0] - n[0][0], n[1][1] - n[0][1], n[1][2] - n[0][2]];
             let b = [n[2][0] - n[0][0], n[2][1] - n[0][1], n[2][2] - n[0][2]];
-            let c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+            let c = [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ];
             let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-300);
             let cos = (c[0] * normal[0] + c[1] * normal[1] + c[2] * normal[2]) / l;
             let _ = q;
@@ -491,7 +495,11 @@ pub fn faces_connected(surface: &SurfaceMesh, start: u32) -> Vec<u32> {
         let p = surface.tri(t);
         let a = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
         let b = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
-        let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let n = [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-300);
         [n[0] / l, n[1] / l, n[2] / l]
     };
@@ -510,7 +518,10 @@ pub fn faces_connected(surface: &SurfaceMesh, start: u32) -> Vec<u32> {
         let p = surface.tri(t);
         for e in 0..3 {
             let (a, b) = (key(p[e]), key(p[(e + 1) % 3]));
-            edges.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(t);
+            edges
+                .entry(if a < b { (a, b) } else { (b, a) })
+                .or_default()
+                .push(t);
         }
     }
     // for a pair of faces: the number of edges between them that are smooth and the number that are sharp
@@ -1172,7 +1183,11 @@ fn solve_at(
                 }
                 let faces = resolve_faces(solid, &surface, &index, f);
                 match k {
-                    LoadKind::ForceNormal { newtons, outward, each } => {
+                    LoadKind::ForceNormal {
+                        newtons,
+                        outward,
+                        each,
+                    } => {
                         // the mean of the normals of the faces weighted by their areas: the sum of the area vectors
                         let mut sum = [0.0f64; 3];
                         for t in 0..surface.triangles.len() {
@@ -1190,9 +1205,16 @@ fn solve_at(
                             return Vec::new();
                         }
                         let sign = if *outward { 1.0 } else { -1.0 };
-                        let v = [sign * newtons * sum[0] / l, sign * newtons * sum[1] / l, sign * newtons * sum[2] / l];
+                        let v = [
+                            sign * newtons * sum[0] / l,
+                            sign * newtons * sum[1] / l,
+                            sign * newtons * sum[2] / l,
+                        ];
                         if *each || faces.len() == 1 {
-                            faces.into_iter().map(|face| Load::Force { face, force: v }).collect()
+                            faces
+                                .into_iter()
+                                .map(|face| Load::Force { face, force: v })
+                                .collect()
                         } else {
                             vec![Load::ForceMany { faces, force: v }]
                         }
@@ -1245,7 +1267,6 @@ pub fn automatic_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
     let cap = (8.49 * p.volume.abs() / 40_000.0).cbrt();
     Ok(base.min(thin).max(cap.min(base)))
 }
-
 
 /// What a calculation of a body with elements of `size` is expected to cost (D134), told before it starts.
 #[derive(Debug, Clone)]
@@ -1370,7 +1391,11 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
     let point = |f: &serde_json::Value| -> Option<(usize, FaceRef)> {
         let p = f.get("point")?.as_array()?;
         let at = [p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?];
-        let r = match f.get("normal").and_then(|n| n.as_array()).filter(|n| n.len() == 3) {
+        let r = match f
+            .get("normal")
+            .and_then(|n| n.as_array())
+            .filter(|n| n.len() == 3)
+        {
             Some(n) => FaceRef::At {
                 point: at,
                 normal: [n[0].as_f64()?, n[1].as_f64()?, n[2].as_f64()?],
@@ -1745,7 +1770,8 @@ pub fn solve_settled_with(
                 let n = levels.len();
                 let (prev, cur) = (&levels[n - 2].1, &levels[n - 1].1);
                 let ds = (believed(cur) - believed(prev)).abs() / believed(cur).max(1e-12);
-                let dm = (cur.max_displacement - prev.max_displacement).abs() / cur.max_displacement.max(1e-12);
+                let dm =
+                    (cur.max_displacement - prev.max_displacement).abs() / cur.max_displacement.max(1e-12);
                 if cur.safety >= RESERVE_SAFETY && ds <= 0.10 && dm <= 0.05 {
                     settled_flag = Some(true);
                     verdict = Some(format!(
@@ -1915,7 +1941,16 @@ fn analyze_tail(
     )?;
     let mut text = String::new();
     if let Ok(f) = forecast(solid, size) {
-        text.push_str(&format!("Forecast before the start: {} (elements of {} mm; the machine has {} physical cores{})\n", f.text(), rolidium_fea::mm(size), rolidium_fea::machine::cores().0, f.free_mb.map_or(String::new(), |m| format!(" and {:.1} GB of free memory", m / 1024.0))));
+        text.push_str(&format!(
+            "Forecast before the start: {} (elements of {} mm; the machine has {} physical cores{})\n",
+            f.text(),
+            rolidium_fea::mm(size),
+            rolidium_fea::machine::cores().0,
+            f.free_mb.map_or(String::new(), |m| format!(
+                " and {:.1} GB of free memory",
+                m / 1024.0
+            ))
+        ));
     }
     text.push_str(&settled.text);
     if let Ok(mut g) = LAST_RESULT.lock() {
@@ -2152,7 +2187,12 @@ image beam-stress.png iso 1280 720
 
 /// `rolidium analyze ...`; returns the exit code.
 /// The setup with the check of the settling (`ROLIDIUM_SETTLE=1 rolidium-cli analyze setup.txt`): the meshes of the rounds and the report of the last.
-fn run_setup_settled(setup_text: &str, model: Option<&Path>, base: &Path, runner: &mut Runner) -> Result<String, String> {
+fn run_setup_settled(
+    setup_text: &str,
+    model: Option<&Path>,
+    base: &Path,
+    runner: &mut Runner,
+) -> Result<String, String> {
     let sf = parse_setup(setup_text)?;
     let path: PathBuf = match (&sf.model, model) {
         (_, Some(m)) => m.to_path_buf(),
