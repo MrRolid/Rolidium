@@ -2029,6 +2029,8 @@ impl App {
                     if r.clicked() {
                         self.analysis_select_connected();
                     }
+                });
+                ui.horizontal(|ui| {
                     let side = ui
                         .checkbox(&mut self.analysis.same_side, tr("Same side only"))
                         .on_hover_text(tr("Only the faces that face the same way as the marked one (the normal turns away by less than 90 degrees): the upper surface of a wing is taken, the lower one is not"));
