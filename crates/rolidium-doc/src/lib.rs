@@ -974,6 +974,12 @@ thread_local! {
     pub(crate) static TOOL_LOG: std::cell::RefCell<Vec<(BodyId, Solid, BooleanOp)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// The tools of the merge being computed that needed a tolerance to join the others (the body, the tolerance that was used): a gap between them and what they touch. Read when the result is refused for open edges, to say which
+    /// pairs have a gap and how big.
+    pub(crate) static MERGE_GAPS: std::cell::RefCell<Vec<(BodyId, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn log_tool(body: BodyId, tool: &Solid, op: BooleanOp) {
     if op != BooleanOp::Common {
         TOOL_LOG.with(|l| l.borrow_mut().push((body, tool.clone(), op)));
@@ -1419,36 +1425,44 @@ impl Job {
         let Command::Combine { target, tools, .. } = &self.command else {
             return String::new();
         };
-        let mut parts: Vec<(&str, &Solid)> = Vec::new();
+        let mut parts: Vec<(BodyId, &str, &Solid)> = Vec::new();
         for id in std::iter::once(target).chain(tools.iter()) {
             if let Some(b) = self.base.bodies.iter().find(|b| b.id == *id) {
-                parts.push((b.name.as_str(), &b.solid));
+                parts.push((b.id, b.name.as_str(), &b.solid));
             }
         }
         let started = std::time::Instant::now();
         let mut found: Vec<(f64, String)> = Vec::new();
-        let mut count = 0usize;
-        'outer: for i in 0..parts.len() {
-            for j in i + 1..parts.len() {
-                if started.elapsed().as_secs_f64() > 20.0 {
-                    break 'outer;
-                }
-                if !parts[i].1.may_be_within(parts[j].1, 1.0) {
+        let records: Vec<(BodyId, f64)> = MERGE_GAPS.with(|g| g.borrow().clone());
+        let count = records.len();
+        // the tools that needed a tolerance: the body that each of them has the gap to (the nearest within a little more than the tolerance) and the gap
+        for (id, fuzzy) in records.iter().take(40) {
+            if started.elapsed().as_secs_f64() > 20.0 {
+                break;
+            }
+            let Some((_, name, solid)) = parts.iter().find(|p| p.0 == *id) else {
+                continue;
+            };
+            let mut best: Option<(f64, &str)> = None;
+            for (other_id, other_name, other) in &parts {
+                if other_id == id || !solid.may_be_within(other, fuzzy * 2.0 + 0.05) {
                     continue;
                 }
-                let Ok(d) = parts[i].1.distance_to(parts[j].1) else {
-                    continue;
-                };
-                if d > 1e-6 && d <= 1.0 {
-                    count += 1;
-                    found.push((d, format!("'{}' and '{}' {} mm", parts[i].0, parts[j].0, fmt_gap(d))));
+                if let Ok(d) = solid.distance_to(other) {
+                    if d > 1e-6 && best.is_none_or(|b| d < b.0) {
+                        best = Some((d, other_name));
+                    }
                 }
+            }
+            match best {
+                Some((d, other)) => found.push((d, format!("'{name}' and '{other}' {} mm", fmt_gap(d)))),
+                None => found.push((*fuzzy, format!("'{name}' (merged only with a tolerance of {} mm)", fmt_gap(*fuzzy)))),
             }
         }
         found.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut text: Vec<String> = found.iter().take(8).map(|f| f.1.clone()).collect();
-        if count > 8 {
-            text.push(format!("and {} more", count - 8));
+        if count > text.len() {
+            text.push(format!("and {} more", count - text.len()));
         }
         text.join(", ")
     }
@@ -2605,6 +2619,7 @@ impl Job {
                     tool_solids.iter().cloned().collect();
                 let mut put_off = 0usize;
                 let mut used_tolerance = 0.0f64;
+                MERGE_GAPS.with(|g| g.borrow_mut().clear());
                 let mut i = usize::MAX;
                 while let Some((tool_id_v, tool_v)) = queue.pop_front() {
                     i = i.wrapping_add(1);
@@ -2668,7 +2683,11 @@ impl Job {
                         }
                         Err(e) => return Err(e.into()),
                     };
-                    used_tolerance = used_tolerance.max(rolidium_kernel::last_fuzzy_used());
+                    let step_fuzzy = rolidium_kernel::last_fuzzy_used();
+                    if step_fuzzy > 1e-4 {
+                        MERGE_GAPS.with(|g| g.borrow_mut().push((*tool_id, step_fuzzy)));
+                    }
+                    used_tolerance = used_tolerance.max(step_fuzzy);
                     let after = r.solid.volume()?;
                     if !combine_volume_ok(bop, before, tool_volume, after) {
                         return Err(KernelError::Invalid(explain()).into());

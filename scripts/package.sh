@@ -19,12 +19,14 @@ hash=$(git rev-parse --short=7 HEAD)
 count=$(git rev-list --count HEAD)
 clean=yes; [ -n "$(git status --porcelain --untracked-files=no)" ] && clean=no
 exact=no; [ "$(git describe --exact-match --tags HEAD 2>/dev/null || true)" = "v$version" ] && [ $clean = yes ] && exact=yes
+# the version of the .deb: a release candidate 0.5.0-rc.1 is 0.5.0~rc.1 (lower than 0.5.0, so the release replaces it; a hyphen would start the Debian revision)
+debbase=${version//-rc./~rc.}
 mode=${1:-auto}
 [ "$mode" = auto ] && { [ $exact = yes ] && mode=release || mode=dev; }
 case "$mode" in
   release) [ $exact = yes ] || { echo "release packages are made only from a clean checkout of exactly the tag v$version" >&2; exit 1; }
-           OUT=${PACKAGE_RELEASE_DIR:-dist/release}; fver=$version; debver=$version ;;
-  dev)     OUT=dist/dev; fver="$version-dev.$count.g$hash"; debver="$version~dev.$count.g$hash" ;;
+           OUT=${PACKAGE_RELEASE_DIR:-dist/release}; fver=$version; debver=$debbase ;;
+  dev)     OUT=dist/dev; fver="$version-dev.$count.g$hash"; debver="$debbase~dev.$count.g$hash" ;;
   *)       echo "usage: scripts/package.sh [release|dev]" >&2; exit 1 ;;
 esac
 echo "packaging $version $hash into $OUT (mode $mode)"

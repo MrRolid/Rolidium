@@ -3,6 +3,16 @@
 What is planned, in rough order and without dates. What is already done is in the [changelog](../CHANGELOG.md); decisions and their
 reasons are in [DECISIONS.md](DECISIONS.md).
 
+## First after the release candidate 0.5.0-rc.1
+
+In this order (D142 to D146 say what the candidate does and does not do):
+
+1. **The verification suite by RLD-VER-001** (`docs/verification/RLD-VER-001-en.md`, `docs/verification/VERIFICATION_TESTS.md`, published with the candidate): the automatic tests of the strength analysis against the cases of the document, with the accuracy that it states. The candidate only publishes the base.
+2. **The analysis of the accuracy in a round (a fillet):** the peak of the bend of the bracket grows slowly with the mesh (15.4 to 16.9 MPa from 34 000 to 230 000 elements); what the number at 20 000 to 30 000 elements is worth, and whether the stress of a round is to be read at a distance from the surface; the largest stress that can be believed lies at the edge of the zone that is left out around a singular place, so it depends a little on the width of that zone (D144).
+3. **Local refinement of the mesh:** the mesher (Netgen) has no local refinement, so every round of the check meshes the body again (30 to 77 s for 100 000 elements); a refinement of the elements that are there would make the rounds cost a fraction of that.
+4. **Threads in the meshing:** the mesher runs on one thread, 25 to 50 % of the time of a big calculation; a parallel mesh of the pieces of a body.
+5. **Lasting numbers of the faces** (through the history of the kernel, D139), then the hole and the spline as links that remember their parameters.
+
 ## Next
 
 Questions that are open and that the people who use the program can answer are in [OPEN-QUESTIONS.md](OPEN-QUESTIONS.md).

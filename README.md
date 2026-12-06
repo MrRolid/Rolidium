@@ -309,7 +309,7 @@ project keeps a single copyright holder is explained in [CONTRIBUTING.md](CONTRI
 * [SECURITY.md](SECURITY.md): reporting vulnerabilities
 * [TRADEMARKS.md](TRADEMARKS.md): the name and the logo
 * [docs/MCP.md](docs/MCP.md): the MCP server for AI assistants
-* [docs/SIMULATION.md](docs/SIMULATION.md): simulation, the main direction: the strength analysis (a prototype for the command line, `rolidium analyze`), the plans for the wind tunnel
+* [docs/SIMULATION.md](docs/SIMULATION.md): simulation, the main direction: the strength analysis (an **experimental** feature: *the result is a rough guide and does not replace the judgment of an expert; do not use it to design things whose failure could endanger health, life or property*; in the window and as `rolidium analyze`), the plans for the wind tunnel
 * [docs/FILE-FORMAT.md](docs/FILE-FORMAT.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md),
   [docs/DECISIONS.md](docs/DECISIONS.md)
 * [CHANGELOG.md](CHANGELOG.md)

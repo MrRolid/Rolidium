@@ -434,3 +434,33 @@ fn many_bodies_that_touch_are_merged_by_a_tree_into_one_sound_body() {
     let vs = seq.runner.doc.bodies()[0].solid.volume().unwrap();
     assert!((vs - v).abs() < 1e-3, "{vs} against {v}");
 }
+
+/// The distances of the pairs of the group of the machine (diagnosis for the message of a refused merge).
+#[test]
+#[ignore = "diagnosis"]
+fn the_gaps_of_the_group() {
+    let s = machine();
+    let bodies = s.runner.doc.bodies();
+    let t0 = std::time::Instant::now();
+    let (mut near, mut zero, mut gap, mut over) = (0, 0, Vec::new(), 0);
+    for i in 0..bodies.len() {
+        for j in i + 1..bodies.len() {
+            if !bodies[i].solid.may_be_within(&bodies[j].solid, 1.0) {
+                continue;
+            }
+            near += 1;
+            let d = bodies[i].solid.distance_to(&bodies[j].solid).unwrap_or(-1.0);
+            if d <= 1e-6 {
+                zero += 1;
+            } else if d <= 1.0 {
+                gap.push((d, bodies[i].name.clone(), bodies[j].name.clone()));
+            } else {
+                over += 1;
+            }
+        }
+    }
+    println!("{} bodies, {near} near pairs in {:.1} s: {zero} touch or overlap, {} with a gap, {over} farther", bodies.len(), t0.elapsed().as_secs_f64(), gap.len());
+    for g in gap.iter().take(12) {
+        println!("  {:.4} mm: {} / {}", g.0, g.1, g.2);
+    }
+}

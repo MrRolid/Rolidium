@@ -6,7 +6,24 @@ version numbers follow [Semantic Versioning](https://semver.org/) (before 1.0, a
 Versions 0.0.0 to 0.1.13 were internal development versions and were not published; they are summarised so that the history of the
 features is visible. 0.2.0 is the first public release.
 
-## [Unreleased] - 0.4.3
+## [0.5.0-rc.1] - release candidate (2026-12-07)
+
+The release candidate of 0.5.0, to be tried before the release. It contains everything since 0.4.1, including 0.4.2, which was tagged and not published; the notes of the release are `dist/release-notes-0.5.0-rc.1.md`. The numbers of a candidate: `0.5.0-rc.1` is higher than the builds that led to it and lower than `0.5.0` (the `.deb` is `0.5.0~rc.1`), D146.
+
+### Strength analysis: the conditions of the release (D142 to D145)
+- **A face of a setup is found again** (the false message "the face is no longer on the body" with 36 connected faces of a wing, the body unchanged): the reference of a face is the middle of the largest triangle of the face and the facing is read back within 45 degrees; every face of every example and all 328 faces of the model of the tunnel are found again (`face_references.rs`).
+- **The forecast covers the whole calculation** (the elements of the first mesh counted from the surface and the thickness of the walls: within 1.17 times on the examples and on the model of the tunnel, the finest mesh and the time of all the meshes, the memory); the first mesh must fit or the calculation is refused, the finer rounds stop where the memory is used up. It is worked out on a thread of its own, and the extent of the body from a coarse mesh (a click on a face and the panel no longer wait for the kernel).
+- **Reading does not write:** `rolidium-cli exec ... --file` only opens the file; `--save` writes it.
+- **Every result carries the warning** *Experimental feature. The result is a rough guide and does not replace the judgment of an expert...* (the panel, the picture of the view, the text of `analyze`, the MCP, the pictures, the documents, all the languages).
+- **The result says two things apart:** the accuracy of the calculation (settled, not settled, not checked) and the verdict about the part by the stress that can be believed (elastic range, yield strength exceeded, ultimate strength exceeded), with the multiples of the load and the forces at which the part yields and breaks, and the note that above the yield strength the calculation is linear.
+- **Units:** a force in N, kN or MN and a pressure in Pa, kPa or MPa in the window and in the MCP (`force_unit`, `pressure_unit`); the field of the force is wide enough for nine digits; the material is shown with its full name and its values; the panel lists every mesh, why the rounds ended and where the time went; "Select connected faces" takes the same side only (`same_side`); the arrows of a load on many faces are few and spread, with cone heads; a merge of many bodies that is refused names the pairs that have a gap and how big; the largest stress that can be believed says when it lies at the edge of the zone that is left out.
+- The documents of the verification (`docs/verification/RLD-VER-001-en.md`, `VERIFICATION_TESTS.md`) are in the repository as they came; the automatic suite by them is for the next version.
+
+## [Unreleased] - 0.5.0-rc.2
+
+(The builds after the candidate.)
+
+## [0.4.3 development, in the candidate]
 
 ### Added
 - **3MF in the window:** the Export button of the File block ("Export STL or 3MF") has a format choice, STL or 3MF (one object for each body, the colour of every body and the colour of the faces that have one of their own); a window test (t105) writes a file from the dialog and reads it.

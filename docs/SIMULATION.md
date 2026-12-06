@@ -3,6 +3,8 @@
 Simulation is the main direction of the project (decision D95). This page is the design: what is built, in which steps, by which method, how it is checked and what it does not know. The first step, the strength analysis,
 has a prototype for the command line since 0.4.2 (`rolidium analyze`, section 6); the window, the wind tunnel and the exchange with OpenFOAM are plans.
 
+> **Experimental feature. The result is a rough guide and does not replace the judgment of an expert. Do not use it to design things whose failure could endanger health, life or property.** (The program says this with every result: in the panel, in the picture of the view, in the text of `analyze` and in the answers of the MCP.)
+
 **What a result of this page is and is not.** A result is an estimate for one body of one material with ideal connections, linear in the load, under the loads that the person wrote. It is not a proof that a part holds, and it
 must not be the only check of a part that people depend on. The methods are those of textbooks (see the list at the end); the numbers of the materials are typical values, not values of the material that the person has.
 
@@ -412,3 +414,26 @@ Before (the library alone, the same bracket at 1.5 mm, a load of 28): 1 thread 5
 * J. Labelle, J. R. Shewchuk, *Isosurface Stuffing: Fast Tetrahedral Meshes with Good Dihedral Angles*, ACM Transactions on Graphics 26 (2007).
 * T. Krüger et al., *The Lattice Boltzmann Method: Principles and Practice* (Springer, 2017); S. Succi, *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*; U. Ghia, K. Ghia, C. Shin, *High-Re solutions for incompressible flow using the
   Navier-Stokes equations and a multigrid method*, Journal of Computational Physics 48 (1982).
+
+### The release candidate: the verdict, the forecast, the faces (D142 to D146)
+
+**What the result says.** Two lines apart: *Accuracy of the calculation* (settled, not settled: the number still changes as the mesh gets finer, not checked) and, by the stress that can be believed against the material, *what happens to the part* (elastic range: it returns to its shape after the load is taken off; yield strength exceeded: it is permanently deformed; ultimate strength exceeded: it probably breaks), the multiples of the load at which it yields and breaks with the forces ("Yield at 19.4 times the load given (1.94 kN), break at 21.8 times (2.18 kN)" for the bracket of the examples with 100 N: a linear scaling) and, over the yield strength, the note that the calculation is linear and the numbers are only a guide. The material is told with its values (the modulus, the yield strength, the ultimate strength). The loads are given in N, kN or MN and in Pa, kPa or MPa.
+
+**The forecast against what happens** (the elements of the first mesh at the size that the program chooses, the model of the tunnel is a private file):
+
+| body | size | forecast | made | times |
+|---|---|---|---|---|
+| bracket | 3.0 mm | 12 083 | 10 757 | 1.12 |
+| flange | 5.0 mm | 11 442 | 10 887 | 1.05 |
+| funnel | 1.9 mm | 7 416 | 8 596 | 0.86 |
+| turned part | 3.75 mm | 4 884 | 4 165 | 1.17 |
+| box with a pocket | 4.0 mm | 4 957 | 6 129 | 0.81 |
+| slotted plate | 2.67 mm | 17 343 | 18 700 | 0.93 |
+| bent tube | 2.0 mm | 16 978 | 16 850 | 1.01 |
+| model of the tunnel (328 faces) | 3.23 mm | 84 963 | 95 249 | 0.89 |
+
+The whole calculation of the bracket: 12 083 elements in the first mesh and 24 166 at the finest forecast, 10 757 and 30 804 made (0.78); 17 s forecast, 27 s measured on a machine with a load of 17 (13 s on a quiet one). The tunnel: 169 926 forecast at the finest, 139 143 made (1.22); 158 s forecast, 252 s and 313 s measured on the busy machine (86 s by the person on a quiet one): the forecast is between, so within twice of both. The tests are in `crates/rolidium-cli/tests/estimate.rs`.
+
+**The memory.** The calculation is refused before it starts when the first mesh (with a third more) does not fit in 90 % of the free memory; the finer meshes stop where the next would not fit in 85 % of what is free then, with the reason in the answer. **The time:** the panel lists every mesh, why the rounds ended, and where the time went: the meshes that are listed, a finer mesh that gave no result, the rest.
+
+**The largest stress that can be believed on the bracket** (16.4 MPa at (7.3, 0.0, 0.0)) lies at the edge of the zone that is left out around the end of the support, where the yellow mark is: the stress rises towards a singular place, so the largest value outside the zone is the value at its edge. The red band of the bend is only a little lower (16.2 MPa at 140 000 elements). The number is a stress at a distance from the singular edge, not a bound.

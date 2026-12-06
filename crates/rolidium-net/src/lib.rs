@@ -233,29 +233,39 @@ pub fn parse_version(v: &str) -> Option<Vec<u64>> {
         .collect()
 }
 
-/// A version split into its numbers and its development part: `None` for a release, `Some(n)` for `-dev.n` (a bare `-dev` is `-dev.0`).
-fn split_version(v: &str) -> Option<(Vec<u64>, Option<u64>)> {
-    let (nums, dev) = match v.split_once("-dev") {
+/// A version split into its numbers, its release candidate and its development part: `1.2.3`, `1.2.3-rc.2`, `1.2.3-dev.7` (a bare `-dev` is `-dev.0`) and `1.2.3-rc.2-dev.7`.
+/// The key that orders them: `1.2.3-dev.n` (before there were candidates) < `1.2.3-rc.1-dev.n` < `1.2.3-rc.1` < `1.2.3-rc.2-dev.n` < ... < `1.2.3`.
+fn split_version(v: &str) -> Option<(Vec<u64>, (u64, u64, u64))> {
+    let (rest, dev) = match v.split_once("-dev") {
         None => (v, None),
         Some((n, "")) => (n, Some(0)),
         Some((n, rest)) => (n, Some(rest.strip_prefix('.')?.parse::<u64>().ok()?)),
     };
-    Some((parse_version(nums)?, dev))
+    let (nums, rc) = match rest.split_once("-rc.") {
+        None => (rest, None),
+        Some((n, k)) => (n, Some(k.parse::<u64>().ok()?)),
+    };
+    let key = match (rc, dev) {
+        (None, None) => (u64::MAX, 1, 0),
+        (None, Some(n)) => (0, 0, n),
+        (Some(k), None) => (k, 1, 0),
+        (Some(k), Some(n)) => (k, 0, n),
+    };
+    Some((parse_version(nums)?, key))
 }
 
 /// Whether version `latest` is higher than `current` (missing parts count as 0). The order is `0.2.0 < 0.2.1-dev.10 < 0.2.1-dev.11 < 0.2.1
 /// < 0.2.2-dev.5`: a development build is lower than the release with the same number, and each later build of it is higher than the one
-/// before (the number is the count of commits). The same order as `dpkg --compare-versions` gives for `0.2.1~dev.10.gabc` and so on.
+/// before (the number is the count of commits); a release candidate `0.5.0-rc.1` is higher than the builds that led to it and lower than `0.5.0`. The same order as `dpkg --compare-versions`
+/// gives for `0.2.1~dev.10.gabc` and `0.5.0~rc.1` and so on.
 pub fn is_newer(latest: &str, current: &str) -> bool {
-    let (Some((mut a, da)), Some((mut b, db))) = (split_version(latest), split_version(current)) else {
+    let (Some((mut a, ka)), Some((mut b, kb))) = (split_version(latest), split_version(current)) else {
         return false;
     };
     let n = a.len().max(b.len());
     a.resize(n, 0);
     b.resize(n, 0);
-    // a release (no development part) is higher than any development build of the same number
-    let key = |d: Option<u64>| d.map_or((1, 0), |n| (0, n));
-    (a, key(da)) > (b, key(db))
+    (a, ka) > (b, kb)
 }
 
 /// Reads the answer strictly: at most [`MAX_VERSION_REPLY`] bytes, a JSON object, `latest` a valid version, `released` (if present) a short
@@ -520,6 +530,25 @@ mod tests {
             "windows 11"
         );
         assert_eq!(osv_from_windows_ver("nonsense"), "windows");
+    }
+
+    #[test]
+    fn a_release_candidate_is_between_the_builds_that_led_to_it_and_the_release() {
+        let order = [
+            "0.4.2",
+            "0.5.0-dev.300",
+            "0.5.0-rc.1-dev.10",
+            "0.5.0-rc.1",
+            "0.5.0-rc.2-dev.3",
+            "0.5.0-rc.2",
+            "0.5.0",
+            "0.5.1-dev.2",
+        ];
+        for (i, a) in order.iter().enumerate() {
+            for (j, b) in order.iter().enumerate() {
+                assert_eq!(is_newer(a, b), i > j, "{a} against {b}");
+            }
+        }
     }
 
     #[test]
