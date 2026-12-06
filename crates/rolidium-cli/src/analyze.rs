@@ -375,6 +375,56 @@ fn resolve_face(surface: &SurfaceMesh, index: &SurfaceIndex, f: &FaceRef) -> u32
     }
 }
 
+/// A point on a face of a mesh that is shown and the way the face faces there, for the reference of a setup: the middle of the largest triangle of the face (a triangle in the middle of the face, not a sliver at its edge).
+pub fn face_reference(positions: &[glam::Vec3], indices: &[u32], tri_face: &[u32], face: u32) -> Option<([f64; 3], [f64; 3])> {
+    let mut best: Option<(f64, [f64; 3], [f64; 3])> = None;
+    for (t, f) in tri_face.iter().enumerate() {
+        if *f != face {
+            continue;
+        }
+        let p = |k: usize| {
+            let q = positions[indices[3 * t + k] as usize];
+            [f64::from(q.x), f64::from(q.y), f64::from(q.z)]
+        };
+        let (a, b, c) = (p(0), p(1), p(2));
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if l > 0.0 && best.as_ref().is_none_or(|x| l > x.0) {
+            best = Some((
+                l,
+                [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0],
+                [n[0] / l, n[1] / l, n[2] / l],
+            ));
+        }
+    }
+    best.map(|(_, p, n)| (p, n))
+}
+
+/// The distance and the cosine of the angle between the way the reference faces and the way the surface faces at its nearest point.
+pub fn reference_fit(surface: &SurfaceMesh, index: &SurfaceIndex, point: [f64; 3], normal: [f64; 3]) -> (u32, f64, f64) {
+    let (_, t, d) = index.closest(point);
+    let n = surface.tri(t as usize);
+    let a = [n[1][0] - n[0][0], n[1][1] - n[0][1], n[1][2] - n[0][2]];
+    let b = [n[2][0] - n[0][0], n[2][1] - n[0][1], n[2][2] - n[0][2]];
+    let c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-300);
+    let cos = (c[0] * normal[0] + c[1] * normal[1] + c[2] * normal[2]) / l;
+    (surface.face_of_tri[t as usize], d, cos)
+}
+
+/// The face that a reference (a point and the way it faces) leads to on the mesh of the surface, `None` when the body is not there any more (the point is off the surface or the surface faces another way).
+pub fn face_found(surface: &SurfaceMesh, index: &SurfaceIndex, point: [f64; 3], normal: [f64; 3], size: f64) -> Option<u32> {
+    let (face, d, cos) = reference_fit(surface, index, point, normal);
+    (d <= reference_tolerance(size) && cos >= 0.7).then_some(face)
+}
+
+/// How far from the surface the point of a reference may lie (the shown mesh and the mesh of the analysis are cut differently from the same curved face).
+fn reference_tolerance(size: f64) -> f64 {
+    0.1f64.max(0.03 * size)
+}
+
 /// The faces of the setup that were found by a point and a direction must be there still: the point on the surface and the surface facing the way it did. Else the setup is refused with the names of the faces.
 fn check_faces(sf: &SetupFile, surface: &SurfaceMesh, index: &SurfaceIndex, size: f64) -> Result<(), String> {
     fn walk<'a>(f: &'a FaceRef, out: &mut Vec<&'a FaceRef>) {
@@ -391,23 +441,10 @@ fn check_faces(sf: &SetupFile, surface: &SurfaceMesh, index: &SurfaceIndex, size
     for (f, _) in &sf.loads {
         walk(f, &mut refs);
     }
-    let tol = 0.05f64.max(0.02 * size);
     let mut lost: Vec<String> = Vec::new();
     for r in refs {
         if let FaceRef::At { point, normal, label } = r {
-            let (q, t, d) = index.closest(*point);
-            let n = surface.tri(t as usize);
-            let a = [n[1][0] - n[0][0], n[1][1] - n[0][1], n[1][2] - n[0][2]];
-            let b = [n[2][0] - n[0][0], n[2][1] - n[0][1], n[2][2] - n[0][2]];
-            let c = [
-                a[1] * b[2] - a[2] * b[1],
-                a[2] * b[0] - a[0] * b[2],
-                a[0] * b[1] - a[1] * b[0],
-            ];
-            let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-300);
-            let cos = (c[0] * normal[0] + c[1] * normal[1] + c[2] * normal[2]) / l;
-            let _ = q;
-            if d > tol || cos < 0.9 {
+            if face_found(surface, index, *point, *normal, size).is_none() {
                 lost.push(label.clone());
             }
         }

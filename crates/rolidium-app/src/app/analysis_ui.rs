@@ -491,19 +491,16 @@ impl App {
         }
     }
 
-    /// A point on a face of a body (the middle of its first triangle), for the setup.
+    /// A point on a face of a body (the middle of its largest triangle), for the setup.
     fn analysis_face(&self, body: BodyId, face: u32) -> Option<FaceSpec> {
         let index = self.doc.bodies().iter().position(|b| b.id == body)?;
         let m = self.meshes.iter().find(|m| m.id == body)?;
         let mesh = &m.mesh;
-        let t = (0..mesh.tri_face.len()).find(|t| mesh.tri_face[*t] == face)?;
-        let p = |k: usize| mesh.positions[mesh.indices[3 * t + k] as usize];
-        let c = (p(0) + p(1) + p(2)) / 3.0;
-        let n = (p(1) - p(0)).cross(p(2) - p(0)).normalize_or_zero();
+        let (point, normal) = rolidium_cli::analyze::face_reference(&mesh.positions, &mesh.indices, &mesh.tri_face, face)?;
         Some(FaceSpec {
             body: index + 1,
-            point: [f64::from(c.x), f64::from(c.y), f64::from(c.z)],
-            normal: Some([f64::from(n.x), f64::from(n.y), f64::from(n.z)]),
+            point,
+            normal: Some(normal),
             label: format!("{} #{}", self.doc.bodies()[index].name, face),
             dofs: [true; 3],
         })

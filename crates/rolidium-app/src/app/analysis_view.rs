@@ -168,7 +168,7 @@ impl App {
             let tol = 0.05f64.max(1e-4 * f64::from(self.analysis_diag(f.body)));
             let facing = f
                 .normal
-                .is_none_or(|n| n[0] * best.1[0] + n[1] * best.1[1] + n[2] * best.1[2] >= 0.9);
+                .is_none_or(|n| n[0] * best.1[0] + n[1] * best.1[1] + n[2] * best.1[2] >= 0.7);
             Some(best.0 <= tol && facing)
         })()
         .unwrap_or(true);
