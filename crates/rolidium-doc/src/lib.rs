@@ -1414,6 +1414,45 @@ impl Job {
         Ok(c)
     }
 
+    /// The pairs of bodies of a merge that have a gap (a distance above a micron and up to a millimetre), with the gap, for the message of a merge that was refused: 'A' and 'B' 0.10 mm, ... (at most eight, the time is limited).
+    fn gap_pairs(&self) -> String {
+        let Command::Combine { target, tools, .. } = &self.command else {
+            return String::new();
+        };
+        let mut parts: Vec<(&str, &Solid)> = Vec::new();
+        for id in std::iter::once(target).chain(tools.iter()) {
+            if let Some(b) = self.base.bodies.iter().find(|b| b.id == *id) {
+                parts.push((b.name.as_str(), &b.solid));
+            }
+        }
+        let started = std::time::Instant::now();
+        let mut found: Vec<(f64, String)> = Vec::new();
+        let mut count = 0usize;
+        'outer: for i in 0..parts.len() {
+            for j in i + 1..parts.len() {
+                if started.elapsed().as_secs_f64() > 20.0 {
+                    break 'outer;
+                }
+                if !parts[i].1.may_be_within(parts[j].1, 1.0) {
+                    continue;
+                }
+                let Ok(d) = parts[i].1.distance_to(parts[j].1) else {
+                    continue;
+                };
+                if d > 1e-6 && d <= 1.0 {
+                    count += 1;
+                    found.push((d, format!("'{}' and '{}' {} mm", parts[i].0, parts[j].0, fmt_gap(d))));
+                }
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut text: Vec<String> = found.iter().take(8).map(|f| f.1.clone()).collect();
+        if count > 8 {
+            text.push(format!("and {} more", count - 8));
+        }
+        text.join(", ")
+    }
+
     /// The result of an operation must be a closed solid: every body that the command made new is meshed, and a surface that cannot be meshed without gaps is refused (0.4.2, D).
     /// The kernel finds such a body valid (a shell with a wall almost as thick as the largest one that fits is one), but it cannot be exported or measured, and its volume and
     /// mass cannot be trusted. Bodies of very many faces are not meshed here (the window makes their meshes anyway), nor are the commands that only move, name or colour.
@@ -1454,11 +1493,20 @@ impl Job {
             match b.solid.mesh_gaps() {
                 Ok(0) | Err(KernelError::Cancelled) => {}
                 Ok(open) => {
-                    return Err(KernelError::Invalid(format!(
-                        "The result is not a closed solid: the surface of the body '{}' has gaps when it is meshed ({open} open edges), so nothing was changed. A wall that is almost as thick as the largest one that fits, or a detail smaller than the wall, often causes this: try a smaller value",
-                        b.name
-                    ))
-                    .into());
+                    // a merge of several bodies: which pairs have a gap and how big (the likely cause of the open edges)
+                    let gaps = self.gap_pairs();
+                    let message = if gaps.is_empty() {
+                        format!(
+                            "The result is not a closed solid: the surface of the body '{}' has gaps when it is meshed ({open} open edges), so nothing was changed. A wall that is almost as thick as the largest one that fits, or a detail smaller than the wall, often causes this: try a smaller value",
+                            b.name
+                        )
+                    } else {
+                        format!(
+                            "The result is not a closed solid: the surface of the body '{}' has gaps when it is meshed ({open} open edges), so nothing was changed. The pairs that do not touch exactly (a clearance, or a modelling inaccuracy): {gaps}. Close the gaps (move one body by the gap), or merge those bodies with a `tolerance` at least as large as the gap",
+                            b.name
+                        )
+                    };
+                    return Err(KernelError::Invalid(message).into());
                 }
                 Err(_) => {}
             }
@@ -4716,6 +4764,15 @@ impl Document {
 
 /// Why a combine did not work, in words that say what to do (0.4.2): the input is not a valid solid, the bodies are apart (how far), they only touch (share no volume), they
 /// overlap but the result is not reliable (numerical tolerance). `a` is the target as it is now, `b` the tool.
+/// A gap in millimetres for a message: two decimals, three below a tenth.
+fn fmt_gap(d: f64) -> String {
+    if d < 0.1 {
+        format!("{d:.3}")
+    } else {
+        format!("{d:.2}")
+    }
+}
+
 pub fn explain_combine(
     a: &Solid,
     b: &Solid,

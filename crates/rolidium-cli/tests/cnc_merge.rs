@@ -346,6 +346,7 @@ fn merge_of_many_bodies_time() {
         group.len(),
         tools.len() + 1
     );
+    let n_before = s.runner.doc.bodies().len();
     let t0 = std::time::Instant::now();
     let r = s
         .call_tool(
@@ -359,6 +360,16 @@ fn merge_of_many_bodies_time() {
         t0.elapsed().as_secs_f64(),
         r.text.lines().next().unwrap_or("")
     );
+    // a merge that is refused leaves the model as it was and says which pairs have a gap and how big
+    if r.is_error {
+        let after = s.runner.doc.bodies().len();
+        assert_eq!(after, n_before, "a merge that was refused changed the model");
+        assert!(
+            r.text.contains("The pairs that do not touch exactly") && r.text.contains(" mm"),
+            "the refusal names the pairs with a gap: {}",
+            r.text
+        );
+    }
 }
 
 /// Twelve boxes in a row that touch face to face: a tree merge gives one valid body with the volume of the sum, in fewer steps of Undo than bodies (one), and the same as a sequential merge.

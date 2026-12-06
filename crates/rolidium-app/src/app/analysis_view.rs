@@ -55,6 +55,17 @@ pub struct AimHandle {
 const FORCE_COLOR: [f32; 4] = [1.0, 0.55, 0.10, 1.0];
 const HOLD_COLOR: [f32; 4] = [0.25, 0.60, 1.0, 1.0];
 
+fn pressure_label(mpa: f64) -> String {
+    let (v, unit) = if mpa.abs() < 1.0e-3 && mpa != 0.0 {
+        (mpa * 1.0e6, "Pa")
+    } else if mpa.abs() < 1.0 && mpa != 0.0 {
+        (mpa * 1.0e3, "kPa")
+    } else {
+        (mpa, "MPa")
+    };
+    format!("{} {unit}", (v * 100.0).round() / 100.0)
+}
+
 fn arrow(tail: Vec3, tip: Vec3, color: [f32; 4], out: &mut PreviewDraw) {
     let v = tip - tail;
     let l = v.length();
@@ -65,17 +76,52 @@ fn arrow(tail: Vec3, tip: Vec3, color: [f32; 4], out: &mut PreviewDraw) {
     let head = (l * 0.28).min(l);
     let base = tip - d * head;
     out.thick.extend([tail, base]);
+    // the head is a cone of twelve sides with a base, so that it is seen as a cone from every side (four sides looked like flat squares)
     let a = if d.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
-    let u = d.cross(a).normalize() * head * 0.32;
-    let w = d.cross(u).normalize() * head * 0.32;
-    let ring = [base + u, base + w, base - u, base - w];
-    for i in 0..4 {
-        out.triangles.extend([tip, ring[i], ring[(i + 1) % 4]]);
-        out.triangles.extend([base, ring[(i + 1) % 4], ring[i]]);
+    let u = d.cross(a).normalize();
+    let w = d.cross(u).normalize();
+    let r = head * 0.34;
+    const SIDES: usize = 12;
+    let ring: Vec<Vec3> = (0..SIDES)
+        .map(|i| {
+            let t = i as f32 / SIDES as f32 * std::f32::consts::TAU;
+            base + (u * t.cos() + w * t.sin()) * r
+        })
+        .collect();
+    for i in 0..SIDES {
+        let j = (i + 1) % SIDES;
+        out.triangles.extend([tip, ring[i], ring[j]]);
+        out.triangles.extend([base, ring[j], ring[i]]);
     }
     out.color = color;
     out.thick_color = color;
 }
+
+/// At most `max` of the points, spread over the lot: the first, then always the one that is farthest from those taken (so that the arrows of a force on many faces are not bunched in one place).
+fn spread(points: &[Vec3], max: usize) -> Vec<usize> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let mut taken = vec![0usize];
+    let mut dist: Vec<f32> = points.iter().map(|p| p.distance(points[0])).collect();
+    while taken.len() < max.min(points.len()) {
+        let (best, d) = dist
+            .iter()
+            .enumerate()
+            .fold((0usize, -1.0f32), |a, (i, d)| if *d > a.1 { (i, *d) } else { a });
+        if d <= 1e-6 {
+            break;
+        }
+        taken.push(best);
+        for (i, p) in points.iter().enumerate() {
+            dist[i] = dist[i].min(p.distance(points[best]));
+        }
+    }
+    taken
+}
+
+/// The most arrows that are drawn for one load on many faces.
+const MAX_ARROWS: usize = 8;
 
 /// A cone with its tip on the surface and its base `height` above it along `n`: the sign of a face that is held.
 fn cone(tip: Vec3, n: Vec3, height: f32, color: [f32; 4], out: &mut PreviewDraw) {
@@ -276,86 +322,80 @@ impl App {
                     each,
                 } => {
                     let d = Vec3::new(dir[0] as f32, dir[1] as f32, dir[2] as f32).normalize_or_zero();
-                    for (k, face) in faces.iter().enumerate() {
+                    let _ = each;
+                    // where the force acts: a point on each face; on many faces only a few arrows, spread over them (the first is the one that can be aimed and carries the number)
+                    let mut spots: Vec<(Vec3, Vec3, usize)> = Vec::new();
+                    for face in faces.iter() {
                         let Some((fid, n)) = self.analysis_face_at(face.body, face.point) else {
                             continue;
                         };
-                        let diag = self.analysis_diag(face.body);
-                        let len = diag * 0.18;
                         let at = self.analysis_samples(face.body, fid, 1).first().map_or(
                             Vec3::new(face.point[0] as f32, face.point[1] as f32, face.point[2] as f32),
                             |s| s.0,
                         );
-                        // the first arrow can be aimed and carries the number; the others show where the force acts (the labels are the total, or the force on each)
+                        spots.push((at, n, face.body));
+                    }
+                    let points: Vec<Vec3> = spots.iter().map(|s| s.0).collect();
+                    for (k, idx) in spread(&points, MAX_ARROWS).into_iter().enumerate() {
+                        let (at, n, body) = spots[idx];
+                        let diag = self.analysis_diag(body);
+                        let len = diag * if spots.len() > 1 { 0.12 } else { 0.18 };
                         if k == 0 {
-                            let _ = each;
-                            self.force_arrow(
-                                i,
-                                at,
-                                d,
-                                n,
-                                len,
-                                *newtons,
-                                &mut loads,
-                                &mut labels,
-                                &mut handles,
-                            );
+                            self.force_arrow(i, at, d, n, len, *newtons, &mut loads, &mut labels, &mut handles);
                         } else {
-                            let tail = at - d * len;
-                            arrow(tail, at, FORCE_COLOR, &mut loads);
+                            arrow(at - d * len, at, FORCE_COLOR, &mut loads);
                         }
                     }
                 }
                 LoadSpec::Span {
                     faces, newtons, dir, ..
                 } => {
-                    // an arrow at the middle of every face; the first carries the number
+                    // a few arrows spread over the skin; the first carries the number
                     let d = Vec3::new(dir[0] as f32, dir[1] as f32, dir[2] as f32).normalize_or_zero();
-                    for (k, face) in faces.iter().enumerate() {
+                    let mut spots: Vec<(Vec3, Vec3, usize)> = Vec::new();
+                    for face in faces.iter() {
                         let Some((fid, n)) = self.analysis_face_at(face.body, face.point) else {
                             continue;
                         };
-                        let diag = self.analysis_diag(face.body);
-                        for (j, (at, _)) in self.analysis_samples(face.body, fid, 6).into_iter().enumerate() {
-                            if k == 0 && j == 0 {
-                                self.force_arrow(
-                                    i,
-                                    at,
-                                    d,
-                                    n,
-                                    diag * 0.18,
-                                    *newtons,
-                                    &mut loads,
-                                    &mut labels,
-                                    &mut handles,
-                                );
-                            } else {
-                                arrow(at - d * diag * 0.12, at, FORCE_COLOR, &mut loads);
-                            }
+                        for (at, _) in self.analysis_samples(face.body, fid, 2) {
+                            spots.push((at, n, face.body));
+                        }
+                    }
+                    let points: Vec<Vec3> = spots.iter().map(|s| s.0).collect();
+                    for (k, idx) in spread(&points, MAX_ARROWS + 2).into_iter().enumerate() {
+                        let (at, n, body) = spots[idx];
+                        let diag = self.analysis_diag(body);
+                        if k == 0 {
+                            self.force_arrow(i, at, d, n, diag * 0.14, *newtons, &mut loads, &mut labels, &mut handles);
+                        } else {
+                            arrow(at - d * diag * 0.14, at, FORCE_COLOR, &mut loads);
                         }
                     }
                 }
                 LoadSpec::Pressure { faces, mpa } => {
-                    for (k, face) in faces.iter().enumerate() {
+                    // a few arrows spread over the faces that are pressed
+                    let mut spots: Vec<(Vec3, Vec3, usize)> = Vec::new();
+                    for face in faces.iter() {
                         let Some((fid, _)) = self.analysis_face_at(face.body, face.point) else {
                             continue;
                         };
-                        let diag = self.analysis_diag(face.body);
-                        let samples =
-                            self.analysis_samples(face.body, fid, if faces.len() > 6 { 2 } else { 5 });
-                        for (p, n) in &samples {
-                            // a pressure presses on the face (a negative one pulls): the arrows point into the part, or away from it
-                            let (tail, tip) = if *mpa > 0.0 {
-                                (*p + *n * diag * 0.12, *p)
-                            } else {
-                                (*p, *p + *n * diag * 0.12)
-                            };
-                            arrow(tail, tip, FORCE_COLOR, &mut loads);
+                        for (p, n) in self.analysis_samples(face.body, fid, if faces.len() > 6 { 2 } else { 5 }) {
+                            spots.push((p, n, face.body));
                         }
+                    }
+                    let points: Vec<Vec3> = spots.iter().map(|s| s.0).collect();
+                    for (k, idx) in spread(&points, MAX_ARROWS + 4).into_iter().enumerate() {
+                        let (p, n, body) = spots[idx];
+                        let diag = self.analysis_diag(body);
+                        // a pressure presses on the face (a negative one pulls): the arrows point into the part, or away from it
+                        let (tail, tip) = if *mpa > 0.0 {
+                            (p + n * diag * 0.12, p)
+                        } else {
+                            (p, p + n * diag * 0.12)
+                        };
+                        arrow(tail, tip, FORCE_COLOR, &mut loads);
                         if k == 0 {
-                            if let Some((p, n)) = samples.first() {
-                                labels.push((*p + *n * diag * 0.14, format!("{mpa} MPa"), FORCE_COLOR));
-                            }
+                            labels.push((p + n * diag * 0.14, pressure_label(*mpa), FORCE_COLOR));
                         }
                     }
                 }

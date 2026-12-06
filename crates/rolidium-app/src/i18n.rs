@@ -681,7 +681,15 @@ pub(crate) mod coverage {
         "The wall of the body is thinner than two elements of {} mm at about {} % of the surface (the thinnest {} mm): bending is stiffer in the result than in the part, and the stress there is not to be trusted; ask for smaller elements", "The body can move as a whole or the system cannot be solved: the supports hold {} nodes of the mesh of {} (a fixed face holds the body in all directions; a face that only slides holds it in the directions that it takes away). If the held face is narrower than the elements of {} mm, ask for smaller elements",
         "There is only one body in the document: a shape pulled from a body is added to it; pull it as a New body to get a second one",
         "Mesh of {} mm", "Finer mesh, round {} of {} ({} places)",
-        "About {} elements, about {}, about {} of memory",
+        "About {} elements in the first mesh, up to {} with the finer ones, about {} in all, about {} of memory",
+        "Experimental feature. The result is a rough guide and does not replace the judgment of an expert. Do not use it to design things whose failure could endanger health, life or property.",
+        "Accuracy of the calculation: settled", "Accuracy of the calculation: not settled (the number still changes as the mesh gets finer)", "Accuracy of the calculation: not checked (no finer mesh was made to compare)",
+        "Elastic range: the part returns to its original shape after the load is taken off", "Yield strength exceeded: the part is permanently deformed", "Ultimate strength exceeded: the part probably breaks",
+        "Yield at {} times the load given ({}), break at {} times ({})", "Yield at {} times the load given, break at {} times",
+        "Above the yield strength the calculation is linear (the material is taken as elastic): the numbers are only a guide",
+        "Only one mesh was made", "No more rounds: the safety is large, a finer mesh would not change the verdict", "No more rounds: the finer meshes agree", "No more rounds: the error of the stress is small everywhere",
+        "The rounds ended: a finer mesh would have too many elements (more than 150 000)", "The rounds ended: a finer mesh would not fit in the free memory", "The rounds ended: the time for the check is used up",
+        "The rounds ended: a finer mesh could not be made", "The rounds ended: the most that the check makes (three finer meshes) were made",
         "The size of the elements was chosen by the program: it takes the thin walls into account but is limited so that the calculation stays within minutes and within the memory (about 40 000 regular elements); a smaller size in the field of the size (the forecast under it says the time and the memory) resolves the walls",
         "The calculation with elements of {} mm needs about {} of memory ({} elements) and the machine has {} free: it was not started. Elements of {} mm or more fit",
         "A face of the setup is no longer on the body (the body was changed there): {}. Mark the face again",
@@ -1155,7 +1163,7 @@ pub(crate) mod coverage {
                 let p = e.path();
                 let name = p.file_name().unwrap().to_string_lossy().to_string();
                 if p.is_dir() {
-                    if ["target", ".git", "dist", "lang"].contains(&name.as_str()) {
+                    if ["target", ".git", "dist", "lang", "verification"].contains(&name.as_str()) {
                         continue;
                     }
                     walk(&p, bad);
