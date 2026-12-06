@@ -9,7 +9,7 @@ struct Globals {
     selected_count: u32,
     pad0: u32,
     pad1: u32,
-    selected: array<vec4<u32>, 2>,
+    selected: array<vec4<u32>, 128>,
     body_marks: array<vec4<u32>, 4>,
     grid_step: vec4<f32>,
     grid_o: vec4<f32>,
@@ -59,8 +59,15 @@ fn vs_mesh(v: VIn) -> VOut {
 }
 
 fn is_selected(id: u32) -> bool {
-    for (var i = 0u; i < g.selected_count; i = i + 1u) {
-        if (g.selected[i / 4u][i % 4u] == id) { return true; }
+    // the ids are sorted: halving
+    var lo = 0u;
+    var hi = g.selected_count;
+    loop {
+        if (lo >= hi) { break; }
+        let mid = (lo + hi) / 2u;
+        let v = g.selected[mid / 4u][mid % 4u];
+        if (v == id) { return true; }
+        if (v < id) { lo = mid + 1u; } else { hi = mid; }
     }
     return false;
 }

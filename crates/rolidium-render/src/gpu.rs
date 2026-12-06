@@ -63,6 +63,9 @@ struct GpuResult {
     count: u32,
 }
 
+/// How many selected faces are lit (D134: it was 8, so a skin of forty strips showed eight and the person could not see what was marked).
+const SELECTED_MAX: usize = 512;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
@@ -72,7 +75,7 @@ struct Globals {
     hover: u32,
     selected_count: u32,
     pad: [u32; 2],
-    selected: [u32; 8],
+    selected: [u32; SELECTED_MAX],
     body_marks: [u32; 16],
     grid_step: [f32; 4],
     grid_o: [f32; 4],
@@ -220,7 +223,7 @@ pub struct Frame {
     pub camera: Camera,
     /// Pick ID of the hovered face or `ID_NONE`.
     pub hover: u32,
-    /// Pick IDs of selected faces (at most 8 are highlighted).
+    /// Pick IDs of selected faces (at most 512 are highlighted).
     pub selected: Vec<u32>,
     /// Whole bodies to tint: (body slot, kind) with kind 1 selected, 2 target, 3 tool, 4 hovered (at most 16).
     pub body_marks: Vec<(u32, u32)>,
@@ -1166,9 +1169,13 @@ impl Renderer {
             u: Vec3::X,
             v: Vec3::Y,
         });
-        let mut sel = [0u32; 8];
-        let n = frame.selected.len().min(8);
-        sel[..n].copy_from_slice(&frame.selected[..n]);
+        // sorted, so that the shader finds an id by halving
+        let mut sel = [0u32; SELECTED_MAX];
+        let mut ids: Vec<u32> = frame.selected.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        let n = ids.len().min(SELECTED_MAX);
+        sel[..n].copy_from_slice(&ids[..n]);
         let mut marks = [0u32; 16];
         for (m, (slot, kind)) in marks.iter_mut().zip(frame.body_marks.iter()) {
             *m = (slot + 1) | (kind << 24);

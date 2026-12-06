@@ -104,10 +104,11 @@ pub struct Estimate {
     pub memory_mb: f64,
 }
 
-/// The number of elements that a body of `volume` mm3 gets with the size `size`: Netgen makes about 2.5 times as many as the regular tetrahedra of the edge `size` (the volume of one is `size^3 / 8.49`) because it makes them
-/// smaller on curved surfaces and in thin walls (measured on the bracket, the funnel and the hose adapter).
+/// The number of elements that a body of `volume` mm3 gets with the size `size`. Measured on the bracket (volume 18 520 mm3): 10 757 elements at 3 mm, 16 565 at 2, 24 282 at 1.5, 34 067 at 1.2, 84 756 at 0.95, 139 556 at 0.8, 230 668
+/// at 0.65 mm: for fine meshes 3.9 to 4.3 times the volume over the cube of the size (Netgen's tetrahedra are larger than the regular ones of that edge), and a floor of a few thousand where the holes and rounds make the
+/// elements smaller than the size. Thin walls make more (the hose adapter, the tunnel model): the estimate is for a body that is not thin.
 pub fn estimate_elements(volume: f64, size: f64) -> usize {
-    (2.5 * 8.49 * volume.abs() / size.powi(3)) as usize
+    (4.5 * volume.abs() / size.powi(3) + 5000.0) as usize
 }
 
 /// The time and the memory of a calculation with `elements` elements on `threads` threads of the factorisation. Fitted to the measured runs of the bracket (24 000 elements 4.2 s of the factorisation on one thread,
@@ -124,10 +125,10 @@ pub fn estimate(elements: usize, threads: usize) -> Estimate {
     }
 }
 
-/// The size of elements for which the calculation fits in `memory_mb` (and about `seconds` if that is given).
+/// The size of elements for which the calculation fits in `memory_mb`.
 pub fn size_for_memory(volume: f64, memory_mb: f64) -> f64 {
-    let n = ((memory_mb - 120.0) / 0.034).max(1000.0);
-    (2.5 * 8.49 * volume.abs() / n).cbrt()
+    let n = ((memory_mb - 120.0) / 0.034 - 5000.0).max(1000.0);
+    (4.5 * volume.abs() / n).cbrt()
 }
 
 #[cfg(test)]
@@ -142,6 +143,9 @@ mod tests {
         let v = 18_520.0;
         let h = size_for_memory(v, 500.0);
         assert!(estimate(estimate_elements(v, h), 1).memory_mb <= 520.0, "{h}");
+        // the bracket: 84 756 elements at 0.95 mm
+        let n = estimate_elements(v, 0.95) as f64;
+        assert!(n > 0.6 * 84_756.0 && n < 1.6 * 84_756.0, "{n}");
         let (p, l) = cores();
         assert!(p >= 1 && l >= p);
     }

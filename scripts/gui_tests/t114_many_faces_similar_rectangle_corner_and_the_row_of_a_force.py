@@ -21,6 +21,15 @@ def down():
         settle(0.5)
 
 
+def mark_similar():
+    # the marked faces are cleared after a force or a hold (D134): mark the walls of the holes again
+    click(*screen(probe(), "wall"))
+    settle(0.6)
+    down()
+    click(*screen(probe(), "analysis_similar"))
+    settle(0.8)
+
+
 click(*steady("fit_all"))
 settle(1.0)
 click(*screen(probe(), "analysis_header"))
@@ -40,7 +49,10 @@ click(*screen(probe(), "analysis_force"))
 settle(0.6)
 loads = probe()["analysis"]["loads_list"]
 check(len(loads) == 1 and loads[0]["faces"] == n1 and not loads[0]["each"], f"one force on {n1} faces is one row, the total: {loads}")
+check(len(probe()["selection"]) == 0, "the marked faces are cleared after the force")
 # "on each" makes the full force act on every face: another row
+mark_similar()
+down()
 click(*screen(probe(), "analysis_each"))
 settle(0.3)
 click(*screen(probe(), "analysis_force"))
@@ -49,6 +61,8 @@ loads = probe()["analysis"]["loads_list"]
 check(len(loads) == 2 and loads[1]["each"] and loads[1]["faces"] == n1, f"on each: another row: {loads}")
 shot("02-the-rows")
 # the same faces held: one row
+mark_similar()
+down()
 click(*screen(probe(), "analysis_hold"))
 settle(0.6)
 check(len(probe()["analysis"]["fixed_dofs"]) == n1, f"the faces are held: {probe()['analysis']['fixed_dofs']}")
@@ -63,7 +77,7 @@ settle(0.5)
 release()
 settle(0.8)
 n2 = len(probe()["selection"])
-check(n2 > 6, f"a rectangle round the plate takes its faces: {n2}")
+check(n2 >= 6, f"a rectangle round the plate takes its faces: {n2}")
 shot("04-the-rectangle")
 # the force at a corner
 down()

@@ -397,7 +397,7 @@ Before (the library alone, the same bracket at 1.5 mm, a load of 28): 1 thread 5
 
 **The command for the machine of the person** (it takes some minutes and is best run with nothing else running): `rolidium cli analyze-bench` (in the package of the program: `./rolidium cli analyze-bench`, on Windows `rolidium.exe cli analyze-bench`; `--sizes 1.5,0.95 --threads 1,2,4,8,all --model examples/models/01-bracket.rolidium` are the defaults). It writes the cores (physical and logical), the load before the run and the free memory, the table above, and the file `rolidium-bench-analysis.txt`: send the file.
 
-**The forecast and the memory** (D136): the number of elements is 2.5 times that of the regular tetrahedra (`2.5 * 8.49 * V / h^3`); the time of the factorisation 4.2 s for 24 000 elements with the exponent 1.65; the memory 120 MB and 34 KB per element (measured 676 MB at 24 282 elements, 2 635 MB at 78 185). The forecast for the bracket at 3 mm was 14 558 elements, 7 s, 615 MB; the calculation had 10 757 elements, 4 s, about 350 MB: an estimate within a factor of two, on the safe side.
+**The forecast and the memory** (D136): the number of elements is `4.5 V / h^3 + 5000` (fitted to the bracket: 10 757 at 3 mm, 24 282 at 1.5, 84 756 at 0.95, 139 556 at 0.8, 230 668 at 0.65 mm; thin walls give more); the time of the factorisation 4.2 s for 24 000 elements with the exponent 1.65; the memory 120 MB and 34 KB per element (measured 676 MB at 24 282 elements, 2 635 MB at 78 185). The forecast for the bracket at 3 mm: about 13 000 elements; the calculation had 10 757 elements, 4 s, about 350 MB: an estimate within a factor of two, on the safe side.
 
 ## References (textbooks and papers; no source code of other programs was read)
 

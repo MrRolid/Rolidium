@@ -69,6 +69,7 @@ a = p["analysis"]
 print("analysis:", a)
 check(a["error"] is None and a["has_view"], f"the result: {a}")
 check(a["safety_ultimate"] is not None and a["safety"] is not None and a["safety_ultimate"] > 0, f"the reserve factor at the ultimate load: {a['safety_ultimate']}")
-check(len(a["gauge_readings"]) == 1 and abs(a["gauge_readings"][0]["microstrain"]) > 50, f"the gauge reads: {a['gauge_readings']}")
+# beam theory for the elliptic load of 100 N over the span of 100 mm, the gauge 25 mm from the root, 20 x 10 mm: M = 2140 N mm, 6.42 MPa; the material is the one of the body (steel S235, 210 GPa): 30.6 microstrain
+check(len(a["gauge_readings"]) == 1 and abs(abs(a["gauge_readings"][0]["microstrain"]) - 30.57) < 0.05 * 30.57, f"the gauge reads the strain of the beam theory (30.6): {a['gauge_readings']}")
 shot("02-the-result-with-the-gauge")
 finish()

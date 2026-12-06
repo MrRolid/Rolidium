@@ -41,6 +41,9 @@ settle(1.0)
 sel = probe()["selection"]
 check(len(sel) == 40, f"the connected faces are the 40 strips of the skin: {len(sel)}")
 shot("02-connected")
+# all the forty strips are lit (the picture lit eight faces and no more: the person could not see what was marked)
+lit = count_near("02-connected", "620x330+190+290", (79, 130, 224), 25)
+check(lit > 30000, f"the forty strips are lit in the view: {lit} pixels of the colour of the selection")
 # the direction square to the faces, out
 down()
 click(*screen(probe(), "analysis_dir"))
