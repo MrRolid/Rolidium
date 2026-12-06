@@ -65,7 +65,7 @@ fn a_job_is_cancelled() {
     let r = s
         .call_tool(
             "analyze",
-            &json!({"material": "steel S235", "fix": "-x@0", "force": "+x@60 0 0 -100", "size": 0.6, "background": true}),
+            &json!({"material": "steel S235", "fix": "-x@0", "force": "+x@60 0 0 -100", "size": 0.8, "background": true}),
         )
         .unwrap();
     assert!(!r.is_error, "{}", r.text);
