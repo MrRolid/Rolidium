@@ -27,3 +27,11 @@ no DLL of theirs). What is left is what only a real computer can show. Each poin
 2. Let it call `add_box`, `analyze` (material, fix, force): the map of the stress must be on the body in the window, with the scale and the marks, and `snapshot_view` must give a picture with the scale in it.
 3. Let it call a tool with `background: true` (headless server): `job_status` must say what runs and give the answer.
 4. The connection is local only (a named pipe); no firewall question may appear.
+
+## The third round (D134 to D141): what to check on Windows
+
+1. **The forecast and the free memory** (the code uses `GlobalMemoryStatusEx` and `num_cpus::get_physical`, neither tried on Windows): open `01-bracket`, Analysis, set the size to 1.5: under the size the line says about 24 000 elements, the seconds and the memory; the log (`rolidium.log`) of a calculation says `N threads`, which must be the number of the real cores (not of the logical ones) up to 8 for a system of 30 000 unknowns or more. On the tablet with a small memory set the size to 0.5: the program must **not start** the calculation and must offer a size ("Use elements of X mm").
+2. **`rolidium.exe cli analyze-bench`** from the folder of the program (it needs `examples\models\01-bracket.rolidium`, which the package has): it writes `rolidium-bench-analysis.txt`; the rows of the threads must give the same stress (14.55 MPa at 1.5 mm).
+3. **Merge with a gap**: open the demo router, Combine: "X rail right" as the target and "X carriage right 1" as the tool, the dialog "The bodies do not touch exactly ..." with 0.25 mm; Merge with the tolerance; the status line says the tolerance.
+4. **Faces on a wing**: a body of many strips (any lofted skin), Analysis, Ctrl+click on narrow strips, "Select connected faces", the direction "Square to the faces, out".
+5. **A face that the change took away**: a load on the top of the wall of `01-bracket`, then merge a box over it (Combine): the load is red in the list, Calculate says so, "Use the marked faces" puts it on the new top.

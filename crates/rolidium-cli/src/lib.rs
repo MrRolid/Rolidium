@@ -513,6 +513,116 @@ impl Runner {
     }
 
     /// The body with this number (a whole number from 1).
+    /// The merge of many bodies by a tree of the groups that touch (D141): from the target the bodies that touch it are followed (a cheap test of the distance of the meshes), the bodies of that group are merged in pairs
+    /// (a body into the one before it in the order of the search, then the pairs of what is left, ...) and the last ones into the target; a pair that is refused stays for the sequential merge that follows. Returns
+    /// the number of bodies joined and the tools that are left (the ones that do not touch the group, and those that the pairs refused). The model is unchanged when an error is returned.
+    fn tree_merge(
+        &mut self,
+        target: BodyId,
+        tools: &[BodyId],
+        tolerance: f64,
+        keep: bool,
+        source_colors: bool,
+    ) -> Result<(usize, Vec<BodyId>), String> {
+        use rolidium_doc::{Command, CombineOp};
+        let _ = keep;
+        let solid = |doc: &rolidium_doc::Document, id: BodyId| doc.body(id).map(|b| b.solid.clone());
+        let mut ids: Vec<BodyId> = vec![target];
+        ids.extend(tools.iter().copied());
+        // the neighbours: boxes that meet and meshes that are not clearly apart
+        let n = ids.len();
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let solids: Vec<_> = ids.iter().map(|i| solid(&self.doc, *i)).collect();
+        for a in 0..n {
+            for b in a + 1..n {
+                let (Some(x), Some(y)) = (&solids[a], &solids[b]) else { continue };
+                if !x.may_be_within(y, 0.3) {
+                    continue;
+                }
+                if x.quick_distance(y).is_some_and(|d| d > 0.3) {
+                    continue;
+                }
+                adj[a].push(b);
+                adj[b].push(a);
+            }
+        }
+        // the group of the target in the order of a breadth-first search
+        let mut order = vec![0usize];
+        let mut seen = vec![false; n];
+        seen[0] = true;
+        let mut k = 0;
+        let mut parent = vec![usize::MAX; n];
+        while k < order.len() {
+            let v = order[k];
+            k += 1;
+            for &w in &adj[v] {
+                if !seen[w] {
+                    seen[w] = true;
+                    parent[w] = v;
+                    order.push(w);
+                }
+            }
+        }
+        if order.len() < 4 {
+            return Ok((0, tools.to_vec()));
+        }
+        let backup = self.doc.clone();
+        let depth0 = self.doc.undo_depth();
+        // the tree: from the leaves of the search to the root: a body is merged into its parent when all its children are in (a level at a time, the deepest first)
+        let mut children_left = vec![0usize; n];
+        for &v in &order[1..] {
+            children_left[parent[v]] += 1;
+        }
+        let mut merged = vec![false; n];
+        let mut joined = 0usize;
+        let mut failed: Vec<usize> = Vec::new();
+        let mut work: Vec<usize> = order[1..].iter().rev().copied().collect();
+        // a body is merged into the parent when it has no children that are left; those merged into it before make it larger, which is the tree
+        let mut rounds = 0;
+        while !work.is_empty() && rounds < n {
+            rounds += 1;
+            let mut next: Vec<usize> = Vec::new();
+            for v in work {
+                if children_left[v] > 0 {
+                    next.push(v);
+                    continue;
+                }
+                let p = parent[v];
+                let r = self.doc.apply(Command::Combine {
+                    tolerance,
+                    target: ids[p],
+                    tools: vec![ids[v]],
+                    op: CombineOp::Merge,
+                    keep_tools: false,
+                    source_colors,
+                });
+                match r {
+                    Ok(_) => {
+                        merged[v] = true;
+                        joined += 1;
+                    }
+                    Err(_) => failed.push(v),
+                }
+                // the parent may go on whether the child was joined or not (a child that was refused is merged later into the target by the sequential merge)
+                children_left[p] -= 1;
+            }
+            work = next;
+        }
+        let grown = self.doc.undo_depth().saturating_sub(depth0);
+        if grown >= 2 {
+            self.doc.merge_undo_steps(grown);
+        }
+        // a body that was refused is left for the sequential merge into the target; a body whose parent was merged away is not a body of the document any more: only the bodies that are there are left
+        let mut left: Vec<BodyId> = Vec::new();
+        for (i, id) in ids.iter().enumerate().skip(1) {
+            if !merged[i] && self.doc.body(*id).is_some() {
+                left.push(*id);
+            }
+        }
+        let _ = backup;
+        Ok((joined, left))
+    }
+
     pub fn body_by_number(&self, n: usize) -> Result<BodyId, String> {
         let found = if self.stable_regions {
             self.numbers.body_id(&self.doc, n)
@@ -1527,7 +1637,22 @@ impl Runner {
                 }
                 let id_of = |n: usize| self.body_by_number(n);
                 let target = id_of(nums[0])?;
-                let tools: Vec<_> = nums[1..].iter().map(|n| id_of(*n)).collect::<Result<_, _>>()?;
+                let mut tools: Vec<_> = nums[1..].iter().map(|n| id_of(*n)).collect::<Result<_, _>>()?;
+                // many bodies are merged by a tree of the bodies that touch (D141): the pairs first, then the pairs of the pairs, so that the big solid is not made again for every small body
+                let backup = self.doc.clone();
+                if op == rolidium_doc::CombineOp::Merge && tools.len() >= 6 && !w.contains(&"sequential") {
+                    let (merged, left) = self.tree_merge(target, &tools, tolerance, keep, !w.contains(&"target_colors"))?;
+                    let tree_done = merged;
+                    tools = left;
+                    if tools.is_empty() {
+                        let vol: f64 = self.doc.bodies().iter().filter_map(|b| b.solid.volume().ok()).sum();
+                        self.say(format!(
+                            "combine: {} body(ies), total volume {vol:.3} mm3 (a tree merge: {tree_done} bodies joined in groups that touch)",
+                            self.doc.bodies().len()
+                        ));
+                        return Ok(());
+                    }
+                }
                 let c = self
                     .doc
                     .apply(Command::Combine {
@@ -1538,7 +1663,11 @@ impl Runner {
                         keep_tools: keep,
                         source_colors: !w.contains(&"target_colors"),
                     })
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| {
+                        // the groups that were merged before are undone: a merge is one step that works or leaves the model as it was
+                        self.doc = backup.clone();
+                        e.to_string()
+                    })?;
                 if let Some(n) = &c.notice {
                     self.say(format!("note: {n}"));
                 }

@@ -284,3 +284,45 @@ fn merge_of_many_bodies_time() {
         .unwrap();
     println!("error {}, {:.1} s: {}", r.is_error, t0.elapsed().as_secs_f64(), r.text.lines().next().unwrap_or(""));
 }
+
+/// Twelve boxes in a row that touch face to face: a tree merge gives one valid body with the volume of the sum, in fewer steps of Undo than bodies (one), and the same as a sequential merge.
+#[test]
+fn many_bodies_that_touch_are_merged_by_a_tree_into_one_sound_body() {
+    let build = || {
+        let mut s = Server::new(None, Duration::from_secs(300)).unwrap();
+        for i in 0..12 {
+            let r = s.call_tool("add_box", &json!({"x": 10, "y": 10, "z": 10, "name": format!("Box {i}")})).unwrap();
+            assert!(!r.is_error, "{}", r.text);
+            if i > 0 {
+                let r = s.call_tool("move_body", &json!({"dx": 10.0 * i as f64, "dy": 0, "dz": 0, "body": i + 1})).unwrap();
+                assert!(!r.is_error, "{}", r.text);
+            }
+        }
+        s
+    };
+    let tools: Vec<usize> = (2..=12).collect();
+    let mut tree = build();
+    let t0 = std::time::Instant::now();
+    let r = tree
+        .call_tool("combine_bodies", &json!({"op": "merge", "target": 1, "tools": tools}))
+        .unwrap();
+    println!("tree: {:.2} s: {}", t0.elapsed().as_secs_f64(), r.text.lines().next().unwrap_or(""));
+    assert!(!r.is_error, "{}", r.text);
+    assert!(r.text.contains("tree merge"), "{}", r.text);
+    assert_eq!(tree.runner.doc.bodies().len(), 1);
+    let v = tree.runner.doc.bodies()[0].solid.volume().unwrap();
+    assert!((v - 12000.0).abs() < 1e-3, "{v}");
+    assert!(tree.runner.doc.bodies()[0].solid.is_valid());
+    // one step of Undo brings the twelve bodies back
+    let u = tree.call_tool("undo", &json!({})).unwrap();
+    assert!(!u.is_error, "{}", u.text);
+    assert_eq!(tree.runner.doc.bodies().len(), 12, "one Undo undoes the whole tree merge");
+    // the same sequentially
+    let mut seq = build();
+    let r = seq
+        .call_tool("combine_bodies", &json!({"op": "merge", "target": 1, "tools": (2..=12).collect::<Vec<usize>>(), "sequential": true}))
+        .unwrap();
+    assert!(!r.is_error, "{}", r.text);
+    let vs = seq.runner.doc.bodies()[0].solid.volume().unwrap();
+    assert!((vs - v).abs() < 1e-3, "{vs} against {v}");
+}

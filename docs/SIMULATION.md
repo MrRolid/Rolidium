@@ -358,6 +358,47 @@ The total of the load is exactly 1000 N in every case. A virtual gauge on the to
 Any tool of the MCP takes `background`: the answer comes at once, `job_status` tells how far it is (for `analyze`: "Finer mesh, round 2 of 3 (502 places)") and gives the answer at the end as if the tool had been called without `background`, `job_cancel` stops it. No other tool is
 carried out while a job runs (the answer says so). The test `an_analysis_runs_in_the_background_and_its_answer_comes_by_job_status` runs an analysis that way and `a_job_is_cancelled` stops one.
 
+### The third round: the refinement against uniform meshes, the threads, the forecast (D134 to D138)
+
+**The bracket** (the bottom held, 100 N along +X on the wall, aluminium 6061-T6; the stress that is believed, in MPa). Uniform meshes: the number before the change took the stress outside a zone that shrank with the elements; after it, outside the wide zone of the singularities (half of the thickness of the wall at least).
+
+| mesh | elements | before the change | after the change | where |
+|---|---|---|---|---|
+| uniform 3 mm | 10 757 | 14.21 | 14.21 | the bend, (6.6, -26.7, 5.8) |
+| uniform 2 mm | 16 565 | 15.41 | 15.41 | the bend |
+| uniform 1.5 mm | 24 282 | 14.55 | 14.55 | the bend |
+| uniform 1.2 mm | 34 067 | 16.52 | 15.40 | before: next to the held edge, (6.5, -39.5, 0.13) |
+| uniform 0.95 mm | 84 756 | 17.22 | 16.08 | the bend, (7.1, -19.1, 5.5) |
+| uniform 0.8 mm | 139 556 | 17.37 | 16.20 (the peak of the bend) | |
+| uniform 0.65 mm | 230 668 | 17.87 | 16.90 (the peak of the bend) | |
+| the check from 3 mm, the rounds | 10 757, 11 870, 14 347, 21 636 | 14.2, 14.2, 16.0, 16.1 (SETTLED) | | before the change (the person's run: 16.1 at (6.9, -21.5, 5.6)) |
+| the check from 3 mm, the rounds | 10 757, 12 672, 15 626, 30 804 | | 14.21, 14.66, 15.74, 16.36 (SETTLED, 3.8 %) | **1.7 % from the uniform mesh of 0.95 mm** |
+
+The peak of the bend rises slowly with the mesh (a fillet of 4 mm in a wall of 5 mm, steep through the thickness): 15.40, 16.08, 16.20, 16.90 MPa from 34 000 to 230 000 elements, so a result at 20 000 to 30 000 elements is a few percent below the limit; the check says SETTLED when the last two meshes agree, and the number is not a bound.
+
+**The hose adapter** (PLA, #8 held, 100 N +X on #25, 2.55 mm): 112 887 to 140 372 elements, 3.2 to 3.4 MPa; the safety of the first mesh is above 30 in aluminium (82 in the person's run), so the check is cut short (SETTLED by the reserve); the warning of the thin walls (25 % of the surface under two elements, the thinnest 0.80 mm) says that the automatic size is limited by the time and tells the size.
+
+**Threads** (`rolidium cli analyze-bench`, the bracket, a machine of 20 cores with a load of 25 to 33: the times are those of a busy machine; the numbers of the results are the same on all the threads, 14.55 and 16.72 MPa):
+
+| size | threads | elements | unknowns | mesh | matrix | order | symbolic | factorisation | substitution | stress | peak memory |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1.5 mm | 1 | 24 282 | 125 415 | 4.7 s | 1.1 s | 0.8 s | 0.2 s | 4.5 s | 0.2 s | 0.1 s | 676 MB |
+| 1.5 mm | 2 | | | 4.3 s | 0.9 s | 0.8 s | 0.2 s | 3.1 s (1.46x) | 0.2 s | 0.1 s | 708 MB |
+| 1.5 mm | 4 | | | 4.6 s | 0.8 s | 0.8 s | 0.2 s | 2.9 s (1.55x) | 0.2 s | 0.2 s | 714 MB |
+| 1.5 mm | 8 | | | 4.9 s | 0.8 s | 0.8 s | 0.2 s | 2.6 s (1.73x) | 0.2 s | 0.1 s | 734 MB |
+| 1.5 mm | 16 | | | 4.8 s | 0.6 s | 0.8 s | 0.2 s | 3.6 s (1.27x) | 0.2 s | 0.1 s | 767 MB |
+| 1.0 mm | 1 | 78 185 | 372 510 | 11.5 s | 3.4 s | 2.8 s | 0.9 s | 45.8 s | 0.9 s | 0.3 s | 2 635 MB |
+| 1.0 mm | 2 | | | 12.2 s | 2.7 s | 3.1 s | 1.2 s | 47.3 s (0.97x) | 1.5 s | 0.7 s | 2 741 MB |
+| 1.0 mm | 4 | | | 20.9 s | 2.4 s | 2.8 s | 0.9 s | 24.2 s (1.89x) | 2.9 s | 0.6 s | 2 730 MB |
+| 1.0 mm | 8 | | | 28.1 s | 9.0 s | 7.2 s | 3.8 s | 34.9 s (1.31x) | 1.0 s | 0.2 s | 2 739 MB |
+| 1.0 mm | 16 | | | 13.0 s | 2.2 s | 2.8 s | 0.9 s | 19.6 s (2.34x) | 0.6 s | 0.2 s | 2 828 MB |
+
+Before (the library alone, the same bracket at 1.5 mm, a load of 28): 1 thread 5.6 s, 2 threads 8.5 s, 4 threads 11.7 s, 8 threads 29.3 s, 16 threads 65.2 s. The runs of one size differ among themselves by tens of percent on this machine (the other programs; the stages that run on one thread, the mesh and the order, vary 2 to 3 times between runs of the same size), so the rows say that more threads do not make it slower and that it can be 2 times faster, not by how much; **the targets of 2.5 times at 50 000 elements and of 60 s for the tunnel model were not shown on this machine** (the tunnel: 326 s and 5.7 GB at the peak, 95 249, 103 844 and 138 758 elements, a load of 33; mesh 25 + 77 + 53 s of Netgen on one thread). Where the log has them: one line per mesh, `mesh N of S mm: analysis: ... threads; mesh ..., matrix ..., order ..., symbolic ..., factorisation ..., substitution ..., stress ...` in `rolidium.log` and the line `Stages:` in the answer of `analyze`; with `ROLIDIUM_FEA_DEBUG=1` the work of the top of the tree and of the subtrees too.
+
+**The command for the machine of the person** (it takes some minutes and is best run with nothing else running): `rolidium cli analyze-bench` (in the package of the program: `./rolidium cli analyze-bench`, on Windows `rolidium.exe cli analyze-bench`; `--sizes 1.5,0.95 --threads 1,2,4,8,all --model examples/models/01-bracket.rolidium` are the defaults). It writes the cores (physical and logical), the load before the run and the free memory, the table above, and the file `rolidium-bench-analysis.txt`: send the file.
+
+**The forecast and the memory** (D136): the number of elements is 2.5 times that of the regular tetrahedra (`2.5 * 8.49 * V / h^3`); the time of the factorisation 4.2 s for 24 000 elements with the exponent 1.65; the memory 120 MB and 34 KB per element (measured 676 MB at 24 282 elements, 2 635 MB at 78 185). The forecast for the bracket at 3 mm was 14 558 elements, 7 s, 615 MB; the calculation had 10 757 elements, 4 s, about 350 MB: an estimate within a factor of two, on the safe side.
+
 ## References (textbooks and papers; no source code of other programs was read)
 
 * O. C. Zienkiewicz, J. Z. Zhu, *A simple error estimator and adaptive procedure for practical engineering analysis*, Int. J. Numer. Methods Eng. 24 (1987), and *The superconvergent patch recovery and a posteriori error estimates*, Int. J. Numer. Methods Eng. 33 (1992).

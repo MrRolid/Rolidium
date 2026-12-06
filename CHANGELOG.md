@@ -53,7 +53,8 @@ features is visible. 0.2.0 is the first public release.
 - **A job in the background in the live window** (`background`, `job_status`, `job_cancel`): tested with a window (t120); a cancelled analysis says that it was cancelled and not that the time limit passed.
 - The picture of the agent has the number of the stress at the mark of the smallest safety.
 - Window tests t120 to t122; tests: the threads give the same numbers, the refined result agrees with the uniform fine mesh, connected faces and directions, lost faces, the merges with a tolerance.
-- Not done: the stable face numbers and the hole and the spline as links (E1, E2), the tree merge of many bodies (F2), the mesh that is not made again in every round, the preconditioned conjugate gradients, the target of 60 s for the tunnel model (D139).
+- **A merge of six bodies or more is a tree of the groups that touch** (D141; `sequential` for the old way): 77 bodies of the machine in 64 s instead of 104 s, still refused for open edges after merges over gaps (D139).
+- Not done: the stable face numbers and the hole and the spline as links (E1, E2), the mesh that is not made again in every round, the preconditioned conjugate gradients, the target of 60 s for the tunnel model (D139).
 
 ## [0.4.2] - 2026-12-04
 

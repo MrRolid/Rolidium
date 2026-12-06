@@ -620,6 +620,7 @@ Bodies are numbered from 1 as in describe_model. Refused with an explanation whe
             p("tools", Kind::Nums, "Body numbers of the tools").items(1, 100),
             p("keep", Kind::Flag, "Keep the tool bodies (cut and intersect)").opt().word("keep"),
             p("target_colors", Kind::Flag, "A merge gives every face the colour of the target (otherwise each source body keeps its colour on the faces that come from it)").opt().word("target_colors"),
+            p("sequential", Kind::Flag, "A merge of six bodies or more is made as a tree of the groups that touch (the pairs first, then the pairs of the pairs); `sequential` merges the tools one after another into the target instead").opt().word("sequential"),
             p("tolerance", Kind::Num, "The largest gap or overlap that a merge may fill, in mm. Without it a merge fills gaps up to 0.05 mm only; bodies with a larger gap (a clearance of 0.1 mm between a rail and its carriage) are refused with the size of the gap, and the same call with `tolerance` of that size merges them. The answer says when a tolerance above 0.01 mm was used").opt().word("tolerance").unit("mm").range(0.0, 5.0),
         ],
         true,
