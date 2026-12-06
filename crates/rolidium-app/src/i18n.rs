@@ -682,6 +682,7 @@ pub(crate) mod coverage {
         "There is only one body in the document: a shape pulled from a body is added to it; pull it as a New body to get a second one",
         "Mesh of {} mm", "Finer mesh, round {} of {} ({} places)",
         "About {} elements, about {}, about {} of memory",
+        "The size of the elements was chosen by the program: it takes the thin walls into account but is limited so that the calculation stays within minutes and within the memory (about 40 000 regular elements); a smaller size in the field of the size (the forecast under it says the time and the memory) resolves the walls",
         "The calculation with elements of {} mm needs about {} of memory ({} elements) and the machine has {} free: it was not started. Elements of {} mm or more fit",
         "A face of the setup is no longer on the body (the body was changed there): {}. Mark the face again",
         "the end of a support", "the end of a load", "a sharp inner edge", "a force on an edge or at a point", "the real part is held by a surface that gives a little, not by an edge that does not move at all: spread the support over more of the face, or round the edge", "spread the load over a larger face, or round the edge where it ends", "the stress in a sharp inner corner is infinite in the theory and in the real part it is set by the radius of the corner: round it (a radius of a few tenths of the thickness)", "a force on a line or a point is infinite in the theory: give it a width (the size of the real contact) or put it on a face",

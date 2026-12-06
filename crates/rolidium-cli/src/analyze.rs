@@ -1241,7 +1241,15 @@ fn solve_at(
         print: sf.print.clone(),
         refine: refine.to_vec(),
     };
-    let a = analyze(&surface, &setup, stop).map_err(|e| e.to_string())?;
+    let mut a = analyze(&surface, &setup, stop).map_err(|e| e.to_string())?;
+    // thin walls with a size that the program chose: the warning says what the automatic size did and does not tell the person to ask for what the program should have asked (D134)
+    if sf.size.is_none()
+        && a.warnings
+            .iter()
+            .any(|w| w.starts_with("The wall of the body is thinner"))
+    {
+        a.warnings.push(AUTO_SIZE_NOTE.to_string());
+    }
     Ok((a, setup))
 }
 
@@ -1267,6 +1275,9 @@ pub fn automatic_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
     let cap = (8.49 * p.volume.abs() / 40_000.0).cbrt();
     Ok(base.min(thin).max(cap.min(base)))
 }
+
+/// Said after the warning about thin walls when the size of the elements was chosen by the program.
+pub const AUTO_SIZE_NOTE: &str = "The size of the elements was chosen by the program: it takes the thin walls into account but is limited so that the calculation stays within minutes and within the memory (about 40 000 regular elements); a smaller size in the field of the size (the forecast under it says the time and the memory) resolves the walls";
 
 /// What a calculation of a body with elements of `size` is expected to cost (D134), told before it starts.
 #[derive(Debug, Clone)]

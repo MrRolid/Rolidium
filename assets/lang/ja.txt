@@ -1985,3 +1985,4 @@ the shape is not valid with small tolerances => 小さい公差では形状が�
 About {} elements, about {}, about {} of memory => 約 {} 要素、約 {}、メモリ約 {}
 The calculation with elements of {} mm needs about {} of memory ({} elements) and the machine has {} free: it was not started. Elements of {} mm or more fit => 要素 {} mm の計算には約 {} のメモリ（{} 要素）が必要ですが、空きは {} です。開始しませんでした。{} mm 以上の要素なら収まります
 A face of the setup is no longer on the body (the body was changed there): {}. Mark the face again => 設定の面が物体上にもうありません（その部分が変更されました）：{}。面を選択し直してください
+The size of the elements was chosen by the program: it takes the thin walls into account but is limited so that the calculation stays within minutes and within the memory (about 40 000 regular elements); a smaller size in the field of the size (the forecast under it says the time and the memory) resolves the walls => 要素の大きさはプログラムが選びました。薄い壁を考慮しますが、計算が数分とメモリに収まるよう制限されています（正規要素で約4万個）。サイズ欄でより小さい値（下の予測が時間とメモリを示します）にすると壁が解像されます
