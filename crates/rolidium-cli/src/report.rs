@@ -754,48 +754,75 @@ const BOTTOM: f32 = 48.0;
 /// A face of the font of the report: its file, and what a line of text needs of it.
 struct FontFace {
     data: &'static [u8],
-    face: ttf_parser::Face<'static>,
     name: &'static str,
     bold: bool,
+    /// The numbers of the font in thousandths of the size of the letters: the ascent, the descent, the height of the capitals and the box of all the glyphs.
+    ascent: f32,
+    descent: f32,
+    cap_height: f32,
+    bbox: [f32; 4],
+    /// The glyph and its width (in thousandths of the size) of the characters that were asked for.
+    seen: std::cell::RefCell<std::collections::HashMap<char, (u16, f32)>>,
 }
 
 impl FontFace {
     fn new(bold: bool) -> Result<FontFace, String> {
+        use skrifa::instance::{LocationRef, Size};
+        use skrifa::MetadataProvider;
         let data = rolidium_text::family("sans")
             .map_err(|e| e.to_string())?
             .face(bold);
+        let font = skrifa::FontRef::new(data).map_err(|e| format!("the font of the report: {e}"))?;
+        let m = font.metrics(Size::unscaled(), LocationRef::default());
+        let scale = 1000.0 / f32::from(m.units_per_em.max(1));
+        let b = m.bounds.unwrap_or_default();
         Ok(FontFace {
             data,
-            face: ttf_parser::Face::parse(data, 0).map_err(|e| format!("the font of the report: {e}"))?,
             name: if bold {
                 "LiberationSans-Bold"
             } else {
                 "LiberationSans"
             },
             bold,
+            ascent: m.ascent * scale,
+            descent: m.descent * scale,
+            cap_height: m.cap_height.unwrap_or(m.ascent) * scale,
+            bbox: [b.x_min * scale, b.y_min * scale, b.x_max * scale, b.y_max * scale],
+            seen: Default::default(),
         })
     }
 
-    fn glyph(&self, c: char) -> u16 {
-        self.face
-            .glyph_index(c)
-            // a character that the font does not have is drawn as a question mark
-            .or_else(|| self.face.glyph_index('?'))
-            .map_or(0, |g| g.0)
+    /// The glyph of a character and its width in thousandths of the size of the letters. A character that the font does not have is drawn as a question mark.
+    fn glyph_and_width(&self, c: char) -> (u16, f32) {
+        use skrifa::instance::{LocationRef, Size};
+        use skrifa::MetadataProvider;
+        if let Some(v) = self.seen.borrow().get(&c) {
+            return *v;
+        }
+        let v = skrifa::FontRef::new(self.data).map_or((0, 0.0), |font| {
+            let map = font.charmap();
+            let gid = map.map(c).or_else(|| map.map('?')).unwrap_or_default();
+            let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
+            let upem = f32::from(
+                font.metrics(Size::unscaled(), LocationRef::default())
+                    .units_per_em
+                    .max(1),
+            );
+            (
+                gid.to_u32() as u16,
+                metrics.advance_width(gid).unwrap_or(0.0) * 1000.0 / upem,
+            )
+        });
+        self.seen.borrow_mut().insert(c, v);
+        v
     }
 
-    /// The width of a glyph in thousandths of the size of the letters.
-    fn advance(&self, glyph: u16) -> f32 {
-        f32::from(
-            self.face
-                .glyph_hor_advance(ttf_parser::GlyphId(glyph))
-                .unwrap_or(0),
-        ) * 1000.0
-            / f32::from(self.face.units_per_em())
+    fn glyph(&self, c: char) -> u16 {
+        self.glyph_and_width(c).0
     }
 
     fn width(&self, text: &str, size: f32) -> f32 {
-        text.chars().map(|c| self.advance(self.glyph(c))).sum::<f32>() * size / 1000.0
+        text.chars().map(|c| self.glyph_and_width(c).1).sum::<f32>() * size / 1000.0
     }
 }
 
@@ -1369,7 +1396,12 @@ pub fn pdf(r: &Report, say: Say) -> Result<Vec<u8>, String> {
             ordering: Str(b"Identity"),
             supplement: 0,
         };
-        let widths: Vec<f32> = remap[k].remapped_gids().map(|old| f.advance(old)).collect();
+        // the widths of the glyphs of the part of the font, in their new order
+        let by_glyph: std::collections::HashMap<u16, f32> = f.seen.borrow().values().copied().collect();
+        let widths: Vec<f32> = remap[k]
+            .remapped_gids()
+            .map(|old| by_glyph.get(&old).copied().unwrap_or(0.0))
+            .collect();
         let mut c = pdf.cid_font(cid);
         c.subtype(CidFontType::Type2)
             .base_font(Name(base.as_bytes()))
@@ -1379,21 +1411,14 @@ pub fn pdf(r: &Report, say: Say) -> Result<Vec<u8>, String> {
             .cid_to_gid_map_predefined(Name(b"Identity"));
         c.widths().consecutive(0, widths.iter().copied());
         c.finish();
-        let scale = 1000.0 / f32::from(f.face.units_per_em());
-        let b = f.face.global_bounding_box();
         pdf.font_descriptor(descriptor)
             .name(Name(base.as_bytes()))
             .flags(FontFlags::NON_SYMBOLIC)
-            .bbox(Rect::new(
-                f32::from(b.x_min) * scale,
-                f32::from(b.y_min) * scale,
-                f32::from(b.x_max) * scale,
-                f32::from(b.y_max) * scale,
-            ))
+            .bbox(Rect::new(f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3]))
             .italic_angle(0.0)
-            .ascent(f32::from(f.face.ascender()) * scale)
-            .descent(f32::from(f.face.descender()) * scale)
-            .cap_height(f32::from(f.face.capital_height().unwrap_or(f.face.ascender())) * scale)
+            .ascent(f.ascent)
+            .descent(f.descent)
+            .cap_height(f.cap_height)
             .stem_v(if f.bold { 140.0 } else { 88.0 })
             .font_file2(file);
         let packed = deflate(&data);

@@ -31,7 +31,7 @@ serde_json.workspace = true
 # the report of the strength analysis as a PDF: the writer of the file, the font put into it (only the glyphs that are used) and the compression of the streams
 pdf-writer = "0.15"
 subsetter = "0.2"
-ttf-parser = "0.25"
+skrifa = "0.44"
 flate2 = "1"
 png = "0.18"
 
