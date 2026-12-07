@@ -74,7 +74,8 @@ want = [
 ]
 for i, w in enumerate(want):
     check(lines[i].startswith(w), f"line {i + 1} of the summary starts with '{w}': {lines[i][:70]}")
-check(cs["settled (the last two meshes differ by {} % in the stress and {} % in the movement)"].split("{}")[0] in lines[4], f"the accuracy has its estimate: {lines[4]}")
+# the stress of the bracket still rises by 3.5 % in the last round, after a rise in the round before: that is not settled (it was called settled inside the limit of 5 %)
+check(cs["not settled (the number still changes as the mesh gets finer): the last two meshes differ by {} % in the stress and {} % in the movement"].split("{}")[0] in lines[4], f"the accuracy has its estimate, and the stress that still rises is not settled: {lines[4]}")
 check("(7.4, -13.4, 5.3)" in lines[2] or "(7." in lines[2], f"the stress has its place: {lines[2]}")
 notes_at = lines.index(cs["NOTES"] + ":")
 check(notes_at == 7 and lines[notes_at + 1].startswith("- "), "the notes follow the rows")
@@ -147,4 +148,33 @@ check(data.count(b"/Subtype /Image") == 3, f"the report has three pictures: {dat
 text = subprocess.run(["pdftotext", "-layout", cut, "-"], capture_output=True, text=True).stdout
 check(cs["The section of the window: the cut is coloured by the stress inside the body"].split(":")[0] in text, "the third picture is the section of the window")
 subprocess.run(["pdftoppm", "-r", "100", "-png", "-f", "1", "-l", "1", "-singlefile", cut, os.path.join(shots, "t129-report-with-section-page-1")], check=True)
+
+# an out-of-date result: the material of the panel is changed after the calculation (to the one of the body). The notice is the first thing in the block of the summary, with
+# Recalculate next to it, the numbers are grey, and the report is not written
+key("y")
+settle(1.0)
+a = probe()["analysis"]
+check(not a["stale"], "the result is up to date before the change")
+note_before = a["report_note"]["text"]
+click(*screen(probe(), "analysis_material"))
+settle(0.8)
+click(*screen(probe(), "analysis_material_body"))
+p = settle(1.0)
+a = p["analysis"]
+check(a["stale"], f"the result is out of date after another material was chosen: {a['material']}")
+r = a["summary_rect"]
+x, y = screen(p, "analysis_recalc")
+check(r[1] < y < r[1] + 110 and r[0] < x < r[2], f"the notice with Recalculate is at the top of the block of the summary: y {y:.0f}, the block from {r[1]:.0f}")
+shot("04-out-of-date")
+x, y = screen(p, "analysis_export_report")
+click(x, y)
+p = settle(1.2)
+check(p["analysis"]["report_note"]["text"] == note_before and not p.get("file_dialog"), "the report of an out-of-date result is not offered (the button is off)")
+key("Escape")
+# Recalculate makes it up to date again
+click(*screen(probe(), "analysis_recalc"))
+wait_for(lambda q: q["analysis"]["running"], "the calculation starts again", 30)
+p = wait_for(lambda q: not q["analysis"]["running"] and q["analysis"]["levels"] >= 1, "the calculation is done again", 900)
+settle(1.5)
+check(not probe()["analysis"]["stale"], "the new result is up to date")
 finish()

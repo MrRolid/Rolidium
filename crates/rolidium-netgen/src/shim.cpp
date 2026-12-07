@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <iostream>
 #include <mutex>
 #include <vector>
@@ -25,6 +26,17 @@ struct RnMesh {
 // Netgen keeps global state and prints on std::cout: one mesh at a time, and what it prints is dropped (stdout is the channel of the MCP server)
 static std::mutex g_lock;
 
+// The steps of the library are named on stderr when the caller asks for it (the process that only meshes does: the one that waits for it reads the last name when the library ends the process)
+static int g_report = 0;
+void rn_report_stages(int on) { g_report = on; }
+static void at_stage(const char** stage, const char* name) {
+    *stage = name;
+    if (g_report) {
+        std::fprintf(stderr, "stage: %s\n", name);
+        std::fflush(stderr);
+    }
+}
+
 static void fail(RnMesh* out, const char* what, int code) {
     std::snprintf(out->err, sizeof out->err, "%s (code %d)", what, code);
 }
@@ -36,15 +48,21 @@ int rn_mesh(const double* tris, int ntri, double maxh, double grading, const dou
     std::streambuf* old_out = std::cout.rdbuf(nullptr);
     std::streambuf* old_err = std::cerr.rdbuf(nullptr);
     int status = 1;
+    Ng_Mesh* mesh = nullptr;
+    // what the library was doing, for the message when it throws
+    const char* stage = "starting";
+    // An exception of the library must not leave this function: the caller is not C++, and an exception that crosses the boundary ends the whole program
+    try {
     Ng_Init();
     Ng_STL_Geometry* geom = Ng_STL_NewGeometry();
-    Ng_Mesh* mesh = nullptr;
     do {
+        at_stage(&stage, "reading the surface");
         for (int i = 0; i < ntri; i++) {
             Ng_STL_AddTriangle(geom, const_cast<double*>(&tris[9 * i]), const_cast<double*>(&tris[9 * i + 3]), const_cast<double*>(&tris[9 * i + 6]), nullptr);
         }
         Ng_Result r = Ng_STL_InitSTLGeometry(geom);
         if (r != NG_OK) { fail(out, "Netgen does not accept the surface (is it closed and turned outwards?)", (int)r); break; }
+        at_stage(&stage, "finding the edges of the surface");
         mesh = Ng_NewMesh();
         Ng_Meshing_Parameters mp;
         mp.maxh = maxh;
@@ -63,8 +81,10 @@ int rn_mesh(const double* tris, int ntri, double maxh, double grading, const dou
             double p[3] = {local[4 * i], local[4 * i + 1], local[4 * i + 2]};
             Ng_RestrictMeshSizePoint(mesh, p, local[4 * i + 3]);
         }
+        at_stage(&stage, "meshing the surface");
         r = Ng_STL_GenerateSurfaceMesh(geom, mesh, &mp);
         if (r != NG_OK) { fail(out, "Netgen could not mesh the surface", (int)r); break; }
+        at_stage(&stage, "filling the body with tetrahedra");
         r = Ng_GenerateVolumeMesh(mesh, &mp);
         if (r != NG_OK) { fail(out, "Netgen could not fill the body with tetrahedra", (int)r); break; }
         out->np = Ng_GetNP(mesh);
@@ -79,8 +99,24 @@ int rn_mesh(const double* tris, int ntri, double maxh, double grading, const dou
         }
         status = 0;
     } while (false);
-    if (mesh) Ng_DeleteMesh(mesh);
-    Ng_Exit();
+    } catch (const std::exception& e) {
+        status = 1;
+        std::snprintf(out->err, sizeof out->err, "Netgen stopped while %s: %.160s", stage, e.what());
+    } catch (...) {
+        status = 1;
+        std::snprintf(out->err, sizeof out->err, "Netgen stopped while %s", stage);
+    }
+    if (status != 0) {
+        std::free(out->points);
+        std::free(out->tets);
+        out->points = nullptr;
+        out->tets = nullptr;
+    }
+    try {
+        if (mesh) Ng_DeleteMesh(mesh);
+        Ng_Exit();
+    } catch (...) {
+    }
     std::cout.rdbuf(old_out);
     std::cerr.rdbuf(old_err);
     return status;

@@ -26,12 +26,21 @@ extern "C" {
         out: *mut RnMesh,
     ) -> c_int;
     fn rn_free(m: *mut RnMesh);
+    fn rn_report_stages(on: c_int);
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum NetgenError {
     #[error("{0}")]
     Failed(String),
+    /// The library ended the process that meshed (it calls `abort` on some surfaces): what it was doing and how the process ended.
+    #[error("The mesh generator ended unexpectedly while {stage} ({how})")]
+    Crashed { stage: String, how: String },
+    #[error("cancelled")]
+    Cancelled,
+    /// The process of its own could not be started (the program file is gone): the caller meshes in its own process.
+    #[error("The mesh generator could not be started: {0}")]
+    NotStarted(String),
 }
 
 /// The tetrahedra that Netgen made.
@@ -112,6 +121,265 @@ pub fn mesh_surface(
     };
     unsafe { rn_free(&mut out) };
     Ok(result)
+}
+
+/// The first argument of the program that makes it a process that only meshes (see `worker_main`).
+pub const WORKER_ARG: &str = "--mesh-worker";
+
+const REQUEST: &[u8; 6] = b"RNGI1\n";
+const ANSWER: &[u8; 6] = b"RNGO1\n";
+
+fn f64s(v: &[f64]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    if b.len() < n {
+        return None;
+    }
+    let (a, rest) = b.split_at(n);
+    *b = rest;
+    Some(a)
+}
+
+fn take_u64(b: &mut &[u8]) -> Option<u64> {
+    take(b, 8).map(|x| u64::from_le_bytes(x.try_into().unwrap()))
+}
+
+fn take_f64s(b: &mut &[u8], n: usize) -> Option<Vec<f64>> {
+    take(b, n.checked_mul(8)?).map(|x| {
+        x.as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| f64::from_le_bytes(*c))
+            .collect()
+    })
+}
+
+/// The body of the process that only meshes: `program --mesh-worker <request file> <answer file>`. It reads the surface and the sizes, meshes, and writes the tetrahedra or the message of the library. When the
+/// library ends the process (it does on some surfaces), no answer is written and the process that waits sees how it ended. Returns the exit code.
+pub fn worker_main(request: &std::path::Path, answer: &std::path::Path) -> i32 {
+    let Ok(bytes) = std::fs::read(request) else {
+        return 3;
+    };
+    // for the tests of the program: the file named here holds a number; while it is above zero, it is lowered by one and the process ends the way the library ends it on some surfaces
+    if let Some(file) = std::env::var_os("ROLIDIUM_TEST_MESH_FAULT") {
+        let left: u32 = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0);
+        if left > 0 {
+            let _ = std::fs::write(&file, (left - 1).to_string());
+            eprintln!("stage: meshing the surface");
+            std::process::abort();
+        }
+    }
+    let mut b = &bytes[..];
+    let parsed = (|| {
+        if take(&mut b, REQUEST.len())? != REQUEST {
+            return None;
+        }
+        let head = take_f64s(&mut b, 2)?;
+        let ntri = take_u64(&mut b)? as usize;
+        let nlocal = take_u64(&mut b)? as usize;
+        let tris = take_f64s(&mut b, ntri.checked_mul(9)?)?;
+        let local = take_f64s(&mut b, nlocal.checked_mul(4)?)?;
+        Some((head, tris, local))
+    })();
+    let Some((head, tris, local)) = parsed else {
+        return 3;
+    };
+    let triangles: Vec<[[f64; 3]; 3]> = tris
+        .as_chunks::<9>()
+        .0
+        .iter()
+        .map(|t| [[t[0], t[1], t[2]], [t[3], t[4], t[5]], [t[6], t[7], t[8]]])
+        .collect();
+    let local: Vec<[f64; 4]> = local.as_chunks::<4>().0.to_vec();
+    // SAFETY: a flag of the interface, set before the only call
+    unsafe { rn_report_stages(1) };
+    // the library needs a deep stack on big surfaces
+    let made = std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(move || mesh_surface(&triangles, head[0], head[1], &local))
+        .ok()
+        .and_then(|h| h.join().ok());
+    let mut out: Vec<u8> = ANSWER.to_vec();
+    match made {
+        Some(Ok(m)) => {
+            out.push(0);
+            out.extend((m.points.len() as u64).to_le_bytes());
+            out.extend((m.tets.len() as u64).to_le_bytes());
+            for p in &m.points {
+                out.extend(f64s(p));
+            }
+            for t in &m.tets {
+                for i in t {
+                    out.extend(i.to_le_bytes());
+                }
+            }
+        }
+        Some(Err(e)) => {
+            out.push(1);
+            out.extend(e.to_string().as_bytes());
+        }
+        None => {
+            out.push(1);
+            out.extend(b"The mesh generator stopped without an answer");
+        }
+    }
+    if std::fs::write(answer, out).is_err() {
+        return 4;
+    }
+    0
+}
+
+fn read_answer(bytes: &[u8]) -> Option<Result<Tets, NetgenError>> {
+    let mut b = bytes;
+    if take(&mut b, ANSWER.len())? != ANSWER {
+        return None;
+    }
+    if take(&mut b, 1)?[0] != 0 {
+        return Some(Err(NetgenError::Failed(String::from_utf8_lossy(b).into_owned())));
+    }
+    let np = take_u64(&mut b)? as usize;
+    let ne = take_u64(&mut b)? as usize;
+    let points = take_f64s(&mut b, np.checked_mul(3)?)?;
+    let tets = take(&mut b, ne.checked_mul(16)?)?;
+    Some(Ok(Tets {
+        points: points.as_chunks::<3>().0.to_vec(),
+        tets: tets
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|t| {
+                let i = |k: usize| u32::from_le_bytes(t[4 * k..4 * k + 4].try_into().unwrap());
+                [i(0), i(1), i(2), i(3)]
+            })
+            .collect(),
+    }))
+}
+
+fn how_it_ended(status: std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(s) = status.signal() {
+            let name = match s {
+                6 => " (abort)",
+                11 => " (a wrong address)",
+                8 => " (a division)",
+                9 => " (killed)",
+                _ => "",
+            };
+            return format!("signal {s}{name}");
+        }
+    }
+    match status.code() {
+        Some(c) => format!("exit code {c}"),
+        None => "no exit code".into(),
+    }
+}
+
+/// `mesh_surface` in a process of its own (`worker` is a program that calls `worker_main` when its first argument is `WORKER_ARG`): when the library ends the process, the caller gets `Crashed` and goes on, and
+/// `stop` ends the meshing at once (the process is killed), which the library cannot do by itself.
+pub fn mesh_surface_isolated(
+    worker: &std::path::Path,
+    triangles: &[[[f64; 3]; 3]],
+    maxh: f64,
+    grading: f64,
+    local: &[[f64; 4]],
+    stop: &dyn Fn() -> bool,
+) -> Result<Tets, NetgenError> {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    if triangles.is_empty() {
+        return Err(NetgenError::Failed("The surface has no triangles".into()));
+    }
+    let stem = std::env::temp_dir().join(format!(
+        "rolidium-mesh-{}-{}",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let (request, answer) = (stem.with_extension("in"), stem.with_extension("out"));
+    struct Tidy(std::path::PathBuf, std::path::PathBuf);
+    impl Drop for Tidy {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(&self.1);
+        }
+    }
+    let _tidy = Tidy(request.clone(), answer.clone());
+    let mut bytes: Vec<u8> = REQUEST.to_vec();
+    bytes.extend(f64s(&[maxh, grading]));
+    bytes.extend((triangles.len() as u64).to_le_bytes());
+    bytes.extend((local.len() as u64).to_le_bytes());
+    for t in triangles {
+        for p in t {
+            bytes.extend(f64s(p));
+        }
+    }
+    for l in local {
+        bytes.extend(f64s(l));
+    }
+    std::fs::write(&request, bytes).map_err(|e| {
+        NetgenError::Failed(format!(
+            "The surface could not be handed to the mesh generator: {e}"
+        ))
+    })?;
+    let mut child = std::process::Command::new(worker)
+        .arg(WORKER_ARG)
+        .arg(&request)
+        .arg(&answer)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| NetgenError::NotStarted(e.to_string()))?;
+    // what the process says on stderr (the names of the steps): read on a thread so that the pipe never fills
+    let said = child.stderr.take().map(|mut e| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = e.read_to_string(&mut text);
+            text
+        })
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => {
+                if stop() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(NetgenError::Cancelled);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            Err(e) => {
+                return Err(NetgenError::Failed(format!(
+                    "The mesh generator could not be watched: {e}"
+                )))
+            }
+        }
+    };
+    let said = said.and_then(|h| h.join().ok()).unwrap_or_default();
+    if status.success() {
+        if let Some(r) = std::fs::read(&answer).ok().and_then(|b| read_answer(&b)) {
+            return r;
+        }
+        return Err(NetgenError::Failed("The mesh generator gave no answer".into()));
+    }
+    let stage = said
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("stage: "))
+        .unwrap_or("starting")
+        .to_string();
+    Err(NetgenError::Crashed {
+        stage,
+        how: how_it_ended(status),
+    })
 }
 
 #[cfg(test)]

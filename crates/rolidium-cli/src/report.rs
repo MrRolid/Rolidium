@@ -672,6 +672,63 @@ pub fn write(report: &Report, path: &std::path::Path, say: Say) -> Result<Vec<st
     }
 }
 
+/// The note of a report that is written in English because the font of the report (Liberation Sans, embedded in the PDF) does not have the letters of the language of the program.
+pub const IN_ENGLISH: &str =
+    "The report is in English: its font does not have the letters of the language of the program";
+
+/// Whether the font of the PDF has every letter of `text` (a letter that it does not have would be an empty box or a question mark on the page).
+pub fn font_covers(text: &str) -> bool {
+    use skrifa::MetadataProvider;
+    let Ok(data) = rolidium_text::family("sans").map(|f| f.face(false)) else {
+        return false;
+    };
+    let Ok(font) = skrifa::FontRef::new(data) else {
+        return false;
+    };
+    let map = font.charmap();
+    text.chars().all(|c| c.is_control() || map.map(c).is_some())
+}
+
+/// Whether the texts of a report in the language of `say` can be written with the font of the PDF: the headings and the labels of the report and of the summary are tried.
+pub fn language_fits(say: Say) -> bool {
+    [
+        TITLE,
+        HEAD_FILE,
+        HEAD_BODY,
+        HEAD_DATE,
+        SETUP,
+        RESULT,
+        NOTES,
+        MESHES,
+        LEFT_OUT,
+        SETUP_MATERIAL,
+        SETUP_HELD,
+        SETUP_LOAD,
+        SETUP_SIZE,
+        COL_ELEMENTS,
+        PICTURE_FRONT,
+        crate::summary::LABEL_SAFETY,
+        crate::summary::LABEL_STRESS,
+        crate::summary::LABEL_MOVEMENT,
+        crate::verdict::DISCLAIMER,
+    ]
+    .iter()
+    .all(|k| font_covers(&say(k, &[])))
+}
+
+/// The language that the report at `path` is written in: the language of `say`, or English for a PDF whose font does not have the letters of that language (Japanese): a page of empty boxes helps nobody.
+/// The second value is true when English was taken instead.
+pub fn say_for<'a>(path: &std::path::Path, say: Say<'a>) -> (Say<'a>, bool) {
+    let pdf = path
+        .extension()
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("pdf"));
+    if pdf && !language_fits(say) {
+        (&crate::summary::english, true)
+    } else {
+        (say, false)
+    }
+}
+
 /// The report as Markdown; `pictures` are the names of the files of its pictures.
 pub fn markdown(r: &Report, pictures: &[String]) -> String {
     use std::fmt::Write;

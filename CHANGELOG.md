@@ -23,6 +23,15 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 
 (The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
 
+### The crash inside the analysis, and what the log says (D154)
+- **The mesh generator runs in a process of its own.** On a body of 1 728 flat faces made from a triangle mesh the library ended the whole program ("Aborted", exit code 134, nothing in the log): it calls `abort` on that valid surface, depending on the order of the triangles only. The program now goes on: the surface is given again in another order, and when none works the simpler mesh is used and the result says so. A cancel stops the meshing at once. The tests `analysis_process.rs` (the program itself, with a mesh generator that ends its process on purpose; twenty analyses in a row with eight threads) and `analysis_mesh_body.rs` (a cylinder added to a body of a triangle mesh and cut away again).
+- **The log:** `analysis: started ...` is written to the disk before anything is calculated; a fault signal leaves `CRASH: signal ...`; what a library writes on the standard error is copied into the log. `session: ended normally` was written seconds after every start: it is written when the program is closed. The next start after a crash shows the path of the log. The window test t130.
+- **A body is checked before the analysis** (one valid closed solid in one piece), with a message that says what is wrong, and **Repair the body** in the panel.
+- **An out-of-date result** (the body, what is held, the loads or the material changed): the notice is the first line of the summary, the numbers are grey, the report is not written.
+- **A PDF report in Japanese is written in English** (its font has no Japanese letters) and the panel says so before the export; no letter of a report is an empty box. The test `report_languages.rs` runs every language of the program.
+- **Settled means that the stress has arrived:** a stress that still rises by more than 2 % after a rise in the round before is *not settled*, even inside the limit of 5 % (the bracket of the examples: 14.21, 14.66, 15.74, 16.31 MPa was called settled).
+- The window test t29 (two million triangles) waits for the state of the program, not for the clock: a key that was sent before the tool took the keyboard was lost on a loaded machine.
+
 ### Fixes from the tests of the candidate (D149 to D152)
 - **A step of the agent that fails leaves the document as it was.** A tool run as a job in the background (`background: true`) through the live window left an empty document when it failed, was cancelled or ran out of time, and a file opened afterwards was not shown (D149). The tests `mcp_document_kept.rs` and the window test t127.
 - **The stress that is believed is a peak of the part, not a place that is left out** (D150): the bracket held by the bottom of its plate gave its safety on the yellow mark of the end of the support, in the corner at the side face. It gives 16.3 MPa in the bend now (it was 16.4 MPa in the corner). The tests `believed_stress.rs` and the window test t128.

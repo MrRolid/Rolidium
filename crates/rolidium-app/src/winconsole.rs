@@ -178,7 +178,13 @@ pub fn install_crash_log(log: std::path::PathBuf) {
     }
 }
 
-#[cfg(not(windows))]
+/// Unix: the handler of the fault signals writes a line into `log` and the standard error is copied there (`crashlog`).
+#[cfg(unix)]
+pub fn install_crash_log(log: std::path::PathBuf) {
+    crate::crashlog::install(&log);
+}
+
+#[cfg(not(any(windows, unix)))]
 pub fn install_crash_log(_log: std::path::PathBuf) {}
 
 /// Internal test hook of the start-up safeguard: a real access violation (Windows only; elsewhere the caller aborts).

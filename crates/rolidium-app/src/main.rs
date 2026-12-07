@@ -10,6 +10,8 @@ mod app;
 mod assets_index;
 mod bench;
 mod browser;
+#[cfg(unix)]
+mod crashlog;
 mod diagnose;
 mod dirs;
 mod exportdialog;
@@ -89,6 +91,16 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
                 .unwrap_or_default()
         })
         .unwrap_or_default();
+    // internal: the mesh generator of the strength analysis runs in a child process of this kind (when the library ends the process, the program goes on; rolidium_fea::set_mesh_worker)
+    if args.first().map(String::as_str) == Some(rolidium_netgen::WORKER_ARG) && args.len() == 3 {
+        return Some(rolidium_netgen::worker_main(
+            std::path::Path::new(&args[1]),
+            std::path::Path::new(&args[2]),
+        ));
+    }
+    if let Ok(me) = std::env::current_exe() {
+        rolidium_fea::set_mesh_worker(me);
+    }
     // internal: the diagnostics run each graphics backend in a child process of this kind (see diagnose.rs)
     if args.first().map(String::as_str) == Some("--diag-child") && args.len() == 3 {
         return Some(diagnose::child_main(&args[1], std::path::Path::new(&args[2])));
@@ -135,6 +147,8 @@ fn main() -> eframe::Result {
     if let Some(path) = logging::log_path() {
         winconsole::install_crash_log(path);
     }
+    // the strength analysis says in the log what it starts before it starts it (the line is on the disk before the mesh generator runs)
+    rolidium_fea::set_log(logging::log_sync);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let selftest = args
         .iter()

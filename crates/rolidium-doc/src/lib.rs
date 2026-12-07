@@ -717,6 +717,11 @@ pub enum Command {
     Ungroup {
         group: GroupId,
     },
+    /// Tidies a body for the tools that need a clean closed solid (the strength analysis): the neighbouring faces that lie on one surface are merged and the tolerances of the edges and the vertices
+    /// are limited. Refused when the result is not a valid closed solid of the same volume.
+    RepairBody {
+        body: BodyId,
+    },
     /// Scales bodies and meshes about `centre` by factors in x, y and z (positive numbers). A solid keeps its exact round surfaces only for equal
     /// factors; with different ones a circle becomes an ellipse.
     ScaleBodies {
@@ -4062,6 +4067,35 @@ impl Job {
                 }
                 let mut c = self.done(st, if *merge { "Mirror and merge" } else { "Mirror" });
                 c.touched_body = first;
+                Ok(c)
+            }
+            Command::RepairBody { body } => {
+                let pos = st
+                    .bodies
+                    .iter()
+                    .position(|b| b.id == *body)
+                    .ok_or(DocError::NoSuchBody)?;
+                let before = st.bodies[pos].solid.volume()?;
+                let faces_before = st.bodies[pos].solid.face_count();
+                let r = st.bodies[pos].solid.unify()?;
+                let solid = r.solid.with_limited_tolerance(0.01).unwrap_or(r.solid);
+                let after = solid.volume()?;
+                // the faces of a body made from a mesh meet within its tolerance: merging them moves the volume by a few millionths
+                if !solid.is_valid() || (after - before).abs() > 1e-4 * before.abs().max(1.0) {
+                    return Err(KernelError::Invalid(
+                        "The repair did not give a valid closed solid of the same volume, so the body was not changed".into(),
+                    )
+                    .into());
+                }
+                let faces_after = solid.face_count();
+                let b = &mut st.bodies[pos];
+                remap_features(&mut b.features, &r.history);
+                b.solid = solid;
+                let mut c = self.done(st, "Repair body");
+                c.touched_body = Some(*body);
+                c.notice = Some(format!(
+                    "The body has {faces_after} faces now (it had {faces_before})"
+                ));
                 Ok(c)
             }
             Command::ScaleBodies {

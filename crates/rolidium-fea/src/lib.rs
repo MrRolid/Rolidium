@@ -25,7 +25,7 @@ pub use analysis::{
 };
 pub use material::Material;
 pub use mesh::{mesh_body, FeaError, MeshQuality, TetMesh};
-pub use netgen_mesh::mesh_body_netgen;
+pub use netgen_mesh::{mesh_body_netgen, mesh_worker, set_mesh_worker};
 pub use surface::SurfaceMesh;
 
 /// A length in millimetres for a text: three significant digits, no trailing zeros (`2.55`, `0.8`, `12`), so that a size that the program worked out never shows as `2.5465005334390347`.
@@ -40,6 +40,21 @@ pub fn mm(x: f64) -> String {
         s.trim_end_matches('0').trim_end_matches('.').to_string()
     } else {
         s
+    }
+}
+
+static LOG: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+/// Names the function that writes a line into the log of the program (the window does; the line must be on the disk when the function returns). The analysis says there what it starts, before it starts it:
+/// when a library ends the program, the log says where.
+pub fn set_log(write: fn(&str)) {
+    let _ = LOG.set(write);
+}
+
+/// A line for the log of the program (nothing without `set_log`).
+pub fn log(line: &str) {
+    if let Some(w) = LOG.get() {
+        w(line);
     }
 }
 

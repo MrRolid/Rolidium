@@ -792,6 +792,16 @@ pub(crate) mod coverage {
         // the report of the strength analysis: the dialog, the errors of the writer, the sentences of the settling that the report takes from the text of the rounds, and the
         // message of the kernel about pieces of a profile that do not meet (put together with the numbers on the C++ side)
         "Export report", "Reports (*.pdf, *.md)", "There is no result to report", "The report is a PDF (a name that ends with .pdf) or Markdown (.md)",
+        // the check of a body before its analysis (the patterns of the analysis), the label of its repair in the history, the notices of an out-of-date result, the report that is written
+        // in English, and the sentence of a stress that is still on its way
+        "The body cannot be analysed as it is: it is not one valid closed solid (the check of the kernel finds a fault in its faces or edges, or it is made of several solids). Repair the body (the button Repair the body in the panel Analysis merges the faces that lie on one surface and tidies the edges), or make it again from its parts",
+        "The body cannot be analysed as it is: it encloses no volume. Repair the body (the button Repair the body in the panel Analysis merges the faces that lie on one surface and tidies the edges), or make it again from its parts",
+        "The body cannot be analysed as it is: its surface is not closed ({} edges belong to one face only). Repair the body (the button Repair the body in the panel Analysis merges the faces that lie on one surface and tidies the edges), or make it again from its parts",
+        "The body cannot be analysed as it is: it is made of {} separate pieces. Analyse the pieces one by one, or join them into one body with Combine",
+        "Repair body", "The body was repaired",
+        "Out of date: the body, what is held, the loads or the material changed after the calculation. The numbers below are those of the setup before the change: calculate again",
+        "The result is out of date (the model or the setup changed after the calculation): calculate again, then export the report",
+        "The result is NOT SETTLED: the mesh with {} elements and the one with {} differ by {} % in the stress that can be believed and by {} % in the largest movement, which is within the limits (5 % and 3 %), but the stress went the same way in the round before and the last step is above {} %: it is still on its way. Refine further.",
         "The result is SETTLED: the mesh with {} elements and the one with {} differ by {} % in the stress that can be believed and by {} % in the largest movement (limits 5 % and 3 %).",
         "The result is NOT SETTLED: the mesh with {} elements and the one with {} differ by {} % in the stress that can be believed and by {} % in the largest movement (limits 5 % and 3 %). The stress at a sharp corner, a hole or a support changes with the size of the elements. Give `size` a smaller value, round the corner, or read the safety as an estimate.",
         "profile segments do not connect: segment {} of {} starts {} mm from the end of segment {} (ends closer than {} mm are joined; draw the pieces end to end, or use join_ends with max_gap above the gap)",

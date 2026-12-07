@@ -582,30 +582,71 @@ def big_mesh_perf(stl, label, edit=False, cancel=False):
     res["bvh_ready_after_import_s"] = round(bvh_at, 1) if bvh_at else None
     res["rss_end_mb"] = rss_mb()
     if edit and p["meshes"][0]["walls"]:
-        # a pull of the top wall by 1 mm, typed
-        key("p")
-        settle(0.4)
-        x, y = steady("top")
-        click(x, y)
-        p = wait_for(lambda q: len(q["selection"]) == 1, "the top wall is selected for the pull", 90)
-        type_text("1")
-        wait_for(lambda q: not q["busy"], "the program is idle", 120)
+        # a pull of the top wall by 1 mm, typed. Every step waits for what the program says about itself (a frame of two million triangles takes seconds on a loaded machine, and a key or a
+        # click that comes before the program is ready for it is lost): the tool is Pull, then the wall is taken by the tool, then the number is in the tool
+        def state(pred, seconds):
+            t = time.time()
+            while time.time() - t < seconds:
+                q = probe()
+                if pred(q):
+                    return q
+                time.sleep(0.2)
+            return None
+
+        wait_for(lambda q: not q["busy"] and q["mesh_job"] is None, "the program is idle before the pull", 900)
+        for _ in range(5):
+            key("p")
+            if state(lambda q: q["tool"] == "Pull", 60):
+                break
+        check(probe()["tool"] == "Pull", f"the tool is Pull: {probe()['tool']}")
+        taken = None
+        for _ in range(5):
+            x, y = steady("top")
+            click(x, y)
+            taken = state(lambda q: len(q["selection"]) == 1 and q["extra"]["pull_active"], 300)
+            if taken:
+                break
+        check(taken is not None, "the top wall is taken by the Pull tool")
+        wait_for(lambda q: not q["busy"], "the program is idle", 240)
+        # the state of the program says when a key arrived, not the clock: on a loaded machine a frame of two million triangles takes seconds, and a key that is sent before the tool
+        # takes the keyboard is lost (the pull then ended with "zero distance")
+        typed = None
+        for _ in range(6):
+            type_text("1")
+            t = time.time()
+            while time.time() - t < 30 and (typed := probe()["extra"].get("pull_typed")) != "1":
+                if typed not in (None, "", "1"):
+                    key("BackSpace")   # a key that arrived twice
+                time.sleep(0.2)
+            if typed == "1":
+                break
+        check(typed == "1", f"the distance typed is in the tool: {typed!r}")
         stamp0 = probe()["meshes"][0]["stamp"]
         t4 = time.time()
         key("Return")
-        q = wait_for(lambda q: q["status"].startswith("Pull +") or q["status_error"], "the pull is done", 120)
+        # the tool is closed when the pull was taken (a Return that is lost leaves it open: it is sent again)
+        t = time.time()
+        while time.time() - t < 240:
+            q = probe()
+            if q["status"].startswith("Pull") or q["status_error"]:
+                break
+            if q["extra"]["pull_active"] and not q["busy"] and time.time() - t > 20 and int(time.time() - t) % 20 == 0:
+                key("Return")
+                time.sleep(1.0)
+            time.sleep(0.15)
+        q = wait_for(lambda q: q["status"].startswith("Pull +") or q["status_error"], "the pull is done", 600)
         check(not q["status_error"], f"the pull was not refused: {q['status']}")
         res["pull_done_s"] = round(time.time() - t4, 2)
         res["pull_status"] = q["status"]
-        q = wait_for(lambda q: q["meshes"][0]["stamp"] != stamp0, "the new display is there", 120)
+        q = wait_for(lambda q: q["meshes"] and q["meshes"][0]["stamp"] != stamp0, "the new display is there", 600)
         res["pull_display_s"] = round(time.time() - t4, 2)
-        q = wait_for(lambda q: q["meshes"][0]["walls"] is not None and q["mesh_job"] is None, "the walls are found again", 240)
+        q = wait_for(lambda q: q["meshes"] and q["meshes"][0]["walls"] is not None and q["mesh_job"] is None, "the walls are found again", 900)
         res["walls_again_s"] = round(time.time() - t4, 2)
         key("z", ctrl=True)
         t5 = time.time()
-        q = wait_for(lambda q: q["status"] == "Undo", "undo", 60)
+        q = wait_for(lambda q: q["status"] == "Undo", "undo", 300)
         res["undo_s"] = round(time.time() - t5, 2)
-        q = wait_for(lambda q: q["meshes"][0]["stamp"] == stamp0, "the display before the pull is back", 60)
+        q = wait_for(lambda q: q["meshes"] and q["meshes"][0]["stamp"] == stamp0, "the display before the pull is back", 300)
         res["undo_display_s"] = round(time.time() - t5, 2)
         shot("05-after-undo")
     with open(f"{SHOTS}/perf-{label}.json", "w") as f:

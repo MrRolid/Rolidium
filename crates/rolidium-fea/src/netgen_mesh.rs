@@ -182,6 +182,103 @@ pub fn surface_load(surface: &SurfaceMesh, size: f64) -> f64 {
     a.iter().zip(&h).map(|(a, h)| a / (h * h)).sum()
 }
 
+static WORKER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Names the program that meshes in a process of its own (it must call `rolidium_netgen::worker_main` when its first argument is `rolidium_netgen::WORKER_ARG`; the program itself does). From then on the mesh
+/// generator runs in a child process: when the library ends the process (it calls `abort` on some surfaces), the analysis gets an error and goes on with the simpler mesh, and a cancel stops the meshing at
+/// once. Without it (the tests of the library) the mesh generator runs on a thread of this process.
+pub fn set_mesh_worker(program: std::path::PathBuf) {
+    let _ = WORKER.set(program);
+}
+
+/// The program named by `set_mesh_worker`, if any (`ROLIDIUM_MESH_IN_PROCESS` turns the separate process off).
+pub fn mesh_worker() -> Option<&'static std::path::Path> {
+    if std::env::var_os("ROLIDIUM_MESH_IN_PROCESS").is_some() {
+        return None;
+    }
+    WORKER.get().map(|p| p.as_path())
+}
+
+/// How many more orders of the triangles are tried when the library ends its process.
+const RETRIES: usize = 5;
+
+/// Another order of the triangles, the same for the same `seed` (a linear congruential generator and the shuffle of Fisher and Yates).
+fn shuffle(order: &mut [usize], seed: u64) {
+    for (i, o) in order.iter_mut().enumerate() {
+        *o = i;
+    }
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    for i in (1..order.len()).rev() {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let j = ((state >> 33) as usize) % (i + 1);
+        order.swap(i, j);
+    }
+}
+
+/// One run of the mesh generator: in the process of its own when there is one, else on a thread of this process (which the library cannot be told to stop: the thread is let go when the person cancels).
+fn run_netgen(
+    tris: Vec<[[f64; 3]; 3]>,
+    size: f64,
+    local: Vec<[f64; 4]>,
+    stop: &dyn Fn() -> bool,
+) -> Result<rolidium_netgen::Tets, FeaError> {
+    use rolidium_netgen::NetgenError;
+    if let Some(worker) = mesh_worker() {
+        // The library ends its process on some closed, valid surfaces (a check of a range in its mesher of the surface: seen on a body of 1 728 flat faces made from a triangle mesh), and whether it does depends
+        // on the order of the triangles only: the same surface in another order is meshed. So a run that ended that way is made again with the triangles in another order (the same orders every time).
+        let mut order: Vec<usize> = (0..tris.len()).collect();
+        let mut first: Option<String> = None;
+        for attempt in 0..=RETRIES {
+            let given: Vec<[[f64; 3]; 3]> = order.iter().map(|i| tris[*i]).collect();
+            match rolidium_netgen::mesh_surface_isolated(worker, &given, size, 0.3, &local, stop) {
+                Ok(m) => {
+                    if attempt > 0 && std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
+                        eprintln!("mesh: the mesh generator took the surface in the order number {attempt}");
+                    }
+                    return Ok(m);
+                }
+                Err(NetgenError::Cancelled) => return Err(FeaError::Cancelled),
+                // the program file is gone (replaced by a newer package while the program runs): mesh here
+                Err(NetgenError::NotStarted(_)) => break,
+                Err(e @ NetgenError::Crashed { .. }) => {
+                    first.get_or_insert(e.to_string());
+                    if attempt == RETRIES {
+                        return Err(FeaError::Invalid(first.unwrap_or_default()));
+                    }
+                    shuffle(&mut order, attempt as u64 + 1);
+                }
+                Err(e) => return Err(FeaError::Invalid(e.to_string())),
+            }
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .name("netgen".into())
+        .spawn(move || {
+            let r = rolidium_netgen::mesh_surface(&tris, size, 0.3, &local);
+            let _ = tx.send(r);
+        })
+        .map_err(|e| FeaError::Invalid(e.to_string()))?;
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(r) => return r.map_err(|e| FeaError::Invalid(e.to_string())),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if stop() {
+                    return Err(FeaError::Cancelled);
+                }
+            }
+            Err(_) => {
+                return Err(FeaError::Invalid(
+                    "The mesh generator stopped without an answer".into(),
+                ))
+            }
+        }
+    }
+}
+
 /// Meshes the body with Netgen, elements of about `size`; `extra` are more places (x, y, z, size) where the elements have to be smaller.
 pub fn mesh_body_netgen(
     surface: &SurfaceMesh,
@@ -201,33 +298,27 @@ pub fn mesh_body_netgen(
     let tris: Vec<[[f64; 3]; 3]> = (0..surface.triangles.len()).map(|t| surface.tri(t)).collect();
     let mut local = curvature_sizes(surface, size);
     local.extend_from_slice(extra);
-    // Netgen does not know how to stop: it runs on a thread of its own and is let go when the person cancels
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .stack_size(256 << 20)
-        .name("netgen".into())
-        .spawn(move || {
-            let r = rolidium_netgen::mesh_surface(&tris, size, 0.3, &local);
-            let _ = tx.send(r);
-        })
-        .map_err(|e| FeaError::Invalid(e.to_string()))?;
-    let made = loop {
-        match rx.recv_timeout(std::time::Duration::from_millis(50)) {
-            Ok(r) => break r,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if stop() {
-                    return Err(FeaError::Cancelled);
-                }
-            }
-            Err(_) => {
-                return Err(FeaError::Invalid(
-                    "The mesh generator stopped without an answer".into(),
-                ))
-            }
+    if let Some(file) = std::env::var_os("ROLIDIUM_FEA_DUMP") {
+        dump_surface(surface, std::path::Path::new(&file));
+    }
+    crate::log(&format!(
+        "analysis: meshing starts: a surface of {} triangles, elements of {} mm, {} places with smaller ones, {}",
+        tris.len(),
+        crate::mm(size),
+        local.len(),
+        if mesh_worker().is_some() {
+            "the mesh generator in a process of its own"
+        } else {
+            "the mesh generator in this process"
         }
-    };
+    ));
+    let made = run_netgen(tris, size, local, stop);
+    match &made {
+        Ok(m) => crate::log(&format!("analysis: meshing done: {} tetrahedra", m.tets.len())),
+        Err(e) => crate::log(&format!("analysis: meshing failed: {e}")),
+    }
     let t_netgen = t_all.elapsed().as_secs_f64();
-    let made = made.map_err(|e| FeaError::Invalid(e.to_string()))?;
+    let made = made?;
     let nodes: Vec<V3> = made.points;
     let mut tets: Vec<[u32; 4]> = Vec::with_capacity(made.tets.len());
     let mut flat = 0usize;
@@ -267,6 +358,28 @@ pub fn mesh_body_netgen(
         );
     }
     Ok(mesh)
+}
+
+/// The surface that goes to the mesher, as a text file (a line per triangle: the face of the body and the nine coordinates), for the search of a body that the mesher does not take (`ROLIDIUM_FEA_DUMP=file`).
+fn dump_surface(surface: &SurfaceMesh, file: &std::path::Path) {
+    let mut text = String::new();
+    for t in 0..surface.triangles.len() {
+        let p = surface.tri(t);
+        text.push_str(&format!(
+            "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}\n",
+            surface.face_of_tri[t],
+            p[0][0],
+            p[0][1],
+            p[0][2],
+            p[1][0],
+            p[1][1],
+            p[1][2],
+            p[2][0],
+            p[2][1],
+            p[2][2]
+        ));
+    }
+    let _ = std::fs::write(file, text);
 }
 
 #[cfg(test)]

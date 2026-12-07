@@ -583,6 +583,8 @@ pub struct App {
     restore_started: Option<Instant>,
     /// After a start with another graphics backend than usual: which backends failed and which one runs now (shown once).
     startup_notice: Option<(Vec<String>, String)>,
+    /// The program did not end normally the last time: the path of the log, shown once in a small window.
+    crash_notice: Option<std::path::PathBuf>,
 }
 
 impl App {
@@ -867,6 +869,7 @@ impl App {
             recovering: None,
             restore_started: None,
             startup_notice: crate::startup::take_notice(),
+            crash_notice: None,
         };
         app.grid_text = fmt_num(app.settings.grid_step);
         // a normal window (not a self test or a benchmark): the session marker tells whether the last run ended properly
@@ -876,7 +879,9 @@ impl App {
             && !bench_viewport
             && crate::session::begin()
         {
+            crate::logging::log_sync("session: the run before this one did not end normally (see the lines above: a CRASH or a PANIC line, or the last step that was started)");
             app.feedback.open_after_crash();
+            app.crash_notice = crate::logging::log_path();
         }
         if bench_viewport {
             app.bench = Some(Bench::default());
@@ -5337,6 +5342,38 @@ impl App {
         }
     }
 
+    /// The one-time message after a run that did not end normally: where the log is.
+    fn crash_notice_window(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.crash_notice.clone() else {
+            return;
+        };
+        let mut close = false;
+        egui::Window::new(tr("The program did not end normally the last time"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(tr("The log says what the program was doing when it ended. You can send it with a report of the problem (the panel Report a bug or an idea)."));
+                ui.add(egui::Label::new(path.display().to_string()).selectable(true).wrap());
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Open the folder of the log")).clicked() {
+                        if let Some(dir) = path.parent() {
+                            crate::diagnose::open_path(dir);
+                        }
+                    }
+                    let r = ui.button(tr("OK"));
+                    self.probe_widget("crash_notice_ok", r.rect);
+                    if r.clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.crash_notice = None;
+        }
+    }
+
     /// The one-time message after a start with a different graphics backend than the usual one.
     fn startup_notice_window(&mut self, ctx: &egui::Context) {
         let Some((failed, running)) = &self.startup_notice else {
@@ -5834,6 +5871,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         crate::startup::frame_drawn();
         self.startup_notice_window(&ctx);
+        self.crash_notice_window(&ctx);
         self.live_start(&ctx);
         // the ceiling of the frame rate: the next frame waits for its time (kept as a deadline, not as a pause after each frame, so that the
         // rate does not drift; the last millisecond is waited for in a loop, where the sleep of the system is not exact)

@@ -85,6 +85,11 @@ pub struct GaugeSpec {
     pub dir: [f64; 3],
 }
 
+/// The notice of a result that is out of date (the first line of the summary then).
+pub(super) const STALE_NOTICE: &str = "Out of date: the body, what is held, the loads or the material changed after the calculation. The numbers below are those of the setup before the change: calculate again";
+/// Why an out-of-date result is not written as a report.
+pub(super) const STALE_NO_REPORT: &str = "The result is out of date (the model or the setup changed after the calculation): calculate again, then export the report";
+
 /// The setup of the analysis that is saved in the file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Saved {
@@ -298,6 +303,8 @@ pub(super) struct Shown {
     pub(super) exaggeration: f32,
     drawn: f32,
     texture: Option<egui::TextureHandle>,
+    /// What was held, what was loaded and the material when this result was asked for: the result is out of date when the panel says something else now.
+    pub(super) asked: (String, Vec<FaceSpec>, Vec<LoadSpec>),
 }
 
 /// How the direction of a new force is given.
@@ -374,7 +381,9 @@ pub struct AnalysisUi {
     pub(super) forecast_job: Option<(String, Receiver<Option<rolidium_cli::analyze::Forecast>>)>,
     /// "Refine further" was pressed.
     pub(super) refine_more: bool,
-    job: Option<Job>,
+    pub(super) job: Option<Job>,
+    /// The body that the check before the analysis refused: the button Repair the body is shown under the message.
+    repair_offer: Option<BodyId>,
     pub(super) shown: Option<Shown>,
     error: Option<String>,
     /// The setup that was last written into the document.
@@ -438,6 +447,7 @@ impl Default for AnalysisUi {
             hold_dofs: [true; 3],
             pressure_mpa: "1".into(),
             job: None,
+            repair_offer: None,
             shown: None,
             error: None,
             written: None,
@@ -729,6 +739,7 @@ impl App {
             return;
         }
         self.analysis.error = None;
+        self.analysis.repair_offer = None;
         let sf = match self.analysis.saved.setup_file() {
             Ok(s) => s,
             Err(e) => {
@@ -762,6 +773,22 @@ impl App {
             }
         }
         let (solid, name, body_id) = (body.solid.clone(), body.name.clone(), body.id);
+        // on the disk before anything is calculated: when a library ends the program, the log says what was running
+        crate::logging::log_sync(&format!(
+            "analysis: started: body {} '{}' ({} faces), material {}, size {}, {} held, {} loads{}",
+            sf.body,
+            name,
+            solid.face_count(),
+            sf.material.as_ref().map_or("of the body", |m| m.name.as_str()),
+            sf.size.map_or("auto".to_string(), |s| format!("{s} mm")),
+            sf.supports.len(),
+            sf.loads.len(),
+            if resume.is_some() {
+                ", going on from the meshes that are there"
+            } else {
+                ""
+            }
+        ));
         // the size of the elements, the forecast and the refusal for the memory are worked out in the thread of the calculation (a big body takes seconds to say)
         let size_given = sf.size;
         let limit_s = self
@@ -788,6 +815,11 @@ impl App {
                     ctx.request_repaint();
                 };
                 let stop = || c2.load(Ordering::Relaxed);
+                // for the tests of the log of a crash: the program is ended here the way a library ends it (a message on the standard error, then abort)
+                if std::env::var_os("ROLIDIUM_TEST_ABORT_IN_ANALYSIS").is_some() {
+                    eprintln!("test: a library ends the program inside the analysis");
+                    std::process::abort();
+                }
                 let options = rolidium_cli::analyze::SettleOptions { limit_s, resume };
                 let size = match size_given {
                     Some(s) => Ok(s),
@@ -824,8 +856,15 @@ impl App {
             exaggeration: 1.0,
             drawn: -1.0,
             texture: None,
+            asked: self.analysis_asked(),
         });
         self.set_status("Calculating the strength of the body", false);
+    }
+
+    /// What decides the result besides the body: the material, the faces that are held and the loads of the panel as they are now.
+    pub(super) fn analysis_asked(&self) -> (String, Vec<FaceSpec>, Vec<LoadSpec>) {
+        let s = &self.analysis.saved;
+        (s.material.clone(), s.fixed.clone(), s.loads.clone())
     }
 
     /// The result of an `analyze` of the agent (live MCP): shown on the body in the view like the result of the panel, so that the person sees what the agent calculated.
@@ -853,6 +892,7 @@ impl App {
             exaggeration: 1.0,
             drawn: -1.0,
             texture: None,
+            asked: self.analysis_asked(),
         });
         self.analysis.summary_scroll = true;
         self.analysis.report_note = None;
@@ -1020,10 +1060,24 @@ impl App {
                 self.set_status("The strength analysis is done", false);
             }
             Ok(Err(e)) => {
+                let body = self.analysis.job.as_ref().map(|j| j.body).unwrap_or_default();
                 self.analysis.job = None;
                 self.analysis.shown = None;
                 if e.contains("Cancelled") {
                     self.set_status("The strength analysis was cancelled", false);
+                } else if e.starts_with(rolidium_cli::analyze::BODY_CHECK) {
+                    // the check of the body before the analysis: said in the language of the program, with the repair one click away
+                    let found = self
+                        .doc
+                        .bodies()
+                        .iter()
+                        .find(|b| b.id == body)
+                        .and_then(|b| rolidium_cli::analyze::check_body_parts(&b.solid).err());
+                    self.analysis.error = Some(match found {
+                        Some((pattern, values)) => trf(pattern, &values),
+                        None => e,
+                    });
+                    self.analysis.repair_offer = Some(body);
                 } else {
                     self.analysis.error = Some(e);
                 }
@@ -2313,8 +2367,18 @@ impl App {
                         }
                     }
                 });
-                if let Some(e) = &self.analysis.error {
-                    ui.colored_label(crate::theme::rgb(240, 120, 110), tr(e));
+                if let Some(e) = self.analysis.error.clone() {
+                    ui.colored_label(crate::theme::rgb(240, 120, 110), tr(&e));
+                    // the check of the body before the analysis found a fault: the repair is one click
+                    if let Some(body) = self.analysis.repair_offer {
+                        let r = ui.button(tr("Repair the body"));
+                        self.probe_widget("analysis_repair_body", r.rect);
+                        if r.clicked() {
+                            self.analysis.error = None;
+                            self.analysis.repair_offer = None;
+                            self.run_doc_command(Command::RepairBody { body }, "The body was repaired");
+                        }
+                    }
                 }
                 self.analysis_image(&ctx);
                 self.analysis_result(ui);
@@ -2362,21 +2426,52 @@ impl App {
         };
         let say: summary::Say = &trf;
         let plain = ui.visuals().text_color();
-        let color = |t: Tone| match t {
-            Tone::Good => crate::theme::rgb(120, 220, 130),
-            Tone::Warn => crate::theme::rgb(240, 200, 110),
-            Tone::Bad => crate::theme::rgb(255, 120, 90),
-            Tone::Plain => plain,
+        // an out-of-date result (the body, what is held, the loads or the material changed after it): its numbers are grey, and the notice is the first thing in the block
+        let stale = self.analysis_stale();
+        let grey = ui.visuals().weak_text_color();
+        let color = |t: Tone| {
+            if stale {
+                return grey;
+            }
+            match t {
+                Tone::Good => crate::theme::rgb(120, 220, 130),
+                Tone::Warn => crate::theme::rgb(240, 200, 110),
+                Tone::Bad => crate::theme::rgb(255, 120, 90),
+                Tone::Plain => plain,
+            }
         };
         let lines = sum.lines(say);
         let (mut copy, mut export) = (None, None);
+        let mut recalc: Option<(Rect, bool)> = None;
         let note = self.analysis.report_note.clone();
         let frame = egui::Frame::group(ui.style())
-            .stroke(Stroke::new(1.5, color(sum.tone)))
+            .stroke(Stroke::new(
+                1.5,
+                if stale {
+                    crate::theme::rgb(240, 200, 110)
+                } else {
+                    color(sum.tone)
+                },
+            ))
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
                 let width = ui.available_width();
                 ui.set_width(width);
+                if stale {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(tr(STALE_NOTICE))
+                                .strong()
+                                .color(crate::theme::rgb(240, 200, 110)),
+                        )
+                        .wrap(),
+                    );
+                    let r = ui.button(tr("Recalculate")).on_hover_text(tr(
+                        "Calculates again with the same setup (the faces are found again on the changed body)",
+                    ));
+                    recalc = Some((r.rect, r.clicked()));
+                    ui.add_space(3.0);
+                }
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(sum.headline.say(say))
@@ -2401,7 +2496,7 @@ impl App {
                         );
                         ui.vertical(|ui| {
                             ui.set_max_width((width - label_w - 10.0).max(80.0));
-                            let mut text = egui::RichText::new(r.value.say(say)).color(color(r.tone));
+                            let mut text = egui::RichText::new(r.value.say(say)).color(if stale { grey } else { color(r.tone) });
                             if r.key == "safety" {
                                 text = text.strong();
                             }
@@ -2416,7 +2511,7 @@ impl App {
                             egui::Label::new(
                                 egui::RichText::new(format!("\u{2022} {}", n.say(say)))
                                     .small()
-                                    .color(crate::theme::rgb(240, 200, 110)),
+                                    .color(if stale { grey } else { crate::theme::rgb(240, 200, 110) }),
                             )
                             .wrap(),
                         );
@@ -2441,10 +2536,21 @@ impl App {
                     }
                     copy = Some((c.rect, c.clicked()));
                     let e = ui
-                        .button(tr("Export report (PDF)"))
+                        .add_enabled(!stale, egui::Button::new(tr("Export report (PDF)")))
+                        .on_disabled_hover_text(tr(STALE_NO_REPORT))
                         .on_hover_text(tr("Writes the report of this result as a PDF on A4 pages (a name that ends with .md gives Markdown): the pictures, the setup, this summary, the meshes and the places that are left out"));
                     export = Some((e.rect, e.clicked()));
                 });
+                if !rolidium_cli::report::language_fits(say) {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(tr("The PDF report will be in English: its font does not have the letters of this language (a name that ends with .md gives the report in this language)"))
+                                .small()
+                                .weak(),
+                        )
+                        .wrap(),
+                    );
+                }
                 if let Some((text, bad)) = &note {
                     ui.add(
                         egui::Label::new(egui::RichText::new(text).small().color(if *bad {
@@ -2464,6 +2570,12 @@ impl App {
         let r = frame.response.rect;
         self.analysis.summary_rect = Some([r.min.x, r.min.y, r.max.x, r.max.y]);
         self.analysis.summary_lines = lines;
+        if let Some((rect, clicked)) = recalc {
+            self.probe_widget("analysis_recalc", rect);
+            if clicked {
+                self.analysis.recalc = true;
+            }
+        }
         if let Some((rect, clicked)) = copy {
             self.probe_widget("analysis_copy_summary", rect);
             if clicked {
@@ -2490,8 +2602,13 @@ impl App {
 
     /// Writes the report of the result that is shown to `path` (a PDF, or Markdown when the name ends with `.md`), in the language of the program.
     pub(super) fn analysis_export_report(&mut self, path: std::path::PathBuf) {
-        let say: rolidium_cli::summary::Say = &trf;
+        // a PDF in a language whose letters its font does not have is written in English (the panel says so before)
+        let (say, in_english) = rolidium_cli::report::say_for(&path, &trf);
+        let stale = self.analysis_stale();
         let result = (|| -> Result<Vec<std::path::PathBuf>, String> {
+            if stale {
+                return Err(STALE_NO_REPORT.to_string());
+            }
             let s = self
                 .analysis
                 .shown
@@ -2543,7 +2660,7 @@ impl App {
                 if self.view_clip().is_some() && self.analysis_active() {
                     if let Ok(png) = self.live_snapshot(1100, 780) {
                         if let Ok(p) = rolidium_cli::report::picture_from_png(
-                            &tr(rolidium_cli::report::PICTURE_SECTION),
+                            &say(rolidium_cli::report::PICTURE_SECTION, &[]),
                             &png,
                         ) {
                             report.pictures.push(p);
@@ -2555,10 +2672,13 @@ impl App {
         })();
         match result {
             Ok(files) => {
-                let text = trf(
+                let mut text = trf(
                     "The report was written: {}",
                     &[files.first().map(|p| p.display().to_string()).unwrap_or_default()],
                 );
+                if in_english {
+                    text = format!("{text}. {}", tr(rolidium_cli::report::IN_ENGLISH));
+                }
                 self.analysis.report_note = Some((text.clone(), false));
                 self.set_status(text, false);
             }
@@ -2570,7 +2690,6 @@ impl App {
     }
 
     fn analysis_result(&mut self, ui: &mut egui::Ui) {
-        let stale = self.analysis_stale();
         let gauges_now = self.analysis.saved.gauges.clone();
         let Some(s) = &mut self.analysis.shown else { return };
         let Some((_, a, _)) = s.settled.levels.last() else {
@@ -2590,22 +2709,6 @@ impl App {
             None => Vec::new(),
         };
         let mut slider: Option<Rect> = None;
-        let mut recalc = false;
-        let mut recalc_rect: Option<Rect> = None;
-        if stale {
-            ui.colored_label(
-                crate::theme::rgb(240, 200, 110),
-                tr("The model changed after the calculation: calculate again"),
-            );
-            let r = ui.button(tr("Recalculate")).on_hover_text(tr(
-                "Calculates again with the same setup (the faces are found again on the changed body)",
-            ));
-            recalc_rect = Some(r.rect);
-            recalc = r.clicked();
-        }
-        if recalc {
-            self.analysis.recalc = true;
-        }
         ui.horizontal(|ui| {
             ui.label(tr("Deformation"));
             let r = ui.add(egui::Slider::new(&mut s.exaggeration, 0.0..=3.0).show_value(false));
@@ -2855,9 +2958,6 @@ impl App {
             });
         if let Some(r) = slider {
             self.probe_widget("analysis_slider", r);
-        }
-        if let Some(r) = recalc_rect {
-            self.probe_widget("analysis_recalc", r);
         }
         if let Some(r) = more_rect {
             self.probe_widget("analysis_refine_more", r);

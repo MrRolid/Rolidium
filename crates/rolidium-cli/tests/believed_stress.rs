@@ -235,3 +235,71 @@ fn write_the_file_of_the_window_test() {
         .unwrap();
     assert!(!r.is_error, "{}", r.text);
 }
+
+/// The series of the case of the user carried on until it settles (the check of the settling makes three rounds; "Refine further" of the panel goes on from them): which mesh the value settles at, and at
+/// how many MPa. Run by hand (`--ignored --nocapture`): it takes minutes.
+#[test]
+#[ignore = "minutes: the series of the bracket until it settles"]
+fn the_series_of_the_bracket_until_it_settles() {
+    use rolidium_cli::analyze::{
+        automatic_size, solve_settled_with, FaceRef, LoadKind, SettleOptions, SetupFile,
+    };
+    let solid = bracket();
+    let sf = SetupFile {
+        model: None,
+        body: 1,
+        material: by_name("aluminium 6061-T6"),
+        size: None,
+        supports: vec![(FaceRef::Id(1), [true; 3])],
+        loads: vec![(FaceRef::Id(8), LoadKind::Force([100.0, 0.0, 0.0]))],
+        print: None,
+        image: None,
+        gauges: Vec::new(),
+    };
+    let size = automatic_size(&solid).unwrap();
+    let mut settled = solve_settled_with(
+        &sf,
+        &solid,
+        size,
+        false,
+        &SettleOptions {
+            limit_s: Some(7200.0),
+            resume: None,
+        },
+        &|_| {},
+        &|| false,
+    )
+    .unwrap();
+    for again in 0..3 {
+        println!(
+            "--- after {} continuation(s): settled {:?}\n{}",
+            again, settled.settled, settled.text
+        );
+        if settled.settled == Some(true) {
+            break;
+        }
+        settled = solve_settled_with(
+            &sf,
+            &solid,
+            size,
+            false,
+            &SettleOptions {
+                limit_s: Some(7200.0),
+                resume: Some(settled.clone()),
+            },
+            &|_| {},
+            &|| false,
+        )
+        .unwrap();
+    }
+    println!("--- the end: settled {:?}\n{}", settled.settled, settled.text);
+    for (i, (_, a, _)) in settled.levels.iter().enumerate() {
+        println!(
+            "mesh {}: {} elements, {:.2} MPa, {:.4} mm",
+            i + 1,
+            a.stats.elements,
+            a.settle_stress,
+            a.max_displacement
+        );
+    }
+}

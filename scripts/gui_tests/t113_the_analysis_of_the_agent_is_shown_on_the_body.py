@@ -38,11 +38,17 @@ shot("02-the-model-changed")
 # the setup of the agent is the setup of the panel: the button Recalculate calculates it again on the changed model
 click(*screen(probe(), "analysis_header"))
 settle(0.8)
-for _ in range(3):
-    scroll(-15, 1060, 420)
+# the notice of the out-of-date result, with Recalculate, is the first thing of the summary at the top of the panel Analysis
+for _ in range(8):
+    p = probe()
+    if "analysis_recalc" in p["widgets"] and 60 < screen(p, "analysis_recalc")[1] < 740:
+        break
+    scroll(-3, 1060, 420)
     settle(0.5)
 p = probe()
 check(p["analysis"]["fixed_dofs"] and p["analysis"]["loads_list"], f"what the agent set is in the panel: {p['analysis']}")
+r = p["analysis"]["summary_rect"]
+check(r is not None and r[1] < screen(p, "analysis_recalc")[1] < r[3], "Recalculate is in the block of the summary")
 click(*screen(p, "analysis_recalc"))
 wait_for(lambda q: q["analysis"]["running"], "the calculation starts", 30)
 p = wait_for(lambda q: not q["analysis"]["running"] and q["analysis"]["levels"] >= 1, "the calculation is done", 300)

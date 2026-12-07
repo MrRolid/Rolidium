@@ -441,6 +441,27 @@ The largest stress of all in the last mesh is 16.36 MPa at (7.3, 0.0, 0.0), on t
 
 **The report.** `rolidium analyze setup.txt --report result.pdf` (or `result.md`), the parameter `report` of the tool `analyze`, and the button *Export report (PDF)* of the panel write the report of the result: the head (the file, the date, the version of the program), the warning, two pictures of the stress map with its scale (the isometric view and the view from the front; from the window also the section when it is on), the setup (the material with its values, what is held, the loads with their units and directions, the size of the elements), the summary, the table of the meshes, the places that are left out and the strain gauges. It is in the language of the program (`ROLIDIUM_LANGUAGE=cs` for the command line).
 
+### A library that ends the program, the check of a body, a stress that is still on its way (D154; 0.5.0-rc.2)
+
+The mesh generator runs in a process of its own (the program started with an internal argument). On some valid closed surfaces the library calls `abort` in its mesher of the surface; whether it does depends on the order of the triangles. The run is made again with the triangles in another order (five more orders, always the same ones), then the simpler lattice mesh is used and a note of the result says so. `ROLIDIUM_MESH_IN_PROCESS=1` runs the mesh generator inside the program as before (for a debugger); `ROLIDIUM_FEA_DUMP=<file>` writes the surface that goes to the mesh generator (a line per triangle: the face and the nine coordinates).
+
+Before the first mesh the body is checked: one valid closed solid, with a volume, its surface closed, one piece. The message names the fault; **Repair the body** of the panel merges the faces that lie on one surface and limits the tolerances of the edges.
+
+The log of the program has `analysis: started: body ..., material ..., size ...` before anything is calculated, `analysis: meshing starts: ...` and `analysis: meshing done/failed: ...` round every mesh, and one line per mesh with the times of its stages.
+
+**Settled.** The last two meshes differ by at most 5 % in the stress that is believed and 3 % in the largest movement, **and** the stress is not still on its way: when it went the same way in the round before, the last step must be at most 2 %. The bracket (the bottom of the plate held, 100 N on the wall, aluminium 6061-T6):
+
+| mesh | elements | stress that is believed (MPa) | step |
+|---|---|---|---|
+| 3 mm | 10 757 | 14.21 | |
+| round 1 | 12 672 | 14.66 | +3.2 % |
+| round 2 | 15 626 | 15.74 | +7.4 % |
+| round 3 | 30 804 | 16.31 | +3.6 %: *not settled* (it was *settled* before this rule) |
+| round 4 (Refine further) | 71 915 | 16.81 | +3.1 % |
+| round 5 | 114 010 | 17.22 | +2.4 %; the next mesh would be above the 150 000 elements of the check |
+
+Uniform meshes of the same case: 16.02 MPa at 1.0 mm (72 000 elements), 16.20 MPa at 0.8 mm (139 556), 16.47 MPa at 0.7 mm (220 332). The value does not settle inside the 150 000 elements that the check allows; the steps get smaller slowly (the peak sits on the small inner radius of the bend), and the number to read is "about 17 MPa, still rising".
+
 ## References (textbooks and papers; no source code of other programs was read)
 
 * O. C. Zienkiewicz, J. Z. Zhu, *A simple error estimator and adaptive procedure for practical engineering analysis*, Int. J. Numer. Methods Eng. 24 (1987), and *The superconvergent patch recovery and a posteriori error estimates*, Int. J. Numer. Methods Eng. 33 (1992).

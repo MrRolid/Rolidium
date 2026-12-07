@@ -130,9 +130,15 @@ pub fn note_adapter(adapter: &str, driver: &str) {
     }
 }
 
-/// Removes the marker of this process: the start got through, or the program is being closed on purpose.
+/// The program is being closed on purpose: the session ends properly (the log says so and the marker of the session goes), and the marker of the start goes too.
 pub fn finish() {
     crate::session::end();
+    started();
+}
+
+/// The start got through (the first frames were drawn): the marker of the start of this process is removed. The session goes on: its own marker stays until the program is closed on purpose, so a
+/// crash later in the session is still seen by the next start (this once ended the session too: the log said "ended normally" seconds after the start, and a crash after it left no trace).
+pub fn started() {
     let own = OWN.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(own) = own {
         let path = own.path.clone();
@@ -155,7 +161,7 @@ pub fn frame_drawn() {
     let n = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     if n == GOOD_FRAMES {
         log_sync("graphics start-up completed: the first frames were drawn");
-        finish();
+        started();
     }
 }
 

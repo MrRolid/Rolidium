@@ -1607,6 +1607,8 @@ fn default_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
 
 /// How much two results may differ for the result to count as settled (the largest stress, 5 %; the largest movement, 3 %).
 pub const SETTLED_STRESS: f64 = 0.05;
+/// The largest last step of a stress that went the same way in the round before: above it the stress is still on its way and the result is not settled, even inside `SETTLED_STRESS` (D154).
+pub const SETTLED_CLIMB: f64 = 0.02;
 /// The most rounds of a finer mesh that the check of the settling makes (D123).
 pub const MAX_ROUNDS: usize = 3;
 /// The safety above which the check of the settling is cut short (D134).
@@ -1923,6 +1925,39 @@ pub fn solve_settled(
     solve_settled_with(sf, solid, size, quick, &SettleOptions::default(), progress, stop)
 }
 
+/// How the messages of `check_body` start (the window offers the repair of the body under such a message).
+pub const BODY_CHECK: &str = "The body cannot be analysed as it is";
+pub const BODY_NOT_SOLID: &str = "The body cannot be analysed as it is: it is not one valid closed solid (the check of the kernel finds a fault in its faces or edges, or it is made of several solids). Repair the body (the button Repair the body in the panel Analysis merges the faces that lie on one surface and tidies the edges), or make it again from its parts";
+pub const BODY_NO_VOLUME: &str = "The body cannot be analysed as it is: it encloses no volume. Repair the body (the button Repair the body in the panel Analysis merges the faces that lie on one surface and tidies the edges), or make it again from its parts";
+pub const BODY_OPEN: &str = "The body cannot be analysed as it is: its surface is not closed ({} edges belong to one face only). Repair the body (the button Repair the body in the panel Analysis merges the faces that lie on one surface and tidies the edges), or make it again from its parts";
+pub const BODY_PIECES: &str = "The body cannot be analysed as it is: it is made of {} separate pieces. Analyse the pieces one by one, or join them into one body with Combine";
+
+/// The check of a body before its analysis: the mesh generator needs one valid closed solid. What is wrong comes as a pattern (one of the `BODY_` texts) and its values, for a caller that translates.
+pub fn check_body_parts(solid: &rolidium_kernel::Solid) -> Result<(), (&'static str, Vec<String>)> {
+    if !solid.is_valid() {
+        return Err((BODY_NOT_SOLID, Vec::new()));
+    }
+    if !solid.volume().is_ok_and(|v| v.is_finite() && v > 1e-9) {
+        return Err((BODY_NO_VOLUME, Vec::new()));
+    }
+    let Ok(mesh) = solid.mesh_private(0.05, 0.1) else {
+        return Err((BODY_NOT_SOLID, Vec::new()));
+    };
+    let t = mesh.topology();
+    if !t.closed {
+        return Err((BODY_OPEN, vec![t.open_edges.to_string()]));
+    }
+    if t.parts > 1 {
+        return Err((BODY_PIECES, vec![t.parts.to_string()]));
+    }
+    Ok(())
+}
+
+/// `check_body_parts` with the message in English: what is wrong is said in words that a person can act on, with what to do about it.
+pub fn check_body(solid: &rolidium_kernel::Solid) -> Result<(), String> {
+    check_body_parts(solid).map_err(|(pattern, values)| fill(pattern, &values))
+}
+
 /// `solve_settled` with the options: the time that the check has, and the result of an earlier check to go on from.
 pub fn solve_settled_with(
     sf: &SetupFile,
@@ -1934,6 +1969,9 @@ pub fn solve_settled_with(
     stop: &dyn Fn() -> bool,
 ) -> Result<Settled, String> {
     let started = std::time::Instant::now();
+    if options.resume.is_none() {
+        check_body(solid)?;
+    }
     if options.resume.is_none() && std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none() {
         if let Ok(f) = forecast(solid, size) {
             if f.too_big {
@@ -2117,6 +2155,28 @@ pub fn solve_settled_with(
             let (m1, m2) = (levels[base].1.max_displacement, levels[n - 1].1.max_displacement);
             let ds = (p2 - p1).abs() / p2.max(1e-12);
             let dm = (m2 - m1).abs() / m2.max(1e-12);
+            // a stress that went the same way in the round before, by more than the last step may be here: it is still on its way (14.2, 14.7, 15.7, 16.3 MPa: the last step of 3.6 % is under the
+            // limit, but the value has not arrived), and the result is not called settled
+            let climbing = (0..base)
+                .rev()
+                .find(|i| levels[*i].1.stats.elements as f64 * 1.3 <= levels[base].1.stats.elements as f64)
+                .is_some_and(|before| {
+                    let d1 = p1 - levels[before].1.settle_stress;
+                    let d2 = p2 - p1;
+                    d1 * d2 > 0.0 && ds > SETTLED_CLIMB
+                });
+            if ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT && climbing {
+                settled_flag = Some(false);
+                verdict = Some(format!(
+                    "The result is NOT SETTLED: the mesh with {} elements and the one with {} differ by {:.1} % in the stress that can be believed and by {:.1} % in the largest movement, which is within the limits (5 % and 3 %), but the stress went the same way in the round before and the last step is above {:.0} %: it is still on its way. Refine further.",
+                    levels[base].1.stats.elements,
+                    levels[n - 1].1.stats.elements,
+                    ds * 100.0,
+                    dm * 100.0,
+                    SETTLED_CLIMB * 100.0
+                ));
+                continue;
+            }
             if ds <= SETTLED_STRESS && dm <= SETTLED_MOVEMENT {
                 settled_flag = Some(true);
                 ended = Ended::Agreed;
@@ -2319,7 +2379,7 @@ fn analyze_tail(
     }
     // the report as a file (a PDF or Markdown), when it was asked for
     if let Some(path) = args.get("report_file").and_then(|v| v.as_str()) {
-        let say: crate::summary::Say = &crate::summary::program_language;
+        let (say, in_english) = crate::report::say_for(Path::new(path), &crate::summary::program_language);
         let pictures = settled
             .levels
             .last()
@@ -2350,6 +2410,10 @@ fn analyze_tail(
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
+        if in_english {
+            text.push_str(crate::report::IN_ENGLISH);
+            text.push('\n');
+        }
     }
     let (size_best, best, setup_best) = settled.levels.into_iter().last().unwrap();
     text.push_str(&report_text(&best, &setup_best, body_name, size_best, None));
@@ -2546,7 +2610,7 @@ fn write_report(
     settling: &str,
     sf: &SetupFile,
 ) -> Result<String, String> {
-    let say: crate::summary::Say = &crate::summary::program_language;
+    let (say, in_english) = crate::report::say_for(path, &crate::summary::program_language);
     let pictures = levels
         .last()
         .map(|l| crate::report::standard_pictures(&l.1, say))
@@ -2574,12 +2638,17 @@ fn write_report(
     )?;
     let written = crate::report::write(&report, path, say)?;
     Ok(format!(
-        "REPORT: {}\n",
+        "REPORT: {}\n{}",
         written
             .iter()
             .map(|p| p.display().to_string())
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", "),
+        if in_english {
+            format!("{}\n", crate::report::IN_ENGLISH)
+        } else {
+            String::new()
+        }
     ))
 }
 

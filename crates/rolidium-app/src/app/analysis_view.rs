@@ -568,10 +568,19 @@ impl App {
 
     /// The result is out of date: the model was changed after it was calculated.
     pub(super) fn analysis_stale(&self) -> bool {
+        // while a calculation runs the result that is shown is the one being made
+        if self.analysis.job.is_some() {
+            return false;
+        }
         self.analysis
             .view
             .as_ref()
             .is_some_and(|v| v.revision != self.doc.revision())
+            || self
+                .analysis
+                .shown
+                .as_ref()
+                .is_some_and(|s| !s.settled.levels.is_empty() && s.asked != self.analysis_asked())
     }
 
     pub(super) fn analysis_hidden(&self) -> Vec<BodyId> {
@@ -806,7 +815,7 @@ impl App {
                     if stale {
                         ui.colored_label(
                             crate::theme::rgb(240, 200, 110),
-                            tr("The model changed after the calculation: calculate again"),
+                            tr("The result is out of date: calculate again"),
                         );
                     }
                 });
