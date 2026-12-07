@@ -106,9 +106,19 @@ check(path == target and os.path.exists(path), f"the file is there: {path}")
 data = open(path, "rb").read()
 check(data.startswith(b"%PDF-") and data.count(b"/Subtype /Image") == 2, f"it is a PDF with the two pictures: {len(data)} bytes")
 text = subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, text=True).stdout
-for w in [cs["Strength analysis report"], cs["The part holds"], cs["Safety against yield"], cs["Largest stress that is believed"], "plocha 1", "síla 100 N", cs["Meshes calculated"], "model.rolidium"]:
+def filled(key, *values):
+    """The Czech text of a pattern with its values."""
+    t = cs[key]
+    for v in values:
+        t = t.replace("{}", str(v), 1)
+    return t
+
+
+for w in [cs["Strength analysis report"], cs["The part holds"], cs["Safety against yield"], cs["Largest stress that is believed"], filled("face {}: it does not move", 1),
+          filled("force {} on face {}, direction ({}, {}, {})", "100 N", 8, 1, 0, 0), cs["Meshes calculated"], "model.rolidium"]:
     check(w in text, f"the report says '{w}'")
-missing = [c for c in "ěščřžýáíé" if c not in text]
+# (e, s, c, r and z with a caron, and y, a, i and e with an acute accent)
+missing = [hex(c) for c in (0x11b, 0x161, 0x10d, 0x159, 0x17e, 0xfd, 0xe1, 0xed, 0xe9) if chr(c) not in text]
 check(not missing, f"the Czech letters are in the text of the report (missing: {missing})")
 # the first page as a picture, and the report itself, next to the screenshots
 shots = os.environ["GUI_SHOTS"]

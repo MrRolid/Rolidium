@@ -789,6 +789,12 @@ pub(crate) mod coverage {
         "A wall would be thinner than nothing",
         "X-ray view: every body is half transparent (Q turns it off)", "Solid view", "Making the letters", "Joining the letters to the body",
         "The rounds next to the wall could not be kept, so the wall was pulled without following them",
+        // the report of the strength analysis: the dialog, the errors of the writer, the sentences of the settling that the report takes from the text of the rounds, and the
+        // message of the kernel about pieces of a profile that do not meet (put together with the numbers on the C++ side)
+        "Export report", "Reports (*.pdf, *.md)", "There is no result to report", "The report is a PDF (a name that ends with .pdf) or Markdown (.md)",
+        "The result is SETTLED: the mesh with {} elements and the one with {} differ by {} % in the stress that can be believed and by {} % in the largest movement (limits 5 % and 3 %).",
+        "The result is NOT SETTLED: the mesh with {} elements and the one with {} differ by {} % in the stress that can be believed and by {} % in the largest movement (limits 5 % and 3 %). The stress at a sharp corner, a hole or a support changes with the size of the elements. Give `size` a smaller value, round the corner, or read the safety as an estimate.",
+        "profile segments do not connect: segment {} of {} starts {} mm from the end of segment {} (ends closer than {} mm are joined; draw the pieces end to end, or use join_ends with max_gap above the gap)",
         // texts chosen by an `if` or a `match` inside `tr(...)`
         "Check the mesh",
         "STL and 3MF files (*.stl, *.3mf)",
@@ -865,6 +871,37 @@ pub(crate) mod coverage {
             }
         }
         keys.extend(EXTRA.iter().map(|s| s.to_string()));
+        // the texts of the summary of a result and of its report: every `pub const NAME: &str = "..."` of the two files of the command-line crate (the window translates them)
+        for file in ["summary.rs", "report.rs"] {
+            let text = std::fs::read_to_string(root().join("crates/rolidium-cli/src").join(file)).unwrap();
+            let mut rest = text.as_str();
+            while let Some(i) = rest.find("pub const ") {
+                rest = &rest[i + 10..];
+                // the text of the constant: from the first quotation mark after `&str =` to the one that closes it (a text may hold a semicolon)
+                let Some(eq) = rest.find('=') else { break };
+                if !rest[..eq].contains(": &str") {
+                    continue;
+                }
+                let Some(q) = rest[eq..].find('"').map(|q| eq + q + 1) else {
+                    break;
+                };
+                let mut close = None;
+                let mut escaped = false;
+                for (k, c) in rest[q..].char_indices() {
+                    if escaped {
+                        escaped = false;
+                    } else if c == '\\' {
+                        escaped = true;
+                    } else if c == '"' {
+                        close = Some(q + k);
+                        break;
+                    }
+                }
+                let Some(close) = close else { break };
+                keys.push(rest[q..close].replace("\\\"", "\""));
+                rest = &rest[close..];
+            }
+        }
         keys.retain(|k| !NOT_MESSAGES.contains(&k.as_str()));
         // a text that is nothing but placeholders and punctuation has nothing to translate
         // the first piece of a message the C++ side puts together with the numbers (`"... (edge " + n + ")"`) is not a message: the whole one is in EXTRA

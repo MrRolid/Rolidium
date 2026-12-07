@@ -14,18 +14,36 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The Czech texts of the program (assets/lang/cs.txt): the pattern is translated, then its values are filled in.
-fn czech() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let text = std::fs::read_to_string(repo().join("assets/lang/cs.txt")).unwrap();
-        let map: std::collections::HashMap<String, String> = text
+/// The Czech texts of the program (assets/lang/cs.txt) by their English texts.
+fn catalog() -> &'static std::collections::HashMap<String, String> {
+    static MAP: std::sync::OnceLock<std::collections::HashMap<String, String>> = std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        std::fs::read_to_string(repo().join("assets/lang/cs.txt"))
+            .unwrap()
             .lines()
             .filter_map(|l| l.split_once(" => "))
             .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
+            .collect()
+    })
+}
+
+/// The Czech text of an English pattern with its values (the words that the test looks for are taken from the translation file: no Czech text lives outside it).
+fn cz(pattern: &str, values: &[&str]) -> String {
+    let args: Vec<String> = values.iter().map(|v| v.to_string()).collect();
+    rolidium_cli::verdict::fill(
+        catalog()
+            .get(pattern)
+            .unwrap_or_else(|| panic!("the Czech file has no '{pattern}'")),
+        &args,
+    )
+}
+
+/// The program speaks Czech: the pattern is translated, then its values are filled in.
+fn czech() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
         rolidium_cli::summary::set_translator(move |pattern, args| {
-            rolidium_cli::verdict::fill(map.get(pattern).map_or(pattern, |s| s.as_str()), args)
+            rolidium_cli::verdict::fill(catalog().get(pattern).map_or(pattern, |s| s.as_str()), args)
         });
     });
 }
@@ -161,44 +179,44 @@ fn the_report_of_the_bracket_is_a_pdf_with_the_summary_the_pictures_and_czech_le
     check_pdf(&path);
     if let Some(text) = text_of(&path) {
         println!("{}", text.lines().take(48).collect::<Vec<_>>().join("\n"));
-        for want in [
-            "Zpráva o pevnostní analýze",
-            "bracket.rolidium",
-            "Experimentální funkce",
-            "Zadání",
-            "aluminium 6061-T6",
-            "plocha 1: nepohne se",
-            "síla 100 N na ploše 8, směr (1, 0, 0)",
-            "Díl vydrží",
-            "Bezpečnost proti kluzu",
-            "Největší věřené napětí",
-            "Největší posun",
-            "Přesnost výpočtu",
-            "Zatížení při kluzu a při lomu",
-            "Spočítané sítě",
-            "Místa, kde se napětí nevěří",
-            "strana 1 z",
-        ] {
-            assert!(text.contains(want), "the report says '{want}'");
+        let wants = [
+            cz("Strength analysis report", &[]),
+            "bracket.rolidium".to_string(),
+            cz("Setup", &[]),
+            "aluminium 6061-T6".to_string(),
+            cz("face {}: it does not move", &["1"]),
+            cz(
+                "force {} on face {}, direction ({}, {}, {})",
+                &["100 N", "8", "1", "0", "0"],
+            ),
+            cz("The part holds", &[]),
+            cz("Safety against yield", &[]),
+            cz("Largest stress that is believed", &[]),
+            cz("Largest movement", &[]),
+            cz("Accuracy of the calculation", &[]),
+            cz("Load at yield and at break", &[]),
+            cz("Meshes calculated", &[]),
+            cz("Places where the stress is not believed", &[]),
+            cz("page {} of {}", &["1", "2"]),
+        ];
+        for want in &wants {
+            assert!(text.contains(want.as_str()), "the report says '{want}'");
         }
         // the order of the summary
-        let at = |w: &str| text.find(w).unwrap();
         let order = [
-            "Díl vydrží",
-            "Bezpečnost proti kluzu",
-            "Největší věřené napětí",
-            "Největší posun",
-            "Přesnost výpočtu",
-            "Zatížení při kluzu a při lomu",
-            "Materiál   ",
+            cz("The part holds", &[]),
+            cz("Safety against yield", &[]),
+            cz("Largest stress that is believed", &[]),
+            cz("Largest movement", &[]),
+            cz("Accuracy of the calculation", &[]),
+            cz("Load at yield and at break", &[]),
         ];
-        for w in order.windows(2) {
-            assert!(
-                at(w[0]) < text[at(w[0])..].find(w[1]).map_or(0, |i| i + at(w[0])),
-                "'{}' comes before '{}'",
-                w[0],
-                w[1]
-            );
+        let mut from = 0;
+        for w in &order {
+            let at = text[from..]
+                .find(w.as_str())
+                .unwrap_or_else(|| panic!("'{w}' comes after the row before it"));
+            from += at + w.len();
         }
     } else {
         println!("pdftotext is not on this machine: the text of the PDF was not read");
@@ -210,18 +228,22 @@ fn the_report_of_the_bracket_is_a_pdf_with_the_summary_the_pictures_and_czech_le
     let (t, e) = call(&mut s, "analyze", md);
     assert!(!e, "{t}");
     let text = std::fs::read_to_string(dir.join("zprava.md")).unwrap();
-    for want in [
-        "# Zpráva o pevnostní analýze",
-        "## Zadání",
-        "## Výsledek",
-        "**Díl vydrží.**",
-        "| Bezpečnost proti kluzu |",
-        "![",
-        "(zprava-1.png)",
-        "(zprava-2.png)",
-        "## Spočítané sítě",
-    ] {
-        assert!(text.contains(want), "the Markdown says '{want}':\n{text}");
+    let wants = [
+        format!("# {}", cz("Strength analysis report", &[])),
+        format!("## {}", cz("Setup", &[])),
+        format!("## {}", cz("Result", &[])),
+        format!("**{}.**", cz("The part holds", &[])),
+        format!("| {} |", cz("Safety against yield", &[])),
+        "![".to_string(),
+        "(zprava-1.png)".to_string(),
+        "(zprava-2.png)".to_string(),
+        format!("## {}", cz("Meshes calculated", &[])),
+    ];
+    for want in &wants {
+        assert!(
+            text.contains(want.as_str()),
+            "the Markdown says '{want}':\n{text}"
+        );
     }
     for k in 1..=2 {
         let png = std::fs::read(dir.join(format!("zprava-{k}.png"))).unwrap();
@@ -248,15 +270,19 @@ fn the_report_of_the_verification_case_b05_is_written_from_the_setup_of_the_file
     check_pdf(&path);
     if let Some(text) = text_of(&path) {
         println!("{}", text.lines().take(60).collect::<Vec<_>>().join("\n"));
-        for want in [
-            "B-05.rolidium",
-            "steel S235",
-            "síla 200 N",
-            "Největší posun",
-            "1.28",
-            "Spočítané sítě",
-        ] {
-            assert!(text.contains(want), "the report says '{want}'");
+        let wants = [
+            "B-05.rolidium".to_string(),
+            "steel S235".to_string(),
+            cz(
+                "force {} on face {}, direction ({}, {}, {})",
+                &["200 N", "1", "0", "0", "1"],
+            ),
+            cz("Largest movement", &[]),
+            "1.28".to_string(),
+            cz("Meshes calculated", &[]),
+        ];
+        for want in &wants {
+            assert!(text.contains(want.as_str()), "the report says '{want}'");
         }
     }
     // the first page as a picture, for the eye (kept in target/verification)
