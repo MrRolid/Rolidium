@@ -1245,21 +1245,19 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     // the stress that is believed is taken at a distance from the zone as well (`BELIEF_MARGIN` of its reach), so that the largest one is not on the edge of the places that are left out (where the stress rises
     // towards the singular curve and the number would be the value at the edge of the zone): the hot spot stress of the literature is read at half to one thickness from the singular toe
     let outside = |p: V3| zone.nearness(p) >= BELIEF_MARGIN;
-    let (mut away, mut away_at) = (0.0f64, [0.0; 3]);
-    for i in 0..n_nodes {
-        if vm[i] > away && outside(mesh.nodes[i]) {
-            away = vm[i];
-            away_at = mesh.nodes[i];
-        }
-    }
-    let settle_stress = if max_vm > 0.0 && away < 0.95 * max_vm {
-        away
-    } else {
-        max_vm
-    };
+    // which node carries the stress that is believed (D149): never one in a place that is left out or on its edge, and one on the slope that rises towards such a place only when the rise is that of
+    // the part (a beam towards its root) and not that of the singularity
+    let (away, away_at, believed_on_slope) =
+        match believed_node(&mesh, &vm, n_nodes, &pieces, zone, setup.size) {
+            Some((i, on_slope)) => (vm[i], mesh.nodes[i], on_slope),
+            // every node is in a place that is left out (a body that is all support): the largest stress of all is what there is
+            None => (max_vm, at_vm, false),
+        };
+    // the largest stress of all is not the one that is believed: it is in a place that is left out or on the slope towards one
+    let peak_is_singular = max_vm > 0.0 && away < max_vm && len(sub(away_at, at_vm)) > 1e-9;
+    let settle_stress = if peak_is_singular { away } else { max_vm };
     let singular = singular_places(&pieces, &mesh.nodes, &vm, setup.size, surface);
     let refine_hint = refinement_hint(&mesh, &element_error, &wide_zone);
-    let peak_is_singular = max_vm > 0.0 && away < 0.95 * max_vm;
     // the safety is measured on the stress that can be believed: where the largest stress is at the end of a support, it grows with every refinement and would give a safety that is too small
     let basis = if peak_is_singular { away } else { max_vm };
     let safety = if basis > 0.0 {
@@ -1372,9 +1370,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         max_von_mises_at: at_vm,
         max_von_mises_away: away,
         max_von_mises_away_at: away_at,
-        believed_at_zone_edge: max_vm > 0.0
-            && away < 0.95 * max_vm
-            && wide_zone.nearness(away_at) <= BELIEF_MARGIN + 0.35,
+        believed_at_zone_edge: believed_on_slope,
         peak_is_singular,
         settle_stress,
         max_displacement: max_u,
@@ -1394,6 +1390,182 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         applied,
         warnings,
     })
+}
+
+/// The node whose stress is believed (D149), and whether it lies on a slope that rises towards a place that is left out. The nodes outside the places that are left out (`BELIEF_MARGIN` reaches from every
+/// singular curve) are taken from the largest stress down:
+/// - a node that is a peak of the whole field (no node of the elements around it and around those has a larger stress, the nodes in the places that are left out counted too) is taken: the stress has its
+///   largest value there and falls on every side, so it is a stress of the part;
+/// - a node that is no peak lies on a slope that leads into a place that is left out (every larger node outside was looked at before it). The stress of a singularity falls quickly with the distance, the
+///   stress of the part (a beam towards its held end) changes evenly. The largest stress is read in two bands farther from the singular curve, one and two reaches beyond the node (the largest value
+///   of a band: the stress on the surface, where a bent wall has it): the node is taken only when the rise over the last reach towards the curve is under 5 % of the stress or not more than twice
+///   the rise over the reach before it. Otherwise the node is in the band where the singularity lifts the stress, and it is passed over.
+///
+/// This is the reading of the hot spot stress of the literature on welded joints: the stress is read where the peak of the notch no longer shows, not at the edge of what is left out.
+fn believed_node(
+    mesh: &TetMesh,
+    vm: &[f64],
+    n_nodes: usize,
+    pieces: &[crate::singular::Piece],
+    zone: &crate::singular::Zone,
+    size: f64,
+) -> Option<(usize, bool)> {
+    let outside = |p: V3| zone.nearness(p) >= BELIEF_MARGIN;
+    let mut order: Vec<u32> = (0..n_nodes as u32)
+        .filter(|&i| vm[i as usize] > 0.0 && outside(mesh.nodes[i as usize]))
+        .collect();
+    if order.is_empty() {
+        return None;
+    }
+    order.sort_by(|a, b| vm[*b as usize].total_cmp(&vm[*a as usize]).then(a.cmp(b)));
+    if pieces.is_empty() {
+        return Some((order[0] as usize, false));
+    }
+    // node -> its elements
+    let mut start = vec![0u32; n_nodes + 1];
+    for t in &mesh.tets {
+        for &n in t.iter() {
+            start[n as usize + 1] += 1;
+        }
+    }
+    for i in 0..n_nodes {
+        start[i + 1] += start[i];
+    }
+    let mut fill = start.clone();
+    let mut tets_of = vec![0u32; start[n_nodes] as usize];
+    for (e, t) in mesh.tets.iter().enumerate() {
+        for &n in t.iter() {
+            tets_of[fill[n as usize] as usize] = e as u32;
+            fill[n as usize] += 1;
+        }
+    }
+    let ring = |i: usize| -> Vec<u32> {
+        let mut v: Vec<u32> = tets_of[start[i] as usize..start[i + 1] as usize]
+            .iter()
+            .flat_map(|&e| mesh.tets[e as usize].iter().copied())
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let is_peak = |i: usize| -> bool {
+        let first = ring(i);
+        if first.iter().any(|&j| vm[j as usize] > vm[i]) {
+            return false;
+        }
+        first
+            .iter()
+            .all(|&j| ring(j as usize).iter().all(|&k| vm[k as usize] <= vm[i]))
+    };
+    // how far a node is from the singular curves, in reaches, out to FAR of them (a zone of the same curves with a reach that is FAR times as long)
+    const FAR: f64 = 8.0;
+    let far_pieces: Vec<crate::singular::Piece> = pieces
+        .iter()
+        .map(|p| crate::singular::Piece {
+            wide: p.wide * FAR,
+            ..*p
+        })
+        .collect();
+    let far = crate::singular::Zone::new(&far_pieces, true);
+    // (reaches from the curve, the reach in mm); `None`: farther than FAR reaches from every curve
+    let from_curve = |p: V3| far.nearest(p).map(|(n, reach)| (n * FAR, reach / FAR));
+    // the nodes by cells
+    let cell = size.max(1e-9);
+    let key = |p: V3| {
+        [
+            (p[0] / cell).floor() as i64,
+            (p[1] / cell).floor() as i64,
+            (p[2] / cell).floor() as i64,
+        ]
+    };
+    let mut grid: std::collections::HashMap<[i64; 3], Vec<u32>> = std::collections::HashMap::new();
+    let mut reaches_of: Vec<f32> = Vec::new();
+    let debug = std::env::var_os("ROLIDIUM_BELIEF_DEBUG").is_some();
+    let mut first_slope: Option<usize> = None;
+    for (tested, &i) in order.iter().enumerate() {
+        let i = i as usize;
+        let p = mesh.nodes[i];
+        if is_peak(i) {
+            if debug {
+                eprintln!(
+                    "BELIEF peak {:.2} MPa at ({:.2}, {:.2}, {:.2}) after {tested} nodes on slopes",
+                    vm[i], p[0], p[1], p[2]
+                );
+            }
+            return Some((i, false));
+        }
+        let Some((d0, reach)) = from_curve(p) else {
+            // no peak, and far from every singular curve: the stress of the part, on its way up to a place that is left out
+            return Some((i, false));
+        };
+        if grid.is_empty() {
+            for (j, q) in mesh.nodes.iter().enumerate().take(n_nodes) {
+                grid.entry(key(*q)).or_default().push(j as u32);
+            }
+            reaches_of = vec![f32::NAN; n_nodes];
+        }
+        // the largest stress in the bands one and two reaches farther from the curve, among the nodes around this one
+        let mut band = [0.0f64; 2];
+        let mut found = [false; 2];
+        let radius = 2.75 * reach;
+        let (k, span) = (key(p), (radius / cell).ceil() as i64);
+        for dz in -span..=span {
+            for dy in -span..=span {
+                for dx in -span..=span {
+                    let Some(list) = grid.get(&[k[0] + dx, k[1] + dy, k[2] + dz]) else {
+                        continue;
+                    };
+                    for &j in list {
+                        let q = mesh.nodes[j as usize];
+                        let apart = len(sub(q, p));
+                        if apart > radius {
+                            continue;
+                        }
+                        if reaches_of[j as usize].is_nan() {
+                            reaches_of[j as usize] = from_curve(q).map_or(f32::MAX, |(n, _)| n as f32);
+                        }
+                        let more = reaches_of[j as usize] as f64 - d0;
+                        for (b, done) in found.iter_mut().enumerate() {
+                            let mid = (b + 1) as f64;
+                            if (more - mid).abs() <= 0.5 && apart <= (mid + 0.75) * reach {
+                                band[b] = band[b].max(vm[j as usize]);
+                                *done = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let v0 = vm[i];
+        let singular_rise = if found[0] {
+            let rise_near = v0 - band[0];
+            let rise_far = if found[1] {
+                (band[0] - band[1]).max(0.0)
+            } else {
+                0.0
+            };
+            rise_near > 0.05 * v0 && rise_near > 2.0 * rise_far
+        } else {
+            // the body ends within a reach beyond the node: nothing to compare with
+            false
+        };
+        if debug && tested < 40 {
+            eprintln!(
+                "BELIEF slope {:.2} MPa at ({:.2}, {:.2}, {:.2}), {:.2} reaches from the curve: one reach farther {:.2}, two {:.2} -> {}",
+                v0, p[0], p[1], p[2], d0, band[0], band[1],
+                if singular_rise { "the rise of a singularity, passed over" } else { "the rise of the part, taken" }
+            );
+        }
+        if !singular_rise {
+            return Some((i, true));
+        }
+        first_slope.get_or_insert(i);
+        // (a guard for a mesh where very many nodes lie on such slopes: the search ends with the largest of them, and the note says that it is at the edge)
+        if tested >= 50_000 {
+            break;
+        }
+    }
+    first_slope.map(|i| (i, true))
 }
 
 /// The places for a finer mesh (D123): the elements with the largest error of the stress (the estimate of Zienkiewicz and Zhu) outside the zones of the singularities, where more elements do not help; every one

@@ -735,6 +735,9 @@ impl App {
                 Vec2::new(135.0, rect.height() * 0.5),
             ));
         }
+        // (for the tests of the window: where every mark is on the model and on the screen)
+        let mut mark_probe: Vec<(bool, [f32; 3], [f32; 2], bool)> = Vec::new();
+        let eye = self.camera.eye();
         if let Some(v) = &self.analysis.view {
             let scale = self.analysis_scale(ctx);
             for m in &v.markers {
@@ -742,9 +745,18 @@ impl App {
                     + Vec3::from(v.surface.draw.movements[m.vertex]) * scale;
                 if let Some(s) = self.project(p, rect) {
                     taken.push(Rect::from_center_size(s, Vec2::splat(26.0)));
+                    // a mark on the side of the body that looks away from the eye
+                    let behind = Vec3::from(v.surface.draw.normals[m.vertex]).dot(eye - p) < 0.0;
+                    mark_probe.push((
+                        m.kind == MarkerKind::MinSafety,
+                        v.surface.draw.positions[m.vertex],
+                        [s.x, s.y],
+                        behind,
+                    ));
                 }
             }
         }
+        self.analysis.mark_probe = mark_probe;
         // the texts of the arrows
         if self.analysis.show_marks {
             let labels = self.analysis.labels.borrow().clone();
@@ -888,7 +900,22 @@ impl App {
                 continue;
             };
             let near = pointer.is_some_and(|p| p.distance(s) < 14.0);
+            // a yellow mark on the far side of the body (the end of a support under a plate) is drawn small and faint: it is not a place that is seen, and it must not look as if it lay on
+            // what is in front of it (the mark of the smallest safety in a bend above it)
+            let behind = Vec3::from(v.surface.draw.normals[m.vertex]).dot(eye - pos(m.vertex)) < 0.0;
             match m.kind {
+                MarkerKind::Singular if behind && !near => {
+                    let tri = [
+                        s + Vec2::new(0.0, -5.0),
+                        s + Vec2::new(4.5, 3.0),
+                        s + Vec2::new(-4.5, 3.0),
+                    ];
+                    painter.add(egui::Shape::convex_polygon(
+                        tri.to_vec(),
+                        egui::Color32::from_rgba_unmultiplied(255, 214, 40, 70),
+                        Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(40, 30, 0, 110)),
+                    ));
+                }
                 MarkerKind::MinSafety => {
                     painter.circle_stroke(s, 8.0, Stroke::new(2.5, crate::theme::rgb(255, 255, 255)));
                     painter.circle_stroke(s, 10.5, Stroke::new(1.5, crate::theme::rgb(20, 20, 20)));

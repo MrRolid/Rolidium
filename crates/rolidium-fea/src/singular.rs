@@ -281,6 +281,32 @@ impl Zone {
             .fold(f64::MAX, f64::min)
     }
 
+    /// The distance of `p` from the nearest singular piece in units of the reach of that piece, and that reach (`None` when no piece is near).
+    pub fn nearest(&self, p: V3) -> Option<(f64, f64)> {
+        let k = [
+            (p[0] / self.cell).floor() as i64,
+            (p[1] / self.cell).floor() as i64,
+            (p[2] / self.cell).floor() as i64,
+        ];
+        let list = self.grid.get(&k)?;
+        let mut best: Option<(f64, f64)> = None;
+        for (a, b, reach) in list {
+            let ab = sub(*b, *a);
+            let l2 = dot(ab, ab);
+            let t = if l2 > 0.0 {
+                (dot(sub(p, *a), ab) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let q = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+            let n = len(sub(p, q)) / reach.max(1e-12);
+            if best.is_none_or(|x| n < x.0) {
+                best = Some((n, *reach));
+            }
+        }
+        best
+    }
+
     pub fn contains(&self, p: V3) -> bool {
         let k = [
             (p[0] / self.cell).floor() as i64,
