@@ -2,8 +2,15 @@
 
 # Rolidium
 
-**Direct-modeling CAD for mechanical parts.**
-Push and pull faces instead of editing a feature tree, in the spirit of DesignSpark Mechanical and SpaceClaim. Today Rolidium models parts
+**Direct-modeling 3D CAD for mechanical parts, with a built-in static strength analysis (experimental) and a live MCP server for AI agents. For Linux and Windows.**
+
+* **Direct modeling:** push and pull the faces of the part instead of editing a feature tree.
+* **Strength analysis (experimental):** hold some faces, load others, and the program shows the stress on the body and says whether the part holds, with what safety and how accurate that number is. [More below](#strength-analysis-experimental).
+* **Live MCP for AI agents:** an assistant builds and measures the model in the running window while you watch. [docs/MCP-LIVE.md](docs/MCP-LIVE.md)
+
+Release candidate with the strength analysis: [0.5.0-rc.1](https://github.com/MrRolid/Rolidium/releases/tag/v0.5.0-rc.1).
+
+Rolidium works in the spirit of DesignSpark Mechanical and SpaceClaim. Today it models parts
 and exports STL and STEP (3D printing, input for manufacturing); CAM for CNC machines (toolpaths for milling) and output for laser cutting will come later.
 Written in Rust on the Open CASCADE geometry kernel, with an egui/wgpu interface. Free and open source under the AGPL-3.0.
 
@@ -12,7 +19,10 @@ Web: [rolidium.com](https://rolidium.com) · Support forum: [rolidium.com/forum]
 > **Status: alpha.** Rolidium is under active development and not ready for production work. Expect missing features, rough
 > edges and changes to the file format. Keep copies of important models (STEP export is a good archive format).
 
-![A flange modelled in Rolidium](docs/images/02-flange.png)
+| A part | The stress on a part |
+| --- | --- |
+| ![A flange modelled in Rolidium](docs/images/02-flange.png) | ![The map of the von Mises stress on the L-bracket of the examples under a load of 100 N, with its scale and the mark of the smallest safety factor](docs/images/analysis-stress-map.png) |
+| A flange modelled in Rolidium. | The strength analysis (experimental): the stress on a loaded bracket. |
 
 ## Download and install
 
