@@ -155,7 +155,7 @@ Select a body, hold some faces, load some faces, press **Calculate**: the window
 | The map of the von Mises stress | The panel: the verdict, the accuracy and the warning |
 | --- | --- |
 | ![The L-bracket of the examples under a load of 100 N: the map of the stress with its scale, the mark of the smallest safety factor and the yellow marks of the places where the stress cannot be believed](docs/images/analysis-stress-map.png) | ![The panel of the analysis after the calculation: the warning, the accuracy of the calculation, the state of the part, the load at which it yields and breaks, the meshes that were calculated and the places where the stress is not believed](docs/images/analysis-panel-verdict.png) |
-| The bracket with 100 N on the top of the wall, the plate held. | The part stays elastic; it yields at 8.5 times the load. |
+| The bracket with 100 N on the top of the wall, the plate held. | The part stays elastic; it yields at 8.9 times the load. |
 
 | The stress inside the body, on a section | Holds and loads on faces |
 | --- | --- |
