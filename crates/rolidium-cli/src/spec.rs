@@ -1071,12 +1071,13 @@ To change a hole later: `pull_face` on its round wall changes the diameter, `pul
     c(
         "spline",
         "sketch_spline",
-        "Draw a smooth curve through points in the current sketch, in one call: `points` x y for each, `closed` to join the last point to the first (a closed shape is a region that can be pulled, revolved or used as a profile of a loft or a sweep). \
+        "Draw a smooth curve through points in the current sketch, in one call: `points` x y for each, `closed` to join the last point to the first smoothly (a closed shape is a region that can be pulled, revolved or used as a profile of a loft or a sweep). \
+A closed shape with ONE sharp corner (a wing profile with a sharp trailing edge): give the point of the corner first and again as the last point; the curve is smooth everywhere else and closes at that point with a corner, with or without `closed` (`start_tangent` and `end_tangent` may set the two directions there). \
 The curve is made of circular arcs that meet with the same tangent at every point (no corner where the points are), so a cross-section of a fuselage or a canopy through 8 to 16 points is smooth and convex where the points are. The direction at a point is taken from its neighbours; for an open curve \
 `start_tangent` and `end_tangent` (a direction x y in the plane of the sketch) set how the curve leaves the first and arrives at the last point. Fewer points that follow the shape well are better than many that zigzag.",
         &[
             p("points", Kind::Nums, "x y for each point, in the order along the curve").word("points").items(4, 2000),
-            p("closed", Kind::Flag, "Join the last point to the first (at least three points)").opt().word("closed"),
+            p("closed", Kind::Flag, "Join the last point to the first smoothly (at least three points). When the last point is the first one again, the curve closes there with a sharp corner instead").opt().word("closed"),
             p("close_to_axis", Kind::Flag, "An open curve whose two ends lie on the plane of symmetry (the half of a symmetric section, for example the half of a fuselage): a straight line between the ends closes the shape, ready to be mirrored or lofted").opt().word("close_to_axis"),
             p("start_tangent", Kind::Nums, "Direction x y of the curve at the first point (open curve)").opt().word("start_tangent").items(2, 2),
             p("end_tangent", Kind::Nums, "Direction x y of the curve at the last point (open curve)").opt().word("end_tangent").items(2, 2),

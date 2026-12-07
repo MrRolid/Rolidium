@@ -264,6 +264,63 @@ impl MeshTree {
         out
     }
 
+    /// Triangles of this surface that are in contact with the other mesh (within `within` mm of it), at most `max` of them, taken evenly from all that there are. Their corners are
+    /// points of the surface of the body itself (the centre of a triangle of a curved face is not).
+    pub fn contact_triangles(&self, other: &MeshTree, within: f64, max: usize) -> Vec<[DVec3; 3]> {
+        let mut found: Vec<u32> = Vec::new();
+        if self.is_empty() || other.is_empty() {
+            return Vec::new();
+        }
+        let w2 = within * within;
+        let mut stack: Vec<(usize, usize)> = vec![(0, 0)];
+        while let Some((a, b)) = stack.pop() {
+            let (na, nb) = (self.nodes[a], other.nodes[b]);
+            if box_distance2(&na, &nb) > w2 {
+                continue;
+            }
+            match (na.count > 0, nb.count > 0) {
+                (true, true) => {
+                    for i in &self.order[na.start as usize..(na.start + na.count) as usize] {
+                        let t1 = &self.tris[*i as usize];
+                        let hit = other.order[nb.start as usize..(nb.start + nb.count) as usize]
+                            .iter()
+                            .any(|j| tri_distance2(t1, &other.tris[*j as usize]) <= w2);
+                        if hit {
+                            found.push(*i);
+                        }
+                    }
+                }
+                (false, true) => {
+                    stack.push((na.start as usize, b));
+                    stack.push((na.right as usize, b));
+                }
+                (true, false) => {
+                    stack.push((a, nb.start as usize));
+                    stack.push((a, nb.right as usize));
+                }
+                (false, false) => {
+                    if size(&na) >= size(&nb) {
+                        stack.push((na.start as usize, b));
+                        stack.push((na.right as usize, b));
+                    } else {
+                        stack.push((a, nb.start as usize));
+                        stack.push((a, nb.right as usize));
+                    }
+                }
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        let step = (found.len() as f64 / max.max(1) as f64).max(1.0);
+        let mut out = Vec::new();
+        let mut at = 0.0;
+        while (at as usize) < found.len() && out.len() < max {
+            out.push(self.tris[found[at as usize] as usize]);
+            at += step;
+        }
+        out
+    }
+
     /// The least distance to the other mesh (see [`MeshPair`]); the search stops as soon as a distance of at most `stop_at` is found, or two triangles cross.
     pub fn pair(&self, other: &MeshTree, cutoff: f64, stop_at: f64) -> MeshPair {
         let mut best = MeshPair {

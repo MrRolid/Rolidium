@@ -576,15 +576,18 @@ impl Solid {
     }
 
     /// How two solids lie to each other, for the check of collisions: the smallest distance (0 when they touch, overlap or one lies in the other) and, when the distance is 0 and
-    /// `want_shared` is set, the volume they share (0 when they only touch). It works on private copies and takes no lock, so it can run for many pairs at once on many threads.
-    pub fn relation(&self, other: &Solid, want_shared: bool) -> Result<(f64, f64)> {
+    /// `want_shared` is set, the volume they share (0 when they only touch; `None` when the kernel could not work out the common part, which is not "they share nothing"). It works
+    /// on private copies and takes no lock, so it can run for many pairs at once on many threads.
+    pub fn relation(&self, other: &Solid, want_shared: bool) -> Result<(f64, Option<f64>)> {
         let v = native::pair_relation(&self.shape, &other.shape, want_shared)?;
-        Ok((v[0], v[1]))
+        Ok((v[0], (v[1] >= 0.0).then_some(v[1])))
     }
 
-    /// The volume that two solids share (0 when they only touch), without measuring the distance first; private copies, no lock (many pairs at once on many threads).
-    pub fn shared_volume(&self, other: &Solid) -> Result<f64> {
-        Ok(native::pair_shared(&self.shape, &other.shape)?)
+    /// The volume that two solids share (0 when they only touch), without measuring the distance first; `None` when the kernel could not work out the common part. Private copies,
+    /// no lock (many pairs at once on many threads).
+    pub fn shared_volume(&self, other: &Solid) -> Result<Option<f64>> {
+        let v = native::pair_shared(&self.shape, &other.shape)?;
+        Ok((v >= 0.0).then_some(v))
     }
 
     /// The volume when it was worked out before (no kernel call), else `None`.

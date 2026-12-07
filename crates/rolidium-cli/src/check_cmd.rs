@@ -138,11 +138,85 @@ fn classify(distance: f64, shared: f64, scale: f64, clearance: f64) -> Option<(C
     if distance > 1e-6 {
         return Some((CollisionKind::Near, distance));
     }
-    if shared > 1e-7 * scale {
+    // (not a number: the bodies share volume, a point lies inside both, but the kernel could not measure how much)
+    if shared.is_nan() || shared > 1e-7 * scale {
         Some((CollisionKind::Overlap, shared))
     } else {
         Some((CollisionKind::Touch, 0.0))
     }
+}
+
+type Tree = (rolidium_kernel::meshdist::MeshTree, f64);
+
+/// Whether the kernel finds a point that lies strictly inside both bodies (then they share volume, whatever the calculation of the common part says). The points are taken next to the
+/// surface of one body where it is in contact with the other: 0.002 mm inside from the corners of the triangles of its mesh (the corners are points of the surface itself), from the
+/// corners moved a little towards the middle of the triangle (a corner on a sharp edge), and from the middle of the triangle (deeper by the deviation of the mesh). Two faces that lie
+/// exactly on each other give no such point: the points are inside one body and outside the other.
+fn common_point(a: &Solid, b: &Solid, ta: &Tree, tb: &Tree) -> bool {
+    const IN: f64 = 0.002;
+    let within = ta.1 + tb.1;
+    let probe = |x: &Solid, y: &Solid, tx: &Tree, ty: &Tree| -> bool {
+        for t in tx.0.contact_triangles(&ty.0, within, 6) {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+            if n == DVec3::ZERO {
+                continue;
+            }
+            let c = (t[0] + t[1] + t[2]) / 3.0;
+            let mut points = vec![c - n * (tx.1 + IN)];
+            for v in &t {
+                points.push(*v - n * IN);
+                points.push(*v + (c - *v).normalize_or_zero() * IN - n * IN);
+            }
+            for p in points {
+                if y.contains_point(p).unwrap_or(false) && x.contains_point(p).unwrap_or(false) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    probe(a, b, ta, tb) || probe(b, a, tb, ta)
+}
+
+/// The volume that two bodies in contact share: 0 when they only touch, not a number when they share volume and the kernel cannot measure it. `plain` is what the quick calculation
+/// of the common part gave when it was asked already (`Some(None)`: it failed); `inside`: the meshes say that one body reaches well into the other.
+///
+/// The quick calculation (on private copies, many pairs at once) is believed when it finds a common part. When it finds none or fails, a point that lies strictly inside both bodies
+/// is looked for; with such a point, or after a failure, the careful calculation of the merge is asked (0.5.0-rc.1 took a failure of the quick one for "nothing shared", and bodies
+/// with spline faces that cut into each other were told to touch).
+fn shared_checked(
+    a: &Solid,
+    b: &Solid,
+    trees: Option<(&Tree, &Tree)>,
+    plain: Option<Option<f64>>,
+    inside: bool,
+) -> Result<f64, rolidium_kernel::KernelError> {
+    let scale = a.volume().unwrap_or(0.0).min(b.volume().unwrap_or(0.0)).max(1e-9);
+    let enough = 1e-7 * scale;
+    let plain = match plain {
+        Some(p) => p,
+        None => a.shared_volume(b)?,
+    };
+    if let Some(v) = plain {
+        if v > enough {
+            return Ok(v);
+        }
+    }
+    let inside = inside || trees.is_some_and(|(ta, tb)| common_point(a, b, ta, tb));
+    if plain.is_some() && !inside {
+        return Ok(0.0);
+    }
+    match a.boolean_pieces(b, rolidium_kernel::BooleanOp::Common) {
+        Ok(pieces) => {
+            let v: f64 = pieces.iter().filter_map(|s| s.volume().ok()).sum();
+            if v > enough {
+                return Ok(v);
+            }
+        }
+        Err(rolidium_kernel::KernelError::Cancelled) => return Err(rolidium_kernel::KernelError::Cancelled),
+        Err(_) => {}
+    }
+    Ok(if inside { f64::NAN } else { 0.0 })
 }
 
 /// The collisions among the bodies `ids` of a document, without changing anything (no cache, no progress): see [`find_collisions_job`].
@@ -280,9 +354,10 @@ pub fn find_collisions_job(
         }
     }
     // the meshes of the bodies that are in the pairs to measure, with a tree of boxes over each (made once, kept for the next check while the body is the same)
+    // (the exact mode uses them too: for the points that tell an overlap from a touch when the kernel finds no common part)
     let mut trees: HashMap<usize, std::sync::Arc<(rolidium_kernel::meshdist::MeshTree, f64)>> =
         HashMap::new();
-    if mode == MODE_MESH {
+    {
         let mut wanted: Vec<usize> = todo
             .iter()
             .flat_map(|n| [candidates[*n].0, candidates[*n].1])
@@ -431,15 +506,36 @@ pub fn find_collisions_job(
                                     .any(|(c, n)| ta.0.contains(c - n * inward))
                         };
                         if lies_in || in_each_other {
-                            a.solid.shared_volume(&b.solid).map(|sh| (0.0, sh))
-                        } else if m.distance <= tol {
-                            Ok((0.0, 0.0))
+                            shared_checked(&a.solid, &b.solid, Some((&**ta, &**tb)), None, true)
+                                .map(|sh| (0.0, sh))
+                        } else if near_contact {
+                            // The surfaces are in contact and no point well inside one is in the other: they touch, or one cuts into the other by less than the meshes can tell
+                            // (a spar that sits 0.1 mm in a skin). Meshes that cross are measured by the kernel; meshes that only lie on each other (flat faces) are asked for a
+                            // point inside both first, so that hundreds of parts that sit on each other are not all measured.
+                            if m.crossing {
+                                shared_checked(&a.solid, &b.solid, Some((&**ta, &**tb)), None, false)
+                                    .map(|sh| (0.0, sh))
+                            } else if common_point(&a.solid, &b.solid, ta, tb) {
+                                shared_checked(&a.solid, &b.solid, None, None, true).map(|sh| (0.0, sh))
+                            } else {
+                                Ok((0.0, 0.0))
+                            }
                         } else {
                             Ok((m.distance, 0.0))
                         }
                     }
                     // exactly: the kernel measures the distance first and the shared volume only when they meet
-                    _ => a.solid.relation(&b.solid, true),
+                    (_, ta, tb) => a.solid.relation(&b.solid, true).and_then(|(d, plain)| {
+                        if d > 0.0 {
+                            Ok((d, 0.0))
+                        } else {
+                            let both = match (ta, tb) {
+                                (Some(ta), Some(tb)) => Some((&**ta, &**tb)),
+                                _ => None,
+                            };
+                            shared_checked(&a.solid, &b.solid, both, Some(plain), false).map(|sh| (0.0, sh))
+                        }
+                    }),
                 };
                 match measured_pair {
                     Ok((d, sh)) => {
@@ -558,6 +654,9 @@ impl Runner {
                     let (na, nb) = (self.body_label(p.a), self.body_label(p.b));
                     let (na, nb) = (na.min(nb), na.max(nb));
                     pairs.push(match p.kind {
+                        CollisionKind::Overlap if p.value.is_nan() => {
+                            json!({"a": na, "b": nb, "kind": "overlap", "overlap_mm3": null, "volume": "not measured: a point lies inside both bodies, but the kernel could not work out their common part"})
+                        }
                         CollisionKind::Overlap => {
                             json!({"a": na, "b": nb, "kind": "overlap", "overlap_mm3": round(p.value)})
                         }

@@ -619,22 +619,50 @@ std::shared_ptr<Shape> make_planar_face(std::array<double, 9> pl, rust::Slice<co
             size_t count = (size_t)prof[i + 1];
             i += 2;
             BRepBuilderAPI_MakeWire mw;
+            // The sketch takes two ends for one point when they are within 0.00001 mm (the ends of the arcs of a spline are worked out from a centre, a radius and an angle, each with its
+            // own rounding), the wire of the kernel only within 0.0000001 mm: a piece that starts within JOIN of the end of the piece before starts exactly there, and the last piece
+            // ends exactly where the first one starts. (Without this an outline of a spline with dense points failed now and then with "profile segments do not connect", and the same
+            // points moved by a few hundredths worked.)
+            const double JOIN = 2e-5;
+            gp_Pnt prev_end, first_start;
+            bool have_prev = false;
             for (size_t s = 0; s < count; ++s) {
                 if (i >= n_all) fail("malformed profile");
                 int kind = (int)prof[i];
+                const bool last = s + 1 == count;
+                // the start and the end of a piece, joined to its neighbours
+                auto joined = [&](gp_Pnt& a, gp_Pnt& b) {
+                    if (have_prev && a.Distance(prev_end) <= JOIN) a = prev_end;
+                    if (last && have_prev && b.Distance(first_start) <= JOIN) b = first_start;
+                };
                 TopoDS_Edge e;
+                gp_Pnt given_start;
                 if (kind == 1) {
                     if (i + 5 > n_all) fail("malformed profile");
                     gp_Pnt a = P(prof[i + 1], prof[i + 2]), b = P(prof[i + 3], prof[i + 4]);
+                    given_start = a;
+                    joined(a, b);
                     if (a.Distance(b) < 1e-9) fail("zero-length line in profile");
                     e = BRepBuilderAPI_MakeEdge(a, b);
                     i += 5;
                 } else if (kind == 2) {
                     if (i + 7 > n_all) fail("malformed profile");
                     gp_Pnt a = P(prof[i + 1], prof[i + 2]), m = P(prof[i + 3], prof[i + 4]), b = P(prof[i + 5], prof[i + 6]);
-                    GC_MakeArcOfCircle arc(a, m, b);
-                    if (!arc.IsDone()) fail("degenerate arc in profile");
-                    e = BRepBuilderAPI_MakeEdge(arc.Value());
+                    given_start = a;
+                    joined(a, b);
+                    // An arc that is as good as straight (it leaves its chord by less than the tolerance of the kernel, or its radius is above a kilometre) is a line: the circle through
+                    // three points that are nearly in a line is not known well, and its ends would not be where the points are.
+                    const double chord = a.Distance(b);
+                    if (chord < 1e-9) fail("zero-length arc in profile");
+                    const double rise = gp_Vec(a, m).Crossed(gp_Vec(a, b)).Magnitude() / chord;
+                    const double radius = rise > 0.0 ? chord * chord / (8.0 * rise) + rise / 2.0 : 1e300;
+                    if (rise < 1e-7 || radius > 1e6) {
+                        e = BRepBuilderAPI_MakeEdge(a, b);
+                    } else {
+                        GC_MakeArcOfCircle arc(a, m, b);
+                        if (!arc.IsDone()) fail("degenerate arc in profile");
+                        e = BRepBuilderAPI_MakeEdge(arc.Value());
+                    }
                     i += 7;
                 } else if (kind == 3) {
                     if (i + 4 > n_all) fail("malformed profile");
@@ -648,6 +676,8 @@ std::shared_ptr<Shape> make_planar_face(std::array<double, 9> pl, rust::Slice<co
                     const size_t np = kind == 4 ? 3 : 4;
                     TColgp_Array1OfPnt poles(1, (int)np);
                     for (size_t k = 0; k < np; ++k) poles.SetValue((int)k + 1, P(prof[i + 1 + 2 * k], prof[i + 2 + 2 * k]));
+                    given_start = poles.Value(1);
+                    joined(poles.ChangeValue(1), poles.ChangeValue((int)np));
                     if (poles.Value(1).Distance(poles.Value((int)np)) < 1e-9) fail("zero-length curve in profile");
                     Handle(Geom_BezierCurve) bc = new Geom_BezierCurve(poles);
                     BRepBuilderAPI_MakeEdge me(bc);
@@ -660,6 +690,8 @@ std::shared_ptr<Shape> make_planar_face(std::array<double, 9> pl, rust::Slice<co
                     if (np < 4 || (size_t)(i + 2 + 2 * np + (np - 1)) > n_all) fail("malformed profile");
                     TColgp_Array1OfPnt poles(1, np);
                     for (int k = 0; k < np; ++k) poles.SetValue(k + 1, P(prof[i + 2 + 2 * k], prof[i + 3 + 2 * k]));
+                    given_start = poles.Value(1);
+                    if (count > 1) joined(poles.ChangeValue(1), poles.ChangeValue(np));
                     const int nk = np - 1;
                     TColStd_Array1OfReal knots(1, nk);
                     TColStd_Array1OfInteger mults(1, nk);
@@ -675,8 +707,23 @@ std::shared_ptr<Shape> make_planar_face(std::array<double, 9> pl, rust::Slice<co
                 } else {
                     fail("unknown profile segment kind");
                 }
+                // where this piece starts and ends as the kernel made it
+                TopoDS_Vertex v0, v1;
+                TopExp::Vertices(e, v0, v1);
+                gp_Pnt e0 = v0.IsNull() ? gp_Pnt() : BRep_Tool::Pnt(v0), e1 = v1.IsNull() ? gp_Pnt() : BRep_Tool::Pnt(v1);
                 mw.Add(e);
-                if (!mw.IsDone()) fail("profile segments do not connect");
+                if (!mw.IsDone()) {
+                    // which pieces do not meet, and by how much (the points as they were given: what the person can look for in the sketch)
+                    const double gap = have_prev ? given_start.Distance(prev_end) : 0.0;
+                    char msg[320];
+                    snprintf(msg, sizeof msg,
+                             "profile segments do not connect: segment %zu of %zu starts %.3g mm from the end of segment %zu (ends closer than %.5f mm are joined; draw the pieces end to end, or use join_ends with max_gap above the gap)",
+                             s + 1, count, gap, s, JOIN);
+                    fail(msg);
+                }
+                if (!have_prev) first_start = e0;
+                prev_end = e1;
+                have_prev = true;
             }
             if (!mw.IsDone()) fail("empty profile loop");
             if (!mw.Wire().Closed()) fail("profile loop is not closed");
@@ -2462,6 +2509,35 @@ double solid_distance(const Shape& a, const Shape& b) {
 // The relation of two solids for the check of collisions: [distance (0 when they touch, overlap or one lies in the other), the volume they share (only when the distance is 0)].
 // It works on private copies of both shapes (made here, without the triangles), so many pairs can be measured at the same moment on many threads, whatever else other threads do with the
 // shared data of the bodies; it takes no lock.
+// The volume that two shapes share, or -1 when the kernel cannot work it out (the calculation of the common part fails with every tolerance that is tried): the caller must not take a failure
+// for "they share nothing". The exact calculation first; when it fails, again with a small tolerance (surfaces of splines that lie almost on each other).
+static double common_volume(const TopoDS_Shape& sa, const TopoDS_Shape& sb) {
+    for (double fuzzy : {0.0, 1e-5, 1e-4, 1e-3}) {
+        check_cancelled();
+        BRepAlgoAPI_Common alg;
+        TopTools_ListOfShape args, tools;
+        args.Append(sa);
+        tools.Append(sb);
+        alg.SetArguments(args);
+        alg.SetTools(tools);
+        alg.SetRunParallel(false);
+        if (fuzzy > 0.0) alg.SetFuzzyValue(fuzzy);
+        try {
+            alg.Build(progress());
+        } catch (const Standard_Failure&) {
+            check_cancelled();
+            continue;
+        }
+        check_cancelled();
+        if (alg.IsDone() && !alg.HasErrors() && !alg.Shape().IsNull()) {
+            GProp_GProps g;
+            BRepGProp::VolumeProperties(alg.Shape(), g);
+            return std::max(g.Mass(), 0.0);
+        }
+    }
+    return -1.0;
+}
+
 rust::Vec<double> pair_relation(const Shape& a, const Shape& b, bool want_shared) {
     return guarded_free("pair_relation", [&] {
         check_cancelled();
@@ -2481,28 +2557,14 @@ rust::Vec<double> pair_relation(const Shape& a, const Shape& b, bool want_shared
         rust::Vec<double> out;
         out.push_back(v);
         double shared = 0.0;
-        if (v == 0.0 && want_shared) {
-            BRepAlgoAPI_Common alg;
-            TopTools_ListOfShape args, tools;
-            args.Append(sa);
-            tools.Append(sb);
-            alg.SetArguments(args);
-            alg.SetTools(tools);
-            alg.SetRunParallel(false);
-            alg.Build(progress());
-            check_cancelled();
-            if (alg.IsDone() && !alg.HasErrors() && !alg.Shape().IsNull()) {
-                GProp_GProps g;
-                BRepGProp::VolumeProperties(alg.Shape(), g);
-                shared = g.Mass();
-            }
-        }
+        if (v == 0.0 && want_shared) shared = common_volume(sa, sb);
         out.push_back(shared);
         return out;
     });
 }
 
 // The volume that two solids share, without the distance (the check of collisions has found by the meshes that they cut through each other or lie one in the other). Private copies, no lock.
+// -1 when the kernel cannot work it out.
 double pair_shared(const Shape& a, const Shape& b) {
     return guarded_free("pair_shared", [&] {
         check_cancelled();
@@ -2510,22 +2572,7 @@ double pair_shared(const Shape& a, const Shape& b) {
         BRepBuilderAPI_Copy ca(a.s, true, false), cb(b.s, true, false);
         TopoDS_Shape sa = ca.Shape(), sb = cb.Shape();
         if (std::getenv("ROLIDIUM_COLLISION_LOG")) fprintf(stderr, "pair_shared: copy %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-        BRepAlgoAPI_Common alg;
-        TopTools_ListOfShape args, tools;
-        args.Append(sa);
-        tools.Append(sb);
-        alg.SetArguments(args);
-        alg.SetTools(tools);
-        alg.SetRunParallel(false);
-        alg.Build(progress());
-        check_cancelled();
-        double shared = 0.0;
-        if (alg.IsDone() && !alg.HasErrors() && !alg.Shape().IsNull()) {
-            GProp_GProps g;
-            BRepGProp::VolumeProperties(alg.Shape(), g);
-            shared = g.Mass();
-        }
-        return shared;
+        return common_volume(sa, sb);
     });
 }
 

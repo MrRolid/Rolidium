@@ -98,7 +98,12 @@ fn biarc(p0: DVec2, t0: DVec2, p1: DVec2, t1: DVec2) -> Option<(DVec2, Vec<Entit
     Some((j, vec![first, second]))
 }
 
-/// The arcs of the smooth curve through `points` (at least two; closed: the last joins the first). `start` and `end` give the direction of the curve at the first and the last point
+/// The first and the last point of a curve of four points or more are the same point: the curve closes on itself with a sharp corner there.
+pub fn ends_meet(points: &[DVec2]) -> bool {
+    points.len() >= 4 && points[0].distance(points[points.len() - 1]) < 1e-6
+}
+
+/// The arcs of the smooth curve through `points` (at least two; closed: the last joins the first smoothly; a last point that is the first one again closes the curve with a sharp corner). `start` and `end` give the direction of the curve at the first and the last point
 /// (not for a closed curve). Returns the entities and the number of spans that could not be made smooth (they are straight lines).
 #[allow(clippy::needless_range_loop)]
 pub fn spline_entities(
@@ -115,9 +120,19 @@ pub fn spline_entities(
             "a curve needs at least two points".into()
         });
     }
+    // the last point is the first one again: the curve comes back to its start and closes there with a sharp corner (the trailing edge of a profile). It is worked out as an open
+    // curve: nothing makes the two directions at that point the same.
+    let corner = ends_meet(points);
+    if n == 3 && points[0].distance(points[2]) < 1e-6 {
+        return Err(
+            "a curve that comes back to its first point needs at least three different points before it"
+                .into(),
+        );
+    }
+    let closed = closed && !corner;
     for i in 0..n {
         for j in i + 1..n {
-            if points[i].distance(points[j]) < 1e-6 && !(closed && i == 0 && j == n - 1) {
+            if points[i].distance(points[j]) < 1e-6 && !((closed || corner) && i == 0 && j == n - 1) {
                 return Err(format!("the points {} and {} are the same point", i + 1, j + 1));
             }
         }
@@ -169,7 +184,7 @@ pub fn spline_entities(
             tan[n - 1] = e.normalize();
         }
     } else if start.is_some() || end.is_some() {
-        return Err("a closed curve has no ends: the tangents at the ends are for an open curve".into());
+        return Err("a closed curve has no ends: the tangents at the ends are for an open curve (or for a curve that closes with a sharp corner: give its first point again as the last one)".into());
     }
     if tan.contains(&DVec2::ZERO) {
         return Err(
@@ -228,6 +243,10 @@ impl Runner {
         };
         let closed = w.contains(&"closed");
         let close_to_axis = w.contains(&"close_to_axis");
+        let corner = ends_meet(&points);
+        if corner && close_to_axis {
+            return Err("close_to_axis: the first and the last point are the same point; give the two ends of the curve".into());
+        }
         if closed && close_to_axis {
             return Err("give `closed` (the curve joins its own first point) or `close_to_axis` (an open curve closed by a straight line between its ends, which lie on the plane of symmetry), not both".into());
         }
@@ -256,7 +275,9 @@ impl Runner {
         }
         self.say(format!(
             "spline: {} through {} points, {n} arcs that meet with the same tangent{}",
-            if closed {
+            if corner {
+                "a closed curve with a sharp corner at its first point (the last point is the first one again)"
+            } else if closed {
                 "a closed curve"
             } else if close_to_axis {
                 "a curve closed by a straight line between its ends"
@@ -366,6 +387,39 @@ mod tests {
         assert!(spline_entities(&[DVec2::ZERO], false, None, None).is_err());
         assert!(spline_entities(&[DVec2::ZERO, DVec2::X], true, None, None).is_err());
         let e = spline_entities(&[DVec2::ZERO, DVec2::X, DVec2::X], false, None, None).unwrap_err();
+        assert!(e.contains("same point"), "{e}");
+    }
+
+    #[test]
+    fn a_curve_that_returns_to_its_first_point_closes_there_with_a_corner() {
+        let pts = [
+            DVec2::new(40.0, 0.0),
+            DVec2::new(20.0, 8.0),
+            DVec2::new(0.0, 0.0),
+            DVec2::new(20.0, -8.0),
+            DVec2::new(40.0, 0.0),
+        ];
+        for closed in [true, false] {
+            let (arcs, lines) = spline_entities(&pts, closed, None, None).unwrap();
+            assert_eq!(lines, 0);
+            let (s, d0, _, _) = end_of(&arcs[0]);
+            let (_, _, e, d1) = end_of(arcs.last().unwrap());
+            // it starts and ends at the same point, exactly
+            assert!(
+                s.distance(pts[0]) < 1e-12 && e.distance(pts[0]) < 1e-12,
+                "{s} {e}"
+            );
+            // with a corner: it leaves upwards to the left and arrives from below, the two directions are far from each other
+            assert!(d0.dot(d1) < 0.9, "leaves along {d0}, arrives along {d1}");
+            // and smooth at every point in between
+            for i in 1..arcs.len() {
+                let (_, _, e1, t1) = end_of(&arcs[i - 1]);
+                let (s0, t0, _, _) = end_of(&arcs[i]);
+                assert!(e1.distance(s0) < 1e-9 && t0.dot(t1) > 1.0 - 1e-9, "joint {i}");
+            }
+        }
+        // an inner point given twice is still refused
+        let e = spline_entities(&[pts[0], pts[1], pts[1], pts[2], pts[0]], true, None, None).unwrap_err();
         assert!(e.contains("same point"), "{e}");
     }
 }

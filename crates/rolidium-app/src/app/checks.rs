@@ -287,6 +287,7 @@ impl App {
                     };
                     let (na, nb) = (label(app, p.a), label(app, p.b));
                     let text = match p.kind {
+                        CollisionKind::Overlap if p.value.is_nan() => trf("{} and {}: overlap (the volume could not be measured)", &[na, nb]),
                         CollisionKind::Overlap => trf("{} and {}: overlap {} mm³", &[na, nb, format!("{:.1}", p.value)]),
                         CollisionKind::Touch => trf("{} and {}: touch", &[na, nb]),
                         CollisionKind::Near => trf("{} and {}: {} mm apart", &[na, nb, format!("{:.2}", p.value)]),
