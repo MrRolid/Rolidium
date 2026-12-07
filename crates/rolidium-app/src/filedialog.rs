@@ -15,6 +15,8 @@ pub enum Purpose {
     ImportStep,
     ImportStl,
     ExportStep,
+    /// The report of a strength analysis: a PDF, or Markdown.
+    ExportReport,
 }
 
 impl Purpose {
@@ -25,10 +27,14 @@ impl Purpose {
             Purpose::ImportStep => "Import STEP",
             Purpose::ImportStl => "Import STL or 3MF",
             Purpose::ExportStep => "Export STEP",
+            Purpose::ExportReport => "Export report",
         }
     }
     pub fn saving(self) -> bool {
-        matches!(self, Purpose::SaveAs | Purpose::ExportStep)
+        matches!(
+            self,
+            Purpose::SaveAs | Purpose::ExportStep | Purpose::ExportReport
+        )
     }
     /// File name extensions that are listed; the first one is added when saving.
     pub fn extensions(self) -> &'static [&'static str] {
@@ -36,6 +42,7 @@ impl Purpose {
             Purpose::Open | Purpose::SaveAs => &["rolidium"],
             Purpose::ImportStep | Purpose::ExportStep => &["step", "stp"],
             Purpose::ImportStl => &["stl", "3mf"],
+            Purpose::ExportReport => &["pdf", "md"],
         }
     }
     pub fn type_label(self) -> &'static str {
@@ -43,11 +50,12 @@ impl Purpose {
             Purpose::Open | Purpose::SaveAs => "Rolidium documents (*.rolidium)",
             Purpose::ImportStep | Purpose::ExportStep => "STEP files (*.step, *.stp)",
             Purpose::ImportStl => "STL and 3MF files (*.stl, *.3mf)",
+            Purpose::ExportReport => "Reports (*.pdf, *.md)",
         }
     }
     /// Documents are remembered separately from exported and imported exchange files.
     pub fn is_export(self) -> bool {
-        matches!(self, Purpose::ExportStep)
+        matches!(self, Purpose::ExportStep | Purpose::ExportReport)
     }
 }
 

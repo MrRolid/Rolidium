@@ -23,8 +23,9 @@ for t in "${TESTS[@]}"; do
   POINTS=$(sed -n 's/^# POINTS: *//p' "$py" | head -1)
   SCALE=$(sed -n 's/^# SCALE: *//p' "$py" | head -1)        # the scale of the interface (pixels per point), WINIT_X11_SCALE_FACTOR
   SCREEN=$(sed -n 's/^# SCREEN: *//p' "$py" | head -1)      # the size of the virtual screen, default 1280x800
-  SETTINGS=$(sed -n 's/^# SETTINGS: *//p' "$py" | head -1)  # more lines of settings.conf, name=value separated by spaces
+  SETTINGS=$(sed -n 's/^# SETTINGS: *//p' "$py" | head -1)  # more lines of settings.conf, name=value separated by spaces (@W@: the folder of the test)
   EXTRA=$(sed -n 's/^# ENV: *//p' "$py" | head -1)          # more environment variables for the program, NAME=value separated by spaces
+  APPARGS=$(sed -n 's/^# ARGS: *//p' "$py" | head -1)        # more arguments for the program, for example --window-size 1600x1080
   MODELFILE=$(sed -n 's/^# MODELFILE: *//p' "$py" | head -1)  # a file of the repository (the demos) that the fixture commands are then run on
   MODEL="$W/model.rolidium"
   if [ -n "${GUI_MODELFILE:-}" ]; then
@@ -45,14 +46,14 @@ for t in "${TESTS[@]}"; do
   fi
   echo "== $t"
   mkdir -p "$W/rolidium"; printf 'check_updates=no\nsound=false\nlanguage=en\n' > "$W/rolidium/settings.conf"
-  for kv in $SETTINGS; do echo "$kv" >> "$W/rolidium/settings.conf"; done
+  for kv in $SETTINGS; do echo "${kv//@W@/$W}" >> "$W/rolidium/settings.conf"; done   # @W@ is the folder of the test
   # the HOME is empty: no settings, no autosave from other runs
   xvfb-run -a -s "-screen 0 ${SCREEN:-1280x800}x24" bash -c "
     export HOME='$W' XDG_CONFIG_HOME='$W' XDG_STATE_HOME='$W/state' XDG_DATA_HOME='$W/data'
     export ROLIDIUM_APP_BIN='$BIN' ROLIDIUM_PROBE='$W/probe.json' ROLIDIUM_PROBE_POINTS='$POINTS' GUI_SHOTS='$SHOTS' ROLIDIUM_MODEL='$MODEL' ROLIDIUM_WORK='$W' ROLIDIUM_DROP='$W/drop.txt' ROLIDIUM_REAL_HOME='$HOME'
     ${SCALE:+export WINIT_X11_SCALE_FACTOR='$SCALE'}
     ${EXTRA:+export $EXTRA}
-    '$BIN' '$MODEL' >'$W/app.log' 2>&1 &
+    '$BIN' $APPARGS '$MODEL' >'$W/app.log' 2>&1 &
     APP=\$!
     for i in \$(seq 1 80); do [ -s '$W/probe.json' ] && break; sleep 0.25; done
     sleep 3

@@ -172,6 +172,10 @@ What it needs, besides the Linux and Windows build tools above:
   The script starts the tool with `--appimage-extract-and-run`, so FUSE is not needed.
 * Python 3 and zip.
 
+The files are named with the version as the program reports it (`rolidium_0.5.0-rc.2_amd64.deb`, `Rolidium-0.5.0-rc.2-x86_64.AppImage`), and `SHA256SUMS` names
+them so. The version *inside* the `.deb` follows the rules of Debian (`0.5.0~rc.2`: a release candidate is lower than its release); the name of the file has
+no tilde, because GitHub turns a tilde in the name of a release asset into a dot and the checksums would then name a file that nobody downloads.
+
 The `.deb` has `/usr/bin/rolidium` and links `rolidium-cli` and `rolidium-mcp`, the menu entry, the icons of the sizes 16 to 512 and the scalable one, the
 type `application/x-rolidium` (`*.rolidium`, with the same icons), a Debian `copyright` file and the licences of the third-party components in
 `/usr/share/doc/rolidium/`. It depends on `libc6 (>= 2.35)`, `libstdc++6 (>= 12)`, `libgcc-s1`, `libxkbcommon0` and `libx11-6` or `libwayland-client0`;

@@ -23,6 +23,21 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 
 (The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
 
+### Fixes from the tests of the candidate (D149 to D152)
+- **A step of the agent that fails leaves the document as it was.** A tool run as a job in the background (`background: true`) through the live window left an empty document when it failed, was cancelled or ran out of time, and a file opened afterwards was not shown (D149). The tests `mcp_document_kept.rs` and the window test t127.
+- **The stress that is believed is a peak of the part, not a place that is left out** (D150): the bracket held by the bottom of its plate gave its safety on the yellow mark of the end of the support, in the corner at the side face. It gives 16.3 MPa in the bend now (it was 16.4 MPa in the corner). The tests `believed_stress.rs` and the window test t128.
+- **`check_collisions` tells an overlap from a touch** for bodies that cut a little into each other, also with spline faces (D151); an overlap whose volume the kernel cannot work out is still reported as an overlap. The test `mcp_collision_splines.rs`.
+- **`make_planar_face`: the outline of a spline with dense points is always a face** (D152): ends of pieces within 0.00001 mm are joined, an arc that is as good as straight is a line, and "profile segments do not connect" names the segments and the gap. The tests `profile_join.rs` and `mcp_spline.rs`.
+- **`sketch_spline` closes with a sharp corner** when the last point is the first one again (a profile with a sharp trailing edge in one call).
+
+### The result at a glance, and the report (D153)
+- **The summary of a result is one block**, in the same order in the panel, in the text of `analyze`, in the answer of the MCP and in the report: the verdict on the part, the safety against yield, the largest stress that is believed and its place, the largest movement, the accuracy with its estimate (how much the last two meshes differ), the load at yield and at break, the material; then the notes (the places that are left out, another material than the body has, a thin wall) and the warning once. The rounds, the times and the long texts are under **Details**.
+- **Copy summary** puts the block into the clipboard.
+- **Export report (PDF)**: the button of the panel, `rolidium analyze <setup> --report <file.pdf>`, and the parameter `report` of the tool `analyze` (a file under the root directory of the server). A4 pages: the head (file, date, version), the warning, two pictures of the stress map with its scale, the setup, the summary, the table of the meshes, the places that are left out, the strain gauges. In the language of the program, with the letters put into the file. A name that ends with `.md` gives the same as Markdown with its pictures next to it.
+
+### Packages
+- The file of the `.deb` is named without a tilde (`rolidium_0.5.0-rc.2_amd64.deb`); the version inside it keeps the rules of Debian (`0.5.0~rc.2`). GitHub turns a tilde of an asset name into a dot, and `SHA256SUMS` then named a file that nobody downloads.
+
 ### The verification suite (D147)
 - `rolidium --verify [--level L0|L1|L2|L3] [--report <path>]` runs the cases of RLD-VER-001 and writes `target/verification/report.md`; the same cases are the tests `cargo test -p rolidium-cli --test verification`. The reference values are `tests/verification/reference_cases.toml` (203 values, as the document writes them).
 - L0 the formulas of the textbooks (`rolidium_fea::mech`), L1 the section of a body cut by the kernel (`Solid::section_inertia`), L2 the solver on the solid bars (T-01, B-01 to B-05, P-01) on three meshes with the convergence rule; what the solver cannot do yet is listed as ignored with the reason, L3 is outlook.

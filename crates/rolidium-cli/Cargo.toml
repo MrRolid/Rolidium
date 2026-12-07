@@ -24,10 +24,16 @@ rolidium-materials = { path = "../rolidium-materials" }
 rolidium-mesh = { path = "../rolidium-mesh" }
 rolidium-doc = { path = "../rolidium-doc" }
 rolidium-render = { path = "../rolidium-render" }
+rolidium-text = { path = "../rolidium-text" }
 glam.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true
+# the report of the strength analysis as a PDF: the writer of the file, the font put into it (only the glyphs that are used) and the compression of the streams
+pdf-writer = "0.15"
+subsetter = "0.2"
+ttf-parser = "0.25"
+flate2 = "1"
+png = "0.18"
 
 [dev-dependencies]
 zip.workspace = true
-png = "0.18"

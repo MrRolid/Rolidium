@@ -66,10 +66,12 @@ pub mod numbers;
 pub mod phases;
 pub mod picture_text;
 pub mod regions;
+pub mod report;
 pub mod soft;
 pub mod spec;
 pub mod spline_cmd;
 pub mod stl_scale;
+pub mod summary;
 pub mod verdict;
 pub mod verify;
 

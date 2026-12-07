@@ -78,6 +78,17 @@ pub static FAMILIES: [Family; 4] = [
     },
 ];
 
+impl Family {
+    /// The bytes of a face of the family (a TrueType file): the report of the strength analysis puts the glyphs it uses into its PDF.
+    pub fn face(&self, bold: bool) -> &'static [u8] {
+        if bold {
+            self.bold
+        } else {
+            self.regular
+        }
+    }
+}
+
 pub fn family(id: &str) -> Result<&'static Family, TextError> {
     FAMILIES
         .iter()

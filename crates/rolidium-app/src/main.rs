@@ -108,6 +108,13 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
         },
     };
     winconsole::attach();
+    // what these modes write to a file for a person (the report of the strength analysis) is in the language of the program: the one of the settings, or ROLIDIUM_LANGUAGE
+    let language = std::env::var("ROLIDIUM_LANGUAGE")
+        .ok()
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| settings::Settings::load().language);
+    i18n::set_language(&language);
+    rolidium_cli::summary::set_translator(i18n::trf);
     Some(match mode {
         "cli" => rolidium_cli::entry::cli(rest),
         "mcp" => rolidium_cli::entry::mcp(rest),
@@ -198,6 +205,8 @@ fn main() -> eframe::Result {
     ));
     let mut settings = settings::Settings::load();
     i18n::set_language(&settings.language);
+    // the report that an agent asks for through the live window is in the language of the window
+    rolidium_cli::summary::set_translator(i18n::trf);
     let backend = graphics::chosen_backend(&args, &settings.backend);
     if let Some(i) = args.iter().position(|a| a == "--diagnose") {
         let path = args

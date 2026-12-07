@@ -886,6 +886,29 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         let empty = Map::new();
         let obj = args.as_object().unwrap_or(&empty);
         self.runner.sync_numbers();
+        // the report as a file: only under the root directory, a PDF or Markdown
+        let mut obj = obj.clone();
+        if let Some(p) = obj.get("report").and_then(Value::as_str).map(str::to_string) {
+            match self.resolve_path(&p, &["pdf", "md"]) {
+                Ok(full) => {
+                    obj.insert("report_file".into(), Value::String(full));
+                }
+                Err(e) => {
+                    return ToolOutput {
+                        text: format!("report: {e}"),
+                        image: None,
+                        is_error: true,
+                    }
+                }
+            }
+        }
+        if let Some(f) = self.runner.file.as_ref().and_then(|f| f.file_name()) {
+            obj.insert(
+                "document_file".into(),
+                Value::String(f.to_string_lossy().to_string()),
+            );
+        }
+        let obj = &obj;
         let (result, timed_out) = {
             let obj = obj.clone();
             self.with_limit(move |r| crate::analyze::mcp_analyze(&*r, &obj))

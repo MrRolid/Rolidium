@@ -424,6 +424,23 @@ Before (the library alone, the same bracket at 1.5 mm, a load of 28): 1 thread 5
 
 **The ready files** of the cases that the panel can express are in `examples/verification/` (the table of what the document gives and what the program gives is in its README).
 
+### The stress that is believed is a peak of the part, the summary and the report (D150, D153; 0.5.0-rc.2)
+
+**Which stress is believed.** Among the nodes outside the places that are left out (1.5 reaches from every singular curve), from the largest stress down: a node that is a peak of the whole field is taken; a node on a slope that rises into a place that is left out is taken only when the rise is that of the part (even over two reaches: a beam towards its held end) and not that of the singularity (most of it in the last reach). The case that showed the fault, the bracket of the examples with the bottom of its plate held and 100 N along +X on the inner face of the wall (aluminium 6061-T6, the size chosen by the program):
+
+| mesh | elements | believed (MPa) | at (mm) | from the end of the support |
+|---|---|---|---|---|
+| 1 | 10 757 | 14.21 | (6.6, -26.7, 5.8) | 6.0 mm |
+| 2 | 12 672 | 14.66 | (7.0, -13.7, 5.5) | 5.6 mm |
+| 3 | 15 626 | 15.74 | (6.9, -15.1, 5.6) | 5.7 mm |
+| 4 | 30 804 | 16.31 | (7.4, -13.4, 5.3) | 5.4 mm |
+
+The largest stress of all in the last mesh is 16.36 MPa at (7.3, 0.0, 0.0), on the end of the support at the side face; it is not the one that is believed. The safety is 16.92 (it was 16.87 at the corner). The stress of the bend itself still rises with the meshes (the wall is 5 mm, the elements 3 mm): the accuracy line says by how much the last two differ (3.5 %).
+
+**The summary.** Every result starts with the same block: the verdict, the safety against yield, the largest stress that is believed and its place, the largest movement, the accuracy with its estimate, the load at yield and at break, the material; the notes; the warning. `rolidium analyze` prints it before the line `DETAILS`, the tool `analyze` of the MCP answers with it first, the panel shows it at the top of the part *Analysis*.
+
+**The report.** `rolidium analyze setup.txt --report result.pdf` (or `result.md`), the parameter `report` of the tool `analyze`, and the button *Export report (PDF)* of the panel write the report of the result: the head (the file, the date, the version of the program), the warning, two pictures of the stress map with its scale (the isometric view and the view from the front; from the window also the section when it is on), the setup (the material with its values, what is held, the loads with their units and directions, the size of the elements), the summary, the table of the meshes, the places that are left out and the strain gauges. It is in the language of the program (`ROLIDIUM_LANGUAGE=cs` for the command line).
+
 ## References (textbooks and papers; no source code of other programs was read)
 
 * O. C. Zienkiewicz, J. Z. Zhu, *A simple error estimator and adaptive procedure for practical engineering analysis*, Int. J. Numer. Methods Eng. 24 (1987), and *The superconvergent patch recovery and a posteriori error estimates*, Int. J. Numer. Methods Eng. 33 (1992).
@@ -432,6 +449,7 @@ Before (the library alone, the same bracket at 1.5 mm, a load of 28): 1 thread 5
 * O. C. Zienkiewicz, R. L. Taylor, *The Finite Element Method*, vol. 1 (the isoparametric elements, the tetrahedron with ten nodes, the integration).
 * G. Karypis, V. Kumar, *A fast and high quality multilevel scheme for partitioning irregular graphs*, SIAM J. Sci. Comput. 20 (1998) (METIS: the order of the unknowns); A. George, *Nested dissection of a regular finite element mesh*, SIAM J. Numer. Anal. 10 (1973); T. A. Davis, *Direct Methods for Sparse Linear Systems* (SIAM, 2006).
 * K.-J. Bathe, *Finite Element Procedures* (the formulation, the solution of the systems, the checks).
+* A. F. Hobbacher, *Recommendations for Fatigue Design of Welded Joints and Components* (International Institute of Welding), and E. Niemi, W. Fricke, S. J. Maddox, *Structural Hot-Spot Stress Approach to Fatigue Analysis of Welded Components* (the stress next to a notch is read where the peak of the notch no longer shows: the rule of D150 for the stress that is believed).
 * T. J. R. Hughes, *The Finite Element Method: Linear Static and Dynamic Finite Element Analysis* (the elements, the stress at nodes).
 * S. P. Timoshenko, J. N. Goodier, *Theory of Elasticity* (the thick-walled cylinder of Lame, the plate with a hole of Kirsch); W. D. Pilkey, D. F. Pilkey, *Peterson's Stress Concentration Factors* (the plate with a hole of a finite width).
 * J. Labelle, J. R. Shewchuk, *Isosurface Stuffing: Fast Tetrahedral Meshes with Good Dihedral Angles*, ACM Transactions on Graphics 26 (2007).

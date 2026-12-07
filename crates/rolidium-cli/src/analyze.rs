@@ -854,6 +854,30 @@ pub fn stress_image(a: &Analysis, view: &str, w: u32, h: u32) -> Vec<u8> {
 /// The same with the deformation drawn `exaggeration` times the size that is chosen so that it is seen (0: the part as it was). The colours go up to the stress that can be believed: a peak at the end of a
 /// support is shown in the colour of the top.
 pub fn stress_image_with(a: &Analysis, view: &str, w: u32, h: u32, exaggeration: f64) -> Vec<u8> {
+    let (mut rgba, notes, max) = stress_image_parts(a, view, w, h, exaggeration);
+    // the numbers of the scale and the marks are in the picture too (the soft renderer draws a plain bar: its own is covered by the better one)
+    crate::picture_text::draw_result_notes(
+        &mut rgba,
+        w as i32,
+        h as i32,
+        &scale_colors(),
+        max,
+        a.peak_is_singular,
+        &notes,
+    );
+    crate::picture_text::draw_disclaimer(&mut rgba, w as i32, h as i32, crate::verdict::DISCLAIMER);
+    rgba
+}
+
+/// The picture of the stress without anything written into it, the marks that belong to it (with their pixels) and the top of the scale (MPa): the report draws the scale and the
+/// marks itself, as sharp lines and letters.
+pub fn stress_image_parts(
+    a: &Analysis,
+    view: &str,
+    w: u32,
+    h: u32,
+    exaggeration: f64,
+) -> (Vec<u8>, Vec<crate::picture_text::Note>, f64) {
     // the deformation is shown larger than it is, so that it is seen: the largest movement is a twentieth of the size of the part
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];
@@ -908,20 +932,9 @@ pub fn stress_image_with(a: &Analysis, view: &str, w: u32, h: u32, exaggeration:
         }],
         ..Default::default()
     };
-    let mut rgba = crate::soft::render(&scene, &camera, w as usize, h as usize);
-    // the numbers of the scale and the marks are in the picture too (the soft renderer draws a plain bar: its own is covered by the better one)
+    let rgba = crate::soft::render(&scene, &camera, w as usize, h as usize);
     let notes = picture_notes(a, scale, &|p| project_pixel(&camera, p, w as i32, h as i32));
-    crate::picture_text::draw_result_notes(
-        &mut rgba,
-        w as i32,
-        h as i32,
-        &scale_colors(),
-        max,
-        a.peak_is_singular,
-        &notes,
-    );
-    crate::picture_text::draw_disclaimer(&mut rgba, w as i32, h as i32, crate::verdict::DISCLAIMER);
-    rgba
+    (rgba, notes, max)
 }
 
 /// The surface of a result for the window: the boundary of the mesh drawn as triangles (every triangle of six nodes as four, so that a round surface is round), the colour of every vertex from its von Mises
@@ -1163,10 +1176,12 @@ fn report_text(
     use std::fmt::Write;
     let m = &setup.material;
     let mut t = String::new();
-    let _ = writeln!(t, "Strength analysis (a prototype, linear, one material, ideal connections: an estimate, see docs/SIMULATION.md)");
+    // the summary first (the same block, in the same order, as in the panel of the window and in the report), the details after it
     if let Some(settled) = verdict {
-        t.push_str(&crate::verdict::verdict(a, setup, settled).text());
+        t.push_str(&crate::summary::summary(a, setup, settled, None, None).text(&crate::summary::english));
+        t.push_str("DETAILS\n");
     }
+    let _ = writeln!(t, "Strength analysis (a prototype, linear, one material, ideal connections: an estimate, see docs/SIMULATION.md)");
     let _ = writeln!(
         t,
         "Body: {body_name}. Material: {} (E {} MPa, nu {}, yield strength {} MPa, ultimate strength {} MPa; {})",
@@ -2226,6 +2241,7 @@ fn analyze_tail(
     solid: &rolidium_kernel::Solid,
     body_number: usize,
     body_name: &str,
+    body_material: Option<&str>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(String, Option<Vec<u8>>), String> {
     let size = sf.size.map_or_else(|| default_size(solid), Ok)?;
@@ -2260,11 +2276,19 @@ fn analyze_tail(
         },
         &|| rolidium_kernel::cancel_requested() || CANCEL.load(std::sync::atomic::Ordering::SeqCst),
     )?;
-    // the verdict first: the warning, the accuracy, what happens to the part, the multiples of the load
+    // the summary first: the verdict, the safety, the stress, the movement, the accuracy, the load at yield and at break, the material, the notes and the warning
     let mut text = match settled.levels.last() {
-        Some((_, a, s)) => crate::verdict::verdict(a, s, settled.settled).text(),
+        Some((_, a, s)) => crate::summary::summary(
+            a,
+            s,
+            settled.settled,
+            crate::summary::last_change(&settled.levels),
+            body_material,
+        )
+        .text(&crate::summary::english),
         None => String::new(),
     };
+    text.push_str("DETAILS\n");
     if let Ok(f) = forecast(solid, size) {
         text.push_str(&format!(
             "Forecast before the start: {} (elements of {} mm; the machine has {} physical cores{})\n",
@@ -2292,6 +2316,40 @@ fn analyze_tail(
             },
             seconds: started.elapsed().as_secs_f64(),
         });
+    }
+    // the report as a file (a PDF or Markdown), when it was asked for
+    if let Some(path) = args.get("report_file").and_then(|v| v.as_str()) {
+        let say: crate::summary::Say = &crate::summary::program_language;
+        let pictures = settled
+            .levels
+            .last()
+            .map(|l| crate::report::standard_pictures(&l.1, say))
+            .unwrap_or_default();
+        let report = crate::report::build(
+            crate::report::Source {
+                file: args.get("document_file").and_then(|v| v.as_str()).unwrap_or(""),
+                body: body_name,
+                program: &crate::report::program_version(),
+                levels: &settled.levels,
+                settled: settled.settled,
+                settling: crate::report::settling_line(&settled.text),
+                automatic_size: sf.size.is_none(),
+                body_material,
+                gauges: &sf.gauges,
+                pictures,
+                time: crate::report::now(),
+            },
+            say,
+        )?;
+        let written = crate::report::write(&report, Path::new(path), say)?;
+        text.push_str(&format!(
+            "REPORT: {}\n",
+            written
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     let (size_best, best, setup_best) = settled.levels.into_iter().last().unwrap();
     text.push_str(&report_text(&best, &setup_best, body_name, size_best, None));
@@ -2338,7 +2396,16 @@ pub fn mcp_analyze(
             .bodies()
             .get(sf.body.saturating_sub(1))
             .ok_or("The body of the saved setup is not in the document")?;
-        return analyze_tail(&sf, &body.solid, sf.body, &body.name, args);
+        // (a material that the person gave the body: a body without one has nothing to differ from)
+        let body_material = body.material.as_ref().map(|m| m.name.to_string());
+        return analyze_tail(
+            &sf,
+            &body.solid,
+            sf.body,
+            &body.name,
+            body_material.as_deref(),
+            args,
+        );
     }
     let body_n = args.get("body").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
     let id = runner.body_by_number(body_n)?;
@@ -2454,7 +2521,8 @@ pub fn mcp_analyze(
     if sf.loads.is_empty() {
         return Err("analyze needs `force` or `pressure`: something that loads the part".into());
     }
-    analyze_tail(&sf, solid, body_n, &body.name, args)
+    let body_material = body.material.as_ref().map(|m| m.name.to_string());
+    analyze_tail(&sf, solid, body_n, &body.name, body_material.as_deref(), args)
 }
 
 /// Runs the analysis of the setup file; `base` is the folder that the paths of the file are counted from. Returns the text of the result and the analysis.
@@ -2463,6 +2531,65 @@ pub fn run_setup(
     model: Option<&Path>,
     base: &Path,
     runner: &mut Runner,
+) -> Result<(String, Analysis), String> {
+    run_setup_report(setup_text, model, base, runner, None)
+}
+
+/// The report of the meshes `levels` of a document as a file (`report::write`); returns the line that says where it is.
+#[allow(clippy::too_many_arguments)]
+fn write_report(
+    path: &Path,
+    document: &Path,
+    body: &rolidium_doc::Body,
+    levels: &[(f64, Analysis, Setup)],
+    settled: Option<bool>,
+    settling: &str,
+    sf: &SetupFile,
+) -> Result<String, String> {
+    let say: crate::summary::Say = &crate::summary::program_language;
+    let pictures = levels
+        .last()
+        .map(|l| crate::report::standard_pictures(&l.1, say))
+        .unwrap_or_default();
+    let body_material = body.material.as_ref().map(|m| m.name.to_string());
+    let file = document
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let report = crate::report::build(
+        crate::report::Source {
+            file: &file,
+            body: &body.name,
+            program: &crate::report::program_version(),
+            levels,
+            settled,
+            settling: crate::report::settling_line(settling),
+            automatic_size: sf.size.is_none(),
+            body_material: body_material.as_deref(),
+            gauges: &sf.gauges,
+            pictures,
+            time: crate::report::now(),
+        },
+        say,
+    )?;
+    let written = crate::report::write(&report, path, say)?;
+    Ok(format!(
+        "REPORT: {}\n",
+        written
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+}
+
+/// `run_setup`, and the report of the result written to `report` (a PDF, or Markdown with `.md`).
+pub fn run_setup_report(
+    setup_text: &str,
+    model: Option<&Path>,
+    base: &Path,
+    runner: &mut Runner,
+    report_path: Option<&Path>,
 ) -> Result<(String, Analysis), String> {
     let sf = parse_setup(setup_text)?;
     let model_path: PathBuf =
@@ -2503,6 +2630,10 @@ pub fn run_setup(
         write_png(&path, &rgba, *w, *h)?;
         text.push_str(&format!("Picture of the von Mises stress on the deformed part (the movement is drawn larger than it is): {}\n", path.display()));
     }
+    if let Some(path) = report_path {
+        let levels = [(size, a.clone(), setup.clone())];
+        text.push_str(&write_report(path, &model_path, body, &levels, None, "", &sf)?);
+    }
     Ok((text, a))
 }
 
@@ -2511,6 +2642,8 @@ const HELP: &str = "rolidium analyze - strength analysis of a body (a prototype;
 USAGE:
     rolidium analyze <setup.txt>               the setup names the document (model file.rolidium)
     rolidium analyze <model.rolidium> <setup.txt>
+    rolidium analyze <setup.txt> --report <file.pdf>   also write the report of the result (a PDF on A4 pages; a name with .md: Markdown
+                                               with its pictures next to it), in the language of the program
     rolidium analyze --materials               the table of the materials
     rolidium analyze --example                 a setup file to start from (a beam)
 
@@ -2532,6 +2665,7 @@ fn run_setup_settled(
     model: Option<&Path>,
     base: &Path,
     runner: &mut Runner,
+    report_path: Option<&Path>,
 ) -> Result<String, String> {
     let sf = parse_setup(setup_text)?;
     let path: PathBuf = match (&sf.model, model) {
@@ -2546,6 +2680,10 @@ fn run_setup_settled(
     let (sz, a, s) = r.levels.last().ok_or("no result")?;
     let mut t = r.text.clone();
     t.push_str(&report_with(a, s, "Body", *sz, r.settled));
+    if let Some(p) = report_path {
+        let body = &runner.doc.bodies()[sf.body.max(1) - 1];
+        t.push_str(&write_report(p, &path, body, &r.levels, r.settled, &r.text, &sf)?);
+    }
     Ok(t)
 }
 
@@ -2573,7 +2711,26 @@ pub fn entry(args: Vec<String>) -> i32 {
             }
             0
         }
-        Some(first) => {
+        Some(_) => {
+            // `--report <file.pdf|file.md>`: the report of the result as a file
+            let mut args = args;
+            let report = match args.iter().position(|a| a == "--report") {
+                Some(i) if i + 1 < args.len() => {
+                    let p = PathBuf::from(args.remove(i + 1));
+                    args.remove(i);
+                    Some(p)
+                }
+                Some(_) => {
+                    eprintln!("--report needs the name of the file (a PDF, or Markdown with .md)");
+                    return 2;
+                }
+                None => None,
+            };
+            let Some(first) = args.first().cloned() else {
+                println!("{HELP}");
+                return 2;
+            };
+            let first = first.as_str();
             let (model, setup_path): (Option<PathBuf>, PathBuf) = if args.len() >= 2 {
                 (Some(PathBuf::from(first)), PathBuf::from(&args[1]))
             } else {
@@ -2593,7 +2750,8 @@ pub fn entry(args: Vec<String>) -> i32 {
                 .unwrap_or_else(|| PathBuf::from("."));
             let mut runner = Runner::new();
             if std::env::var_os("ROLIDIUM_SETTLE").is_some() {
-                return match run_setup_settled(&text, model.as_deref(), &base, &mut runner) {
+                return match run_setup_settled(&text, model.as_deref(), &base, &mut runner, report.as_deref())
+                {
                     Ok(t) => {
                         print!("{t}");
                         0
@@ -2604,7 +2762,7 @@ pub fn entry(args: Vec<String>) -> i32 {
                     }
                 };
             }
-            match run_setup(&text, model.as_deref(), &base, &mut runner) {
+            match run_setup_report(&text, model.as_deref(), &base, &mut runner, report.as_deref()) {
                 Ok((t, _)) => {
                     print!("{t}");
                     0

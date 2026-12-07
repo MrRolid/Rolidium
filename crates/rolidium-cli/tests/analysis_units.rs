@@ -79,8 +79,12 @@ fn twelve_kilonewtons_are_twelve_thousand_newtons_and_a_pressure_in_kpa_is_the_s
         json!({"material": "steel S235", "fix": "-x@0", "force": "+x@100 0 0 -1", "force_unit": "lbf"}),
     );
     assert!(e && t.contains("N, kN or MN"), "{t}");
-    // the verdict: the warning, the accuracy and the state of the part come first
-    assert!(n.starts_with("Experimental feature."), "{n}");
+    // the summary comes first: the verdict on the part, then the rows in their order, and the warning once
+    assert!(n.starts_with("RESULT: The part holds. Elastic range"), "{n}");
+    assert_eq!(n.matches("Experimental feature.").count(), 1, "{n}");
+    assert!(n.find("Safety against yield: ").unwrap() < n.find("Largest stress that is believed: ").unwrap());
+    assert!(n.find("Accuracy of the calculation: ").unwrap() < n.find("Yield at ").unwrap());
+    assert!(n.find("Yield at ").unwrap() < n.find("DETAILS").unwrap());
     assert!(n.contains("Accuracy of the calculation: not checked"), "{n}");
     assert!(n.contains("Yield at "), "{n}");
 }

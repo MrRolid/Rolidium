@@ -1305,6 +1305,7 @@ Answers with the largest stress (von Mises) and movement and where they are, the
             p("quick", Kind::Flag, "Solve once, without the check of settling").opt(),
             p("check_seconds", Kind::Num, "The time that the check of the settling may take, in seconds (default: five times what the first mesh took, at least 120)").unit("s").opt().range(1.0, 100000.0),
             p("image", Kind::Flag, "Return the picture of the stress map (default true; send false to skip it)").opt(),
+            p("report", Kind::Path, "Also write the report of the result as a file under the root directory: a PDF on A4 pages (name.pdf), or Markdown with its pictures next to it (name.md). The head with the file, the date and the version, the warning, two pictures of the stress map with its scale, the setup, the summary, the table of the meshes, the places that are left out and the strain gauges, in the language of the program. The answer names the files in a line that starts with `REPORT:`").opt(),
         ],
         changes: false,
         files: false,

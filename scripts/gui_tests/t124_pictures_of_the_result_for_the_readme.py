@@ -45,8 +45,9 @@ settle(1.5)
 a = probe()["analysis"]
 check(a["error"] is None and a["view_active"], f"the result is shown: {a['error']}")
 shot("01-readme-map")
-down()
-settle(0.8)
+# the panel has come to the summary of the result by itself
+a = probe()["analysis"]
+check(a["summary_rect"] is not None and a["summary"], "the summary of the result is in the panel")
 shot("02-readme-panel")
 key("y")
 settle(1.5)

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Rolid spol. s r.o.
 # SPDX-License-Identifier: AGPL-3.0-only
-# Makes rolidium_<version>_amd64.deb and Rolidium-<version>-x86_64.AppImage from the staged Linux tree of package.sh.
+# Makes rolidium_<file version>_amd64.deb and Rolidium-<file version>-x86_64.AppImage from the staged Linux tree of package.sh.
 # Usage: scripts/package-linux.sh <stage dir of the Linux package> <version> <out dir> [<version for the AppImage name>]
 # Needs dpkg-deb and fakeroot (the .deb) and appimagetool (the AppImage; a copy in ~/.local/bin, see BUILDING.md). No root is needed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-STAGE=${1:?stage dir}; VERSION=${2:?version of the deb}; OUT=${3:?out dir}; FVER=${4:-$VERSION}   # FVER: the version in the name of the AppImage
+STAGE=${1:?stage dir}; VERSION=${2:?version of the deb}; OUT=${3:?out dir}; FVER=${4:-$VERSION}   # FVER: the version in the names of the files of the .deb and of the AppImage (no tilde)
 mkdir -p "$OUT"
 SIZES="16 24 32 48 64 128 256 512"
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
@@ -68,7 +68,9 @@ Description: Direct modeling CAD (Alpha)
  The program is one file. The window needs a graphics driver with Vulkan or OpenGL 3.3 (without one it draws by software, slowly).
 CTRL
 install -m 0755 assets/linux/postinst assets/linux/postrm "$DEB/DEBIAN/"
-DEBFILE="$OUT/rolidium_${VERSION}_amd64.deb"
+# The name of the file has the version of the other packages (hyphens: 0.5.0-rc.2), not the version of the package inside it (0.5.0~rc.2): GitHub turns a tilde in the name of a
+# release asset into a dot, and the checksums would then name a file that nobody downloads. The field Version of the package keeps the tilde, as Debian orders versions.
+DEBFILE="$OUT/rolidium_${FVER}_amd64.deb"
 fakeroot dpkg-deb --root-owner-group -Zxz -z9 --build "$DEB" "$DEBFILE" >/dev/null
 echo "$DEBFILE"
 if command -v lintian >/dev/null 2>&1; then lintian --no-tag-display-limit "$DEBFILE" || true; else echo "(lintian is not installed: the .deb was not checked by it)"; fi

@@ -5,7 +5,7 @@
 # Rolidium-<version>-x86_64.AppImage, rolidium-<version>-windows-x86_64.zip, rolidium-demos-<version>.zip and SHA256SUMS for all of them.
 # One command: scripts/package.sh [release|dev]
 #   release  into dist/release/ (or the directory in PACKAGE_RELEASE_DIR, for example dist/release-0.3.2), only from a clean checkout of exactly the tag v<version> (the program then reports "<version>"); it refuses otherwise.
-#   dev      into dist/dev/, any commit; the files are named <version>-dev.<N>.g<commit> (N = git rev-list --count HEAD; the .deb is <version>~dev.<N>.g<commit>, lower than the release and higher than the build before) and the program reports "<version>-dev.<N> <commit>".
+#   dev      into dist/dev/, any commit; the files are named <version>-dev.<N>.g<commit> (N = git rev-list --count HEAD; the version inside the .deb is <version>~dev.<N>.g<commit>, lower than the release and higher than the build before; its file is named like the others, without a tilde) and the program reports "<version>-dev.<N> <commit>".
 #   (no argument: release when HEAD is exactly the tag, dev otherwise.) dist/release/ is never touched by a dev build.
 # Needs the Linux build tools, the Windows cross-build tools (docs/WINDOWS.md), dpkg-deb + fakeroot and appimagetool (BUILDING.md), and the demos
 # built by examples/demos/build-all.sh (target/demos). Set ALLOW_DIRTY=1 to package an uncommitted tree.
@@ -19,7 +19,8 @@ hash=$(git rev-parse --short=7 HEAD)
 count=$(git rev-list --count HEAD)
 clean=yes; [ -n "$(git status --porcelain --untracked-files=no)" ] && clean=no
 exact=no; [ "$(git describe --exact-match --tags HEAD 2>/dev/null || true)" = "v$version" ] && [ $clean = yes ] && exact=yes
-# the version of the .deb: a release candidate 0.5.0-rc.1 is 0.5.0~rc.1 (lower than 0.5.0, so the release replaces it; a hyphen would start the Debian revision)
+# the version inside the .deb: a release candidate 0.5.0-rc.1 is 0.5.0~rc.1 (lower than 0.5.0, so the release replaces it; a hyphen would start the Debian revision).
+# The NAME of the file has no tilde (rolidium_0.5.0-rc.1_amd64.deb): GitHub changes a tilde in the name of a release asset into a dot, and SHA256SUMS must name the files as they are downloaded.
 debbase=${version//-rc./~rc.}
 mode=${1:-auto}
 [ "$mode" = auto ] && { [ $exact = yes ] && mode=release || mode=dev; }
@@ -80,7 +81,7 @@ EOF
 # only the packages and checksums of this script are replaced; other files in the folder (a dev folder may hold the user's own files) stay
 mkdir -p "$OUT"
 if [ "$mode" = dev ]; then
-  find "$OUT" -maxdepth 1 -type f \( -name 'rolidium-*-dev.*' -o -name 'Rolidium-*-dev.*' -o -name 'rolidium_*~dev.*' -o -name SHA256SUMS \) -delete
+  find "$OUT" -maxdepth 1 -type f \( -name 'rolidium-*-dev.*' -o -name 'Rolidium-*-dev.*' -o -name 'rolidium_*~dev.*' -o -name 'rolidium_*-dev.*' -o -name SHA256SUMS \) -delete
   rm -rf "$OUT/antivirus"
 else
   rm -rf "$OUT" && mkdir -p "$OUT"
@@ -109,5 +110,5 @@ scripts/package-demos.sh
 # ---- the text for reporting a false alarm to antivirus vendors
 scripts/make-antivirus-text.sh
 # ---- checksums of everything
-(cd "$OUT" && rm -f SHA256SUMS && sha256sum rolidium-"$fver"-linux-x86_64.tar.gz rolidium_"$debver"_amd64.deb Rolidium-"$fver"-x86_64.AppImage \
+(cd "$OUT" && rm -f SHA256SUMS && sha256sum rolidium-"$fver"-linux-x86_64.tar.gz rolidium_"$fver"_amd64.deb Rolidium-"$fver"-x86_64.AppImage \
     rolidium-"$fver"-windows-x86_64.zip rolidium-demos-"$fver".zip | tee SHA256SUMS)

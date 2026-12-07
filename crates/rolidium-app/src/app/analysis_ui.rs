@@ -384,6 +384,14 @@ pub struct AnalysisUi {
     pub(super) show_result: bool,
     pub(super) swing: bool,
     pub(super) show_marks: bool,
+    /// The summary of the result was not shown yet since it arrived: the panel scrolls to it once.
+    pub(super) summary_scroll: bool,
+    /// The lines of the summary as they are shown (for "Copy summary" and for the tests of the window).
+    pub(super) summary_lines: Vec<String>,
+    /// Where the block of the summary is in the window (left, top, right, bottom).
+    pub(super) summary_rect: Option<[f32; 4]>,
+    /// What the last export of the report said (the file, or why it could not be written).
+    pub(super) report_note: Option<(String, bool)>,
     /// The marks of the last frame for the tests of the window: the mark of the smallest safety or not, where it is on the model and on the screen.
     pub(super) mark_probe: Vec<(bool, [f32; 3], [f32; 2], bool)>,
     pub(super) sent_serial: u64,
@@ -437,6 +445,10 @@ impl Default for AnalysisUi {
             show_result: true,
             swing: false,
             show_marks: true,
+            summary_scroll: false,
+            summary_lines: Vec::new(),
+            summary_rect: None,
+            report_note: None,
             mark_probe: Vec::new(),
             sent_serial: 0,
             next_serial: 0,
@@ -842,6 +854,8 @@ impl App {
             drawn: -1.0,
             texture: None,
         });
+        self.analysis.summary_scroll = true;
+        self.analysis.report_note = None;
         self.analysis_make_view(id, &a);
     }
 
@@ -1001,6 +1015,8 @@ impl App {
                     s.seconds = secs;
                     s.drawn = -1.0;
                 }
+                self.analysis.summary_scroll = true;
+                self.analysis.report_note = None;
                 self.set_status("The strength analysis is done", false);
             }
             Ok(Err(e)) => {
@@ -1878,6 +1894,9 @@ impl App {
             "stale": self.analysis_stale(),
             "swing": a.swing,
             "markers": a.view.as_ref().map_or(0, |v| v.markers.len()),
+            "summary": a.summary_lines,
+            "summary_rect": a.summary_rect,
+            "report_note": a.report_note.as_ref().map(|(t, bad)| json!({"text": t, "error": bad})),
             "marks": a.mark_probe.iter().map(|(safety, at, screen, behind)| json!({
                 "kind": if *safety { "safety" } else { "singular" },
                 "at": at,
@@ -1920,6 +1939,8 @@ impl App {
             .default_open(false)
             .show(ui, |ui| {
                 let busy = self.analysis.job.is_some();
+                // the summary of the result: one block, at the top, with everything that matters
+                self.analysis_summary_ui(ui);
                 // the material: the one of the body unless another is chosen here
                 let materials = rolidium_materials::all();
                 let body_material = {
@@ -2309,6 +2330,245 @@ impl App {
         self.probe_widget("analysis_header", header.header_response.rect);
     }
 
+    /// The summary of the result: one framed block at the top of the part Analysis with everything that matters, always in the same order (the verdict in large letters and its
+    /// colour, the safety against yield, the largest stress that is believed and its place, the largest movement, the accuracy with its estimate, the load at yield and at break,
+    /// the material), then the notes and the warning, and the buttons that copy the summary and export the report.
+    fn analysis_summary_ui(&mut self, ui: &mut egui::Ui) {
+        use rolidium_cli::summary::{self, Tone};
+        let sum = {
+            let Some(s) = &self.analysis.shown else {
+                self.analysis.summary_lines.clear();
+                self.analysis.summary_rect = None;
+                return;
+            };
+            let Some((_, a, setup)) = s.settled.levels.last() else {
+                self.analysis.summary_lines.clear();
+                self.analysis.summary_rect = None;
+                return;
+            };
+            let body_material = self
+                .doc
+                .bodies()
+                .iter()
+                .find(|b| b.name == s.body_name)
+                .map(|b| b.material_or_default().name.to_string());
+            summary::summary(
+                a,
+                setup,
+                s.settled.settled,
+                summary::last_change(&s.settled.levels),
+                body_material.as_deref(),
+            )
+        };
+        let say: summary::Say = &trf;
+        let plain = ui.visuals().text_color();
+        let color = |t: Tone| match t {
+            Tone::Good => crate::theme::rgb(120, 220, 130),
+            Tone::Warn => crate::theme::rgb(240, 200, 110),
+            Tone::Bad => crate::theme::rgb(255, 120, 90),
+            Tone::Plain => plain,
+        };
+        let lines = sum.lines(say);
+        let (mut copy, mut export) = (None, None);
+        let note = self.analysis.report_note.clone();
+        let frame = egui::Frame::group(ui.style())
+            .stroke(Stroke::new(1.5, color(sum.tone)))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                let width = ui.available_width();
+                ui.set_width(width);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(sum.headline.say(say))
+                            .size(21.0)
+                            .strong()
+                            .color(color(sum.tone)),
+                    )
+                    .wrap(),
+                );
+                ui.add(egui::Label::new(sum.state_line.say(say)).wrap());
+                ui.add_space(3.0);
+                let label_w = (width * 0.38).clamp(110.0, 190.0);
+                for r in &sum.rows {
+                    ui.horizontal_top(|ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(label_w, 0.0),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |ui| {
+                                ui.set_width(label_w);
+                                ui.add(egui::Label::new(egui::RichText::new(r.label.say(say)).weak()).wrap());
+                            },
+                        );
+                        ui.vertical(|ui| {
+                            ui.set_max_width((width - label_w - 10.0).max(80.0));
+                            let mut text = egui::RichText::new(r.value.say(say)).color(color(r.tone));
+                            if r.key == "safety" {
+                                text = text.strong();
+                            }
+                            ui.add(egui::Label::new(text).wrap());
+                        });
+                    });
+                }
+                if !sum.notes.is_empty() {
+                    ui.add_space(3.0);
+                    for n in &sum.notes {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("\u{2022} {}", n.say(say)))
+                                    .small()
+                                    .color(crate::theme::rgb(240, 200, 110)),
+                            )
+                            .wrap(),
+                        );
+                    }
+                }
+                ui.add_space(2.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(tr(rolidium_cli::verdict::DISCLAIMER))
+                            .small()
+                            .weak(),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    let c = ui
+                        .button(tr("Copy summary"))
+                        .on_hover_text(tr("Puts the summary into the clipboard as text"));
+                    if c.clicked() {
+                        ui.ctx().copy_text(lines.join("\n"));
+                    }
+                    copy = Some((c.rect, c.clicked()));
+                    let e = ui
+                        .button(tr("Export report (PDF)"))
+                        .on_hover_text(tr("Writes the report of this result as a PDF on A4 pages (a name that ends with .md gives Markdown): the pictures, the setup, this summary, the meshes and the places that are left out"));
+                    export = Some((e.rect, e.clicked()));
+                });
+                if let Some((text, bad)) = &note {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).small().color(if *bad {
+                            crate::theme::rgb(240, 120, 110)
+                        } else {
+                            crate::theme::rgb(120, 220, 130)
+                        }))
+                        .wrap(),
+                    );
+                }
+            });
+        // the result has just arrived: the panel shows its summary
+        if std::mem::take(&mut self.analysis.summary_scroll) {
+            ui.scroll_to_rect(frame.response.rect, Some(egui::Align::TOP));
+        }
+        self.probe_widget("analysis_summary", frame.response.rect);
+        let r = frame.response.rect;
+        self.analysis.summary_rect = Some([r.min.x, r.min.y, r.max.x, r.max.y]);
+        self.analysis.summary_lines = lines;
+        if let Some((rect, clicked)) = copy {
+            self.probe_widget("analysis_copy_summary", rect);
+            if clicked {
+                self.set_status("The summary is in the clipboard", false);
+            }
+        }
+        if let Some((rect, clicked)) = export {
+            self.probe_widget("analysis_export_report", rect);
+            if clicked {
+                let name = match &self.file_path {
+                    Some(p) => format!(
+                        "{}-report.pdf",
+                        p.file_stem()
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    ),
+                    None => "report.pdf".to_string(),
+                };
+                self.file_dialog =
+                    Some(self.new_file_dialog(crate::filedialog::Purpose::ExportReport, &name));
+            }
+        }
+    }
+
+    /// Writes the report of the result that is shown to `path` (a PDF, or Markdown when the name ends with `.md`), in the language of the program.
+    pub(super) fn analysis_export_report(&mut self, path: std::path::PathBuf) {
+        let say: rolidium_cli::summary::Say = &trf;
+        let result = (|| -> Result<Vec<std::path::PathBuf>, String> {
+            let s = self
+                .analysis
+                .shown
+                .as_ref()
+                .ok_or("There is no result to report")?;
+            let (_, a, _) = s.settled.levels.last().ok_or("There is no result to report")?;
+            let mut pictures = rolidium_cli::report::standard_pictures(a, say);
+            let file = self
+                .file_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let body_material = self
+                .doc
+                .bodies()
+                .iter()
+                .find(|b| b.name == s.body_name)
+                .map(|b| b.material_or_default().name.to_string());
+            let gauges: Vec<rolidium_fea::Gauge> = self
+                .analysis
+                .saved
+                .gauges
+                .iter()
+                .map(|g| rolidium_fea::Gauge {
+                    at: g.at,
+                    dir: Some(g.dir),
+                })
+                .collect();
+            Ok((
+                rolidium_cli::report::Source {
+                    file: &file,
+                    body: &s.body_name,
+                    program: &crate::version_string(),
+                    levels: &s.settled.levels,
+                    settled: s.settled.settled,
+                    settling: rolidium_cli::report::settling_line(&s.settled.text),
+                    automatic_size: self.analysis.saved.size.trim().is_empty(),
+                    body_material: body_material.as_deref(),
+                    gauges: &gauges,
+                    pictures: std::mem::take(&mut pictures),
+                    time: rolidium_cli::report::now(),
+                },
+                (),
+            ))
+            .and_then(|(src, ())| rolidium_cli::report::build(src, say))
+            .and_then(|mut report| {
+                // the section, when it is on: the view of the window as it is, with the cut coloured by the stress inside the body
+                if self.view_clip().is_some() && self.analysis_active() {
+                    if let Ok(png) = self.live_snapshot(1100, 780) {
+                        if let Ok(p) = rolidium_cli::report::picture_from_png(
+                            &tr(rolidium_cli::report::PICTURE_SECTION),
+                            &png,
+                        ) {
+                            report.pictures.push(p);
+                        }
+                    }
+                }
+                rolidium_cli::report::write(&report, &path, say)
+            })
+        })();
+        match result {
+            Ok(files) => {
+                let text = trf(
+                    "The report was written: {}",
+                    &[files.first().map(|p| p.display().to_string()).unwrap_or_default()],
+                );
+                self.analysis.report_note = Some((text.clone(), false));
+                self.set_status(text, false);
+            }
+            Err(e) => {
+                self.analysis.report_note = Some((tr(&e), true));
+                self.set_status(tr(&e), true);
+            }
+        }
+    }
+
     fn analysis_result(&mut self, ui: &mut egui::Ui) {
         let stale = self.analysis_stale();
         let gauges_now = self.analysis.saved.gauges.clone();
@@ -2346,253 +2606,11 @@ impl App {
         if recalc {
             self.analysis.recalc = true;
         }
-        // the warning stays at the result, and what the result says in words (the accuracy of the calculation apart from what happens to the part)
-        ui.colored_label(
-            crate::theme::rgb(255, 214, 120),
-            tr(rolidium_cli::verdict::DISCLAIMER),
-        );
-        if let Some((_, a, setup)) = s.settled.levels.last() {
-            use rolidium_cli::verdict::{verdict, PartState};
-            let v = verdict(a, setup, s.settled.settled);
-            let acc_color = match s.settled.settled {
-                Some(true) => crate::theme::rgb(120, 220, 130),
-                _ => crate::theme::rgb(240, 200, 110),
-            };
-            ui.colored_label(acc_color, tr(v.accuracy));
-            let state_color = match v.state {
-                PartState::Elastic => crate::theme::rgb(120, 220, 130),
-                PartState::Yields => crate::theme::rgb(240, 200, 110),
-                PartState::Breaks => crate::theme::rgb(255, 120, 90),
-            };
-            ui.colored_label(state_color, tr(v.state_line()));
-            let (pattern, args) = v.multiples();
-            ui.label(trf(pattern, &args));
-            if v.linear_note() {
-                ui.weak(tr(rolidium_cli::verdict::LINEAR_NOTE));
-            }
-        }
         ui.horizontal(|ui| {
             ui.label(tr("Deformation"));
             let r = ui.add(egui::Slider::new(&mut s.exaggeration, 0.0..=3.0).show_value(false));
             slider = Some(r.rect);
         });
-        let believed = if a.peak_is_singular {
-            a.max_von_mises_away
-        } else {
-            a.max_von_mises
-        };
-        ui.label(trf(
-            "Largest stress {} MPa, largest movement {} mm",
-            &[format!("{believed:.1}"), format!("{:.3}", a.max_displacement)],
-        ));
-        // the material with its values: the table of the program, not a guess
-        if let Some((_, _, setup)) = s.settled.levels.last() {
-            let m = &setup.material;
-            ui.weak(trf(
-                "Material {}: modulus {} MPa, yield strength {} MPa, ultimate strength {} MPa",
-                &[
-                    m.name.to_string(),
-                    format!("{:.0}", m.e),
-                    format!("{:.0}", m.yield_strength),
-                    format!("{:.0}", m.ultimate),
-                ],
-            ));
-        }
-        // the material of the result is not the one of the body: said clearly (the safety is that of the material that is shown here)
-        let used = s.settled.levels.last().map(|l| l.2.material.name.clone());
-        let body_name = s.body_name.clone();
-        let body_material = self
-            .doc
-            .bodies()
-            .iter()
-            .find(|b| b.name == body_name)
-            .map(|b| b.material_or_default().name.to_string());
-        // the same material under another name (the preset "steel" is "steel S235" of the table) is not a difference
-        let canon = |n: String| rolidium_materials::by_any_name(&n).map_or(n, |m| m.name.to_string());
-        if let (Some(used), Some(have)) = (used.map(canon), body_material.map(canon)) {
-            if used != have {
-                ui.colored_label(
-                    crate::theme::rgb(255, 200, 110),
-                    trf(
-                        "The body is {}, this result was calculated with {}: the safety is that of {}",
-                        &[have, used.clone(), used],
-                    ),
-                );
-            }
-        }
-        let q = if a.peak_is_singular {
-            a.max_von_mises_away_at
-        } else {
-            a.max_von_mises_at
-        };
-        let place = [
-            format!("{:.1}", q[0]),
-            format!("{:.1}", q[1]),
-            format!("{:.1}", q[2]),
-        ];
-        match a.safety_across_layers {
-            None => {
-                ui.label(trf(
-                    "Smallest safety factor {} at ({}, {}, {}) mm",
-                    &[
-                        format!("{:.2}", a.safety),
-                        place[0].clone(),
-                        place[1].clone(),
-                        place[2].clone(),
-                    ],
-                ));
-            }
-            Some(across) => {
-                let c = a.safety_across_at;
-                let (word, color) = if across < a.safety {
-                    (
-                        tr("The strength across the layers decides"),
-                        crate::theme::rgb(240, 200, 110),
-                    )
-                } else {
-                    (
-                        tr("The strength along the layers decides"),
-                        crate::theme::rgb(220, 220, 220),
-                    )
-                };
-                ui.label(trf(
-                    "Safety along the layers {} at ({}, {}, {}) mm",
-                    &[
-                        format!("{:.2}", a.safety),
-                        place[0].clone(),
-                        place[1].clone(),
-                        place[2].clone(),
-                    ],
-                ));
-                ui.label(trf(
-                    "Safety across the layers {} at ({}, {}, {}) mm",
-                    &[
-                        format!("{across:.2}"),
-                        format!("{:.1}", c[0]),
-                        format!("{:.1}", c[1]),
-                        format!("{:.1}", c[2]),
-                    ],
-                ));
-                ui.colored_label(color, word);
-            }
-        }
-        if a.peak_is_singular {
-            // both numbers: without the places where the stress is not believed (the safety above) and with them
-            ui.label(trf(
-                "Without the singular places: {} MPa, safety {}; with them: {} MPa, safety {}",
-                &[
-                    format!("{:.1}", a.max_von_mises_away),
-                    format!("{:.2}", a.safety),
-                    format!("{:.1}", a.max_von_mises),
-                    format!("{:.2}", a.safety_with_singular),
-                ],
-            ));
-            let more = (a.max_von_mises / a.max_von_mises_away.max(1e-12) - 1.0) * 100.0;
-            if more > 20.0 {
-                ui.colored_label(
-                    crate::theme::rgb(255, 190, 70),
-                    trf(
-                        "The two differ by {} %: at the yellow marks the real part may be stressed more than the safety above says. Round the edge, or spread the support or the force over more of the face, and calculate again",
-                        &[format!("{more:.0}")],
-                    ),
-                );
-            }
-        }
-        // the static test: the yield at the limit load, the ultimate load 1.5 times the limit load
-        {
-            let ok = a.safety >= 1.0 && a.safety_ultimate >= 1.0;
-            ui.colored_label(
-                if ok { crate::theme::rgb(120, 220, 130) } else { crate::theme::rgb(240, 200, 110) },
-                trf(
-                    "Limit load: yield safety {}; ultimate load ({} times): reserve factor {}",
-                    &[format!("{:.2}", a.safety), format!("{:.1}", a.ultimate_factor), format!("{:.2}", a.safety_ultimate)],
-                ),
-            )
-            .on_hover_text(tr("The loads that are set are the limit loads: at them nothing may yield (the yield strength over the stress, 1 or more). At 1.5 times them, the ultimate load, the part must not break (the ultimate strength over 1.5 times the stress, 1 or more). The calculation is linear: above the yield the real stress is lower than the one counted"));
-        }
-        if !gauge_readings.is_empty() {
-            for (i, g) in gauge_readings.iter().enumerate() {
-                ui.label(format!(
-                    "{} {}: {}{:.1} MPa, {:.4} mm",
-                    tr("Gauge"),
-                    i + 1,
-                    g.microstrain
-                        .map_or(String::new(), |m| format!("{m:.0} \u{b5}\u{3b5}, ")),
-                    g.stress_along.unwrap_or(g.von_mises),
-                    (g.displacement[0].powi(2) + g.displacement[1].powi(2) + g.displacement[2].powi(2))
-                        .sqrt()
-                ));
-            }
-        }
-        let levels: Vec<String> = s
-            .settled
-            .levels
-            .iter()
-            .map(|(sz, an, _)| {
-                format!(
-                    "{sz:.2} mm: {} {}, {:.1} MPa",
-                    an.stats.elements,
-                    tr("elements"),
-                    if an.peak_is_singular {
-                        an.max_von_mises_away
-                    } else {
-                        an.max_von_mises
-                    }
-                )
-            })
-            .collect();
-        let verdict = s
-            .settled
-            .text
-            .lines()
-            .find(|l| l.starts_with("SETTLING:"))
-            .unwrap_or("")
-            .to_string();
-        ui.label(tr("Meshes calculated:"))
-            .on_hover_text(format!("{}\n{verdict}", levels.join("\n")));
-        // the meshes of every round, in the panel (not only in the hint): the size, the number of elements, the stress and the time
-        for (i, (sz, an, _)) in s.settled.levels.iter().enumerate() {
-            let st = &an.stats;
-            ui.weak(format!(
-                "{}. {sz:.2} mm, {} {}, {:.1} MPa, {:.0} s",
-                i + 1,
-                st.elements,
-                tr("elements"),
-                an.settle_stress.max(0.0),
-                st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
-            ));
-        }
-        // why the rounds ended, and where the time went (a finer mesh that failed is not in the list above)
-        ui.weak(tr(s.settled.ended.text()));
-        {
-            let listed: f64 = s
-                .settled
-                .levels
-                .iter()
-                .map(|l| l.1.stats.mesh_s + l.1.stats.assemble_s + l.1.stats.solve_s + l.1.stats.recover_s)
-                .sum();
-            let total = if s.settled.total_s > 0.0 {
-                s.settled.total_s
-            } else {
-                s.seconds
-            };
-            let rest = (total - listed - s.settled.wasted_s).max(0.0);
-            if s.settled.wasted_s > 0.5 {
-                ui.weak(trf(
-                    "Time: {} s in all, the meshes {} s, a finer mesh that did not give a result {} s, the rest {} s",
-                    &[format!("{total:.0}"), format!("{listed:.0}"), format!("{:.0}", s.settled.wasted_s), format!("{rest:.0}")],
-                ));
-            } else {
-                ui.weak(trf(
-                    "Time: {} s in all, the meshes {} s, the rest {} s",
-                    &[
-                        format!("{total:.0}"),
-                        format!("{listed:.0}"),
-                        format!("{rest:.0}"),
-                    ],
-                ));
-            }
-        }
         // not settled: the check can go on from the meshes that are there (it has the time again)
         let more_rect = if s.settled.settled != Some(true) && !s.settled.levels.is_empty() {
             let r = ui
@@ -2605,11 +2623,236 @@ impl App {
         } else {
             None
         };
-        let singular_header = if a.singular.is_empty() {
-            None
-        } else {
-            Some(a.singular.clone())
-        };
+        let singular_list = a.singular.clone();
+        // the rounds of the meshes, the times and the long texts: for the one who wants them
+        let details = egui::CollapsingHeader::new(tr("Details"))
+            .id_salt("analysis_details")
+            .default_open(false)
+            .show(ui, |ui| {
+                let q = if a.peak_is_singular {
+                    a.max_von_mises_away_at
+                } else {
+                    a.max_von_mises_at
+                };
+                let place = [
+                    format!("{:.1}", q[0]),
+                    format!("{:.1}", q[1]),
+                    format!("{:.1}", q[2]),
+                ];
+                match a.safety_across_layers {
+                    None => {
+                        ui.label(trf(
+                            "Smallest safety factor {} at ({}, {}, {}) mm",
+                            &[
+                                format!("{:.2}", a.safety),
+                                place[0].clone(),
+                                place[1].clone(),
+                                place[2].clone(),
+                            ],
+                        ));
+                    }
+                    Some(across) => {
+                        let c = a.safety_across_at;
+                        let (word, color) = if across < a.safety {
+                            (
+                                tr("The strength across the layers decides"),
+                                crate::theme::rgb(240, 200, 110),
+                            )
+                        } else {
+                            (
+                                tr("The strength along the layers decides"),
+                                crate::theme::rgb(220, 220, 220),
+                            )
+                        };
+                        ui.label(trf(
+                            "Safety along the layers {} at ({}, {}, {}) mm",
+                            &[
+                                format!("{:.2}", a.safety),
+                                place[0].clone(),
+                                place[1].clone(),
+                                place[2].clone(),
+                            ],
+                        ));
+                        ui.label(trf(
+                            "Safety across the layers {} at ({}, {}, {}) mm",
+                            &[
+                                format!("{across:.2}"),
+                                format!("{:.1}", c[0]),
+                                format!("{:.1}", c[1]),
+                                format!("{:.1}", c[2]),
+                            ],
+                        ));
+                        ui.colored_label(color, word);
+                    }
+                }
+                if a.peak_is_singular {
+                    // both numbers: without the places where the stress is not believed (the safety above) and with them
+                    ui.label(trf(
+                        "Without the singular places: {} MPa, safety {}; with them: {} MPa, safety {}",
+                        &[
+                            format!("{:.1}", a.max_von_mises_away),
+                            format!("{:.2}", a.safety),
+                            format!("{:.1}", a.max_von_mises),
+                            format!("{:.2}", a.safety_with_singular),
+                        ],
+                    ));
+                    let more = (a.max_von_mises / a.max_von_mises_away.max(1e-12) - 1.0) * 100.0;
+                    if more > 20.0 {
+                        ui.colored_label(
+                            crate::theme::rgb(255, 190, 70),
+                            trf(
+                                "The two differ by {} %: at the yellow marks the real part may be stressed more than the safety above says. Round the edge, or spread the support or the force over more of the face, and calculate again",
+                                &[format!("{more:.0}")],
+                            ),
+                        );
+                    }
+                }
+                // the static test: the yield at the limit load, the ultimate load 1.5 times the limit load
+                {
+                    let ok = a.safety >= 1.0 && a.safety_ultimate >= 1.0;
+                    ui.colored_label(
+                        if ok { crate::theme::rgb(120, 220, 130) } else { crate::theme::rgb(240, 200, 110) },
+                        trf(
+                            "Limit load: yield safety {}; ultimate load ({} times): reserve factor {}",
+                            &[format!("{:.2}", a.safety), format!("{:.1}", a.ultimate_factor), format!("{:.2}", a.safety_ultimate)],
+                        ),
+                    )
+                    .on_hover_text(tr("The loads that are set are the limit loads: at them nothing may yield (the yield strength over the stress, 1 or more). At 1.5 times them, the ultimate load, the part must not break (the ultimate strength over 1.5 times the stress, 1 or more). The calculation is linear: above the yield the real stress is lower than the one counted"));
+                }
+                if !gauge_readings.is_empty() {
+                    for (i, g) in gauge_readings.iter().enumerate() {
+                        ui.label(format!(
+                            "{} {}: {}{:.1} MPa, {:.4} mm",
+                            tr("Gauge"),
+                            i + 1,
+                            g.microstrain
+                                .map_or(String::new(), |m| format!("{m:.0} \u{b5}\u{3b5}, ")),
+                            g.stress_along.unwrap_or(g.von_mises),
+                            (g.displacement[0].powi(2) + g.displacement[1].powi(2) + g.displacement[2].powi(2))
+                                .sqrt()
+                        ));
+                    }
+                }
+                let levels: Vec<String> = s
+                    .settled
+                    .levels
+                    .iter()
+                    .map(|(sz, an, _)| {
+                        format!(
+                            "{sz:.2} mm: {} {}, {:.1} MPa",
+                            an.stats.elements,
+                            tr("elements"),
+                            if an.peak_is_singular {
+                                an.max_von_mises_away
+                            } else {
+                                an.max_von_mises
+                            }
+                        )
+                    })
+                    .collect();
+                let verdict = s
+                    .settled
+                    .text
+                    .lines()
+                    .find(|l| l.starts_with("SETTLING:"))
+                    .unwrap_or("")
+                    .to_string();
+                ui.label(tr("Meshes calculated:"))
+                    .on_hover_text(format!("{}\n{verdict}", levels.join("\n")));
+                // the meshes of every round, in the panel (not only in the hint): the size, the number of elements, the stress and the time
+                for (i, (sz, an, _)) in s.settled.levels.iter().enumerate() {
+                    let st = &an.stats;
+                    ui.weak(format!(
+                        "{}. {sz:.2} mm, {} {}, {:.1} MPa, {:.0} s",
+                        i + 1,
+                        st.elements,
+                        tr("elements"),
+                        an.settle_stress.max(0.0),
+                        st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
+                    ));
+                }
+                // why the rounds ended, and where the time went (a finer mesh that failed is not in the list above)
+                ui.weak(tr(s.settled.ended.text()));
+                {
+                    let listed: f64 = s
+                        .settled
+                        .levels
+                        .iter()
+                        .map(|l| l.1.stats.mesh_s + l.1.stats.assemble_s + l.1.stats.solve_s + l.1.stats.recover_s)
+                        .sum();
+                    let total = if s.settled.total_s > 0.0 {
+                        s.settled.total_s
+                    } else {
+                        s.seconds
+                    };
+                    let rest = (total - listed - s.settled.wasted_s).max(0.0);
+                    if s.settled.wasted_s > 0.5 {
+                        ui.weak(trf(
+                            "Time: {} s in all, the meshes {} s, a finer mesh that did not give a result {} s, the rest {} s",
+                            &[format!("{total:.0}"), format!("{listed:.0}"), format!("{:.0}", s.settled.wasted_s), format!("{rest:.0}")],
+                        ));
+                    } else {
+                        ui.weak(trf(
+                            "Time: {} s in all, the meshes {} s, the rest {} s",
+                            &[
+                                format!("{total:.0}"),
+                                format!("{listed:.0}"),
+                                format!("{rest:.0}"),
+                            ],
+                        ));
+                    }
+                }
+                let mut singular_rect: Option<Rect> = None;
+                if !singular_list.is_empty() {
+                    let r = ui.collapsing(tr("Places where the stress is not believed"), |ui| {
+                        for p in &singular_list {
+                            ui.label(format!(
+                                "! {} ({:.1}, {:.1}, {:.1}) mm: {} {:.0} MPa",
+                                tr(p.kind.name()),
+                                p.at[0],
+                                p.at[1],
+                                p.at[2],
+                                tr("the calculation gives"),
+                                p.stress
+                            ));
+                            ui.weak(tr(p.kind.advice()));
+                        }
+                    });
+                    singular_rect = Some(r.header_response.rect);
+                }
+                if let Some((size, a, setup)) = s.settled.levels.last().map(|l| (&l.0, &l.1, &l.2)) {
+                    if a.peak_is_singular {
+                        let (kind, at) = a
+                            .singular
+                            .first()
+                            .map_or(("", [0.0; 3]), |p| (p.kind.name(), p.at));
+                        ui.weak(trf(
+                            "The largest stress is at {} near ({}, {}, {}) mm (the yellow mark in the view). It grows with every smaller element because in the theory it is infinite there; in the real part it is set by the rounding. It is not counted. Round the corner or spread the support or the load over a larger face",
+                            &[tr(kind), format!("{:.0}", at[0]), format!("{:.0}", at[1]), format!("{:.0}", at[2])],
+                        ));
+                    }
+                    for w in &a.warnings {
+                        if w.contains("thinner than two elements") {
+                            ui.weak(tr(w));
+                        }
+                    }
+                    if setup.material.printed {
+                        ui.colored_label(
+                            crate::theme::rgb(240, 200, 110),
+                            tr("A printed part is weaker than the solid material: the numbers are an estimate, test a print"),
+                        );
+                    }
+                    ui.weak(trf(
+                        "Body {}, element {} mm, {} s",
+                        &[
+                            s.body_name.clone(),
+                            format!("{size:.2}"),
+                            format!("{:.0}", s.seconds),
+                        ],
+                    ));
+                }
+                singular_rect
+            });
         if let Some(r) = slider {
             self.probe_widget("analysis_slider", r);
         }
@@ -2619,55 +2862,9 @@ impl App {
         if let Some(r) = more_rect {
             self.probe_widget("analysis_refine_more", r);
         }
-        if let Some(list) = singular_header {
-            let r = ui.collapsing(tr("Places where the stress is not believed"), |ui| {
-                for p in &list {
-                    ui.label(format!(
-                        "! {} ({:.1}, {:.1}, {:.1}) mm: {} {:.0} MPa",
-                        tr(p.kind.name()),
-                        p.at[0],
-                        p.at[1],
-                        p.at[2],
-                        tr("the calculation gives"),
-                        p.stress
-                    ));
-                    ui.weak(tr(p.kind.advice()));
-                }
-            });
-            self.probe_widget("analysis_singular", r.header_response.rect);
+        self.probe_widget("analysis_details", details.header_response.rect);
+        if let Some(r) = details.body_returned.flatten() {
+            self.probe_widget("analysis_singular", r);
         }
-        let Some(s) = &self.analysis.shown else { return };
-        let Some((size, a, setup)) = s.settled.levels.last().map(|l| (&l.0, &l.1, &l.2)) else {
-            return;
-        };
-        if a.peak_is_singular {
-            let (kind, at) = a
-                .singular
-                .first()
-                .map_or(("", [0.0; 3]), |p| (p.kind.name(), p.at));
-            ui.weak(trf(
-                "The largest stress is at {} near ({}, {}, {}) mm (the yellow mark in the view). It grows with every smaller element because in the theory it is infinite there; in the real part it is set by the rounding. It is not counted. Round the corner or spread the support or the load over a larger face",
-                &[tr(kind), format!("{:.0}", at[0]), format!("{:.0}", at[1]), format!("{:.0}", at[2])],
-            ));
-        }
-        for w in &a.warnings {
-            if w.contains("thinner than two elements") {
-                ui.weak(tr(w));
-            }
-        }
-        if setup.material.printed {
-            ui.colored_label(
-                crate::theme::rgb(240, 200, 110),
-                tr("A printed part is weaker than the solid material: the numbers are an estimate, test a print"),
-            );
-        }
-        ui.weak(trf(
-            "Body {}, element {} mm, {} s",
-            &[
-                s.body_name.clone(),
-                format!("{size:.2}"),
-                format!("{:.0}", s.seconds),
-            ],
-        ));
     }
 }
