@@ -1189,8 +1189,16 @@ fn report_text(
     let p = a.max_displacement_at;
     let _ = writeln!(
         t,
-        "Largest movement: {:.4} mm at ({:.1}, {:.1}, {:.1})",
-        a.max_displacement, p[0], p[1], p[2]
+        "Largest movement: {} mm at ({:.1}, {:.1}, {:.1})",
+        // a small movement (a unit load on a stiff bar, 1e-4 mm) keeps its digits: the four decimals of a millimetre would round it to one digit
+        if a.max_displacement.abs() >= 0.01 || a.max_displacement == 0.0 {
+            format!("{:.4}", a.max_displacement)
+        } else {
+            format!("{:.4e}", a.max_displacement)
+        },
+        p[0],
+        p[1],
+        p[2]
     );
     let p = a.max_von_mises_at;
     let _ = writeln!(

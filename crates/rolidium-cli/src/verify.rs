@@ -495,12 +495,12 @@ fn end_face_motion(a: &Analysis, x0: f64) -> (V3, V3) {
 }
 
 /// The nodes of a band round the middle of the length along x: for the fits of the stress.
-fn band_nodes(a: &Analysis, xm: f64, half: f64) -> Vec<[f64; 6]> {
+fn band_nodes(a: &Analysis, xm: f64, half: f64, centre: [f64; 2]) -> Vec<[f64; 6]> {
     let mut out = Vec::new();
     for (i, n) in a.mesh.nodes.iter().enumerate() {
         if (n[0] - xm).abs() <= half {
             let s = a.stress[i];
-            out.push([n[0] - xm, n[1], n[2], s[0] * 1e6, s[5] * 1e6, s[4] * 1e6]);
+            out.push([n[0] - xm, n[1] - centre[0], n[2] - centre[1], s[0] * 1e6, s[5] * 1e6, s[4] * 1e6]);
         }
     }
     out
@@ -563,13 +563,16 @@ fn solve_bar(bar: &Bar, size: f64, loads: &[End], scale: f64, e_mpa: f64) -> Res
     };
     let a = analyze(&surface, &setup, &|| false).map_err(|e| e.to_string())?;
     let (u, th) = end_face_motion(&a, bar.l);
-    let band = band_nodes(&a, bar.l / 2.0, (1.5 * size).min(bar.l / 8.0));
+    let (lo, hi) = bar.solid.bounding_box().map_err(|e| e.to_string())?;
+    let centre = [(lo.y + hi.y) / 2.0, (lo.z + hi.z) / 2.0];
+    let band = band_nodes(&a, bar.l / 2.0, (1.5 * size).min(bar.l / 8.0), centre);
     let sigma = fit_sigma(&band);
     let tau_max = band.iter().map(|n| (n[4] * n[4] + n[5] * n[5]).sqrt()).fold(0.0, f64::max);
     let tau_xy = band.iter().map(|n| n[4].abs()).fold(0.0, f64::max);
     let tau_xz = band.iter().map(|n| n[5].abs()).fold(0.0, f64::max);
     let applied = (a.applied[0].powi(2) + a.applied[1].powi(2) + a.applied[2].powi(2)).sqrt();
-    let eq = if applied > 0.0 {
+    // a load of moments alone has no resultant force: there is nothing to compare the reaction with
+    let eq = if applied > 1e-6 * scale {
         let d = [a.reaction[0] + a.applied[0], a.reaction[1] + a.applied[1], a.reaction[2] + a.applied[2]];
         (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / applied * 100.0
     } else {
@@ -607,7 +610,7 @@ impl Solved {
     fn put(&mut self, k: usize, id: &str, v: f64) {
         self.values[k].insert(id.to_string(), v);
     }
-    /// The convergence of RLD-VER-001 8.6: the change between the last two meshes is under 1 % and smaller than the change before it.
+    /// The convergence of RLD-VER-001 8.6: the change between the last two meshes is under 1 % and smaller than the change before it (a change under 0.1 % is noise of the stress recovery: it need not shrink further).
     fn converged(&self, id: &str) -> Option<(bool, f64)> {
         let n = self.values.len();
         let v: Vec<f64> = self.values.iter().filter_map(|m| m.get(id).copied()).collect();
@@ -617,7 +620,7 @@ impl Solved {
         let (d_last, d_prev) = ((v[n - 1] - v[n - 2]).abs(), (v[n - 2] - v[n - 3]).abs());
         let scale = v[n - 1].abs().max(1e-300);
         let pct = d_last / scale * 100.0;
-        Some((pct < 1.0 && (d_last <= d_prev || pct < 0.05), pct))
+        Some((pct < 1.0 && (d_last <= d_prev || pct < 0.1), pct))
     }
 }
 
@@ -879,7 +882,7 @@ fn l2_t01(sizes: &[f64]) -> Solved {
             let a = analyze(&surface, &setup, &|| false).map_err(|e| e.to_string())?;
             let end = node_set(&a, |n| (n[0] - 1000.0).abs() < 1e-6);
             let u = end.iter().map(|&i| a.displacement[3 * i]).sum::<f64>() / end.len() as f64;
-            let band = band_nodes(&a, 500.0, (1.5 * size).min(100.0));
+            let band = band_nodes(&a, 500.0, (1.5 * size).min(100.0), [0.0, 0.0]);
             let sig = band.iter().map(|n| n[3]).sum::<f64>() / band.len().max(1) as f64;
             s.put(k, "T-01.u_L", u * 1e-3);
             s.put(k, "T-01.sigma", sig);
@@ -904,7 +907,7 @@ fn l2_p01(sizes: &[f64]) -> Solved {
         call(&mut sv, "add_cylinder", json!({"radius": 32.0, "height": 802.0, "at": [0.0, 0.0, -1.0], "name": "Inner"}))?;
         call(&mut sv, "combine_bodies", json!({"op": "cut", "target": 1, "tools": [2]}))?;
         call(&mut sv, "add_box", json!({"x": 50.0, "y": 50.0, "z": 800.0, "name": "Quarter"}))?;
-        call(&mut sv, "combine_bodies", json!({"op": "intersect", "target": 1, "tools": [2]}))?;
+        call(&mut sv, "combine_bodies", json!({"op": "intersect", "target": 1, "tools": [3]}))?;
         Ok(solid_of(&sv))
     })();
     let solid = match solid {
@@ -1245,5 +1248,20 @@ pub fn entry(args: Vec<String>) -> i32 {
         0
     } else {
         1
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "a debugging aid"]
+    fn the_combined_loads_of_the_rectangle_are_the_sum_of_the_single_ones() {
+        let bar = Bar { solid: rect_bar(200.0, 100.0, 2000.0).unwrap(), l: 2000.0, probe: [0.0, 100.0, 50.0] };
+        for loads in [vec![End::Force([0.0, 1.0, 0.0])], vec![End::Force([0.0, 0.0, 1.0])], vec![End::Force([0.0, 1.0, 0.0]), End::Force([0.0, 0.0, 1.0])], vec![End::Moment([0.0, 1000.0, 0.0])], vec![End::Moment([0.0, 0.0, 1000.0])], vec![End::Moment([0.0, 1000.0, 0.0]), End::Moment([0.0, 0.0, 1000.0])]] {
+            let (_, r) = solve_bar(&bar, 35.0, &loads, 1.0e3, 2.0e5).unwrap();
+            println!("sigma fit {:?}  band nodes {}  u {:?}", r.sigma, r.band.len(), r.u);
+        }
     }
 }

@@ -74,6 +74,7 @@ const TABLE: &[Row] = &[
     Row("ABS", 2_200.0, 0.35, 40.0, 1.04e-9, "typical data sheets of ABS filaments (tensile strength about 40 MPa; printed parts are weaker)", true, 44.0),
     Row("nylon PA12", 1_700.0, 0.39, 45.0, 1.01e-9, "typical data sheets of nylon PA12 (sintered powder or filament: yield about 45 MPa)", true, 48.0),
     Row("TPU", 26.0, 0.48, 8.0, 1.20e-9, "typical data sheets of a TPU filament of the hardness 95A (very soft: the linear result holds for small strains only)", true, 30.0),
+    Row("steel E 200 GPa", 200_000.0, 0.30, 235.0, 7.80e-9, "the steel of the verification cases of RLD-VER-001 (E = 2.0E+11 Pa, nu = 0.3, density 7800 kg/m3, as in its sources); the strengths are those of S235 and are not part of the document", false, 360.0),
 ];
 
 impl Material {

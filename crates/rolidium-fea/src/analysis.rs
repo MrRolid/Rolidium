@@ -356,6 +356,9 @@ fn triangle_area_normal(a: V3, b: V3, c: V3) -> (f64, V3) {
     )
 }
 
+/// How far from the singular curves, in units of the reach of the zone that is left out, the stress that is believed is taken (D148).
+pub const BELIEF_MARGIN: f64 = 1.5;
+
 /// The stress at the corner nodes by the recovery of Zienkiewicz and Zhu (the "superconvergent patch recovery", Int. J. Numer. Methods Eng. 33, 1992): for every corner node the stresses at the points of integration of
 /// the elements that share it are fitted by a plane (a linear polynomial in x, y, z, by least squares) and the plane is evaluated at the node; at the boundary it extrapolates from the inside, which the plain average of
 /// the elements does not (and a node of the boundary then has the noise of the few elements it touches). If the patch is too thin to fit a plane the elements of the neighbours are taken in as well. The nodes in the
@@ -439,6 +442,30 @@ pub fn recover_stress(mesh: &TetMesh, u: &[f64], d: &[[f64; 6]; 6]) -> (Vec<[f64
                     }
                 }
             }
+            // the fit of a quadratic polynomial (the recovery that suits the elements of ten nodes, whose stress varies linearly in an element) when the patch has the samples for it
+            let nsamples: usize = elems.len() * 4;
+            if quadratic_recovery() && nsamples >= 28 {
+                if let Some(q) = fit_quadratic(&elems, &samples, xv, hs) {
+                    // the quadratic polynomial is trusted where it stays near the plane: at a corner or an edge of the body the points can leave it free to run away (a spike of several times the stress)
+                    let plane = solve4(a, rhs);
+                    let patch_max = elems
+                        .iter()
+                        .flat_map(|e| samples[*e as usize].iter())
+                        .map(|(_, sg)| von_mises(sg))
+                        .fold(0.0f64, f64::max);
+                    let ok = match &plane {
+                        Some(l) => {
+                            let d: f64 = (0..6).map(|k| (if k < 3 { 1.0 } else { 2.0 }) * (q[k] - l[k]).powi(2)).sum::<f64>().sqrt();
+                            d <= 0.3 * (von_mises(l) + 0.1 * patch_max)
+                        }
+                        None => false,
+                    };
+                    if ok {
+                        stress[v] = q;
+                        break;
+                    }
+                }
+            }
             if let Some(sol) = solve4(a, rhs) {
                 stress[v] = sol;
                 break;
@@ -507,6 +534,70 @@ pub fn recover_stress(mesh: &TetMesh, u: &[f64], d: &[[f64; 6]; 6]) -> (Vec<[f64
         err[ti] = sum.max(0.0).sqrt();
     }
     (stress, vm, err)
+}
+
+/// Whether the recovery of the stress uses quadratic polynomials where the patch is big enough: only with `ROLIDIUM_SPR=quadratic` (an experiment, D148: on the shoulder fillet of a flat bar it is closer to the
+/// handbook, -0.5 % against -4.4 % at 0.8 mm, but on a bore or a hole it overshoots by 1.5 to 2 %, and it needs the guard against the spikes at corners, so the plane stays the default).
+fn quadratic_recovery() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("ROLIDIUM_SPR").is_ok_and(|v| v == "quadratic"))
+}
+
+/// The value at the node `xv` of the quadratic polynomial (in the scaled coordinates `(x - xv) / hs`) that fits the stresses at the sampling points of the elements `elems` by least squares: the constant term. `None`
+/// when the points do not determine it (a patch on a line or a plane).
+fn fit_quadratic(elems: &[u32], samples: &[[([f64; 3], [f64; 6]); 4]], xv: V3, hs: f64) -> Option<[f64; 6]> {
+    const N: usize = 10;
+    let mut a = [[0.0f64; N]; N];
+    let mut rhs = [[0.0f64; 6]; N];
+    for &e in elems {
+        for (x, sig) in &samples[e as usize] {
+            let (u, v, w) = ((x[0] - xv[0]) / hs, (x[1] - xv[1]) / hs, (x[2] - xv[2]) / hs);
+            let p = [1.0, u, v, w, u * u, v * v, w * w, u * v, v * w, w * u];
+            for i in 0..N {
+                for j in 0..N {
+                    a[i][j] += p[i] * p[j];
+                }
+                for k in 0..6 {
+                    rhs[i][k] += p[i] * sig[k];
+                }
+            }
+        }
+    }
+    // Gauss elimination with a pivot; a small pivot means that the points do not determine the polynomial
+    let scale = (0..N).map(|i| a[i][i]).fold(0.0f64, f64::max).max(1e-300);
+    for c in 0..N {
+        let mut piv = c;
+        for i in c + 1..N {
+            if a[i][c].abs() > a[piv][c].abs() {
+                piv = i;
+            }
+        }
+        if a[piv][c].abs() < 1e-9 * scale {
+            return None;
+        }
+        a.swap(c, piv);
+        rhs.swap(c, piv);
+        for i in c + 1..N {
+            let f = a[i][c] / a[c][c];
+            for j in c..N {
+                a[i][j] -= f * a[c][j];
+            }
+            for k in 0..6 {
+                rhs[i][k] -= f * rhs[c][k];
+            }
+        }
+    }
+    let mut x = [[0.0f64; 6]; N];
+    for i in (0..N).rev() {
+        for k in 0..6 {
+            let mut s = rhs[i][k];
+            for j in i + 1..N {
+                s -= a[i][j] * x[j][k];
+            }
+            x[i][k] = s / a[i][i];
+        }
+    }
+    Some(x[0])
 }
 
 /// Solves the 4 x 4 system `a x = rhs` for six right-hand sides; `None` when the matrix is (nearly) singular.
@@ -1094,9 +1185,12 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     // finer mesh (the stress there grows without a limit), and the number would depend on the mesh and not on the part
     let wide_zone = crate::singular::Zone::new(&pieces, true);
     let zone = &wide_zone;
+    // the stress that is believed is taken at a distance from the zone as well (`BELIEF_MARGIN` of its reach), so that the largest one is not on the edge of the places that are left out (where the stress rises
+    // towards the singular curve and the number would be the value at the edge of the zone): the hot spot stress of the literature is read at half to one thickness from the singular toe
+    let outside = |p: V3| zone.nearness(p) >= BELIEF_MARGIN;
     let (mut away, mut away_at) = (0.0f64, [0.0; 3]);
     for i in 0..n_nodes {
-        if vm[i] > away && !zone.contains(mesh.nodes[i]) {
+        if vm[i] > away && outside(mesh.nodes[i]) {
             away = vm[i];
             away_at = mesh.nodes[i];
         }
@@ -1137,7 +1231,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         let strength = p.factor * setup.material.yield_strength;
         let mut worst = 0.0f64;
         for (i, s) in stress.iter().enumerate().take(n_nodes) {
-            if zone.contains(mesh.nodes[i]) {
+            if !outside(mesh.nodes[i]) {
                 continue;
             }
             let t = [
@@ -1220,7 +1314,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         max_von_mises_at: at_vm,
         max_von_mises_away: away,
         max_von_mises_away_at: away_at,
-        believed_at_zone_edge: max_vm > 0.0 && away < 0.95 * max_vm && wide_zone.nearness(away_at) <= 1.35,
+        believed_at_zone_edge: max_vm > 0.0 && away < 0.95 * max_vm && wide_zone.nearness(away_at) <= BELIEF_MARGIN + 0.35,
         peak_is_singular,
         settle_stress,
         max_displacement: max_u,
