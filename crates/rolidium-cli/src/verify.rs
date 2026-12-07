@@ -1181,6 +1181,11 @@ pub fn report_markdown(report: &Report, version: &str, commit: &str) -> String {
 
 /// `rolidium --verify [--level L0|L1|L2|L3] [--report <path>] [--quick]`: the exit code is 0 when every value that was not ignored passes.
 pub fn entry(args: Vec<String>) -> i32 {
+    entry_for(args, &format!("{} (the library)", env!("CARGO_PKG_VERSION")))
+}
+
+/// The same, for the program with the given version string (the version and the commit).
+pub fn entry_for(args: Vec<String>, program: &str) -> i32 {
     let mut levels: Vec<Level> = Vec::new();
     let mut path = std::path::PathBuf::from("target/verification/report.md");
     let mut quick = false;
@@ -1222,8 +1227,7 @@ pub fn entry(args: Vec<String>) -> i32 {
     levels.dedup();
     println!("Rolidium verification by RLD-VER-001 (revision {DOCUMENT_REVISION}): levels {}", levels.iter().map(|l| l.name()).collect::<Vec<_>>().join(", "));
     let report = run(&levels, quick);
-    let version = env!("CARGO_PKG_VERSION");
-    let commit = option_env!("ROLIDIUM_GIT_COMMIT").unwrap_or("unknown");
+    let (version, commit) = program.split_once(' ').unwrap_or((program, "unknown"));
     let text = report_markdown(&report, version, commit);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);

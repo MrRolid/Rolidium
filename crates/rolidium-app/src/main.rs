@@ -96,7 +96,8 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
     // `rolidium --verify [--level L0|L1|L2|L3] [--report <path>]`: the verification suite of RLD-VER-001 (no window)
     if args.first().map(String::as_str) == Some("--verify") {
         winconsole::attach();
-        return Some(rolidium_cli::verify::entry(args.to_vec()));
+        // the report says which program it is about: the version and the commit
+        return Some(rolidium_cli::verify::entry_for(args.to_vec(), &version_string()));
     }
     let (mode, rest): (&str, Vec<String>) = match program.as_str() {
         "rolidium-cli" => ("cli", args.to_vec()),
