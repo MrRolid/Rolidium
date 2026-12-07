@@ -241,9 +241,14 @@ pub fn csc_from_parts(
                     })
                 })
                 .collect();
-            handles.into_iter().map(|h| h.join().expect("a thread of the matrix failed")).collect()
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("a thread of the matrix failed"))
+                .collect()
         });
-        col_counts = (0..n).map(|c| per_part.iter().map(|p| p[c]).sum::<u32>()).collect();
+        col_counts = (0..n)
+            .map(|c| per_part.iter().map(|p| p[c]).sum::<u32>())
+            .collect();
         drop(per_part);
         let mut acc = 0usize;
         let mut w = 1usize;
@@ -331,13 +336,20 @@ pub fn csc_from_parts(
                         let t = std::time::Instant::now();
                         let r = make(c0, c1);
                         if std::env::var_os("ROLIDIUM_ASSEMBLY_LOG").is_some() {
-                            eprintln!("  run {w}: columns {c0}..{c1}, {} left, {:.3} s", r.1.len(), t.elapsed().as_secs_f64());
+                            eprintln!(
+                                "  run {w}: columns {c0}..{c1}, {} left, {:.3} s",
+                                r.1.len(),
+                                t.elapsed().as_secs_f64()
+                            );
                         }
                         r
                     })
                 })
                 .collect();
-            handles.into_iter().map(|h| h.join().expect("a thread of the matrix failed")).collect()
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("a thread of the matrix failed"))
+                .collect()
         })
     };
     let t_runs = t_log.elapsed().as_secs_f64();
@@ -430,11 +442,18 @@ fn factor_and_solve(
     // the matrix is made from its entries here, on the thread that can be left (it takes seconds for a big mesh)
     let t_build = std::time::Instant::now();
     let build_threads = threads_for_assembly(n / 3);
-    let mat = csc_from_parts(&triplets.iter().map(|p| p.as_slice()).collect::<Vec<_>>(), n, build_threads);
+    let mat = csc_from_parts(
+        &triplets.iter().map(|p| p.as_slice()).collect::<Vec<_>>(),
+        n,
+        build_threads,
+    );
     let t_drop = std::time::Instant::now();
     drop(triplets);
     if std::env::var_os("ROLIDIUM_ASSEMBLY_LOG").is_some() {
-        eprintln!("matrix: the entries dropped in {:.3} s", t_drop.elapsed().as_secs_f64());
+        eprintln!(
+            "matrix: the entries dropped in {:.3} s",
+            t_drop.elapsed().as_secs_f64()
+        );
     }
     let build_s = t_build.elapsed().as_secs_f64();
     let mat = &mat;

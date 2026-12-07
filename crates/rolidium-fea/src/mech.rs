@@ -221,10 +221,28 @@ pub fn values() -> BTreeMap<String, f64> {
         /// the torsional shear stress per the unit moment, and the mean shear stress per the unit force
         r_t: f64,
     }
-    let rect = Sec { a: a_r, iy: iy_r, iz: iz_r, j: j_r_source, zmax: hz / 2.0, ymax: hy / 2.0, k: 1.2, r_t: rt_source };
+    let rect = Sec {
+        a: a_r,
+        iy: iy_r,
+        iz: iz_r,
+        j: j_r_source,
+        zmax: hz / 2.0,
+        ymax: hy / 2.0,
+        k: 1.2,
+        r_t: rt_source,
+    };
     let circ = {
         let (a, i, j) = circle(0.1);
-        Sec { a, iy: i, iz: i, j, zmax: 0.1, ymax: 0.1, k: 10.0 / 9.0, r_t: 0.1 }
+        Sec {
+            a,
+            iy: i,
+            iz: i,
+            j,
+            zmax: 0.1,
+            ymax: 0.1,
+            k: 10.0 / 9.0,
+            r_t: 0.1,
+        }
     };
     for (case, s) in [("B-01", &rect), ("B-02", &circ)] {
         let id = |x: &str| format!("{case}.{x}");
@@ -274,8 +292,16 @@ pub fn values() -> BTreeMap<String, f64> {
         put(&mut m, &id("Mz.sigma_O"), s.ymax / s.iz);
         put(&mut m, &id("Mz.sigma_mid"), s.ymax / s.iz);
         // the shear deformation
-        put(&mut m, &id("Fy.uy_B.timo"), timoshenko_tip(1.0, l, e, s.iz, g, s.a, s.k));
-        put(&mut m, &id("Fz.uz_B.timo"), timoshenko_tip(1.0, l, e, s.iy, g, s.a, s.k));
+        put(
+            &mut m,
+            &id("Fy.uy_B.timo"),
+            timoshenko_tip(1.0, l, e, s.iz, g, s.a, s.k),
+        );
+        put(
+            &mut m,
+            &id("Fz.uz_B.timo"),
+            timoshenko_tip(1.0, l, e, s.iy, g, s.a, s.k),
+        );
         // B-03: the loads together
         let (sig_n, sig_my, sig_mz) = (1.0 / s.a, s.zmax / s.iy, s.ymax / s.iz);
         let kind = if case == "B-01" { "rect" } else { "circ" };
@@ -284,12 +310,32 @@ pub fn values() -> BTreeMap<String, f64> {
             put(&mut m, "B-03.rect.Fx_My_Mz.sigma_corner", sig_n - sig_mz + sig_my);
             put(&mut m, "B-03.rect.Fy_Fz_Mx.tau_xy", 1.0 / s.a + s.r_t / s.j);
             put(&mut m, "B-03.rect.Fy_Fz_Mx.tau_xz", 1.0 / s.a + s.r_t / s.j);
-            put(&mut m, "B-03.rect.Fy_Fz_Mx.sigma_max", l * s.ymax / s.iz + l * s.zmax / s.iy);
-            put(&mut m, "B-03.rect.Fy_Fz_Mx.sigma_opposite", -(l * s.ymax / s.iz + l * s.zmax / s.iy));
+            put(
+                &mut m,
+                "B-03.rect.Fy_Fz_Mx.sigma_max",
+                l * s.ymax / s.iz + l * s.zmax / s.iy,
+            );
+            put(
+                &mut m,
+                "B-03.rect.Fy_Fz_Mx.sigma_opposite",
+                -(l * s.ymax / s.iz + l * s.zmax / s.iy),
+            );
         } else {
-            put(&mut m, &format!("B-03.{kind}.Fx_My_Mz.sigma_max"), sig_n + (sig_my * sig_my + sig_mz * sig_mz).sqrt());
-            put(&mut m, &format!("B-03.{kind}.Fy_Fz_Mx.sigma_max"), (2.0f64).sqrt() * l * s.ymax / s.iz);
-            put(&mut m, &format!("B-03.{kind}.Fy_Fz_Mx.tau"), 1.0 / s.a + s.r_t / s.j);
+            put(
+                &mut m,
+                &format!("B-03.{kind}.Fx_My_Mz.sigma_max"),
+                sig_n + (sig_my * sig_my + sig_mz * sig_mz).sqrt(),
+            );
+            put(
+                &mut m,
+                &format!("B-03.{kind}.Fy_Fz_Mx.sigma_max"),
+                (2.0f64).sqrt() * l * s.ymax / s.iz,
+            );
+            put(
+                &mut m,
+                &format!("B-03.{kind}.Fy_Fz_Mx.tau"),
+                1.0 / s.a + s.r_t / s.j,
+            );
         }
     }
     // B-04: a tube 80 x 8, L = 5 m
@@ -394,7 +440,11 @@ pub fn values() -> BTreeMap<String, f64> {
         for k in 1..=4 {
             let lam = cantilever_lambda(k);
             put(&mut m, &format!("M-01.lambda{k}"), lam);
-            put(&mut m, &format!("M-01.f{k}.analytical"), (lam / l4).powi(2) / (2.0 * PI) * (e * i6 / (rho * a6)).sqrt());
+            put(
+                &mut m,
+                &format!("M-01.f{k}.analytical"),
+                (lam / l4).powi(2) / (2.0 * PI) * (e * i6 / (rho * a6)).sqrt(),
+            );
         }
     }
     // K-01: the buckling of a bar 20 x 60, L = 1200 mm (mm, N, MPa)

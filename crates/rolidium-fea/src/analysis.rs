@@ -475,7 +475,10 @@ pub fn recover_stress(mesh: &TetMesh, u: &[f64], d: &[[f64; 6]; 6]) -> (Vec<[f64
                         .fold(0.0f64, f64::max);
                     let ok = match &plane {
                         Some(l) => {
-                            let d: f64 = (0..6).map(|k| (if k < 3 { 1.0 } else { 2.0 }) * (q[k] - l[k]).powi(2)).sum::<f64>().sqrt();
+                            let d: f64 = (0..6)
+                                .map(|k| (if k < 3 { 1.0 } else { 2.0 }) * (q[k] - l[k]).powi(2))
+                                .sum::<f64>()
+                                .sqrt();
                             d <= 0.3 * (von_mises(l) + 0.1 * patch_max)
                         }
                         None => false,
@@ -690,7 +693,8 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     let t0 = Instant::now();
     // the first mesh of a body does not depend on the supports and the loads: when the surface and the size are the same as in the calculation before (the person changed a load, a force, the material), it is not made
     // again (a few seconds to a minute for a big body)
-    let key = (setup.refine.is_empty() && std::env::var_os("ROLIDIUM_LATTICE_MESH").is_none()).then(|| mesh_key(surface, setup.size));
+    let key = (setup.refine.is_empty() && std::env::var_os("ROLIDIUM_LATTICE_MESH").is_none())
+        .then(|| mesh_key(surface, setup.size));
     let cached: Option<TetMesh> = key.and_then(|k| {
         let g = MESH_CACHE.lock().ok()?;
         g.as_ref().filter(|c| c.0 == k).map(|c| (*c.1).clone())
@@ -934,11 +938,26 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                 let nl = len(nsum);
                 let n = [nsum[0] / nl, nsum[1] / nl, nsum[2] / nl];
                 // the axes in the plane of the face
-                let helper = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
-                let mut u = sub(helper, [n[0] * dot(helper, n), n[1] * dot(helper, n), n[2] * dot(helper, n)]);
+                let helper = if n[0].abs() < 0.9 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 1.0, 0.0]
+                };
+                let mut u = sub(
+                    helper,
+                    [
+                        n[0] * dot(helper, n),
+                        n[1] * dot(helper, n),
+                        n[2] * dot(helper, n),
+                    ],
+                );
                 let ul = len(u);
                 u = [u[0] / ul, u[1] / ul, u[2] / ul];
-                let v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+                let v = [
+                    n[1] * u[2] - n[2] * u[1],
+                    n[2] * u[0] - n[0] * u[2],
+                    n[0] * u[1] - n[1] * u[0],
+                ];
                 // the second moments of the area of the face about its centre, in the axes u, v (exact for the flat triangles)
                 let (mut iuu, mut iuv, mut ivv) = (0.0, 0.0, 0.0);
                 for b in &tris {
@@ -957,7 +976,11 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                 let m_n = dot(*moment, n);
                 let m_in = sub(*moment, [n[0] * m_n, n[1] * m_n, n[2] * m_n]);
                 // the normal stress s = lambda . r that has the moment m_in: I2 lambda = n x m_in
-                let w = [n[1] * m_in[2] - n[2] * m_in[1], n[2] * m_in[0] - n[0] * m_in[2], n[0] * m_in[1] - n[1] * m_in[0]];
+                let w = [
+                    n[1] * m_in[2] - n[2] * m_in[1],
+                    n[2] * m_in[0] - n[0] * m_in[2],
+                    n[0] * m_in[1] - n[1] * m_in[0],
+                ];
                 let (wu, wv) = (dot(w, u), dot(w, v));
                 let det = iuu * ivv - iuv * iuv;
                 let (lu, lv) = if det.abs() > 1e-12 * (iuu * ivv).abs().max(1e-30) {
@@ -973,7 +996,11 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                         let (ru, rv) = (dot(d, u), dot(d, v));
                         let s = lu * ru + lv * rv;
                         // the torque about the normal: the shear stress (m_n / Jp) n x r
-                        let nr = [n[1] * d[2] - n[2] * d[1], n[2] * d[0] - n[0] * d[2], n[0] * d[1] - n[1] * d[0]];
+                        let nr = [
+                            n[1] * d[2] - n[2] * d[1],
+                            n[2] * d[0] - n[0] * d[2],
+                            n[0] * d[1] - n[1] * d[0],
+                        ];
                         for k in 0..3 {
                             let t = s * n[k] + m_n / jp * nr[k];
                             let f = t * a / 3.0;
@@ -1345,7 +1372,9 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         max_von_mises_at: at_vm,
         max_von_mises_away: away,
         max_von_mises_away_at: away_at,
-        believed_at_zone_edge: max_vm > 0.0 && away < 0.95 * max_vm && wide_zone.nearness(away_at) <= BELIEF_MARGIN + 0.35,
+        believed_at_zone_edge: max_vm > 0.0
+            && away < 0.95 * max_vm
+            && wide_zone.nearness(away_at) <= BELIEF_MARGIN + 0.35,
         peak_is_singular,
         settle_stress,
         max_displacement: max_u,

@@ -196,7 +196,12 @@ pub mod ffi {
         ) -> Result<Vec<f64>>;
 
         /// The moments of a slab of the body round a plane: see `Solid::section_inertia`.
-        fn section_inertia(shape: &Shape, origin: [f64; 3], normal: [f64; 3], thickness: f64) -> Result<Vec<f64>>;
+        fn section_inertia(
+            shape: &Shape,
+            origin: [f64; 3],
+            normal: [f64; 3],
+            thickness: f64,
+        ) -> Result<Vec<f64>>;
         fn edge_face(shape: &Shape, index: u32) -> Result<SharedPtr<Shape>>;
         fn edge_ends(shape: &Shape, index: u32) -> Result<Vec<f64>>;
         fn edge_geom(shape: &Shape, index: u32) -> Result<Vec<f64>>;

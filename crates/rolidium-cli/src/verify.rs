@@ -137,7 +137,9 @@ impl Report {
     pub fn count(&self, level: Level, status: &Status) -> usize {
         self.rows
             .iter()
-            .filter(|r| r.level == level && std::mem::discriminant(&r.status) == std::mem::discriminant(status))
+            .filter(|r| {
+                r.level == level && std::mem::discriminant(&r.status) == std::mem::discriminant(status)
+            })
             .count()
     }
     pub fn failed(&self) -> Vec<&Row> {
@@ -159,8 +161,12 @@ fn level_tolerance(level: Level, id: &str) -> f64 {
             }
         }
         Level::L2 => {
-            let equilibrium = id.ends_with(".reaction") || id.ends_with(".R") || id.ends_with(".R_O") || id.ends_with(".R_B");
-            let stress = id.contains("sigma") || id.contains("tau") || id.contains("sth") || id.contains("lame");
+            let equilibrium = id.ends_with(".reaction")
+                || id.ends_with(".R")
+                || id.ends_with(".R_O")
+                || id.ends_with(".R_B");
+            let stress =
+                id.contains("sigma") || id.contains("tau") || id.contains("sth") || id.contains("lame");
             if equilibrium {
                 0.1
             } else if stress {
@@ -183,7 +189,12 @@ pub fn effective_tolerance(level_pct: f64, value: f64, sig_digits: i32) -> f64 {
 }
 
 /// Compares a computed value with a reference.
-fn judge(level: Level, r: &Reference, computed: Option<f64>, largest_of_case: f64) -> (Option<f64>, f64, Status) {
+fn judge(
+    level: Level,
+    r: &Reference,
+    computed: Option<f64>,
+    largest_of_case: f64,
+) -> (Option<f64>, f64, Status) {
     let lt = level_tolerance(level, &r.id);
     let tol = effective_tolerance(lt, r.value, r.sig_digits);
     match computed {
@@ -195,7 +206,15 @@ fn judge(level: Level, r: &Reference, computed: Option<f64>, largest_of_case: f6
                 (Some(c), tol, if ok { Status::Pass } else { Status::Fail })
             } else {
                 let dev = (c - r.value) / r.value.abs() * 100.0;
-                (Some(dev), tol, if dev.abs() <= tol { Status::Pass } else { Status::Fail })
+                (
+                    Some(dev),
+                    tol,
+                    if dev.abs() <= tol {
+                        Status::Pass
+                    } else {
+                        Status::Fail
+                    },
+                )
             }
         }
     }
@@ -224,7 +243,13 @@ fn row(level: Level, r: &Reference, computed: Option<f64>, refs: &[Reference], n
         deviation_pct,
         tolerance_pct: tol,
         status,
-        note: if note.is_empty() { r.note.clone() } else if r.note.is_empty() { note.to_string() } else { format!("{}; {note}", r.note) },
+        note: if note.is_empty() {
+            r.note.clone()
+        } else if r.note.is_empty() {
+            note.to_string()
+        } else {
+            format!("{}; {note}", r.note)
+        },
     }
 }
 
@@ -250,7 +275,9 @@ fn ignored(level: Level, r: &Reference, why: &str) -> Row {
 fn run_l0(refs: &[Reference], report: &mut Report) {
     let values = mech::values();
     for r in refs.iter().filter(|r| r.levels.iter().any(|l| l == "L0")) {
-        report.rows.push(row(Level::L0, r, values.get(&r.id).copied(), refs, ""));
+        report
+            .rows
+            .push(row(Level::L0, r, values.get(&r.id).copied(), refs, ""));
     }
 }
 
@@ -275,16 +302,32 @@ fn solid_of(s: &Server) -> rolidium_kernel::Solid {
 /// A tube along x: the outer and the inner diameter (mm) and the length.
 fn tube(d_out: f64, d_in: f64, l: f64) -> Result<rolidium_kernel::Solid, String> {
     let mut s = server()?;
-    call(&mut s, "add_cylinder", json!({"radius": d_out / 2.0, "height": l, "axis": "x", "name": "Outer"}))?;
-    call(&mut s, "add_cylinder", json!({"radius": d_in / 2.0, "height": l + 2.0, "at": [-1.0, 0.0, 0.0], "axis": "x", "name": "Inner"}))?;
-    call(&mut s, "combine_bodies", json!({"op": "cut", "target": 1, "tools": [2]}))?;
+    call(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": d_out / 2.0, "height": l, "axis": "x", "name": "Outer"}),
+    )?;
+    call(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": d_in / 2.0, "height": l + 2.0, "at": [-1.0, 0.0, 0.0], "axis": "x", "name": "Inner"}),
+    )?;
+    call(
+        &mut s,
+        "combine_bodies",
+        json!({"op": "cut", "target": 1, "tools": [2]}),
+    )?;
     Ok(solid_of(&s))
 }
 
 /// A solid round bar along x.
 fn round_bar(d: f64, l: f64) -> Result<rolidium_kernel::Solid, String> {
     let mut s = server()?;
-    call(&mut s, "add_cylinder", json!({"radius": d / 2.0, "height": l, "axis": "x", "name": "Bar"}))?;
+    call(
+        &mut s,
+        "add_cylinder",
+        json!({"radius": d / 2.0, "height": l, "axis": "x", "name": "Bar"}),
+    )?;
     Ok(solid_of(&s))
 }
 
@@ -296,19 +339,50 @@ fn rect_bar(w: f64, h: f64, l: f64) -> Result<rolidium_kernel::Solid, String> {
 }
 
 /// A rectangular hollow section along x: the outer sides `w` (y), `h` (z), the walls `tv` (the walls along z, thickness along y) and `th`; sharp corners, or with the radii `ro` and `ri` made by the tool Round.
-fn rhs(w: f64, h: f64, tv: f64, th: f64, l: f64, radii: Option<(f64, f64)>) -> Result<rolidium_kernel::Solid, String> {
+fn rhs(
+    w: f64,
+    h: f64,
+    tv: f64,
+    th: f64,
+    l: f64,
+    radii: Option<(f64, f64)>,
+) -> Result<rolidium_kernel::Solid, String> {
     let mut s = server()?;
-    call(&mut s, "add_box", json!({"x": l, "y": w, "z": h, "name": "Outer"}))?;
-    call(&mut s, "add_box", json!({"x": l + 2.0, "y": w - 2.0 * tv, "z": h - 2.0 * th, "name": "Inner"}))?;
-    call(&mut s, "move_body", json!({"body": 2, "dx": -1.0, "dy": tv, "dz": th}))?;
-    call(&mut s, "combine_bodies", json!({"op": "cut", "target": 1, "tools": [2]}))?;
+    call(
+        &mut s,
+        "add_box",
+        json!({"x": l, "y": w, "z": h, "name": "Outer"}),
+    )?;
+    call(
+        &mut s,
+        "add_box",
+        json!({"x": l + 2.0, "y": w - 2.0 * tv, "z": h - 2.0 * th, "name": "Inner"}),
+    )?;
+    call(
+        &mut s,
+        "move_body",
+        json!({"body": 2, "dx": -1.0, "dy": tv, "dz": th}),
+    )?;
+    call(
+        &mut s,
+        "combine_bodies",
+        json!({"op": "cut", "target": 1, "tools": [2]}),
+    )?;
     if let Some((ro, ri)) = radii {
         let x = l / 2.0;
         for (y, z) in [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)] {
-            call(&mut s, "round_edges", json!({"size": ro, "near": [x, y, z], "body": 1}))?;
+            call(
+                &mut s,
+                "round_edges",
+                json!({"size": ro, "near": [x, y, z], "body": 1}),
+            )?;
         }
         for (y, z) in [(tv, th), (w - tv, th), (tv, h - th), (w - tv, h - th)] {
-            call(&mut s, "round_edges", json!({"size": ri, "near": [x, y, z], "body": 1}))?;
+            call(
+                &mut s,
+                "round_edges",
+                json!({"size": ri, "near": [x, y, z], "body": 1}),
+            )?;
         }
     }
     Ok(solid_of(&s))
@@ -319,17 +393,26 @@ fn section_of(solid: &rolidium_kernel::Solid) -> Result<(f64, f64, f64, f64), St
     let (lo, hi) = solid.bounding_box().map_err(|e| e.to_string())?;
     let x = (lo.x + hi.x) / 2.0;
     let s = solid
-        .section_inertia(rolidium_kernel::DVec3::new(x, 0.0, 0.0), rolidium_kernel::DVec3::new(1.0, 0.0, 0.0), 1.0)
+        .section_inertia(
+            rolidium_kernel::DVec3::new(x, 0.0, 0.0),
+            rolidium_kernel::DVec3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
         .map_err(|e| e.to_string())?;
     Ok((s.area, s.m[2][2], s.m[1][1], s.m[1][2]))
 }
 
 fn run_l1(refs: &[Reference], report: &mut Report) {
     let mut computed: BTreeMap<String, f64> = BTreeMap::new();
-    let note = |report: &mut Report, case: &str, text: String| report.l1_notes.push(format!("{case}: {text}"));
+    let note =
+        |report: &mut Report, case: &str, text: String| report.l1_notes.push(format!("{case}: {text}"));
     // the unit conversion: mm2 -> m2, mm4 -> m4
     let (a_si, i_si) = (1e-6, 1e-12);
-    let section = |report: &mut Report, case: &str, what: &str, solid: Result<rolidium_kernel::Solid, String>| -> Option<(f64, f64, f64, f64)> {
+    let section = |report: &mut Report,
+                   case: &str,
+                   what: &str,
+                   solid: Result<rolidium_kernel::Solid, String>|
+     -> Option<(f64, f64, f64, f64)> {
         match solid.and_then(|s| {
             let volume = s.volume().map_err(|e| e.to_string())?;
             let r = section_of(&s)?;
@@ -347,17 +430,31 @@ fn run_l1(refs: &[Reference], report: &mut Report) {
                 Some(r)
             }
             Err(e) => {
-                note(report, case, format!("{what}: the geometry could not be made: {e}"));
+                note(
+                    report,
+                    case,
+                    format!("{what}: the geometry could not be made: {e}"),
+                );
                 None
             }
         }
     };
-    if let Some((a, iy, iz, _)) = section(report, "S-01", "tube 50 x 40, length 100", tube(50.0, 40.0, 100.0)) {
+    if let Some((a, iy, iz, _)) = section(
+        report,
+        "S-01",
+        "tube 50 x 40, length 100",
+        tube(50.0, 40.0, 100.0),
+    ) {
         computed.insert("S-01.A".into(), a * a_si);
         computed.insert("S-01.I".into(), (iy + iz) / 2.0 * i_si);
         computed.insert("S-01.Ip".into(), (iy + iz) * i_si);
     }
-    if let Some((a, iy, iz, _)) = section(report, "S-02", "RHS 20 x 50, walls 2 and 5 mm, sharp corners, length 100", rhs(20.0, 50.0, 2.0, 5.0, 100.0, None)) {
+    if let Some((a, iy, iz, _)) = section(
+        report,
+        "S-02",
+        "RHS 20 x 50, walls 2 and 5 mm, sharp corners, length 100",
+        rhs(20.0, 50.0, 2.0, 5.0, 100.0, None),
+    ) {
         computed.insert("S-02.A".into(), a * a_si);
         computed.insert("S-02.I_strong".into(), iy * i_si);
         computed.insert("S-02.I_weak".into(), iz * i_si);
@@ -366,33 +463,60 @@ fn run_l1(refs: &[Reference], report: &mut Report) {
         computed.insert("S-03.A".into(), a * a_si);
         computed.insert("S-03.I".into(), iy * i_si);
     }
-    if let Some((a, iy, iz, _)) = section(report, "S-04", "bar 20 x 50, length 100", rect_bar(20.0, 50.0, 100.0)) {
+    if let Some((a, iy, iz, _)) = section(
+        report,
+        "S-04",
+        "bar 20 x 50, length 100",
+        rect_bar(20.0, 50.0, 100.0),
+    ) {
         computed.insert("S-04.A".into(), a * a_si);
         computed.insert("S-04.I_strong".into(), iy * i_si);
         computed.insert("S-04.I_weak".into(), iz * i_si);
     }
-    if let Some((a, iy, _, _)) = section(report, "S-06", "tube 80 x 64, length 100", tube(80.0, 64.0, 100.0)) {
+    if let Some((a, iy, _, _)) = section(
+        report,
+        "S-06",
+        "tube 80 x 64, length 100",
+        tube(80.0, 64.0, 100.0),
+    ) {
         computed.insert("S-06.A".into(), a * a_si);
         computed.insert("S-06.I".into(), iy * i_si);
     }
-    if let Some((a, iy, iz, _)) = section(report, "S-07", "bar 200 x 100, length 2000", rect_bar(200.0, 100.0, 2000.0)) {
+    if let Some((a, iy, iz, _)) = section(
+        report,
+        "S-07",
+        "bar 200 x 100, length 2000",
+        rect_bar(200.0, 100.0, 2000.0),
+    ) {
         computed.insert("S-07.rect.A".into(), a * a_si);
         computed.insert("S-07.rect.Iy".into(), iy * i_si);
         computed.insert("S-07.rect.Iz".into(), iz * i_si);
     }
-    if let Some((a, iy, _, _)) = section(report, "S-07", "round bar 200, length 2000", round_bar(200.0, 2000.0)) {
+    if let Some((a, iy, _, _)) = section(
+        report,
+        "S-07",
+        "round bar 200, length 2000",
+        round_bar(200.0, 2000.0),
+    ) {
         computed.insert("S-07.circ.A".into(), a * a_si);
         computed.insert("S-07.circ.I".into(), iy * i_si);
     }
     // S-08: the units of the document are cm
-    if let Some((a, iy, iz, _)) = section(report, "S-08", "RHS 100 x 40 x 6, radii 12 and 6 mm made by the tool Round, length 1000", rhs(40.0, 100.0, 6.0, 6.0, 1000.0, Some((12.0, 6.0)))) {
+    if let Some((a, iy, iz, _)) = section(
+        report,
+        "S-08",
+        "RHS 100 x 40 x 6, radii 12 and 6 mm made by the tool Round, length 1000",
+        rhs(40.0, 100.0, 6.0, 6.0, 1000.0, Some((12.0, 6.0))),
+    ) {
         computed.insert("S-08.A".into(), a / 100.0);
         computed.insert("S-08.Iy".into(), iy / 1e4);
         computed.insert("S-08.Iz".into(), iz / 1e4);
     }
     // the body is also checked against its volume: A * L
     for r in refs.iter().filter(|r| r.levels.iter().any(|l| l == "L1")) {
-        report.rows.push(row(Level::L1, r, computed.get(&r.id).copied(), refs, ""));
+        report
+            .rows
+            .push(row(Level::L1, r, computed.get(&r.id).copied(), refs, ""));
     }
 }
 
@@ -463,7 +587,13 @@ struct BarResult {
 }
 
 fn node_set(a: &Analysis, pred: impl Fn(V3) -> bool) -> Vec<usize> {
-    a.mesh.nodes.iter().enumerate().filter(|(_, n)| pred(**n)).map(|(i, _)| i).collect()
+    a.mesh
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| pred(**n))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// The movement of the nodes of a flat end face `x = x0`: the mean displacement (mm) and the rotation of the face as a rigid plane (rad), by a fit of u_x = u0 + th_y z - th_z y, u_y = u0 - th_x z, u_z = u0 + th_x y.
@@ -500,7 +630,14 @@ fn band_nodes(a: &Analysis, xm: f64, half: f64, centre: [f64; 2]) -> Vec<[f64; 6
     for (i, n) in a.mesh.nodes.iter().enumerate() {
         if (n[0] - xm).abs() <= half {
             let s = a.stress[i];
-            out.push([n[0] - xm, n[1] - centre[0], n[2] - centre[1], s[0] * 1e6, s[5] * 1e6, s[4] * 1e6]);
+            out.push([
+                n[0] - xm,
+                n[1] - centre[0],
+                n[2] - centre[1],
+                s[0] * 1e6,
+                s[5] * 1e6,
+                s[4] * 1e6,
+            ]);
         }
     }
     out
@@ -508,7 +645,10 @@ fn band_nodes(a: &Analysis, xm: f64, half: f64, centre: [f64; 2]) -> Vec<[f64; 6
 
 /// The fit of sigma_xx over a band: `a + b y + c z + (x - xm)(d + e y + f z)`, evaluated at xm: (a, b, c) in Pa.
 fn fit_sigma(band: &[[f64; 6]]) -> V3 {
-    let rows: Vec<Vec<f64>> = band.iter().map(|n| vec![1.0, n[1], n[2], n[0], n[0] * n[1], n[0] * n[2]]).collect();
+    let rows: Vec<Vec<f64>> = band
+        .iter()
+        .map(|n| vec![1.0, n[1], n[2], n[0], n[0] * n[1], n[0] * n[2]])
+        .collect();
     let y: Vec<f64> = band.iter().map(|n| n[3]).collect();
     match least_squares(&rows, &y) {
         Some(c) => [c[0], c[1], c[2]],
@@ -541,7 +681,13 @@ struct Bar {
 }
 
 /// Solves a bar with the loads at the end. `scale` multiplies the loads (a unit load of 1 N makes displacements of the order of 1e-7 mm: the numbers are scaled up and the results divided back).
-fn solve_bar(bar: &Bar, size: f64, loads: &[End], scale: f64, e_mpa: f64) -> Result<(Analysis, BarResult), String> {
+fn solve_bar(
+    bar: &Bar,
+    size: f64,
+    loads: &[End],
+    scale: f64,
+    e_mpa: f64,
+) -> Result<(Analysis, BarResult), String> {
     let t0 = Instant::now();
     let surface = surface_of(&bar.solid, size)?;
     let index = SurfaceIndex::new(&surface, size);
@@ -550,12 +696,23 @@ fn solve_bar(bar: &Bar, size: f64, loads: &[End], scale: f64, e_mpa: f64) -> Res
     let setup = Setup {
         material: material(e_mpa),
         size,
-        supports: vec![Support { face: clamp, x: true, y: true, z: true }],
+        supports: vec![Support {
+            face: clamp,
+            x: true,
+            y: true,
+            z: true,
+        }],
         loads: loads
             .iter()
             .map(|l| match *l {
-                End::Force(f) => Load::Force { face: end, force: [f[0] * scale, f[1] * scale, f[2] * scale] },
-                End::Moment(m) => Load::Moment { face: end, moment: [m[0] * scale, m[1] * scale, m[2] * scale] },
+                End::Force(f) => Load::Force {
+                    face: end,
+                    force: [f[0] * scale, f[1] * scale, f[2] * scale],
+                },
+                End::Moment(m) => Load::Moment {
+                    face: end,
+                    moment: [m[0] * scale, m[1] * scale, m[2] * scale],
+                },
             })
             .collect(),
         print: None,
@@ -567,13 +724,20 @@ fn solve_bar(bar: &Bar, size: f64, loads: &[End], scale: f64, e_mpa: f64) -> Res
     let centre = [(lo.y + hi.y) / 2.0, (lo.z + hi.z) / 2.0];
     let band = band_nodes(&a, bar.l / 2.0, (1.5 * size).min(bar.l / 8.0), centre);
     let sigma = fit_sigma(&band);
-    let tau_max = band.iter().map(|n| (n[4] * n[4] + n[5] * n[5]).sqrt()).fold(0.0, f64::max);
+    let tau_max = band
+        .iter()
+        .map(|n| (n[4] * n[4] + n[5] * n[5]).sqrt())
+        .fold(0.0, f64::max);
     let tau_xy = band.iter().map(|n| n[4].abs()).fold(0.0, f64::max);
     let tau_xz = band.iter().map(|n| n[5].abs()).fold(0.0, f64::max);
     let applied = (a.applied[0].powi(2) + a.applied[1].powi(2) + a.applied[2].powi(2)).sqrt();
     // a load of moments alone has no resultant force: there is nothing to compare the reaction with
     let eq = if applied > 1e-6 * scale {
-        let d = [a.reaction[0] + a.applied[0], a.reaction[1] + a.applied[1], a.reaction[2] + a.applied[2]];
+        let d = [
+            a.reaction[0] + a.applied[0],
+            a.reaction[1] + a.applied[1],
+            a.reaction[2] + a.applied[2],
+        ];
         (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / applied * 100.0
     } else {
         0.0
@@ -591,7 +755,10 @@ fn solve_bar(bar: &Bar, size: f64, loads: &[End], scale: f64, e_mpa: f64) -> Res
         nodes: a.stats.nodes,
         elements: a.stats.elements,
         seconds: t0.elapsed().as_secs_f64(),
-        band: band.iter().map(|n| [n[0], n[1], n[2], n[3] * k, n[4] * k, n[5] * k]).collect(),
+        band: band
+            .iter()
+            .map(|n| [n[0], n[1], n[2], n[3] * k, n[4] * k, n[5] * k])
+            .collect(),
     };
     Ok((a, r))
 }
@@ -605,7 +772,11 @@ struct Solved {
 
 impl Solved {
     fn new(sizes: &[f64]) -> Solved {
-        Solved { sizes: sizes.to_vec(), values: vec![BTreeMap::new(); sizes.len()], notes: Vec::new() }
+        Solved {
+            sizes: sizes.to_vec(),
+            values: vec![BTreeMap::new(); sizes.len()],
+            notes: Vec::new(),
+        }
     }
     fn put(&mut self, k: usize, id: &str, v: f64) {
         self.values[k].insert(id.to_string(), v);
@@ -629,7 +800,15 @@ fn mag(v: f64) -> f64 {
     v.abs()
 }
 
-fn unit_load_values(s: &mut Solved, k: usize, case: &str, load: &str, r: &BarResult, half_y: f64, half_z: f64) {
+fn unit_load_values(
+    s: &mut Solved,
+    k: usize,
+    case: &str,
+    load: &str,
+    r: &BarResult,
+    half_y: f64,
+    half_z: f64,
+) {
     let id = |x: &str| format!("{case}.{load}.{x}");
     match load {
         "Fx" => {
@@ -691,7 +870,9 @@ fn l2_cantilever(case: &str, bar: &Bar, half_y: f64, half_z: f64, sizes: &[f64])
                     ));
                     s.put(k, &format!("{case}.{load}.equilibrium_pct"), r.equilibrium_pct);
                 }
-                Err(e) => s.notes.push(format!("{case} {load}, size {size} mm: the calculation failed: {e}")),
+                Err(e) => s.notes.push(format!(
+                    "{case} {load}, size {size} mm: the calculation failed: {e}"
+                )),
             }
         }
     }
@@ -703,7 +884,13 @@ fn l2_combined(case_kind: &str, bar: &Bar, half_y: f64, half_z: f64, sizes: &[f6
     let mut s = Solved::new(sizes);
     for (k, &size) in sizes.iter().enumerate() {
         // Fx = My = Mz = 1
-        match solve_bar(bar, size, &[load_of("Fx", 1.0), load_of("My", 1.0), load_of("Mz", 1.0)], 1.0e3, 2.0e5) {
+        match solve_bar(
+            bar,
+            size,
+            &[load_of("Fx", 1.0), load_of("My", 1.0), load_of("Mz", 1.0)],
+            1.0e3,
+            2.0e5,
+        ) {
             Ok((_, r)) => {
                 let (a, b, c) = (r.sigma[0], r.sigma[1], r.sigma[2]);
                 let corners = [
@@ -713,17 +900,36 @@ fn l2_combined(case_kind: &str, bar: &Bar, half_y: f64, half_z: f64, sizes: &[f6
                     a - b * half_y - c * half_z,
                 ];
                 if case_kind == "rect" {
-                    s.put(k, "B-03.rect.Fx_My_Mz.sigma_max", corners.iter().copied().fold(f64::MIN, f64::max));
+                    s.put(
+                        k,
+                        "B-03.rect.Fx_My_Mz.sigma_max",
+                        corners.iter().copied().fold(f64::MIN, f64::max),
+                    );
                     s.put(k, "B-03.rect.Fx_My_Mz.sigma_corner", corners[0]);
                 } else {
-                    s.put(k, "B-03.circ.Fx_My_Mz.sigma_max", a.abs() + (b * b + c * c).sqrt() * half_y);
+                    s.put(
+                        k,
+                        "B-03.circ.Fx_My_Mz.sigma_max",
+                        a.abs() + (b * b + c * c).sqrt() * half_y,
+                    );
                 }
-                s.notes.push(format!("B-03 {case_kind} Fx+My+Mz, size {size} mm: {} elements, {:.1} s", r.elements, r.seconds));
+                s.notes.push(format!(
+                    "B-03 {case_kind} Fx+My+Mz, size {size} mm: {} elements, {:.1} s",
+                    r.elements, r.seconds
+                ));
             }
-            Err(e) => s.notes.push(format!("B-03 {case_kind} Fx+My+Mz, size {size} mm: the calculation failed: {e}")),
+            Err(e) => s.notes.push(format!(
+                "B-03 {case_kind} Fx+My+Mz, size {size} mm: the calculation failed: {e}"
+            )),
         }
         // Fy = Fz = Mx = 1
-        match solve_bar(bar, size, &[load_of("Fy", 1.0), load_of("Fz", 1.0), load_of("Mx", 1.0)], 1.0e3, 2.0e5) {
+        match solve_bar(
+            bar,
+            size,
+            &[load_of("Fy", 1.0), load_of("Fz", 1.0), load_of("Mx", 1.0)],
+            1.0e3,
+            2.0e5,
+        ) {
             Ok((_, r)) => {
                 let (a, b, c) = (r.sigma[0], r.sigma[1], r.sigma[2]);
                 if case_kind == "rect" {
@@ -733,7 +939,11 @@ fn l2_combined(case_kind: &str, bar: &Bar, half_y: f64, half_z: f64, sizes: &[f6
                         a + b * half_y - c * half_z,
                         a - b * half_y - c * half_z,
                     ];
-                    let (imax, vmax) = corners.iter().copied().enumerate().fold((0, f64::MIN), |m, (i, v)| if v > m.1 { (i, v) } else { m });
+                    let (imax, vmax) = corners
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .fold((0, f64::MIN), |m, (i, v)| if v > m.1 { (i, v) } else { m });
                     s.put(k, "B-03.rect.Fy_Fz_Mx.sigma_max", vmax);
                     s.put(k, "B-03.rect.Fy_Fz_Mx.sigma_opposite", corners[3 - imax]);
                     s.put(k, "B-03.rect.Fy_Fz_Mx.tau_xy", r.tau_xy);
@@ -742,9 +952,14 @@ fn l2_combined(case_kind: &str, bar: &Bar, half_y: f64, half_z: f64, sizes: &[f6
                     s.put(k, "B-03.circ.Fy_Fz_Mx.sigma_max", (b * b + c * c).sqrt() * half_y);
                     s.put(k, "B-03.circ.Fy_Fz_Mx.tau", r.tau_max);
                 }
-                s.notes.push(format!("B-03 {case_kind} Fy+Fz+Mx, size {size} mm: {} elements, {:.1} s", r.elements, r.seconds));
+                s.notes.push(format!(
+                    "B-03 {case_kind} Fy+Fz+Mx, size {size} mm: {} elements, {:.1} s",
+                    r.elements, r.seconds
+                ));
             }
-            Err(e) => s.notes.push(format!("B-03 {case_kind} Fy+Fz+Mx, size {size} mm: the calculation failed: {e}")),
+            Err(e) => s.notes.push(format!(
+                "B-03 {case_kind} Fy+Fz+Mx, size {size} mm: the calculation failed: {e}"
+            )),
         }
     }
     s
@@ -754,7 +969,11 @@ fn l2_combined(case_kind: &str, bar: &Bar, half_y: f64, half_z: f64, sizes: &[f6
 fn l2_tube(sizes: &[f64]) -> Solved {
     let mut s = Solved::new(sizes);
     let bar = match tube(80.0, 64.0, 5000.0) {
-        Ok(t) => Bar { solid: t, l: 5000.0, probe: [0.0, 36.0, 0.0] },
+        Ok(t) => Bar {
+            solid: t,
+            l: 5000.0,
+            probe: [0.0, 36.0, 0.0],
+        },
         Err(e) => {
             s.notes.push(format!("B-04: the tube could not be made: {e}"));
             return s;
@@ -809,7 +1028,9 @@ fn l2_tube(sizes: &[f64]) -> Solved {
                         r.elements, r.nodes, r.seconds, r.equilibrium_pct
                     ));
                 }
-                Err(e) => s.notes.push(format!("B-04 case {n} ({load}), size {size} mm: the calculation failed: {e}")),
+                Err(e) => s.notes.push(format!(
+                    "B-04 case {n} ({load}), size {size} mm: the calculation failed: {e}"
+                )),
             }
         }
     }
@@ -820,7 +1041,11 @@ fn l2_tube(sizes: &[f64]) -> Solved {
 fn l2_b05(sizes: &[f64]) -> Solved {
     let mut s = Solved::new(sizes);
     let bar = match rect_bar(10.0, 20.0, 300.0) {
-        Ok(t) => Bar { solid: t, l: 300.0, probe: [0.0, 5.0, 10.0] },
+        Ok(t) => Bar {
+            solid: t,
+            l: 300.0,
+            probe: [0.0, 5.0, 10.0],
+        },
         Err(e) => {
             s.notes.push(format!("B-05: the bar could not be made: {e}"));
             return s;
@@ -832,9 +1057,14 @@ fn l2_b05(sizes: &[f64]) -> Solved {
                 // MPa and mm here
                 s.put(k, "B-05.sigma_mid", mag(r.sigma[2]) * 10.0 / 1e6);
                 s.put(k, "B-05.u_B", mag(r.u[2]) * 1e3);
-                s.notes.push(format!("B-05, size {size} mm: {} elements, {:.1} s", r.elements, r.seconds));
+                s.notes.push(format!(
+                    "B-05, size {size} mm: {} elements, {:.1} s",
+                    r.elements, r.seconds
+                ));
             }
-            Err(e) => s.notes.push(format!("B-05, size {size} mm: the calculation failed: {e}")),
+            Err(e) => s
+                .notes
+                .push(format!("B-05, size {size} mm: the calculation failed: {e}")),
         }
     }
     s
@@ -845,9 +1075,21 @@ fn l2_t01(sizes: &[f64]) -> Solved {
     let mut s = Solved::new(sizes);
     let solid = (|| -> Result<rolidium_kernel::Solid, String> {
         let mut sv = server()?;
-        call(&mut sv, "add_cylinder", json!({"radius": 25.0, "height": 1000.0, "axis": "x", "name": "Bar"}))?;
-        call(&mut sv, "add_box", json!({"x": 1000.0, "y": 30.0, "z": 30.0, "name": "Quarter"}))?;
-        call(&mut sv, "combine_bodies", json!({"op": "intersect", "target": 1, "tools": [2]}))?;
+        call(
+            &mut sv,
+            "add_cylinder",
+            json!({"radius": 25.0, "height": 1000.0, "axis": "x", "name": "Bar"}),
+        )?;
+        call(
+            &mut sv,
+            "add_box",
+            json!({"x": 1000.0, "y": 30.0, "z": 30.0, "name": "Quarter"}),
+        )?;
+        call(
+            &mut sv,
+            "combine_bodies",
+            json!({"op": "intersect", "target": 1, "tools": [2]}),
+        )?;
         Ok(solid_of(&sv))
     })();
     let solid = match solid {
@@ -870,12 +1112,30 @@ fn l2_t01(sizes: &[f64]) -> Solved {
                 material: material(2.0e5),
                 size,
                 supports: vec![
-                    Support { face: f_x0, x: true, y: false, z: false },
-                    Support { face: f_y0, x: false, y: true, z: false },
-                    Support { face: f_z0, x: false, y: false, z: true },
+                    Support {
+                        face: f_x0,
+                        x: true,
+                        y: false,
+                        z: false,
+                    },
+                    Support {
+                        face: f_y0,
+                        x: false,
+                        y: true,
+                        z: false,
+                    },
+                    Support {
+                        face: f_z0,
+                        x: false,
+                        y: false,
+                        z: true,
+                    },
                 ],
                 // a quarter of the bar carries a quarter of the force
-                loads: vec![Load::Force { face: f_x1, force: [250.0, 0.0, 0.0] }],
+                loads: vec![Load::Force {
+                    face: f_x1,
+                    force: [250.0, 0.0, 0.0],
+                }],
                 print: None,
                 refine: Vec::new(),
             };
@@ -888,11 +1148,17 @@ fn l2_t01(sizes: &[f64]) -> Solved {
             s.put(k, "T-01.sigma", sig);
             // the reaction of the whole bar is four times the one of the quarter
             s.put(k, "T-01.reaction", -a.reaction[0] * 4.0);
-            s.notes.push(format!("T-01 (a quarter of the bar), size {size} mm: {} elements, {} nodes, {:.1} s", a.stats.elements, a.stats.nodes, t0.elapsed().as_secs_f64()));
+            s.notes.push(format!(
+                "T-01 (a quarter of the bar), size {size} mm: {} elements, {} nodes, {:.1} s",
+                a.stats.elements,
+                a.stats.nodes,
+                t0.elapsed().as_secs_f64()
+            ));
             Ok(())
         })();
         if let Err(e) = res {
-            s.notes.push(format!("T-01, size {size} mm: the calculation failed: {e}"));
+            s.notes
+                .push(format!("T-01, size {size} mm: the calculation failed: {e}"));
         }
     }
     s
@@ -903,11 +1169,31 @@ fn l2_p01(sizes: &[f64]) -> Solved {
     let mut s = Solved::new(sizes);
     let solid = (|| -> Result<rolidium_kernel::Solid, String> {
         let mut sv = server()?;
-        call(&mut sv, "add_cylinder", json!({"radius": 40.0, "height": 800.0, "name": "Outer"}))?;
-        call(&mut sv, "add_cylinder", json!({"radius": 32.0, "height": 802.0, "at": [0.0, 0.0, -1.0], "name": "Inner"}))?;
-        call(&mut sv, "combine_bodies", json!({"op": "cut", "target": 1, "tools": [2]}))?;
-        call(&mut sv, "add_box", json!({"x": 50.0, "y": 50.0, "z": 800.0, "name": "Quarter"}))?;
-        call(&mut sv, "combine_bodies", json!({"op": "intersect", "target": 1, "tools": [3]}))?;
+        call(
+            &mut sv,
+            "add_cylinder",
+            json!({"radius": 40.0, "height": 800.0, "name": "Outer"}),
+        )?;
+        call(
+            &mut sv,
+            "add_cylinder",
+            json!({"radius": 32.0, "height": 802.0, "at": [0.0, 0.0, -1.0], "name": "Inner"}),
+        )?;
+        call(
+            &mut sv,
+            "combine_bodies",
+            json!({"op": "cut", "target": 1, "tools": [2]}),
+        )?;
+        call(
+            &mut sv,
+            "add_box",
+            json!({"x": 50.0, "y": 50.0, "z": 800.0, "name": "Quarter"}),
+        )?;
+        call(
+            &mut sv,
+            "combine_bodies",
+            json!({"op": "intersect", "target": 1, "tools": [3]}),
+        )?;
         Ok(solid_of(&sv))
     })();
     let solid = match solid {
@@ -931,11 +1217,29 @@ fn l2_p01(sizes: &[f64]) -> Solved {
                 material: material(2.0e5),
                 size,
                 supports: vec![
-                    Support { face: f_x0, x: true, y: false, z: false },
-                    Support { face: f_y0, x: false, y: true, z: false },
-                    Support { face: f_z0, x: false, y: false, z: true },
+                    Support {
+                        face: f_x0,
+                        x: true,
+                        y: false,
+                        z: false,
+                    },
+                    Support {
+                        face: f_y0,
+                        x: false,
+                        y: true,
+                        z: false,
+                    },
+                    Support {
+                        face: f_z0,
+                        x: false,
+                        y: false,
+                        z: true,
+                    },
                 ],
-                loads: vec![Load::Pressure { face: f_in, pressure: 10.0 }],
+                loads: vec![Load::Pressure {
+                    face: f_in,
+                    pressure: 10.0,
+                }],
                 print: None,
                 refine: Vec::new(),
             };
@@ -950,14 +1254,27 @@ fn l2_p01(sizes: &[f64]) -> Solved {
                         continue;
                     }
                     let (cp, sp) = (n[0] / r, n[1] / r);
-                    ur.push((r, (n[0] * a.displacement[3 * i] + n[1] * a.displacement[3 * i + 1]) / r));
+                    ur.push((
+                        r,
+                        (n[0] * a.displacement[3 * i] + n[1] * a.displacement[3 * i + 1]) / r,
+                    ));
                     let st = a.stress[i];
                     sth.push((r, st[0] * sp * sp + st[1] * cp * cp - 2.0 * st[5] * sp * cp));
                 }
             }
             // u_r = alpha r + beta / r, sigma_theta = A + B / r^2 (the form of the solution of Lame)
-            let fu = least_squares(&ur.iter().map(|p| vec![p.0, 1.0 / p.0]).collect::<Vec<_>>(), &ur.iter().map(|p| p.1).collect::<Vec<_>>()).unwrap_or(vec![0.0, 0.0]);
-            let fs = least_squares(&sth.iter().map(|p| vec![1.0, 1.0 / (p.0 * p.0)]).collect::<Vec<_>>(), &sth.iter().map(|p| p.1).collect::<Vec<_>>()).unwrap_or(vec![0.0, 0.0]);
+            let fu = least_squares(
+                &ur.iter().map(|p| vec![p.0, 1.0 / p.0]).collect::<Vec<_>>(),
+                &ur.iter().map(|p| p.1).collect::<Vec<_>>(),
+            )
+            .unwrap_or(vec![0.0, 0.0]);
+            let fs = least_squares(
+                &sth.iter()
+                    .map(|p| vec![1.0, 1.0 / (p.0 * p.0)])
+                    .collect::<Vec<_>>(),
+                &sth.iter().map(|p| p.1).collect::<Vec<_>>(),
+            )
+            .unwrap_or(vec![0.0, 0.0]);
             let u_at = |r: f64| (fu[0] * r + fu[1] / r) * 1e-3;
             let (mut lo, mut hi) = (f64::MAX, f64::MIN);
             for q in 0..=200 {
@@ -973,11 +1290,17 @@ fn l2_p01(sizes: &[f64]) -> Solved {
             s.put(k, "P-01.sth_a", sth_at(40.0));
             s.put(k, "P-01.lame_b", sth_at(32.0));
             s.put(k, "P-01.lame_a", sth_at(40.0));
-            s.notes.push(format!("P-01 (a quarter of the tube), size {size} mm: {} elements, {} nodes, {:.1} s", a.stats.elements, a.stats.nodes, t0.elapsed().as_secs_f64()));
+            s.notes.push(format!(
+                "P-01 (a quarter of the tube), size {size} mm: {} elements, {} nodes, {:.1} s",
+                a.stats.elements,
+                a.stats.nodes,
+                t0.elapsed().as_secs_f64()
+            ));
             Ok(())
         })();
         if let Err(e) = res {
-            s.notes.push(format!("P-01, size {size} mm: the calculation failed: {e}"));
+            s.notes
+                .push(format!("P-01, size {size} mm: the calculation failed: {e}"));
         }
     }
     s
@@ -1000,7 +1323,9 @@ fn l2_reason(id: &str) -> Option<&'static str> {
 /// The expected value at the middle of the length for the case where the document gives it at the clamp: the bending part of the stress of a force at the end is half there (RLD-VER-001 8.3).
 fn l2_expected(r: &Reference) -> f64 {
     match r.id.as_str() {
-        "B-03.rect.Fy_Fz_Mx.sigma_max" | "B-03.rect.Fy_Fz_Mx.sigma_opposite" | "B-03.circ.Fy_Fz_Mx.sigma_max" => r.value / 2.0,
+        "B-03.rect.Fy_Fz_Mx.sigma_max"
+        | "B-03.rect.Fy_Fz_Mx.sigma_opposite"
+        | "B-03.circ.Fy_Fz_Mx.sigma_max" => r.value / 2.0,
         _ => r.value,
     }
 }
@@ -1008,27 +1333,50 @@ fn l2_expected(r: &Reference) -> f64 {
 fn run_l2(refs: &[Reference], report: &mut Report, quick: bool) {
     // the sizes of the three meshes of every case (mm): from coarse to fine
     let (bar_sizes, tube_sizes, small): (Vec<f64>, Vec<f64>, Vec<f64>) = if quick {
-        (vec![60.0, 45.0, 35.0], vec![16.0, 13.0, 11.0], vec![5.0, 4.0, 3.5])
+        (
+            vec![60.0, 45.0, 35.0],
+            vec![16.0, 13.0, 11.0],
+            vec![5.0, 4.0, 3.5],
+        )
     } else {
         (vec![40.0, 28.0, 20.0], vec![14.0, 10.0, 8.0], vec![4.0, 3.0, 2.2])
     };
     let mut results: BTreeMap<String, Solved> = BTreeMap::new();
-    let rect = rect_bar(200.0, 100.0, 2000.0).map(|s| Bar { solid: s, l: 2000.0, probe: [0.0, 100.0, 50.0] });
-    let circ = round_bar(200.0, 2000.0).map(|s| Bar { solid: s, l: 2000.0, probe: [0.0, 0.0, 0.0] });
+    let rect = rect_bar(200.0, 100.0, 2000.0).map(|s| Bar {
+        solid: s,
+        l: 2000.0,
+        probe: [0.0, 100.0, 50.0],
+    });
+    let circ = round_bar(200.0, 2000.0).map(|s| Bar {
+        solid: s,
+        l: 2000.0,
+        probe: [0.0, 0.0, 0.0],
+    });
     if let Ok(b) = &rect {
         results.insert("B-01".into(), l2_cantilever("B-01", b, 100.0, 50.0, &bar_sizes));
-        results.insert("B-03.rect".into(), l2_combined("rect", b, 100.0, 50.0, &bar_sizes));
+        results.insert(
+            "B-03.rect".into(),
+            l2_combined("rect", b, 100.0, 50.0, &bar_sizes),
+        );
     }
     if let Ok(b) = &circ {
         results.insert("B-02".into(), l2_cantilever("B-02", b, 100.0, 100.0, &bar_sizes));
-        results.insert("B-03.circ".into(), l2_combined("circ", b, 100.0, 100.0, &bar_sizes));
+        results.insert(
+            "B-03.circ".into(),
+            l2_combined("circ", b, 100.0, 100.0, &bar_sizes),
+        );
     }
     results.insert("B-04".into(), l2_tube(&tube_sizes));
     results.insert("B-05".into(), l2_b05(&small));
-    results.insert("T-01".into(), l2_t01(&bar_sizes.iter().map(|s| s / 4.0).collect::<Vec<_>>()));
+    results.insert(
+        "T-01".into(),
+        l2_t01(&bar_sizes.iter().map(|s| s / 4.0).collect::<Vec<_>>()),
+    );
     results.insert("P-01".into(), l2_p01(&[6.0, 4.5, 3.5]));
     for (name, s) in &results {
-        report.l2_notes.push(format!("### {name}: meshes {:?} mm", s.sizes));
+        report
+            .l2_notes
+            .push(format!("### {name}: meshes {:?} mm", s.sizes));
         for n in &s.notes {
             report.l2_notes.push(format!("- {n}"));
         }
@@ -1038,11 +1386,23 @@ fn run_l2(refs: &[Reference], report: &mut Report, quick: bool) {
             report.rows.push(ignored(Level::L2, r, why));
             continue;
         }
-        let key = if r.case == "B-03" { if r.id.contains(".rect.") { "B-03.rect" } else { "B-03.circ" } } else { r.case.as_str() };
+        let key = if r.case == "B-03" {
+            if r.id.contains(".rect.") {
+                "B-03.rect"
+            } else {
+                "B-03.circ"
+            }
+        } else {
+            r.case.as_str()
+        };
         let solved = match results.get(key) {
             Some(s) => s,
             None => {
-                report.rows.push(ignored(Level::L2, r, "the geometry of the case could not be made"));
+                report.rows.push(ignored(
+                    Level::L2,
+                    r,
+                    "the geometry of the case could not be made",
+                ));
                 continue;
             }
         };
@@ -1051,13 +1411,22 @@ fn run_l2(refs: &[Reference], report: &mut Report, quick: bool) {
         rr.value = l2_expected(r);
         let mut note = String::new();
         if rr.value != r.value {
-            note = format!("expected {:.6e} at x = L/2 (the document gives {:.6e} at the clamp)", rr.value, r.value);
+            note = format!(
+                "expected {:.6e} at x = L/2 (the document gives {:.6e} at the clamp)",
+                rr.value, r.value
+            );
         }
         let mut rw = row(Level::L2, &rr, computed, refs, &note);
         rw.reference = rr.value;
         match solved.converged(&r.id) {
             Some((ok, pct)) => {
-                rw.note = format!("{}{}change over the last two meshes {:.3} %{}", rw.note, if rw.note.is_empty() { "" } else { "; " }, pct, if ok { "" } else { " (not converged by 8.6)" });
+                rw.note = format!(
+                    "{}{}change over the last two meshes {:.3} %{}",
+                    rw.note,
+                    if rw.note.is_empty() { "" } else { "; " },
+                    pct,
+                    if ok { "" } else { " (not converged by 8.6)" }
+                );
                 if !ok && rw.status == Status::Pass {
                     rw.status = Status::Fail;
                     rw.note.push_str("; failed only by the convergence rule");
@@ -1077,7 +1446,11 @@ fn run_l2(refs: &[Reference], report: &mut Report, quick: bool) {
 
 fn run_l3(refs: &[Reference], report: &mut Report) {
     for r in refs.iter().filter(|r| r.levels.iter().any(|l| l == "L3")) {
-        report.rows.push(ignored(Level::L3, r, "outlook L3 (natural frequencies and buckling are not calculated by the solver yet)"));
+        report.rows.push(ignored(
+            Level::L3,
+            r,
+            "outlook L3 (natural frequencies and buckling are not calculated by the solver yet)",
+        ));
     }
 }
 
@@ -1085,7 +1458,10 @@ fn run_l3(refs: &[Reference], report: &mut Report) {
 pub fn run(levels: &[Level], quick: bool) -> Report {
     let t0 = Instant::now();
     let refs = references();
-    let mut report = Report { levels: levels.to_vec(), ..Default::default() };
+    let mut report = Report {
+        levels: levels.to_vec(),
+        ..Default::default()
+    };
     for l in levels {
         match l {
             Level::L0 => run_l0(&refs, &mut report),
@@ -1112,9 +1488,25 @@ fn fmt_num(v: f64) -> String {
 pub fn report_markdown(report: &Report, version: &str, commit: &str) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "# Rolidium verification report\n");
-    let _ = writeln!(s, "- Rolidium: {version}\n- commit: {commit}\n- RLD-VER-001: revision {DOCUMENT_REVISION}");
-    let _ = writeln!(s, "- levels run: {}\n- time: {:.1} s\n", report.levels.iter().map(|l| l.name()).collect::<Vec<_>>().join(", "), report.seconds);
-    let _ = writeln!(s, "## Summary\n\n| level | passed | failed | ignored |\n|---|---|---|---|");
+    let _ = writeln!(
+        s,
+        "- Rolidium: {version}\n- commit: {commit}\n- RLD-VER-001: revision {DOCUMENT_REVISION}"
+    );
+    let _ = writeln!(
+        s,
+        "- levels run: {}\n- time: {:.1} s\n",
+        report
+            .levels
+            .iter()
+            .map(|l| l.name())
+            .collect::<Vec<_>>()
+            .join(", "),
+        report.seconds
+    );
+    let _ = writeln!(
+        s,
+        "## Summary\n\n| level | passed | failed | ignored |\n|---|---|---|---|"
+    );
     for l in &report.levels {
         let _ = writeln!(
             s,
@@ -1130,11 +1522,30 @@ pub fn report_markdown(report: &Report, version: &str, commit: &str) -> String {
         let _ = writeln!(s, "\n## Values that were not reproduced\n");
         let _ = writeln!(s, "The reference values and the tolerances were not changed. Each of these is a case for a decision (a fault of the code, or a revision of RLD-VER-001).\n");
         for r in &fails {
-            let c = r.computed.map_or("no result".to_string(), |c| match r.deviation_pct {
-                Some(d) => format!("{} (deviation {d:+.4} %)", if r.reference != 0.0 { fmt_num(r.reference * (1.0 + d / 100.0)) } else { fmt_num(c) }),
-                None => fmt_num(c),
-            });
-            let _ = writeln!(s, "- **{}** {}: reference {} {}, computed {}, tolerance {:.4} %. {}", r.id, r.quantity, fmt_num(r.reference), r.unit, c, r.tolerance_pct, r.note);
+            let c = r
+                .computed
+                .map_or("no result".to_string(), |c| match r.deviation_pct {
+                    Some(d) => format!(
+                        "{} (deviation {d:+.4} %)",
+                        if r.reference != 0.0 {
+                            fmt_num(r.reference * (1.0 + d / 100.0))
+                        } else {
+                            fmt_num(c)
+                        }
+                    ),
+                    None => fmt_num(c),
+                });
+            let _ = writeln!(
+                s,
+                "- **{}** {}: reference {} {}, computed {}, tolerance {:.4} %. {}",
+                r.id,
+                r.quantity,
+                fmt_num(r.reference),
+                r.unit,
+                c,
+                r.tolerance_pct,
+                r.note
+            );
         }
     }
     for level in &report.levels {
@@ -1172,8 +1583,25 @@ pub fn report_markdown(report: &Report, version: &str, commit: &str) -> String {
                 Status::Fail => "FAIL".to_string(),
                 Status::Ignored(why) => format!("IGNORED: {why}"),
             };
-            let note = if r.note.is_empty() { String::new() } else { format!(" ({})", r.note) };
-            let _ = writeln!(s, "| {} | {} {} | {} | {} | {} | {} | {:.4} | {}{} |", r.id, r.quantity, r.unit, fmt_num(r.reference), r.class, computed, dev, r.tolerance_pct, res, note);
+            let note = if r.note.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", r.note)
+            };
+            let _ = writeln!(
+                s,
+                "| {} | {} {} | {} | {} | {} | {} | {:.4} | {}{} |",
+                r.id,
+                r.quantity,
+                r.unit,
+                fmt_num(r.reference),
+                r.class,
+                computed,
+                dev,
+                r.tolerance_pct,
+                res,
+                note
+            );
         }
     }
     s
@@ -1214,7 +1642,9 @@ pub fn entry_for(args: Vec<String>, program: &str) -> i32 {
             "--quick" => quick = true,
             "--verify" => {}
             other => {
-                eprintln!("rolidium --verify [--level L0|L1|L2|L3] [--report <path>] [--quick]  (unknown: {other})");
+                eprintln!(
+                    "rolidium --verify [--level L0|L1|L2|L3] [--report <path>] [--quick]  (unknown: {other})"
+                );
                 return 2;
             }
         }
@@ -1225,7 +1655,10 @@ pub fn entry_for(args: Vec<String>, program: &str) -> i32 {
     }
     levels.sort();
     levels.dedup();
-    println!("Rolidium verification by RLD-VER-001 (revision {DOCUMENT_REVISION}): levels {}", levels.iter().map(|l| l.name()).collect::<Vec<_>>().join(", "));
+    println!(
+        "Rolidium verification by RLD-VER-001 (revision {DOCUMENT_REVISION}): levels {}",
+        levels.iter().map(|l| l.name()).collect::<Vec<_>>().join(", ")
+    );
     let report = run(&levels, quick);
     let (version, commit) = program.split_once(' ').unwrap_or((program, "unknown"));
     let text = report_markdown(&report, version, commit);
@@ -1245,7 +1678,16 @@ pub fn entry_for(args: Vec<String>, program: &str) -> i32 {
         );
     }
     for r in report.failed() {
-        println!("FAIL {} ({}): reference {}, {}", r.id, r.quantity, fmt_num(r.reference), r.deviation_pct.map_or("no result".to_string(), |d| format!("deviation {d:+.4} % over {:.4} %", r.tolerance_pct)));
+        println!(
+            "FAIL {} ({}): reference {}, {}",
+            r.id,
+            r.quantity,
+            fmt_num(r.reference),
+            r.deviation_pct.map_or("no result".to_string(), |d| format!(
+                "deviation {d:+.4} % over {:.4} %",
+                r.tolerance_pct
+            ))
+        );
     }
     println!("report: {}", path.display());
     if report.failed().is_empty() {
@@ -1262,10 +1704,26 @@ mod debug_tests {
     #[test]
     #[ignore = "a debugging aid"]
     fn the_combined_loads_of_the_rectangle_are_the_sum_of_the_single_ones() {
-        let bar = Bar { solid: rect_bar(200.0, 100.0, 2000.0).unwrap(), l: 2000.0, probe: [0.0, 100.0, 50.0] };
-        for loads in [vec![End::Force([0.0, 1.0, 0.0])], vec![End::Force([0.0, 0.0, 1.0])], vec![End::Force([0.0, 1.0, 0.0]), End::Force([0.0, 0.0, 1.0])], vec![End::Moment([0.0, 1000.0, 0.0])], vec![End::Moment([0.0, 0.0, 1000.0])], vec![End::Moment([0.0, 1000.0, 0.0]), End::Moment([0.0, 0.0, 1000.0])]] {
+        let bar = Bar {
+            solid: rect_bar(200.0, 100.0, 2000.0).unwrap(),
+            l: 2000.0,
+            probe: [0.0, 100.0, 50.0],
+        };
+        for loads in [
+            vec![End::Force([0.0, 1.0, 0.0])],
+            vec![End::Force([0.0, 0.0, 1.0])],
+            vec![End::Force([0.0, 1.0, 0.0]), End::Force([0.0, 0.0, 1.0])],
+            vec![End::Moment([0.0, 1000.0, 0.0])],
+            vec![End::Moment([0.0, 0.0, 1000.0])],
+            vec![End::Moment([0.0, 1000.0, 0.0]), End::Moment([0.0, 0.0, 1000.0])],
+        ] {
             let (_, r) = solve_bar(&bar, 35.0, &loads, 1.0e3, 2.0e5).unwrap();
-            println!("sigma fit {:?}  band nodes {}  u {:?}", r.sigma, r.band.len(), r.u);
+            println!(
+                "sigma fit {:?}  band nodes {}  u {:?}",
+                r.sigma,
+                r.band.len(),
+                r.u
+            );
         }
     }
 }

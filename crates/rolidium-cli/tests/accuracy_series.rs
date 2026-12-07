@@ -13,7 +13,12 @@ use std::time::Duration;
 fn bracket() -> rolidium_kernel::Solid {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/models");
     let mut s = Server::new(Some(&root), Duration::from_secs(120)).unwrap();
-    let r = s.call_tool("open_document", &serde_json::json!({"path": "01-bracket.rolidium"})).unwrap();
+    let r = s
+        .call_tool(
+            "open_document",
+            &serde_json::json!({"path": "01-bracket.rolidium"}),
+        )
+        .unwrap();
     assert!(!r.is_error, "{}", r.text);
     s.runner.doc.bodies()[0].solid.clone()
 }
@@ -21,7 +26,11 @@ fn bracket() -> rolidium_kernel::Solid {
 #[test]
 #[ignore = "a measuring aid"]
 fn the_stress_of_the_bracket_on_uniform_meshes() {
-    let sizes: Vec<f64> = std::env::var("SERIES").unwrap_or("3,2.4,2,1.6,1.3".into()).split(',').map(|s| s.parse().unwrap()).collect();
+    let sizes: Vec<f64> = std::env::var("SERIES")
+        .unwrap_or("3,2.4,2,1.6,1.3".into())
+        .split(',')
+        .map(|s| s.parse().unwrap())
+        .collect();
     let solid = bracket();
     for size in sizes {
         let surface = surface_of(&solid, size).unwrap();
@@ -32,8 +41,16 @@ fn the_stress_of_the_bracket_on_uniform_meshes() {
         let setup = Setup {
             material: by_name("steel S235").unwrap(),
             size,
-            supports: vec![Support { face: hold, x: true, y: true, z: true }],
-            loads: vec![Load::Force { face: load, force: [100.0, 0.0, 0.0] }],
+            supports: vec![Support {
+                face: hold,
+                x: true,
+                y: true,
+                z: true,
+            }],
+            loads: vec![Load::Force {
+                face: load,
+                force: [100.0, 0.0, 0.0],
+            }],
             print: None,
             refine: Vec::new(),
         };
@@ -49,8 +66,16 @@ fn the_stress_of_the_bracket_on_uniform_meshes() {
             }
             best
         };
-        let outer = probe([8.0 - 8.0 * std::f64::consts::FRAC_1_SQRT_2, -20.0, 8.0 - 8.0 * std::f64::consts::FRAC_1_SQRT_2]);
-        let inner = probe([9.0 - 4.0 * std::f64::consts::FRAC_1_SQRT_2, -20.0, 9.0 - 4.0 * std::f64::consts::FRAC_1_SQRT_2]);
+        let outer = probe([
+            8.0 - 8.0 * std::f64::consts::FRAC_1_SQRT_2,
+            -20.0,
+            8.0 - 8.0 * std::f64::consts::FRAC_1_SQRT_2,
+        ]);
+        let inner = probe([
+            9.0 - 4.0 * std::f64::consts::FRAC_1_SQRT_2,
+            -20.0,
+            9.0 - 4.0 * std::f64::consts::FRAC_1_SQRT_2,
+        ]);
         println!(
             "size {size}: {} elements; max {:.2} at {:?}; believed (away) {:.2} at ({:.1}, {:.1}, {:.1}); settle {:.2}; at the zone edge: {}; outer bend {:.2} (d {:.2}), inner bend {:.2} (d {:.2}); singular {}",
             a.stats.elements, a.max_von_mises, a.max_von_mises_at.map(|v| (v * 10.0).round() / 10.0), a.max_von_mises_away,
@@ -81,31 +106,81 @@ fn the_shoulder_fillet_of_a_flat_bar_on_uniform_meshes() {
         let r = s.call_tool(tool, &args).unwrap();
         assert!(!r.is_error, "{tool}: {}", r.text);
     };
-    c(&mut s, "add_box", serde_json::json!({"x": 50.0, "y": 20.0, "z": 2.0, "name": "Wide"}));
-    c(&mut s, "move_body", serde_json::json!({"body": 1, "dx": -50.0, "dy": 0.0, "dz": 0.0}));
-    c(&mut s, "add_box", serde_json::json!({"x": 50.0, "y": 10.0, "z": 2.0, "name": "Narrow"}));
-    c(&mut s, "combine_bodies", serde_json::json!({"op": "merge", "target": 1, "tools": [2]}));
-    c(&mut s, "round_edges", serde_json::json!({"size": 5.0, "near": [0.0, 10.0, 1.0], "body": 1}));
+    c(
+        &mut s,
+        "add_box",
+        serde_json::json!({"x": 50.0, "y": 20.0, "z": 2.0, "name": "Wide"}),
+    );
+    c(
+        &mut s,
+        "move_body",
+        serde_json::json!({"body": 1, "dx": -50.0, "dy": 0.0, "dz": 0.0}),
+    );
+    c(
+        &mut s,
+        "add_box",
+        serde_json::json!({"x": 50.0, "y": 10.0, "z": 2.0, "name": "Narrow"}),
+    );
+    c(
+        &mut s,
+        "combine_bodies",
+        serde_json::json!({"op": "merge", "target": 1, "tools": [2]}),
+    );
+    c(
+        &mut s,
+        "round_edges",
+        serde_json::json!({"size": 5.0, "near": [0.0, 10.0, 1.0], "body": 1}),
+    );
     let solid = s.runner.doc.bodies()[0].solid.clone();
     let kt = peterson_stepped_bar_tension(40.0, 20.0, 5.0);
     let sigma_nom = 100.0;
-    println!("Peterson: Kt = {kt:.4}, the maximum stress {:.2} MPa on the nominal {sigma_nom} MPa", kt * sigma_nom);
-    let sizes: Vec<f64> = std::env::var("SERIES").unwrap_or("2,1.5,1.2,1,0.8".into()).split(',').map(|s| s.parse().unwrap()).collect();
+    println!(
+        "Peterson: Kt = {kt:.4}, the maximum stress {:.2} MPa on the nominal {sigma_nom} MPa",
+        kt * sigma_nom
+    );
+    let sizes: Vec<f64> = std::env::var("SERIES")
+        .unwrap_or("2,1.5,1.2,1,0.8".into())
+        .split(',')
+        .map(|s| s.parse().unwrap())
+        .collect();
     for size in sizes {
         let surface = surface_of(&solid, size).unwrap();
         let index = SurfaceIndex::new(&surface, size);
         let face = |p: [f64; 3]| surface.face_of_tri[index.closest(p).1 as usize];
-        let (f_hold, f_load, f_y0, f_z0) = (face([-50.0, 10.0, 1.0]), face([50.0, 5.0, 1.0]), face([-25.0, 0.0, 1.0]), face([-25.0, 10.0, 0.0]));
+        let (f_hold, f_load, f_y0, f_z0) = (
+            face([-50.0, 10.0, 1.0]),
+            face([50.0, 5.0, 1.0]),
+            face([-25.0, 0.0, 1.0]),
+            face([-25.0, 10.0, 0.0]),
+        );
         let setup = Setup {
             material: by_name("steel S235").unwrap(),
             size,
             supports: vec![
-                Support { face: f_hold, x: true, y: false, z: false },
-                Support { face: f_y0, x: false, y: true, z: false },
-                Support { face: f_z0, x: false, y: false, z: true },
+                Support {
+                    face: f_hold,
+                    x: true,
+                    y: false,
+                    z: false,
+                },
+                Support {
+                    face: f_y0,
+                    x: false,
+                    y: true,
+                    z: false,
+                },
+                Support {
+                    face: f_z0,
+                    x: false,
+                    y: false,
+                    z: true,
+                },
             ],
             // a quarter of the force: sigma_nom * (narrow half width 10) * (half thickness 2)
-            loads: vec![Load::Force { face: f_load, force: [sigma_nom * 10.0 * 2.0, 0.0, 0.0] }],
+            loads: vec![Load::Force {
+                face: f_load,
+                force: [sigma_nom * 10.0 * 2.0, 0.0, 0.0],
+            }],
             print: None,
             refine: Vec::new(),
         };
