@@ -536,8 +536,9 @@ fn solve_small(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
         b.swap(c, p);
         for r in c + 1..n {
             let f = a[r][c] / a[c][c];
-            for k in c..n {
-                a[r][k] -= f * a[c][k];
+            let pivot_row = a[c].clone();
+            for (k, v) in a[r].iter_mut().enumerate().skip(c) {
+                *v -= f * pivot_row[k];
             }
             b[r] -= f * b[c];
         }
