@@ -1578,7 +1578,7 @@ mod tests {
         assert_eq!(date_text(0), "1970-01-01 00:00 UTC");
         assert_eq!(date_text(1_796_649_900), "2026-12-07 13:25 UTC");
         assert_eq!(date_text(951_782_400), "2000-02-29 00:00 UTC");
-        assert_eq!(face_list(&[5, 3, 9, 10, 11, 12, 1, 2]), "1, 2, 3, 5, 9-12");
+        assert_eq!(face_list(&[5, 3, 9, 10, 11, 12, 1, 2]), "1-3, 5, 9-12");
         assert_eq!(short(100.0), "100");
         assert_eq!(short(0.330), "0.33");
         assert_eq!(short(-0.0), "0");

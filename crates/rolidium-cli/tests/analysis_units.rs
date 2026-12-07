@@ -80,7 +80,11 @@ fn twelve_kilonewtons_are_twelve_thousand_newtons_and_a_pressure_in_kpa_is_the_s
     );
     assert!(e && t.contains("N, kN or MN"), "{t}");
     // the summary comes first: the verdict on the part, then the rows in their order, and the warning once
-    assert!(n.starts_with("RESULT: The part holds. Elastic range"), "{n}");
+    // (12 kN across the end of this bar is far more than it bears: the verdict says so first)
+    assert!(
+        n.starts_with("RESULT: The part probably breaks. Ultimate strength exceeded"),
+        "{n}"
+    );
     assert_eq!(n.matches("Experimental feature.").count(), 1, "{n}");
     assert!(n.find("Safety against yield: ").unwrap() < n.find("Largest stress that is believed: ").unwrap());
     assert!(n.find("Accuracy of the calculation: ").unwrap() < n.find("Yield at ").unwrap());
