@@ -93,6 +93,8 @@ pub struct Server {
     bg: Option<BgJob>,
     /// The answer of the last job that is done and was not asked for yet.
     bg_done: Option<(String, f64, ToolOutput)>,
+    /// The time a job in the background may take without reporting a step (an hour; the tests make it short).
+    pub job_limit: Duration,
 }
 
 /// A tool call that runs in the background (D125).
@@ -100,6 +102,10 @@ struct BgJob {
     tool: String,
     started: std::time::Instant,
     rx: std::sync::mpsc::Receiver<(Server, ToolOutput)>,
+    /// Which document the job started from (its lineage and its count of changes): a result made from another state than the one that is here at the end is not taken.
+    base: (u64, u64),
+    /// The time limit of a call in the foreground, given back to the server at the end of the job.
+    call_limit: Duration,
 }
 
 /// The bytes of a base64 text (`None` when it is not one).
@@ -209,6 +215,7 @@ impl Server {
             timeout,
             bg: None,
             bg_done: None,
+            job_limit: Duration::from_secs(3600),
             live: None,
             live_wanted: false,
             view: ViewState {
@@ -418,20 +425,67 @@ impl Server {
     }
 
     /// When the job in the background is done, the server comes back from its thread (with the document as the job left it) and the answer is kept for `job_status`.
+    /// The server that stood in meanwhile holds the document as it was at the start (in the live window: the document of the window, which the person may have changed). A job that
+    /// changed nothing, failed or was cancelled leaves that document; the result of a job is taken only when the document here is still the one the job started from.
     fn bg_poll(&mut self) {
         let done = match &self.bg {
-            Some(job) => job
-                .rx
-                .try_recv()
-                .ok()
-                .map(|r| (job.tool.clone(), job.started.elapsed().as_secs_f64(), r)),
+            Some(job) => match job.rx.try_recv() {
+                Ok(mut r) => {
+                    r.0.timeout = job.call_limit;
+                    Some((
+                        job.tool.clone(),
+                        job.started.elapsed().as_secs_f64(),
+                        job.base,
+                        Some(r),
+                    ))
+                }
+                // the thread of the job is gone without an answer (a fault inside it): the document that stood in stays
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some((
+                    job.tool.clone(),
+                    job.started.elapsed().as_secs_f64(),
+                    job.base,
+                    None,
+                )),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            },
             None => None,
         };
-        if let Some((tool, secs, (server, out))) = done {
-            *self = server;
+        let Some((tool, secs, base, answer)) = done else {
+            return;
+        };
+        let Some((mut server, mut out)) = answer else {
             self.bg = None;
-            self.bg_done = Some((tool, secs, out));
+            self.bg_done = Some((
+                tool,
+                secs,
+                ToolOutput {
+                    text: "Internal error while carrying out the job; the model is unchanged.".into(),
+                    image: None,
+                    is_error: true,
+                },
+            ));
+            return;
+        };
+        let stamp = |d: &rolidium_doc::Document| (d.lineage(), d.revision());
+        let here = stamp(&self.runner.doc);
+        let job_changed = stamp(&server.runner.doc) != base;
+        if out.is_error || !job_changed || here != base {
+            if job_changed && !out.is_error {
+                out = ToolOutput {
+                    text: "The model was changed while the job ran in the background, so the result of the job was not taken: the model is as it was changed, without the work of the job. Start the job again.".into(),
+                    image: None,
+                    is_error: true,
+                };
+            }
+            server.runner.doc = self.runner.doc.clone();
+            if here != base {
+                server.runner.numbers = self.runner.numbers.clone();
+            }
         }
+        server.view = self.view.clone();
+        *self = server;
+        self.bg = None;
+        self.bg_done = Some((tool, secs, out));
     }
 
     fn job_status(&mut self) -> ToolOutput {
@@ -556,9 +610,26 @@ impl Server {
             if let Some(o) = clean.as_object_mut() {
                 o.remove("background");
             }
-            let mut inner = std::mem::replace(self, Server::new(self.root.as_deref(), self.timeout)?);
+            // the server that stands in while the job runs keeps the document (a copy is cheap: the states are shared), so that the live window, which takes the document of its
+            // server after every call, keeps its model, and so that a job that fails has something to come back to
+            let stand_in_doc = self.runner.doc.clone();
+            let numbers = self.runner.numbers.clone();
+            let stable = self.runner.stable_regions;
+            let view = self.view.clone();
+            let base = (stand_in_doc.lineage(), stand_in_doc.revision());
+            let fresh = Server::new(self.root.as_deref(), self.timeout)?;
+            let mut inner = std::mem::replace(self, fresh);
+            self.runner.doc = stand_in_doc;
+            self.runner.numbers = numbers;
+            self.runner.stable_regions = stable;
+            self.view = view;
             // a job may take long: the limit of a call that is cancelled counts from the last step that it reported, and a job has an hour
-            inner.timeout = inner.timeout.max(Duration::from_secs(3600));
+            let call_limit = inner.timeout;
+            inner.timeout = if inner.job_limit >= Duration::from_secs(3600) {
+                inner.job_limit.max(call_limit)
+            } else {
+                inner.job_limit
+            };
             crate::analyze::clear_progress();
             let (tx, rx) = std::sync::mpsc::channel();
             let name = tool.to_string();
@@ -567,11 +638,26 @@ impl Server {
                 .name("rolidium-job".into())
                 .stack_size(256 << 20)
                 .spawn(move || {
-                    let out = inner.call_tool(&name2, &clean).unwrap_or_else(|e| ToolOutput {
-                        text: e,
-                        image: None,
-                        is_error: true,
-                    });
+                    let before = inner.runner.doc.clone();
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        inner.call_tool(&name2, &clean)
+                    }));
+                    let out = match r {
+                        Ok(Ok(o)) => o,
+                        Ok(Err(e)) => ToolOutput {
+                            text: e,
+                            image: None,
+                            is_error: true,
+                        },
+                        Err(_) => ToolOutput {
+                            text: "Internal error while carrying out the job; the model is unchanged.".into(),
+                            image: None,
+                            is_error: true,
+                        },
+                    };
+                    if out.is_error {
+                        inner.runner.doc = before;
+                    }
                     let _ = tx.send((inner, out));
                 })
                 .map_err(|e| e.to_string())?;
@@ -579,6 +665,8 @@ impl Server {
                 tool: name.clone(),
                 started: std::time::Instant::now(),
                 rx,
+                base,
+                call_limit,
             });
             return Ok(note(
                 format!("Started '{name}' in the background. Call job_status to see how far it is and to get the answer; job_cancel stops it. No other tool is carried out while it runs."),
@@ -642,7 +730,12 @@ impl Server {
         }
         let before = self.runner.log.len();
         let snap = self.snapshot();
+        // a call that fails, is cancelled or runs out of time leaves the document exactly as it was (a command of several steps may have done some of them)
+        let doc_before = self.runner.doc.clone();
         let (result, timed_out) = self.with_limit(|r| r.run_line(&line));
+        if result.is_err() {
+            self.runner.doc = doc_before;
+        }
         let new_lines: Vec<String> = self.runner.log[before.min(self.runner.log.len())..].to_vec();
         match result {
             Ok(()) => {
@@ -677,7 +770,10 @@ impl Server {
                 })
             }
             Err(e) => {
-                let msg = if timed_out || e.to_lowercase().contains("cancelled") {
+                let msg = if !timed_out && e.to_lowercase().contains("cancelled") {
+                    // stopped by the person or by job_cancel, not by the time limit
+                    "The operation was cancelled; the model is unchanged.".to_string()
+                } else if timed_out {
                     format!(
                         "The operation took longer than the time limit ({:.1} s) and was cancelled; the model is unchanged. \
 Try a smaller or simpler operation (fewer turns, a coarser shape) or start the server with a longer --timeout.",

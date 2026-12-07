@@ -258,7 +258,8 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
                     // a failing call leaves the model as it was (the runner may have done part of a step)
                     server.runner.doc = before.clone();
                 }
-                let modified = after.revision() != before.revision();
+                // a new document and an opened file start their count of changes at zero, like the empty document before them: which document it is counts too
+                let modified = after.revision() != before.revision() || after.lineage() != before.lineage();
                 let mut changed = Vec::new();
                 if modified {
                     for b in after.bodies() {
