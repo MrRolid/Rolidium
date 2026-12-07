@@ -3,6 +3,10 @@
 What is planned, in rough order and without dates. What is already done is in the [changelog](../CHANGELOG.md); decisions and their
 reasons are in [DECISIONS.md](DECISIONS.md).
 
+## After 0.5.0-rc.2 (the verification suite is in; what is left before 0.5.0)
+
+The suite of RLD-VER-001 (D147) and the accuracy in a round (D148) are done in 0.5.0-rc.2. Left, in this order: a case with a fillet and a known stress concentration for the next revision of RLD-VER-001 (a flat bar with a shoulder fillet in tension, Peterson's `Kt`, D148); a simple (line) support, a load by the weight and a load on an inner section, which the cases T-02, B-04 (7), B-06, B-07 and B-08 need; the decision between the plane and the quadratic recovery of the stress; the threads of Netgen through its task manager (D148); a real Windows machine for the analysis and the live MCP. Then the list below.
+
 ## First after the release candidate 0.5.0-rc.1
 
 In this order (D142 to D146 say what the candidate does and does not do):

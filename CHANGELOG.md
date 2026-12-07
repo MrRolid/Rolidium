@@ -21,7 +21,17 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 
 ## [Unreleased] - 0.5.0-rc.2
 
-(The builds after the candidate.)
+(The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
+
+### The verification suite (D147)
+- `rolidium --verify [--level L0|L1|L2|L3] [--report <path>]` runs the cases of RLD-VER-001 and writes `target/verification/report.md`; the same cases are the tests `cargo test -p rolidium-cli --test verification`. The reference values are `tests/verification/reference_cases.toml` (203 values, as the document writes them).
+- L0 the formulas of the textbooks (`rolidium_fea::mech`), L1 the section of a body cut by the kernel (`Solid::section_inertia`), L2 the solver on the solid bars (T-01, B-01 to B-05, P-01) on three meshes with the convergence rule; what the solver cannot do yet is listed as ignored with the reason, L3 is outlook.
+- A moment on a face is a load of the solver (`Load::Moment`). The material **steel E 200 GPa** (the steel of the cases of the document) is in the table. Ready files of the cases: `examples/verification/` (also in the package of the demos), with the table of what the document gives and what the program gives.
+
+### The accuracy in a round, the speed (D148)
+- The stress that is believed is taken at least 1.5 reaches of the zone from a singular curve: it is not on the yellow mark of the end of a support any more (the test `believed_stress.rs`). The cause of the series that was not monotone is in D148; a quadratic recovery of the stress is an option (`ROLIDIUM_SPR=quadratic`).
+- The matrix is put together without a serial join (78 000 elements, eight threads: 2.25 s to 1.19 s), and the first mesh is kept for the next calculation of the same body and size.
+- `Largest movement` of the text of the analysis keeps its digits for a small movement (1.2E-04 mm).
 
 ## [0.4.3 development, in the candidate]
 

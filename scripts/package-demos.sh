@@ -23,6 +23,9 @@ for dir in target/demos/[0-9][0-9]-*/; do
         esac
     done
 done
+# the ready files of the cases of the verification basis (the strength analysis, RLD-VER-001)
+mkdir -p dist/demos/verification
+cp examples/verification/*.rolidium examples/verification/README.md dist/demos/verification/
 cp examples/demos/README.md dist/demos/README.md
 python3 examples/demos/montage.py dist/demos/prehled.png $(ls examples/demos/[0-9][0-9]-*/preview.png)
 cp dist/demos/prehled.png docs/images/demos-overview.png
