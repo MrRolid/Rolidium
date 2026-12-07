@@ -146,6 +146,34 @@ Everything listed here works today.
   without a window; see [docs/MCP.md](docs/MCP.md). Files only under a directory given at start, no network, a time limit per operation. `rolidium mcp-config` prints ready-made commands that connect it to a client.
 * **Live MCP (0.4.2):** `rolidium mcp --live` hands the steps of the agent to the running window over a local channel (no port, no network), so that you watch the model grow, with captions, the outlines of what changed, the mistakes and their corrections; a recording mode (F10) for videos and *Replay the build*. The guide for a beginner is [docs/MCP-LIVE.md](docs/MCP-LIVE.md).
 
+## Strength analysis (experimental)
+
+> **Experimental feature. The result is a rough guide and does not replace the judgment of an expert. Do not use it to design things whose failure could endanger health, life or property.** The program says this with every result.
+
+Select a body, hold some faces, load some faces, press **Calculate**: the window shows the stress on the body, says whether the part returns to its shape, is deformed for good or breaks, and how accurate the number is. It is in the window (the panel *Analysis*), in `rolidium cli analyze` and in the MCP (`analyze`), with the same numbers. It first came in the release candidate [0.5.0-rc.1](https://github.com/MrRolid/Rolidium/releases/tag/v0.5.0-rc.1).
+
+| The map of the von Mises stress | The panel: the verdict, the accuracy and the warning |
+| --- | --- |
+| ![The L-bracket of the examples under a load of 100 N: the map of the stress with its scale, the mark of the smallest safety factor and the yellow marks of the places where the stress cannot be believed](docs/images/analysis-stress-map.png) | ![The panel of the analysis after the calculation: the warning, the accuracy of the calculation, the state of the part, the load at which it yields and breaks, the meshes that were calculated and the places where the stress is not believed](docs/images/analysis-panel-verdict.png) |
+| The bracket with 100 N on the top of the wall, the plate held. | The part stays elastic; it yields at 8.5 times the load. |
+
+| The stress inside the body, on a section | Holds and loads on faces |
+| --- | --- |
+| ![The same bracket cut by a section plane: the cut surface is coloured by the stress inside the body](docs/images/analysis-section.png) | ![The plate of the bracket held (blue cones) and a force on two faces of the upright wall (an arrow with its size)](docs/images/analysis-loads-faces.png) |
+| The cut shows the stress inside the body. | A face is held (blue cones); one force of 100 N is shared by the two marked faces. |
+
+**What it does.** Linear static analysis on a mesh of tetrahedra with ten nodes (Netgen, linked statically), one material from a table of 13 (metals and the plastics of 3D printers) or your own numbers, ideal connections.
+* **Holds:** a face that does not move, or one that holds some directions only (a symmetry, a guide).
+* **Loads:** a force on a face, on many faces (one total shared by the areas, or on each), on an edge or at a point, in an axis, square to the faces, or turned with the mouse; a pressure; the total force of a wing or a beam spread **along the span**. Forces in N, kN or MN, pressures in Pa, kPa or MPa. *Select connected faces* takes a whole skin made of strips.
+* **The result:** the stress on the body and on a section, the movement, the safety factor, the **verdict on the part** (elastic range, yield strength exceeded, ultimate strength exceeded) with the load and the force at which it yields and breaks, and **the accuracy of the calculation** as a line of its own (settled, or not settled: the number still changes as the mesh gets finer). Where the theory gives an infinite stress (the end of a support, a force with no width, a sharp inner corner) the place is marked and left out of the number that is believed.
+* **The check of the accuracy:** the body is calculated on up to three meshes, finer where the error is large, until the stress changes by less than 5 %; the panel lists every mesh.
+* A **printed part** has two safeties (along the layers and across them); **virtual strain gauges** read the strain on a face.
+* **Before the start** the program says the forecast: the elements, the time and the memory; a calculation that would not fit in the free memory is not started.
+
+**How well it works.** It was checked against solutions that can be worked out by hand and against uniformly fine meshes: a cantilever beam within 1 % (deflection -0.8 %, stress +0.2 %), a cantilever under an even pressure -0.8 %, a force on the edge of the end -0.9 %, a load along the span +0.1 to +0.5 %, a strain gauge -0.5 %, a printed bar across the layers -0.6 %; a plate with a hole and a thick pipe under pressure within 1 % away from the stress concentration, 6 to 10 % at the concentration on a coarse mesh. The bracket of the examples checked against a uniform mesh of 85 000 elements: +1.7 %. In a round **the accuracy is about 5 %**. The numbers and the cases are in [docs/SIMULATION.md](docs/SIMULATION.md); the plan of the verification, with the reference cases and their tolerances, is published in [docs/verification/](docs/verification/).
+
+**Main limits.** Linear statics only: no plasticity, no contact, no large deflection, no buckling, no vibration, no shells. Over the yield strength the numbers are only a guide. A printed material is an estimate. A big task takes minutes (the mesh is made again in every round; the mesher uses one thread). The analysis on Windows is little tried. The full list is in [docs/SIMULATION.md](docs/SIMULATION.md) and in the notes of the release.
+
 ## First steps
 
 A new document starts in a sketch on the XY plane with the Circle tool. At the start of the program you first see the isometric view with
@@ -310,6 +338,7 @@ project keeps a single copyright holder is explained in [CONTRIBUTING.md](CONTRI
 * [TRADEMARKS.md](TRADEMARKS.md): the name and the logo
 * [docs/MCP.md](docs/MCP.md): the MCP server for AI assistants
 * [docs/SIMULATION.md](docs/SIMULATION.md): simulation, the main direction: the strength analysis (an **experimental** feature: *the result is a rough guide and does not replace the judgment of an expert; do not use it to design things whose failure could endanger health, life or property*; in the window and as `rolidium analyze`), the plans for the wind tunnel
+* [docs/verification/](docs/verification/): the plan of the verification of the analysis (RLD-VER-001) and the list of its tests
 * [docs/FILE-FORMAT.md](docs/FILE-FORMAT.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md),
   [docs/DECISIONS.md](docs/DECISIONS.md)
 * [CHANGELOG.md](CHANGELOG.md)
