@@ -203,76 +203,158 @@ pub fn threads_for_assembly(elements: usize) -> usize {
     crate::machine::cores().0.clamp(1, 8)
 }
 
-/// The matrix in the column form from the entries (the entries that fall on one place are added): counted and scattered by column, then the rows of every column sorted and added on `threads` threads. The
-/// builder of the library does the same on one thread and takes seconds for a big mesh.
+/// The matrix in the column form from the entries (the entries that fall on one place are added). One part of the entries: see `csc_from_parts`.
 pub fn csc_from_triplets(
     triplets: &[faer::sparse::Triplet<usize, usize, f64>],
     n: usize,
     threads: usize,
 ) -> SparseColMat<usize, f64> {
-    let mut start = vec![0usize; n + 1];
-    for t in triplets {
-        start[t.col + 1] += 1;
-    }
-    for c in 0..n {
-        start[c + 1] += start[c];
-    }
-    let mut fill = start.clone();
-    let mut entries: Vec<(u32, f64)> = vec![(0, 0.0); triplets.len()];
-    for t in triplets {
-        entries[fill[t.col]] = (t.row as u32, t.val);
-        fill[t.col] += 1;
-    }
-    drop(fill);
-    // sort and add the entries of every column; `lens[c]` is the number left in the column
-    let mut lens = vec![0usize; n];
-    let workers = threads.clamp(1, 16);
-    let chunk = n.div_ceil(workers).max(1);
-    {
-        let start = &start;
-        let mut rest: &mut [(u32, f64)] = &mut entries;
-        let mut lens_rest: &mut [usize] = &mut lens;
-        std::thread::scope(|sc| {
-            let mut c0 = 0;
-            while c0 < n {
-                let c1 = (c0 + chunk).min(n);
-                let len = start[c1] - start[c0];
-                let (mine, others) = rest.split_at_mut(len);
-                rest = others;
-                let (my_lens, other_lens) = lens_rest.split_at_mut(c1 - c0);
-                lens_rest = other_lens;
-                sc.spawn(move || {
-                    let base = start[c0];
-                    for c in c0..c1 {
-                        let col = &mut mine[start[c] - base..start[c + 1] - base];
-                        col.sort_unstable_by_key(|e| e.0);
-                        let mut w = 0usize;
-                        for r in 0..col.len() {
-                            if w > 0 && col[w - 1].0 == col[r].0 {
-                                col[w - 1].1 += col[r].1;
-                            } else {
-                                col[w] = col[r];
-                                w += 1;
-                            }
+    csc_from_parts(&[triplets], n, threads)
+}
+
+/// The matrix in the column form from the entries of several parts (the parts are in the order of the elements; the entries that fall on one place are added in the order that they come in, so the sum does not
+/// depend on the number of the threads). Every thread takes a run of the columns and reads all the parts straight through twice (counting, then putting the entries into its own columns), then sorts and adds
+/// the entries of each of its columns: no step runs on one thread over the whole matrix, and the parts need not be joined first (the join was a copy of the whole on one thread; with the scatter by column it took
+/// seconds for a big mesh: 1.5 s of 2.2 s of the matrix at 78 000 elements).
+pub fn csc_from_parts(
+    parts: &[&[faer::sparse::Triplet<usize, usize, f64>]],
+    n: usize,
+    threads: usize,
+) -> SparseColMat<usize, f64> {
+    let total: usize = parts.iter().map(|p| p.len()).sum();
+    let workers = if total < 200_000 { 1 } else { threads.clamp(1, 16) };
+    // the runs of the columns have about the same number of entries (the lower triangle has many more in the first columns than in the last: equal runs of columns would leave most of the work to the first thread)
+    let mut bounds = vec![0usize; workers + 1];
+    // the number of the entries of every column (known when the work is shared among threads: the threads need not count again)
+    let mut col_counts: Vec<u32> = Vec::new();
+    if workers > 1 {
+        let per_part: Vec<Vec<u32>> = std::thread::scope(|sc| {
+            let handles: Vec<_> = parts
+                .iter()
+                .map(|part| {
+                    sc.spawn(move || {
+                        let mut c = vec![0u32; n];
+                        for t in part.iter() {
+                            c[t.col] += 1;
                         }
-                        my_lens[c - c0] = w;
-                    }
-                });
-                c0 = c1;
-            }
+                        c
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().expect("a thread of the matrix failed")).collect()
         });
+        col_counts = (0..n).map(|c| per_part.iter().map(|p| p[c]).sum::<u32>()).collect();
+        drop(per_part);
+        let mut acc = 0usize;
+        let mut w = 1usize;
+        for c in 0..n {
+            acc += col_counts[c] as usize;
+            while w < workers && acc * workers >= total * w {
+                bounds[w] = c + 1;
+                w += 1;
+            }
+        }
+        while w <= workers {
+            bounds[w] = n;
+            w += 1;
+        }
+    } else {
+        bounds[1] = n;
     }
+    // the result of a thread: the number of the entries left in each column of its run, and the rows and the values of them
+    type Run = (Vec<usize>, Vec<u32>, Vec<f64>);
+    let make = |c0: usize, c1: usize| -> Run {
+        let width = c1 - c0;
+        let mut start = vec![0usize; width + 1];
+        if col_counts.is_empty() {
+            for part in parts {
+                for t in part.iter() {
+                    if t.col >= c0 && t.col < c1 {
+                        start[t.col - c0 + 1] += 1;
+                    }
+                }
+            }
+        } else {
+            for c in 0..width {
+                start[c + 1] = col_counts[c0 + c] as usize;
+            }
+        }
+        for c in 0..width {
+            start[c + 1] += start[c];
+        }
+        let mut fill = start.clone();
+        let mut entries: Vec<(u32, f64)> = vec![(0, 0.0); start[width]];
+        for part in parts {
+            for t in part.iter() {
+                if t.col >= c0 && t.col < c1 {
+                    let c = t.col - c0;
+                    entries[fill[c]] = (t.row as u32, t.val);
+                    fill[c] += 1;
+                }
+            }
+        }
+        drop(fill);
+        let mut lens = vec![0usize; width];
+        let mut rows: Vec<u32> = Vec::with_capacity(entries.len());
+        let mut vals: Vec<f64> = Vec::with_capacity(entries.len());
+        for c in 0..width {
+            let col = &mut entries[start[c]..start[c + 1]];
+            // a stable sort: the entries of one place are added in the order of the elements
+            col.sort_by_key(|e| e.0);
+            let mut w = 0usize;
+            for r in 0..col.len() {
+                if w > 0 && col[w - 1].0 == col[r].0 {
+                    col[w - 1].1 += col[r].1;
+                } else {
+                    col[w] = col[r];
+                    w += 1;
+                }
+            }
+            lens[c] = w;
+            for e in &col[..w] {
+                rows.push(e.0);
+                vals.push(e.1);
+            }
+        }
+        (lens, rows, vals)
+    };
+    let t_log = std::time::Instant::now();
+    let runs: Vec<Run> = if workers == 1 {
+        vec![make(0, n)]
+    } else {
+        std::thread::scope(|sc| {
+            let handles: Vec<_> = (0..workers)
+                .map(|w| {
+                    let (c0, c1) = (bounds[w], bounds[w + 1]);
+                    let make = &make;
+                    sc.spawn(move || {
+                        let t = std::time::Instant::now();
+                        let r = make(c0, c1);
+                        if std::env::var_os("ROLIDIUM_ASSEMBLY_LOG").is_some() {
+                            eprintln!("  run {w}: columns {c0}..{c1}, {} left, {:.3} s", r.1.len(), t.elapsed().as_secs_f64());
+                        }
+                        r
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().expect("a thread of the matrix failed")).collect()
+        })
+    };
+    let t_runs = t_log.elapsed().as_secs_f64();
+    let nnz: usize = runs.iter().map(|r| r.1.len()).sum();
     let mut col_ptr = Vec::with_capacity(n + 1);
     col_ptr.push(0usize);
-    let total: usize = lens.iter().sum();
-    let mut row_idx: Vec<usize> = Vec::with_capacity(total);
-    let mut values: Vec<f64> = Vec::with_capacity(total);
-    for c in 0..n {
-        for e in &entries[start[c]..start[c] + lens[c]] {
-            row_idx.push(e.0 as usize);
-            values.push(e.1);
+    let mut row_idx: Vec<usize> = Vec::with_capacity(nnz);
+    let mut values: Vec<f64> = Vec::with_capacity(nnz);
+    for (lens, rows, vals) in &runs {
+        for l in lens {
+            col_ptr.push(col_ptr.last().copied().unwrap_or(0) + l);
         }
-        col_ptr.push(row_idx.len());
+        row_idx.extend(rows.iter().map(|r| *r as usize));
+        values.extend_from_slice(vals);
+    }
+    if std::env::var_os("ROLIDIUM_ASSEMBLY_LOG").is_some() {
+        eprintln!("matrix: {workers} threads, the runs {t_runs:.3} s, the join {:.3} s, {total} entries, {nnz} left", t_log.elapsed().as_secs_f64() - t_runs);
     }
     let symbolic = faer::sparse::SymbolicSparseColMat::new_checked(n, n, col_ptr, None, row_idx);
     SparseColMat::new(symbolic, values)
@@ -308,7 +390,7 @@ pub enum SolveError {
 pub type OrderJob = Box<dyn FnOnce() -> Option<Vec<usize>> + Send>;
 
 pub fn solve_spd(
-    triplets: Vec<faer::sparse::Triplet<usize, usize, f64>>,
+    triplets: Vec<Vec<faer::sparse::Triplet<usize, usize, f64>>>,
     n: usize,
     rhs: Vec<f64>,
     order: OrderJob,
@@ -340,7 +422,7 @@ pub fn solve_spd(
 }
 
 fn factor_and_solve(
-    triplets: Vec<faer::sparse::Triplet<usize, usize, f64>>,
+    triplets: Vec<Vec<faer::sparse::Triplet<usize, usize, f64>>>,
     n: usize,
     rhs: Vec<f64>,
     order: OrderJob,
@@ -348,8 +430,12 @@ fn factor_and_solve(
     // the matrix is made from its entries here, on the thread that can be left (it takes seconds for a big mesh)
     let t_build = std::time::Instant::now();
     let build_threads = threads_for_assembly(n / 3);
-    let mat = csc_from_triplets(&triplets, n, build_threads);
+    let mat = csc_from_parts(&triplets.iter().map(|p| p.as_slice()).collect::<Vec<_>>(), n, build_threads);
+    let t_drop = std::time::Instant::now();
     drop(triplets);
+    if std::env::var_os("ROLIDIUM_ASSEMBLY_LOG").is_some() {
+        eprintln!("matrix: the entries dropped in {:.3} s", t_drop.elapsed().as_secs_f64());
+    }
     let build_s = t_build.elapsed().as_secs_f64();
     let mat = &mat;
     let par = faer::get_global_parallelism();

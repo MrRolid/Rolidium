@@ -162,6 +162,8 @@ pub struct Stats {
     pub dofs: usize,
     pub mesh_s: f64,
     pub assemble_s: f64,
+    /// The mesh of the calculation before was used (the same surface and the same size of the elements).
+    pub mesh_reused: bool,
     pub solve_s: f64,
     pub recover_s: f64,
     /// The order of the unknowns (METIS), the analysis of the structure of the matrix, the numeric factorisation and the substitutions: the parts of `solve_s`.
@@ -178,8 +180,8 @@ impl Stats {
     /// One line for the log: what a calculation cost and where the time went, to be sent from a machine where it is slow.
     pub fn log_line(&self) -> String {
         format!(
-            "analysis: {} elements, {} nodes, {} unknowns, {} threads; mesh {:.2} s, matrix {:.2} s (entries) + {:.2} s (built), order {:.2} s, symbolic {:.2} s, factorisation {:.2} s, substitution {:.2} s, stress {:.2} s",
-            self.elements, self.nodes, self.dofs, self.threads, self.mesh_s, self.assemble_s, self.build_s, self.order_s, self.symbolic_s, self.factor_s, self.back_s, self.recover_s
+            "analysis: {} elements, {} nodes, {} unknowns, {} threads; mesh {:.2} s{}, matrix {:.2} s (entries) + {:.2} s (built), order {:.2} s, symbolic {:.2} s, factorisation {:.2} s, substitution {:.2} s, stress {:.2} s",
+            self.elements, self.nodes, self.dofs, self.threads, self.mesh_s, if self.mesh_reused { " (the mesh of the calculation before)" } else { "" }, self.assemble_s, self.build_s, self.order_s, self.symbolic_s, self.factor_s, self.back_s, self.recover_s
         )
     }
 }
@@ -354,6 +356,24 @@ fn triangle_area_normal(a: V3, b: V3, c: V3) -> (f64, V3) {
             [0.0; 3]
         },
     )
+}
+
+/// The first mesh of the last calculation: the key (the surface and the size) and the mesh.
+static MESH_CACHE: std::sync::Mutex<Option<(u64, std::sync::Arc<TetMesh>)>> = std::sync::Mutex::new(None);
+
+/// A key of a surface and a size of the elements: two calculations with the same key have the same first mesh.
+fn mesh_key(surface: &SurfaceMesh, size: f64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    size.to_bits().hash(&mut h);
+    for p in &surface.positions {
+        for c in p {
+            c.to_bits().hash(&mut h);
+        }
+    }
+    surface.triangles.hash(&mut h);
+    surface.face_of_tri.hash(&mut h);
+    h.finish()
 }
 
 /// How far from the singular curves, in units of the reach of the zone that is left out, the stress that is believed is taken (D148).
@@ -668,10 +688,20 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     // the threads of the factorisation are those of our own layer over the library (`parfactor`); the library itself runs on one thread
     faer::set_global_parallelism(faer::Par::Seq);
     let t0 = Instant::now();
-    let mesh = if std::env::var_os("ROLIDIUM_LATTICE_MESH").is_some() {
+    // the first mesh of a body does not depend on the supports and the loads: when the surface and the size are the same as in the calculation before (the person changed a load, a force, the material), it is not made
+    // again (a few seconds to a minute for a big body)
+    let key = (setup.refine.is_empty() && std::env::var_os("ROLIDIUM_LATTICE_MESH").is_none()).then(|| mesh_key(surface, setup.size));
+    let cached: Option<TetMesh> = key.and_then(|k| {
+        let g = MESH_CACHE.lock().ok()?;
+        g.as_ref().filter(|c| c.0 == k).map(|c| (*c.1).clone())
+    });
+    let mesh_reused = cached.is_some();
+    let mesh = if let Some(m) = cached {
+        m
+    } else if std::env::var_os("ROLIDIUM_LATTICE_MESH").is_some() {
         mesh_body(surface, setup.size, stop)?
     } else {
-        match crate::netgen_mesh::mesh_body_netgen(surface, setup.size, &setup.refine, stop) {
+        let m = match crate::netgen_mesh::mesh_body_netgen(surface, setup.size, &setup.refine, stop) {
             Ok(m) => m,
             Err(FeaError::Cancelled) => return Err(FeaError::Cancelled),
             // what Netgen cannot mesh (a surface with a gap, a sliver of a wall) the lattice may still do
@@ -680,7 +710,11 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                 m.notes.push(format!("The mesh generator Netgen did not mesh this surface ({e}); the simpler lattice mesh is used"));
                 m
             }
+        };
+        if let (Some(k), Ok(mut g)) = (key, MESH_CACHE.lock()) {
+            *g = Some((k, std::sync::Arc::new(m.clone())));
         }
+        m
     };
     let mesh_s = t0.elapsed().as_secs_f64();
     let n_nodes = mesh.nodes.len();
@@ -1038,14 +1072,10 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             })
             .collect()
     });
-    let mut triplets: Vec<faer::sparse::Triplet<usize, usize, f64>> = Vec::new();
+    // the parts stay apart (the matrix is made from them as they are, by several threads)
+    let mut triplets: Vec<Triplets> = Vec::with_capacity(parts.len());
     for p in parts {
-        let mut p = p?;
-        if triplets.is_empty() {
-            triplets = p;
-        } else {
-            triplets.append(&mut p);
-        }
+        triplets.push(p?);
     }
     let assemble_s = t1.elapsed().as_secs_f64();
     if stop() {
@@ -1295,6 +1325,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             dofs: ndof,
             mesh_s,
             assemble_s,
+            mesh_reused,
             solve_s,
             recover_s,
             build_s: times.build_s,
