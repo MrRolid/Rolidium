@@ -92,13 +92,16 @@ pub enum Load {
     /// a point that carries a force has an infinite stress in the theory). A `width` that the elements cannot resolve (under two of them) is not believed: the force is spread over the elements next to
     /// the curve and the place is left out of the stress that is believed, like the end of a support.
     ForceNear { curve: Vec<V3>, force: V3, width: f64 },
+    /// A moment (a couple) in newton millimetres on a flat face, about its centre of area: the part about the normal of the face is a shear stress that turns round the centre (a torque), the part about an axis in the
+    /// face is a normal stress that is linear across the face (a bending moment). The resultant force of the load is zero. Meant for the checks of the solver (the bars of RLD-VER-001 with a moment at the end).
+    Moment { face: u32, moment: V3 },
 }
 
 impl Load {
     /// The face that the load acts on (None for a force on an edge or at a point, or on several faces).
     pub fn face(&self) -> Option<u32> {
         match self {
-            Load::Force { face, .. } | Load::Pressure { face, .. } => Some(*face),
+            Load::Force { face, .. } | Load::Pressure { face, .. } | Load::Moment { face, .. } => Some(*face),
             Load::ForceMany { .. } | Load::Span { .. } | Load::ForceNear { .. } => None,
         }
     }
@@ -106,7 +109,7 @@ impl Load {
     /// All the faces that the load acts on.
     pub fn faces(&self) -> Vec<u32> {
         match self {
-            Load::Force { face, .. } | Load::Pressure { face, .. } => vec![*face],
+            Load::Force { face, .. } | Load::Pressure { face, .. } | Load::Moment { face, .. } => vec![*face],
             Load::ForceMany { faces, .. } | Load::Span { faces, .. } => faces.clone(),
             Load::ForceNear { .. } => Vec::new(),
         }
@@ -781,6 +784,76 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                             let v = f[c] * a / area / 3.0;
                             force[3 * n as usize + c] += v;
                             applied[c] += v;
+                        }
+                    }
+                }
+            }
+            Load::Moment { face, moment } => {
+                let tris: Vec<_> = mesh.boundary.iter().filter(|b| b.face == *face).collect();
+                let p = |n: u32| mesh.nodes[n as usize];
+                let (mut area, mut c, mut nsum) = (0.0f64, [0.0; 3], [0.0; 3]);
+                for b in &tris {
+                    let (a, n) = triangle_area_normal(p(b.nodes[0]), p(b.nodes[1]), p(b.nodes[2]));
+                    area += a;
+                    for k in 0..3 {
+                        c[k] += a * (p(b.nodes[0])[k] + p(b.nodes[1])[k] + p(b.nodes[2])[k]) / 3.0;
+                        nsum[k] += a * n[k];
+                    }
+                }
+                if area <= 0.0 {
+                    return Err(FeaError::Invalid("The face of the moment has no area".into()));
+                }
+                for k in 0..3 {
+                    c[k] /= area;
+                }
+                let nl = len(nsum);
+                let n = [nsum[0] / nl, nsum[1] / nl, nsum[2] / nl];
+                // the axes in the plane of the face
+                let helper = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+                let mut u = sub(helper, [n[0] * dot(helper, n), n[1] * dot(helper, n), n[2] * dot(helper, n)]);
+                let ul = len(u);
+                u = [u[0] / ul, u[1] / ul, u[2] / ul];
+                let v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+                // the second moments of the area of the face about its centre, in the axes u, v (exact for the flat triangles)
+                let (mut iuu, mut iuv, mut ivv) = (0.0, 0.0, 0.0);
+                for b in &tris {
+                    let (a, _) = triangle_area_normal(p(b.nodes[0]), p(b.nodes[1]), p(b.nodes[2]));
+                    let q: Vec<[f64; 2]> = (0..3)
+                        .map(|k| {
+                            let d = sub(p(b.nodes[k]), c);
+                            [dot(d, u), dot(d, v)]
+                        })
+                        .collect();
+                    let (su, sv) = (q[0][0] + q[1][0] + q[2][0], q[0][1] + q[1][1] + q[2][1]);
+                    iuu += a / 12.0 * (q.iter().map(|x| x[0] * x[0]).sum::<f64>() + su * su);
+                    ivv += a / 12.0 * (q.iter().map(|x| x[1] * x[1]).sum::<f64>() + sv * sv);
+                    iuv += a / 12.0 * (q.iter().map(|x| x[0] * x[1]).sum::<f64>() + su * sv);
+                }
+                let m_n = dot(*moment, n);
+                let m_in = sub(*moment, [n[0] * m_n, n[1] * m_n, n[2] * m_n]);
+                // the normal stress s = lambda . r that has the moment m_in: I2 lambda = n x m_in
+                let w = [n[1] * m_in[2] - n[2] * m_in[1], n[2] * m_in[0] - n[0] * m_in[2], n[0] * m_in[1] - n[1] * m_in[0]];
+                let (wu, wv) = (dot(w, u), dot(w, v));
+                let det = iuu * ivv - iuv * iuv;
+                let (lu, lv) = if det.abs() > 1e-12 * (iuu * ivv).abs().max(1e-30) {
+                    ((wu * ivv - wv * iuv) / det, (iuu * wv - iuv * wu) / det)
+                } else {
+                    (0.0, 0.0)
+                };
+                let jp = iuu + ivv;
+                for b in &tris {
+                    let (a, _) = triangle_area_normal(p(b.nodes[0]), p(b.nodes[1]), p(b.nodes[2]));
+                    for &nd in &b.nodes[3..] {
+                        let d = sub(p(nd), c);
+                        let (ru, rv) = (dot(d, u), dot(d, v));
+                        let s = lu * ru + lv * rv;
+                        // the torque about the normal: the shear stress (m_n / Jp) n x r
+                        let nr = [n[1] * d[2] - n[2] * d[1], n[2] * d[0] - n[0] * d[2], n[0] * d[1] - n[1] * d[0]];
+                        for k in 0..3 {
+                            let t = s * n[k] + m_n / jp * nr[k];
+                            let f = t * a / 3.0;
+                            force[3 * nd as usize + k] += f;
+                            applied[k] += f;
                         }
                     }
                 }

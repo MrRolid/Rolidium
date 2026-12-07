@@ -93,6 +93,11 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
     if args.first().map(String::as_str) == Some("--diag-child") && args.len() == 3 {
         return Some(diagnose::child_main(&args[1], std::path::Path::new(&args[2])));
     }
+    // `rolidium --verify [--level L0|L1|L2|L3] [--report <path>]`: the verification suite of RLD-VER-001 (no window)
+    if args.first().map(String::as_str) == Some("--verify") {
+        winconsole::attach();
+        return Some(rolidium_cli::verify::entry(args.to_vec()));
+    }
     let (mode, rest): (&str, Vec<String>) = match program.as_str() {
         "rolidium-cli" => ("cli", args.to_vec()),
         "rolidium-mcp" => ("mcp", args.to_vec()),

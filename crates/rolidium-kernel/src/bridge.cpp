@@ -2529,6 +2529,43 @@ double pair_shared(const Shape& a, const Shape& b) {
     });
 }
 
+// The moments of a slab of the body: the body cut by two parallel planes `thickness` apart, symmetric about the plane through `o` with the normal `n`. Gives the volume, the centre of mass and the moments of
+// inertia (density 1) about the six axes through the centre of mass: x, y, z and the diagonals y+z, z+x, x+y. The integrals of the faces are exact for planes, cylinders and the other analytic surfaces.
+// From them the area and the second moments of the cross section are found (`Solid::section_inertia`).
+rust::Vec<double> section_inertia(const Shape& sh, std::array<double, 3> o, std::array<double, 3> n, double thickness) {
+    return guarded("section_inertia", [&] {
+        check_cancelled();
+        gp_Dir dir(n[0], n[1], n[2]);
+        gp_Ax2 ax(gp_Pnt(o[0], o[1], o[2]), dir);
+        const double big = 1.0e5;
+        gp_Vec shift = gp_Vec(ax.XDirection()) * (-big / 2) + gp_Vec(ax.YDirection()) * (-big / 2) + gp_Vec(dir) * (-thickness / 2);
+        gp_Pnt corner(o[0] + shift.X(), o[1] + shift.Y(), o[2] + shift.Z());
+        BRepPrimAPI_MakeBox mk(gp_Ax2(corner, dir, ax.XDirection()), big, big, thickness);
+        BRepAlgoAPI_Common alg;
+        TopTools_ListOfShape args, tools;
+        args.Append(sh.s);
+        tools.Append(mk.Shape());
+        alg.SetArguments(args);
+        alg.SetTools(tools);
+        alg.SetRunParallel(false);
+        alg.Build(progress());
+        check_cancelled();
+        if (!alg.IsDone() || alg.HasErrors() || alg.Shape().IsNull()) fail("section: the slab of the body could not be made");
+        GProp_GProps g;
+        BRepGProp::VolumeProperties(alg.Shape(), g);
+        rust::Vec<double> out;
+        gp_Pnt c = g.CentreOfMass();
+        out.push_back(g.Mass());
+        out.push_back(c.X());
+        out.push_back(c.Y());
+        out.push_back(c.Z());
+        const double r2 = std::sqrt(0.5);
+        const gp_Dir axes[6] = {gp_Dir(1, 0, 0), gp_Dir(0, 1, 0), gp_Dir(0, 0, 1), gp_Dir(0, r2, r2), gp_Dir(r2, 0, r2), gp_Dir(r2, r2, 0)};
+        for (const gp_Dir& d : axes) out.push_back(g.MomentOfInertia(gp_Ax1(c, d)));
+        return out;
+    });
+}
+
 rust::String shape_diag(const Shape& sh) {
     return guarded("shape_diag", [&] {
         double te = 0, tv = 0, tf = 0;

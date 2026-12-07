@@ -255,6 +255,14 @@ pub struct Props {
     pub centroid: DVec3,
 }
 
+/// The cross section of a body: see `Solid::section_inertia`.
+#[derive(Debug, Clone, Copy)]
+pub struct SectionInertia {
+    pub area: f64,
+    pub centroid: DVec3,
+    pub m: [[f64; 3]; 3],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BooleanOp {
     Fuse,
@@ -445,6 +453,27 @@ impl Solid {
             );
         }
         Ok(out)
+    }
+
+    /// The cross section of the body at `origin`, square to `normal` (a bar along the axis): the area, the centre of mass and the matrix of the second moments about the centre of mass, `m[i][j]` = the
+    /// integral of `x_i x_j` over the section (so `m[2][2]` is the second moment about the y axis of a bar along x, `m[1][1]` the one about z). It is worked out from a slab of the body `thickness` thick round
+    /// the plane (default 1 mm) by the exact integrals of the kernel over its faces: the cut of a cylinder stays a circle, it is not faceted. Meant for a prismatic body (the section does not change over the slab).
+    pub fn section_inertia(&self, origin: DVec3, normal: DVec3, thickness: f64) -> Result<SectionInertia> {
+        let v = native::section_inertia(&self.shape, [origin.x, origin.y, origin.z], [normal.x, normal.y, normal.z], thickness)?;
+        if v.len() != 10 || v[0] <= 0.0 {
+            return Err(KernelError::Invalid("the plane does not cut the body".into()));
+        }
+        let (ixx, iyy, izz) = (v[4], v[5], v[6]);
+        let (sxx, syy, szz) = ((iyy + izz - ixx) / 2.0, (ixx + izz - iyy) / 2.0, (ixx + iyy - izz) / 2.0);
+        let syz = sxx + (syy + szz) / 2.0 - v[7];
+        let szx = syy + (sxx + szz) / 2.0 - v[8];
+        let sxy = szz + (sxx + syy) / 2.0 - v[9];
+        let t = thickness;
+        Ok(SectionInertia {
+            area: v[0] / t,
+            centroid: DVec3::new(v[1], v[2], v[3]),
+            m: [[sxx / t, sxy / t, szx / t], [sxy / t, syy / t, syz / t], [szx / t, syz / t, szz / t]],
+        })
     }
 
     pub fn props(&self) -> Result<Props> {

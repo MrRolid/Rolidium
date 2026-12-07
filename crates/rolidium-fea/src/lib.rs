@@ -10,6 +10,7 @@ pub mod analysis;
 pub mod gen;
 pub mod machine;
 pub mod material;
+pub mod mech;
 pub mod mesh;
 pub mod netgen_mesh;
 pub mod parfactor;

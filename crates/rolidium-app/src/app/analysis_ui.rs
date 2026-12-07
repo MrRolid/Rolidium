@@ -951,6 +951,8 @@ impl App {
                         });
                     }
                 }
+                // a moment is a load of the checks of the solver; the panel has no row for it
+                Load::Moment { .. } => {}
                 Load::ForceNear { curve, force, width } => {
                     let (newtons, dir) = split(*force);
                     saved.loads.push(LoadSpec::Near {

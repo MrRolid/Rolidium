@@ -71,6 +71,7 @@ pub mod spec;
 pub mod spline_cmd;
 pub mod stl_scale;
 pub mod verdict;
+pub mod verify;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {

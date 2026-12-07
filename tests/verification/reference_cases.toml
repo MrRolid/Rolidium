@@ -1,0 +1,2275 @@
+# Copyright (c) 2026 Rolid spol. s r.o.
+# SPDX-License-Identifier: AGPL-3.0-only
+# The reference values of RLD-VER-001 (revision 1.0), copied exactly as they are written there: no value is rounded, re-derived or changed (RLD-VER-001 2.1).
+# One entry per value; `level` lists the levels that use it (L0 analytical module, L1 section properties from the geometry, L2 the solver, L3 outlook; an empty list: kept for information, no level uses it yet).
+# The format is described in docs/verification/VERIFICATION_TESTS.md 2.1.
+
+[[value]]
+case       = "S-01"
+id         = "S-01.A"
+level      = ["L0", "L1"]
+quantity   = "A"
+value      = 7.0685745E-04
+unit       = "m2"
+class      = "Z"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.1 S-01"
+
+[[value]]
+case       = "S-01"
+id         = "S-01.A_quarter"
+level      = ["L0"]
+quantity   = "A of a quarter section"
+value      = 1.76714E-04
+unit       = "m2"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-01"
+
+[[value]]
+case       = "S-01"
+id         = "S-01.I"
+level      = ["L0", "L1"]
+quantity   = "Iy = Iz"
+value      = 1.81132E-07
+unit       = "m4"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-01"
+
+[[value]]
+case       = "S-01"
+id         = "S-01.Ip"
+level      = ["L0", "L1"]
+quantity   = "Ip = J"
+value      = 3.62264E-07
+unit       = "m4"
+class      = "P"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-01"
+
+[[value]]
+case       = "S-01"
+id         = "S-01.Wo"
+level      = ["L0"]
+quantity   = "Wo = I/R"
+value      = 7.24528E-06
+unit       = "m3"
+class      = "P"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-01"
+
+[[value]]
+case       = "S-02"
+id         = "S-02.A"
+level      = ["L0", "L1"]
+quantity   = "A"
+value      = 3.60000E-04
+unit       = "m2"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-02"
+
+[[value]]
+case       = "S-02"
+id         = "S-02.I_strong"
+level      = ["L0", "L1"]
+quantity   = "I about the axis parallel to the 20 mm side (bending along the 50 mm height)"
+value      = 1.23000E-07
+unit       = "m4"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-02"
+
+[[value]]
+case       = "S-02"
+id         = "S-02.I_weak"
+level      = ["L0", "L1"]
+quantity   = "I about the axis parallel to the 50 mm side"
+value      = 1.96800E-08
+unit       = "m4"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-02"
+
+[[value]]
+case       = "S-02"
+id         = "S-02.Rmax"
+level      = ["L0"]
+quantity   = "Rmax (distance of a corner from the centroid)"
+value      = 2.69258E-02
+unit       = "m"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-02"
+
+[[value]]
+case       = "S-03"
+id         = "S-03.A"
+level      = ["L0", "L1"]
+quantity   = "A"
+value      = 1.963495E-03
+unit       = "m2"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.1 S-03"
+
+[[value]]
+case       = "S-03"
+id         = "S-03.I"
+level      = ["L0", "L1"]
+quantity   = "Iy = Iz"
+value      = 3.067961E-07
+unit       = "m4"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.1 S-03"
+
+[[value]]
+case       = "S-03"
+id         = "S-03.J"
+level      = ["L0"]
+quantity   = "J"
+value      = 6.135900E-07
+unit       = "m4"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.1 S-03"
+
+[[value]]
+case       = "S-04"
+id         = "S-04.A"
+level      = ["L0", "L1"]
+quantity   = "A"
+value      = 1.0000000E-03
+unit       = "m2"
+class      = "Z"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.1 S-04"
+
+[[value]]
+case       = "S-04"
+id         = "S-04.I_strong"
+level      = ["L0", "L1"]
+quantity   = "I strong axis"
+value      = 2.0833333E-07
+unit       = "m4"
+class      = "Z"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.1 S-04"
+
+[[value]]
+case       = "S-04"
+id         = "S-04.I_weak"
+level      = ["L0", "L1"]
+quantity   = "I weak axis"
+value      = 3.3333330E-08
+unit       = "m4"
+class      = "Z"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.1 S-04"
+
+[[value]]
+case       = "S-04"
+id         = "S-04.J"
+level      = ["L0"]
+quantity   = "J"
+value      = 9.9805E-08
+unit       = "m4"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.1 S-04"
+note       = "see erratum E-3: tolerance 0.1 %"
+
+[[value]]
+case       = "S-05"
+id         = "S-05.J"
+level      = ["L0"]
+quantity   = "J (thin-walled tube, R 10 mm, t 1 mm)"
+value      = 5401.97
+unit       = "mm4"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-05"
+
+[[value]]
+case       = "S-06"
+id         = "S-06.A"
+level      = ["L0", "L1"]
+quantity   = "A"
+value      = 1.809557E-03
+unit       = "m2"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.1 S-06"
+
+[[value]]
+case       = "S-06"
+id         = "S-06.I"
+level      = ["L0", "L1"]
+quantity   = "Iy = Iz"
+value      = 1.18707E-06
+unit       = "m4"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-06"
+
+[[value]]
+case       = "S-06"
+id         = "S-06.J"
+level      = ["L0"]
+quantity   = "J"
+value      = 2.37414E-06
+unit       = "m4"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-06"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.rect.A"
+level      = ["L0", "L1"]
+quantity   = "A (rectangle 0.2 x 0.1 m)"
+value      = 0.02
+unit       = "m2"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-07"
+note       = "exact by the definition of the section (0.2 x 0.1); written with one digit, sig_digits is set to 6 so that the digits do not widen the tolerance to 25 %"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.rect.Iy"
+level      = ["L0", "L1"]
+quantity   = "Iy (rectangle 0.2 x 0.1 m)"
+value      = 1.666667E-05
+unit       = "m4"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.1 S-07"
+note       = "the source writes 0.1666E-04; the document gives the exact value 1.666667E-05, which is used here (see the report: proposal for a revision)"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.rect.Iz"
+level      = ["L0", "L1"]
+quantity   = "Iz (rectangle 0.2 x 0.1 m)"
+value      = 6.666667E-05
+unit       = "m4"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.1 S-07"
+note       = "the source writes 0.6666E-04; the document gives the exact value 6.666667E-05, which is used here (see the report: proposal for a revision)"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.rect.Jx"
+level      = ["L0"]
+quantity   = "Jx (rectangle 0.2 x 0.1 m)"
+value      = 0.45776E-04
+unit       = "m4"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.1 S-07"
+note       = "see erratum E-3: tolerance 0.1 %"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.rect.Ry"
+level      = ["L0"]
+quantity   = "Ry"
+value      = 0.1
+unit       = "m"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-07"
+note       = "exact (half of 0.2); sig_digits set to 6, see S-07.rect.A"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.rect.Rz"
+level      = ["L0"]
+quantity   = "Rz"
+value      = 0.05
+unit       = "m"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-07"
+note       = "exact (half of 0.1); sig_digits set to 6, see S-07.rect.A"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.rect.RT"
+level      = ["L0"]
+quantity   = "RT"
+value      = 0.0892632
+unit       = "m"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.1 S-07"
+note       = "an input of the source: the distance of the point of the torsional shear stress"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.circ.I"
+level      = ["L0", "L1"]
+quantity   = "Iy = Iz = pi R^4 / 4 (circle R 0.1 m)"
+value      = 7.853982E-05
+unit       = "m4"
+class      = "P"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.1 S-07"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.circ.A"
+level      = ["L0", "L1"]
+quantity   = "A (circle R 0.1 m)"
+value      = 3.141593E-02
+unit       = "m2"
+class      = "P"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.1 S-07"
+
+[[value]]
+case       = "S-07"
+id         = "S-07.circ.J"
+level      = ["L0"]
+quantity   = "J = pi R^4 / 2 (circle R 0.1 m)"
+value      = 1.570796E-04
+unit       = "m4"
+class      = "P"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.1 S-07"
+
+[[value]]
+case       = "S-08"
+id         = "S-08.A"
+level      = ["L1"]
+quantity   = "A"
+value      = 14.43
+unit       = "cm2"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.1 S-08"
+note       = "corner radii 12 / 6 mm are class R (reconstructed): the recomputation of the document gives 14.433 (+0.02 %)"
+
+[[value]]
+case       = "S-08"
+id         = "S-08.Iy"
+level      = ["L1"]
+quantity   = "Iy"
+value      = 152.21
+unit       = "cm4"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.1 S-08"
+note       = "the recomputation of the document gives 152.23 (+0.02 %)"
+
+[[value]]
+case       = "S-08"
+id         = "S-08.Wely"
+level      = []
+quantity   = "Wel,y"
+value      = 30.44
+unit       = "cm3"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.1 S-08"
+
+[[value]]
+case       = "S-08"
+id         = "S-08.Wply"
+level      = []
+quantity   = "Wpl,y"
+value      = 41.26
+unit       = "cm3"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.1 S-08"
+
+[[value]]
+case       = "S-08"
+id         = "S-08.Iz"
+level      = ["L1"]
+quantity   = "Iz"
+value      = 33.96
+unit       = "cm4"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.1 S-08"
+note       = "the recomputation of the document gives 34.00 (+0.12 %)"
+
+[[value]]
+case       = "S-08"
+id         = "S-08.Welz"
+level      = []
+quantity   = "Wel,z"
+value      = 16.98
+unit       = "cm3"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.1 S-08"
+
+[[value]]
+case       = "S-08"
+id         = "S-08.Wplz"
+level      = []
+quantity   = "Wpl,z"
+value      = 21.0
+unit       = "cm3"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.1 S-08"
+
+[[value]]
+case       = "S-08"
+id         = "S-08.IT"
+level      = []
+quantity   = "IT"
+value      = 99.3
+unit       = "cm4"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.1 S-08"
+
+[[value]]
+case       = "T-01"
+id         = "T-01.u_L"
+level      = ["L0", "L2"]
+quantity   = "elongation u(L) = F L / (E A)"
+value      = 2.54648E-06
+unit       = "m"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.2 T-01"
+note       = "rounded to 2.55E-06 in the source table"
+
+[[value]]
+case       = "T-01"
+id         = "T-01.reaction"
+level      = ["L0", "L2"]
+quantity   = "reaction"
+value      = 1.000E+03
+unit       = "N"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.2 T-01"
+
+[[value]]
+case       = "T-01"
+id         = "T-01.sigma"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx = F / A"
+value      = 5.09296E+05
+unit       = "Pa"
+class      = "P"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.2 T-01"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.S1"
+level      = ["L0"]
+quantity   = "S1"
+value      = 784.0
+unit       = "mm2"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.S2"
+level      = ["L0"]
+quantity   = "S2"
+value      = 1024.0
+unit       = "mm2"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.S3"
+level      = ["L0"]
+quantity   = "S3"
+value      = 1521.0
+unit       = "mm2"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.R"
+level      = ["L0", "L2"]
+quantity   = "reaction R"
+value      = 6E+04
+unit       = "N"
+class      = "Z"
+sig_digits = 1
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.N1"
+level      = ["L0"]
+quantity   = "N in segment 1"
+value      = 4E+04
+unit       = "N"
+class      = "Z"
+sig_digits = 1
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.N2"
+level      = ["L0"]
+quantity   = "N in segment 2"
+value      = -3E+04
+unit       = "N"
+class      = "Z"
+sig_digits = 1
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.N3"
+level      = ["L0"]
+quantity   = "N in segment 3"
+value      = -3E+04
+unit       = "N"
+class      = "Z"
+sig_digits = 1
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.N4"
+level      = ["L0"]
+quantity   = "N in segment 4"
+value      = 6E+04
+unit       = "N"
+class      = "Z"
+sig_digits = 1
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.sigma1"
+level      = ["L0", "L2"]
+quantity   = "sigma in segment 1"
+value      = 51.02
+unit       = "MPa"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.sigma2"
+level      = ["L0", "L2"]
+quantity   = "sigma in segment 2"
+value      = -38.27
+unit       = "MPa"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.sigma3"
+level      = ["L0", "L2"]
+quantity   = "sigma in segment 3"
+value      = -29.30
+unit       = "MPa"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.sigma4"
+level      = ["L0", "L2"]
+quantity   = "sigma in segment 4"
+value      = 39.45
+unit       = "MPa"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "T-02"
+id         = "T-02.dL"
+level      = ["L0", "L2"]
+quantity   = "total elongation"
+value      = 6.92E-03
+unit       = "mm"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.2 T-02"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fx.ux_B.local"
+level      = ["L0", "L2"]
+quantity   = "u_x(B) from Fx = 1 N (local)"
+value      = 5.000E-10
+unit       = "m"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fx.ux_B.global"
+level      = ["L0"]
+quantity   = "u_X(B) from Fx = 1 N (global, bar along (1,1,1))"
+value      = 2.887E-10
+unit       = "m"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fx.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from Fx = 1 N"
+value      = 50.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 2
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fx.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from Fx = 1 N"
+value      = 50.0
+unit       = "Pa"
+class      = "P"
+sig_digits = 2
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fy.uy_B.local"
+level      = ["L0"]
+quantity   = "u_y(B) from Fy = 1 N (local, Euler)"
+value      = 2.000E-07
+unit       = "m"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fy.thz_B.local"
+level      = ["L0", "L2"]
+quantity   = "theta_z(B) from Fy = 1 N (local)"
+value      = 1.500E-07
+unit       = "rad"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fy.uy_B.global"
+level      = ["L0"]
+quantity   = "u_Y(B) from Fy = 1 N (global)"
+value      = 1.414E-07
+unit       = "m"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fy.thz_B.global"
+level      = ["L0"]
+quantity   = "theta_Z(B) from Fy = 1 N (global)"
+value      = 1.225E-07
+unit       = "rad"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fy.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from Fy = 1 N"
+value      = 3000.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fy.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from Fy = 1 N"
+value      = 1500.0
+unit       = "Pa"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fz.uz_B.local"
+level      = ["L0"]
+quantity   = "u_z(B) from Fz = 1 N (local, Euler)"
+value      = 8.000E-07
+unit       = "m"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fz.thy_B.local"
+level      = ["L0", "L2"]
+quantity   = "theta_y(B) from Fz = 1 N (local)"
+value      = -6.000E-07
+unit       = "rad"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fz.uz_B.global"
+level      = ["L0"]
+quantity   = "u_Z(B) from Fz = 1 N (global)"
+value      = 6.532E-07
+unit       = "m"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fz.thy_B.global"
+level      = ["L0"]
+quantity   = "theta_Y(B) from Fz = 1 N (global)"
+value      = -4.243E-07
+unit       = "rad"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fz.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from Fz = 1 N"
+value      = 6000.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fz.tau_O"
+level      = ["L0"]
+quantity   = "tau_xz at O from Fz = 1 N (mean)"
+value      = 50.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 2
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fz.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from Fz = 1 N"
+value      = 3000.0
+unit       = "Pa"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mx.thx_B.local"
+level      = ["L0", "L2"]
+quantity   = "theta_x(B) from Mx = 1 N m (local)"
+value      = 5.680E-07
+unit       = "rad"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mx.thx_B.global"
+level      = ["L0"]
+quantity   = "theta_X(B) from Mx = 1 N m (global)"
+value      = 3.279E-07
+unit       = "rad"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mx.tau_O"
+level      = ["L0"]
+quantity   = "tau_xy = tau_xz at O from Mx = 1 N m"
+value      = 1950.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mx.tau_mid"
+level      = ["L0", "L2"]
+quantity   = "tau_xy = tau_xz at x = L/2 from Mx = 1 N m"
+value      = 1950.0
+unit       = "Pa"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.My.uz_B.local"
+level      = ["L0", "L2"]
+quantity   = "u_z(B) from My = 1 N m (local)"
+value      = -6.000E-07
+unit       = "m"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.My.thy_B.local"
+level      = ["L0", "L2"]
+quantity   = "theta_y(B) from My = 1 N m (local)"
+value      = 6.000E-07
+unit       = "rad"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.My.uz_B.global"
+level      = ["L0"]
+quantity   = "u_Z(B) from My = 1 N m (global)"
+value      = -4.899E-07
+unit       = "m"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.My.thy_B.global"
+level      = ["L0"]
+quantity   = "theta_Y(B) from My = 1 N m (global)"
+value      = 4.243E-07
+unit       = "rad"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.My.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from My = 1 N m"
+value      = 3000.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.My.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from My = 1 N m"
+value      = 3000.0
+unit       = "Pa"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mz.uy_B.local"
+level      = ["L0", "L2"]
+quantity   = "u_y(B) from Mz = 1 N m (local)"
+value      = 1.500E-07
+unit       = "m"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mz.thz_B.local"
+level      = ["L0", "L2"]
+quantity   = "theta_z(B) from Mz = 1 N m (local)"
+value      = 1.500E-07
+unit       = "rad"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mz.uy_B.global"
+level      = ["L0"]
+quantity   = "u_Y(B) from Mz = 1 N m (global)"
+value      = 1.061E-07
+unit       = "m"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mz.thz_B.global"
+level      = ["L0"]
+quantity   = "theta_Z(B) from Mz = 1 N m (global)"
+value      = 1.225E-07
+unit       = "rad"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mz.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from Mz = 1 N m"
+value      = 1500.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Mz.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from Mz = 1 N m"
+value      = 1500.0
+unit       = "Pa"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fy.uy_B.timo"
+level      = ["L0", "L2"]
+quantity   = "u_y(B) from Fy = 1 N, with shear deformation (k = 1.2)"
+value      = 2.0156E-07
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-01"
+id         = "B-01.Fz.uz_B.timo"
+level      = ["L0", "L2"]
+quantity   = "u_z(B) from Fz = 1 N, with shear deformation (k = 1.2)"
+value      = 8.0156E-07
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-01"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fx.ux_B.local"
+level      = ["L0", "L2"]
+quantity   = "u_x(B) from Fx = 1 N (local)"
+value      = 3.1831E-10
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fx.ux_B.global"
+level      = ["L0"]
+quantity   = "u_X(B) from Fx = 1 N (global)"
+value      = 1.838E-10
+unit       = "m"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fx.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from Fx = 1 N"
+value      = 31.83
+unit       = "Pa"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fx.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from Fx = 1 N"
+value      = 31.83
+unit       = "Pa"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fy.uy_B.local"
+level      = ["L0"]
+quantity   = "u_y(B) from Fy = 1 N (local, Euler)"
+value      = 1.6977E-07
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fy.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from Fy = 1 N"
+value      = 2546.479
+unit       = "Pa"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fy.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from Fy = 1 N"
+value      = 1273.240
+unit       = "Pa"
+class      = "P"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fz.uz_B.local"
+level      = ["L0"]
+quantity   = "u_z(B) from Fz = 1 N (local, Euler)"
+value      = 1.6977E-07
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fz.uz_B.global"
+level      = ["L0"]
+quantity   = "u_Z(B) from Fz = 1 N (global)"
+value      = 1.386E-07
+unit       = "m"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fz.thy_B.local"
+level      = ["L0", "L2"]
+quantity   = "theta_y(B) from Fz = 1 N (local)"
+value      = -1.2732E-07
+unit       = "rad"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fz.thy_B.global"
+level      = ["L0"]
+quantity   = "theta_Y(B) from Fz = 1 N (global)"
+value      = -9E-08
+unit       = "rad"
+class      = "Z"
+sig_digits = 1
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fz.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from Fz = 1 N"
+value      = 2546.479
+unit       = "Pa"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fz.tau_O"
+level      = ["L0"]
+quantity   = "tau_xz at O from Fz = 1 N (mean)"
+value      = 31.831
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fz.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from Fz = 1 N"
+value      = 1273.240
+unit       = "Pa"
+class      = "P"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mx.thx_B.local"
+level      = ["L0", "L2"]
+quantity   = "theta_x(B) from Mx = 1 N m (local)"
+value      = 1.6552E-07
+unit       = "rad"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mx.thx_B.global"
+level      = ["L0"]
+quantity   = "theta_X(B) from Mx = 1 N m (global)"
+value      = 9.556E-08
+unit       = "rad"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mx.tau_O"
+level      = ["L0"]
+quantity   = "tau at O from Mx = 1 N m"
+value      = 636.62
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mx.tau_mid"
+level      = ["L0", "L2"]
+quantity   = "tau at x = L/2 from Mx = 1 N m"
+value      = 636.62
+unit       = "Pa"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.My.uz_B.local"
+level      = ["L0", "L2"]
+quantity   = "u_z(B) from My = 1 N m (local)"
+value      = -1.2732E-07
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.My.thy_B.local"
+level      = ["L0", "L2"]
+quantity   = "theta_y(B) from My = 1 N m (local)"
+value      = 1.2732E-07
+unit       = "rad"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.My.uz_B.global"
+level      = ["L0"]
+quantity   = "u_Z(B) from My = 1 N m (global)"
+value      = -1.04E-07
+unit       = "m"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.My.thy_B.global"
+level      = ["L0"]
+quantity   = "theta_Y(B) from My = 1 N m (global)"
+value      = 9.0E-08
+unit       = "rad"
+class      = "Z"
+sig_digits = 2
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.My.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from My = 1 N m"
+value      = 1273.2395
+unit       = "Pa"
+class      = "Z"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.My.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from My = 1 N m"
+value      = 1273.2395
+unit       = "Pa"
+class      = "P"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mz.uy_B.local"
+level      = ["L0", "L2"]
+quantity   = "u_y(B) from Mz = 1 N m (local)"
+value      = 1.2732E-07
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mz.thz_B.local"
+level      = ["L0", "L2"]
+quantity   = "theta_z(B) from Mz = 1 N m (local)"
+value      = 1.2732E-07
+unit       = "rad"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mz.uy_B.global"
+level      = ["L0"]
+quantity   = "u_Y(B) from Mz = 1 N m (global)"
+value      = 9.0E-08
+unit       = "m"
+class      = "Z"
+sig_digits = 2
+doc_ref    = "RLD-VER-001 7.3 B-02"
+note       = "the source writes 9.0E-07; erratum E-2: 9.0E-08 applies"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mz.thz_B.global"
+level      = ["L0"]
+quantity   = "theta_Z(B) from Mz = 1 N m (global)"
+value      = 1.04E-07
+unit       = "rad"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mz.sigma_O"
+level      = ["L0"]
+quantity   = "sigma_xx at O from Mz = 1 N m"
+value      = 1273.2395
+unit       = "Pa"
+class      = "Z"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Mz.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at x = L/2 from Mz = 1 N m"
+value      = 1273.2395
+unit       = "Pa"
+class      = "P"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-02"
+id         = "B-02.Fy.uy_B.timo"
+level      = ["L0", "L2"]
+quantity   = "u_y(B) from Fy = 1 N, with shear deformation (k = 10/9)"
+value      = 1.7068E-07
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-02"
+
+[[value]]
+case       = "B-03"
+id         = "B-03.rect.Fx_My_Mz.sigma_max"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx,max (corner) at O, Fx = My = Mz = 1"
+value      = 4550.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-03"
+
+[[value]]
+case       = "B-03"
+id         = "B-03.rect.Fx_My_Mz.sigma_corner"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at corner (a/2, b/2) at O, Fx = My = Mz = 1"
+value      = 1550.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-03"
+
+[[value]]
+case       = "B-03"
+id         = "B-03.circ.Fx_My_Mz.sigma_max"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx,max at O, Fx = My = Mz = 1 (circle)"
+value      = 1832.4636
+unit       = "Pa"
+class      = "Z"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.3 B-03"
+
+[[value]]
+case       = "B-03"
+id         = "B-03.rect.Fy_Fz_Mx.tau_xy"
+level      = ["L0", "L2"]
+quantity   = "tau_xy at O, Fy = Fz = Mx = 1 (rectangle)"
+value      = 2000.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-03"
+note       = "the value is at O; the 3D test compares it at x = L/2 with the bending part scaled by the moment there (RLD-VER-001 8.3)"
+
+[[value]]
+case       = "B-03"
+id         = "B-03.rect.Fy_Fz_Mx.tau_xz"
+level      = ["L0", "L2"]
+quantity   = "tau_xz at O, Fy = Fz = Mx = 1 (rectangle)"
+value      = 2000.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-03"
+note       = "the value is at O; the 3D test compares it at x = L/2 with the bending part scaled by the moment there (RLD-VER-001 8.3)"
+
+[[value]]
+case       = "B-03"
+id         = "B-03.rect.Fy_Fz_Mx.sigma_max"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx,max at O, Fy = Fz = Mx = 1 (rectangle)"
+value      = 9000.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-03"
+note       = "the value is at O; the 3D test compares it at x = L/2 with the bending part scaled by the moment there (RLD-VER-001 8.3)"
+
+[[value]]
+case       = "B-03"
+id         = "B-03.rect.Fy_Fz_Mx.sigma_opposite"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at the opposite corner at O, Fy = Fz = Mx = 1 (rectangle)"
+value      = -9000.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-03"
+note       = "the value is at O; the 3D test compares it at x = L/2 with the bending part scaled by the moment there (RLD-VER-001 8.3)"
+
+[[value]]
+case       = "B-03"
+id         = "B-03.circ.Fy_Fz_Mx.sigma_max"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx,max at O, Fy = Fz = Mx = 1 (circle)"
+value      = 3601.27
+unit       = "Pa"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.3 B-03"
+note       = "the value is at O; the 3D test compares it at x = L/2 with the bending part scaled by the moment there (RLD-VER-001 8.3)"
+
+[[value]]
+case       = "B-03"
+id         = "B-03.circ.Fy_Fz_Mx.tau"
+level      = ["L0", "L2"]
+quantity   = "tau at O, Fy = Fz = Mx = 1 (circle)"
+value      = 668.451
+unit       = "Pa"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.3 B-03"
+note       = "the value is at O; the 3D test compares it at x = L/2 with the bending part scaled by the moment there (RLD-VER-001 8.3)"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.1.ux_B"
+level      = ["L0", "L2"]
+quantity   = "u_x(B), case 1 (tension N = 500 N)"
+value      = 6.9078E-06
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.1.sigma"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx, case 1"
+value      = 2.76E+05
+unit       = "Pa"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.1.eps"
+level      = ["L0"]
+quantity   = "epsilon_xx, case 1"
+value      = 1.38155E-06
+unit       = ""
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.2.uy_B"
+level      = ["L0", "L2"]
+quantity   = "u_y(B), case 2 (Fy = 500 N)"
+value      = 8.7751E-02
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.2.thz_B"
+level      = ["L0", "L2"]
+quantity   = "theta_z(B), case 2"
+value      = 2.6325E-02
+unit       = "rad"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.2.kappa_O"
+level      = ["L0"]
+quantity   = "curvature kappa_z(O), case 2"
+value      = 1.0530E-02
+unit       = "1/m"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.3.uz_B"
+level      = ["L0", "L2"]
+quantity   = "u_z(B), case 3 (Fz = 500 N)"
+value      = 8.78E-02
+unit       = "m"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.3.thy_B"
+level      = ["L0", "L2"]
+quantity   = "theta_y(B), case 3"
+value      = -2.6325E-02
+unit       = "rad"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.4.thx_B"
+level      = ["L0", "L2"]
+quantity   = "theta_x(B), case 4 (torque Mx = 500 N m)"
+value      = 1.3689E-02
+unit       = "rad"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.4.gamma"
+level      = ["L0"]
+quantity   = "shear strain gamma, case 4"
+value      = 2.73783E-03
+unit       = ""
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.4.tau_b"
+level      = ["L0", "L2"]
+quantity   = "tau at the inner surface r = b, case 4"
+value      = 6.75E+06
+unit       = "Pa"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.3 B-04"
+note       = "class Z with the location R (reconstructed)"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.4.tau_a"
+level      = ["L0", "L2"]
+quantity   = "tau at the outer surface r = a, case 4"
+value      = 8.42E+06
+unit       = "Pa"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.3 B-04"
+note       = "class Z with the location R (reconstructed)"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.5.thy_B"
+level      = ["L0", "L2"]
+quantity   = "theta_y(B), case 5 (My = 500 N m)"
+value      = 1.0530E-02
+unit       = "rad"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.5.uz_B"
+level      = ["L0", "L2"]
+quantity   = "u_z(B), case 5"
+value      = -2.63E-02
+unit       = "m"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.5.sigma_b"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at r = b, case 5"
+value      = 1.35E+07
+unit       = "Pa"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.3 B-04"
+note       = "class Z with the location R (reconstructed)"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.5.sigma_a"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx at r = a, case 5"
+value      = 1.6848E+07
+unit       = "Pa"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.5.kappa"
+level      = ["L0"]
+quantity   = "curvature, case 5"
+value      = 2.1060E-03
+unit       = "1/m"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.6.thz_B"
+level      = ["L0", "L2"]
+quantity   = "theta_z(B), case 6 (Mz = 500 N m)"
+value      = 1.05E-02
+unit       = "rad"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.6.uy_B"
+level      = ["L0", "L2"]
+quantity   = "u_y(B), case 6"
+value      = 2.6325E-02
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.7.uz_B"
+level      = ["L0", "L2"]
+quantity   = "u_z(B), case 7 (self-weight, p = 141.146 N/m)"
+value      = -4.646E-02
+unit       = "m"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-04"
+id         = "B-04.7.M_O"
+level      = ["L0", "L2"]
+quantity   = "M(O), case 7"
+value      = 1764.3
+unit       = "N m"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-04"
+
+[[value]]
+case       = "B-05"
+id         = "B-05.Iz"
+level      = ["L0"]
+quantity   = "Iz = b h^3 / 12"
+value      = 6666.6
+unit       = "mm4"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-05"
+
+[[value]]
+case       = "B-05"
+id         = "B-05.M_O"
+level      = ["L0"]
+quantity   = "Mz(O) = F L"
+value      = 60000.0
+unit       = "N mm"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-05"
+
+[[value]]
+case       = "B-05"
+id         = "B-05.sigma_O"
+level      = ["L0"]
+quantity   = "sigma at the clamped end, y = h/2"
+value      = 90.0
+unit       = "MPa"
+class      = "Z"
+sig_digits = 2
+doc_ref    = "RLD-VER-001 7.3 B-05"
+
+[[value]]
+case       = "B-05"
+id         = "B-05.sigma_mid"
+level      = ["L0", "L2"]
+quantity   = "sigma at x = L/2, y = h/2"
+value      = 45.0
+unit       = "MPa"
+class      = "P"
+sig_digits = 2
+doc_ref    = "RLD-VER-001 7.3 B-05"
+
+[[value]]
+case       = "B-05"
+id         = "B-05.u_B"
+level      = ["L0", "L2"]
+quantity   = "deflection u(B) = F L^3 / (3 E Iz)"
+value      = 1.2857
+unit       = "mm"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.3 B-05"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.Iz"
+level      = ["L0"]
+quantity   = "Iz"
+value      = 2.700984E-05
+unit       = "m4"
+class      = "P"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.R_O"
+level      = ["L0", "L2"]
+quantity   = "reaction at O"
+value      = 6.0000E+03
+unit       = "N"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.R_B"
+level      = ["L0", "L2"]
+quantity   = "reaction at B"
+value      = 1.2000E+04
+unit       = "N"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.V_O"
+level      = ["L0"]
+quantity   = "Vy(0)"
+value      = 6.0000E+03
+unit       = "N"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.V_L"
+level      = ["L0"]
+quantity   = "Vy(L)"
+value      = -1.2000E+04
+unit       = "N"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.Mmax"
+level      = ["L0", "L2"]
+quantity   = "Mz,max at x = L sqrt(3)/3 = 3.4641 m"
+value      = -1.3856E+04
+unit       = "N m"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-06"
+note       = "-13856.41"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.x_umax"
+level      = ["L0"]
+quantity   = "x of u_y,max"
+value      = 3.115977734
+unit       = "m"
+class      = "Z"
+sig_digits = 10
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.u_max"
+level      = ["L0", "L2"]
+quantity   = "u_y,max"
+value      = 9.38888E-03
+unit       = "m"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.sigma_mid"
+level      = ["L0"]
+quantity   = "sigma_xx at x = L sqrt(3)/3, alpha = 90 deg, wall mid-surface r = R - e/2"
+value      = -4.87363E+07
+unit       = "Pa"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.sigma_neutral"
+level      = ["L0"]
+quantity   = "sigma_xx same section, alpha = 0 deg (neutral axis)"
+value      = 0.0
+unit       = "Pa"
+class      = "Z"
+sig_digits = 1
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-06"
+id         = "B-06.sigma_outer"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx same section, outer surface r = R (magnitude)"
+value      = 5.1301E+07
+unit       = "Pa"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-06"
+
+[[value]]
+case       = "B-07"
+id         = "B-07.V_O"
+level      = ["L0"]
+quantity   = "Vy(0)"
+value      = 6.0000E+03
+unit       = "N"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-07"
+
+[[value]]
+case       = "B-07"
+id         = "B-07.V_L"
+level      = ["L0"]
+quantity   = "Vy(L)"
+value      = -1.2000E+04
+unit       = "N"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-07"
+
+[[value]]
+case       = "B-07"
+id         = "B-07.Mz"
+level      = ["L0"]
+quantity   = "Mz at x = L sqrt(3)/3"
+value      = -1.3856E+04
+unit       = "N m"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-07"
+
+[[value]]
+case       = "B-07"
+id         = "B-07.sigma"
+level      = ["L0", "L2"]
+quantity   = "sigma_xx (extreme fibre) at x = L sqrt(3)/3"
+value      = 1.7642E+07
+unit       = "Pa"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-07"
+
+[[value]]
+case       = "B-07"
+id         = "B-07.u_max"
+level      = ["L0", "L2"]
+quantity   = "u_y,max"
+value      = 3.2287E-03
+unit       = "m"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.4 B-07"
+
+[[value]]
+case       = "B-08"
+id         = "B-08.M_Ed"
+level      = ["L0"]
+quantity   = "bending moment at the clamped end M_Ed"
+value      = 10.0
+unit       = "kN m"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.5 B-08"
+
+[[value]]
+case       = "B-08"
+id         = "B-08.V_Ed"
+level      = ["L0"]
+quantity   = "shear force at the clamped end V_Ed"
+value      = 5.0
+unit       = "kN"
+class      = "Z"
+sig_digits = 2
+doc_ref    = "RLD-VER-001 7.5 B-08"
+
+[[value]]
+case       = "B-08"
+id         = "B-08.R_B"
+level      = ["L0", "L2"]
+quantity   = "reaction at the simple support"
+value      = 3.0
+unit       = "kN"
+class      = "P"
+sig_digits = 2
+doc_ref    = "RLD-VER-001 7.5 B-08"
+
+[[value]]
+case       = "B-08"
+id         = "B-08.sigma"
+level      = ["L0"]
+quantity   = "sigma_xx at the clamped end, extreme fibre, M_Ed / Wel,y"
+value      = 328.5
+unit       = "MPa"
+class      = "P"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.5 B-08"
+note       = "in the 3D model near the clamp this is information only (stress concentration)"
+
+[[value]]
+case       = "B-08"
+id         = "B-08.M_pl"
+level      = []
+quantity   = "plastic moment resistance M_pl,Rd"
+value      = 14.65
+unit       = "kN m"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.5 B-08"
+
+[[value]]
+case       = "P-01"
+id         = "P-01.ur_mid"
+level      = ["L0", "L2"]
+quantity   = "u_r at the mid-surface r = 0.036 m"
+value      = 7.38E-06
+unit       = "m"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.6 P-01"
+
+[[value]]
+case       = "P-01"
+id         = "P-01.ur_min"
+level      = ["L0", "L2"]
+quantity   = "range of u_r for r in [b, a]: lower end"
+value      = 7.12E-06
+unit       = "m"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.6 P-01"
+
+[[value]]
+case       = "P-01"
+id         = "P-01.ur_max"
+level      = ["L0", "L2"]
+quantity   = "range of u_r for r in [b, a]: upper end"
+value      = 7.78E-06
+unit       = "m"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.6 P-01"
+
+[[value]]
+case       = "P-01"
+id         = "P-01.sth_b"
+level      = ["L0", "L2"]
+quantity   = "sigma_theta at r = b"
+value      = 4.56E+07
+unit       = "Pa"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.6 P-01"
+note       = "class Z with the location R"
+
+[[value]]
+case       = "P-01"
+id         = "P-01.sth_a"
+level      = ["L0", "L2"]
+quantity   = "sigma_theta at r = a"
+value      = 3.56E+07
+unit       = "Pa"
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.6 P-01"
+note       = "class Z with the location R"
+
+[[value]]
+case       = "P-01"
+id         = "P-01.eth_a"
+level      = ["L0"]
+quantity   = "epsilon_theta at r = a"
+value      = 1.78E-04
+unit       = ""
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.6 P-01"
+
+[[value]]
+case       = "P-01"
+id         = "P-01.lame_b"
+level      = ["L0", "L2"]
+quantity   = "sigma_theta by Lame at r = b"
+value      = 4.5556E+07
+unit       = "Pa"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.6 P-01"
+
+[[value]]
+case       = "P-01"
+id         = "P-01.lame_a"
+level      = ["L0", "L2"]
+quantity   = "sigma_theta by Lame at r = a"
+value      = 3.5556E+07
+unit       = "Pa"
+class      = "P"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.6 P-01"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.lambda1"
+level      = ["L0"]
+quantity   = "lambda_1"
+value      = 1.87510407
+unit       = ""
+class      = "Z"
+sig_digits = 9
+doc_ref    = "RLD-VER-001 7.7 M-01"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.f1.analytical"
+level      = ["L0", "L3"]
+quantity   = "f_1 analytical"
+value      = 2.9030234
+unit       = "Hz"
+class      = "Z"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.7 M-01"
+note       = "with the factor 1/(2 pi), erratum E-5"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.f1.table"
+level      = ["L3"]
+quantity   = "f_1 in the results table of the source"
+value      = 2.90229
+unit       = "Hz"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.7 M-01"
+note       = "differs from the analytical value (erratum E-5)"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.lambda2"
+level      = ["L0"]
+quantity   = "lambda_2"
+value      = 4.69409113
+unit       = ""
+class      = "Z"
+sig_digits = 9
+doc_ref    = "RLD-VER-001 7.7 M-01"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.f2.analytical"
+level      = ["L0", "L3"]
+quantity   = "f_2 analytical"
+value      = 18.192937
+unit       = "Hz"
+class      = "Z"
+sig_digits = 8
+doc_ref    = "RLD-VER-001 7.7 M-01"
+note       = "with the factor 1/(2 pi), erratum E-5"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.f2.table"
+level      = ["L3"]
+quantity   = "f_2 in the results table of the source"
+value      = 18.18967
+unit       = "Hz"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.7 M-01"
+note       = "differs from the analytical value (erratum E-5)"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.lambda3"
+level      = ["L0"]
+quantity   = "lambda_3"
+value      = 7.85475744
+unit       = ""
+class      = "Z"
+sig_digits = 9
+doc_ref    = "RLD-VER-001 7.7 M-01"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.f3.analytical"
+level      = ["L0", "L3"]
+quantity   = "f_3 analytical"
+value      = 50.9407506
+unit       = "Hz"
+class      = "Z"
+sig_digits = 9
+doc_ref    = "RLD-VER-001 7.7 M-01"
+note       = "with the factor 1/(2 pi), erratum E-5"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.f3.table"
+level      = ["L3"]
+quantity   = "f_3 in the results table of the source"
+value      = 50.99367
+unit       = "Hz"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.7 M-01"
+note       = "differs from the analytical value (erratum E-5)"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.lambda4"
+level      = ["L0"]
+quantity   = "lambda_4"
+value      = 10.9955407
+unit       = ""
+class      = "Z"
+sig_digits = 9
+doc_ref    = "RLD-VER-001 7.7 M-01"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.f4.analytical"
+level      = ["L0", "L3"]
+quantity   = "f_4 analytical"
+value      = 99.8235399
+unit       = "Hz"
+class      = "Z"
+sig_digits = 9
+doc_ref    = "RLD-VER-001 7.7 M-01"
+note       = "with the factor 1/(2 pi), erratum E-5"
+
+[[value]]
+case       = "M-01"
+id         = "M-01.f4.table"
+level      = ["L3"]
+quantity   = "f_4 in the results table of the source"
+value      = 99.81783
+unit       = "Hz"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.7 M-01"
+note       = "differs from the analytical value (erratum E-5)"
+
+[[value]]
+case       = "K-01"
+id         = "K-01.Imin"
+level      = ["L0"]
+quantity   = "Imin = h b^3 / 12"
+value      = 40000.0
+unit       = "mm4"
+class      = "Z"
+sig_digits = 5
+doc_ref    = "RLD-VER-001 7.7 K-01"
+
+[[value]]
+case       = "K-01"
+id         = "K-01.i"
+level      = ["L0"]
+quantity   = "i"
+value      = 5.774
+unit       = "mm"
+class      = "Z"
+sig_digits = 4
+doc_ref    = "RLD-VER-001 7.7 K-01"
+
+[[value]]
+case       = "K-01"
+id         = "K-01.lambda"
+level      = ["L0"]
+quantity   = "slenderness lambda"
+value      = 207.828
+unit       = ""
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.7 K-01"
+note       = "computed from a rounded i (exactly 207.846), erratum E-7"
+
+[[value]]
+case       = "K-01"
+id         = "K-01.lambda_m"
+level      = ["L0"]
+quantity   = "limit slenderness lambda_m"
+value      = 99.3
+unit       = ""
+class      = "Z"
+sig_digits = 3
+doc_ref    = "RLD-VER-001 7.7 K-01"
+
+[[value]]
+case       = "K-01"
+id         = "K-01.Fcrit"
+level      = ["L0", "L3"]
+quantity   = "F_crit (Euler)"
+value      = 57572.7
+unit       = "N"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.7 K-01"
+
+[[value]]
+case       = "K-01"
+id         = "K-01.sigma_KR"
+level      = ["L3"]
+quantity   = "variant L = 300 mm (Tetmajer): sigma_KR"
+value      = 257.652
+unit       = "MPa"
+class      = "Z"
+sig_digits = 6
+doc_ref    = "RLD-VER-001 7.7 K-01"
+note       = "information only"
+
+[[value]]
+case       = "K-01"
+id         = "K-01.Fcrit_T"
+level      = ["L3"]
+quantity   = "variant L = 300 mm (Tetmajer): F_crit"
+value      = 309182.4
+unit       = "N"
+class      = "Z"
+sig_digits = 7
+doc_ref    = "RLD-VER-001 7.7 K-01"
+note       = "information only"
