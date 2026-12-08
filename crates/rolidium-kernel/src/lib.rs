@@ -366,6 +366,41 @@ pub struct Solid {
     brep: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<Vec<u8>>>>,
     /// Rounds and chamfers recognised from the geometry (built when first needed).
     blend_map: std::sync::Arc<std::sync::OnceLock<rounds::BlendMap>>,
+    /// What every face is (asked for again and again by the lists, the checks, the links and the file: the area of a freeform face takes milliseconds to work out, and a body of a thousand faces was
+    /// asked ten thousand times per step). One slot per face, filled when the face is first asked for.
+    face_infos: std::sync::Arc<std::sync::OnceLock<Vec<std::sync::OnceLock<FaceInfo>>>>,
+    /// The volume, the area, the box and the centre of mass (one integral over the whole shape).
+    props: std::sync::Arc<std::sync::OnceLock<Props>>,
+    /// The number of faces and of edges.
+    counts: std::sync::Arc<std::sync::OnceLock<(usize, usize)>>,
+    /// The solid is another one moved as a whole (`Solid::moved`): which one and how. The display of the moved solid is the display of the other one, moved (nothing is meshed again).
+    moved_from: Option<std::sync::Arc<MovedFrom>>,
+}
+
+/// The solid that a moved solid was made of (its identity, see `Solid::shape_id`), and the movement: a turn by `angle` about `axis` through `pivot`, then the shift `translation`.
+#[derive(Debug, Clone, Copy)]
+pub struct MovedFrom {
+    pub source: usize,
+    pub translation: DVec3,
+    pub pivot: DVec3,
+    pub axis: DVec3,
+    pub angle: f64,
+}
+
+impl MovedFrom {
+    pub fn turn(&self) -> glam::DQuat {
+        if self.axis.length() > 1e-9 && self.angle.abs() > 1e-12 {
+            glam::DQuat::from_axis_angle(self.axis.normalize(), self.angle)
+        } else {
+            glam::DQuat::IDENTITY
+        }
+    }
+    pub fn point(&self, p: DVec3) -> DVec3 {
+        self.pivot + self.turn() * (p - self.pivot) + self.translation
+    }
+    pub fn vector(&self, v: DVec3) -> DVec3 {
+        self.turn() * v
+    }
 }
 
 impl std::fmt::Debug for Solid {
@@ -392,6 +427,10 @@ impl Solid {
             chain_index: Default::default(),
             brep: Default::default(),
             blend_map: Default::default(),
+            face_infos: Default::default(),
+            props: Default::default(),
+            counts: Default::default(),
+            moved_from: None,
         }
     }
     pub(crate) fn raw(&self) -> &native::Shape {
@@ -414,10 +453,18 @@ impl Solid {
     }
 
     pub fn face_count(&self) -> usize {
-        native::face_count(&self.shape) as usize
+        self.counts().0
     }
     pub fn edge_count(&self) -> usize {
-        native::edge_count(&self.shape) as usize
+        self.counts().1
+    }
+    fn counts(&self) -> (usize, usize) {
+        *self.counts.get_or_init(|| {
+            (
+                native::face_count(&self.shape) as usize,
+                native::edge_count(&self.shape) as usize,
+            )
+        })
     }
     pub fn faces(&self) -> impl Iterator<Item = FaceId> {
         (0..self.face_count() as u32).map(FaceId)
@@ -427,6 +474,22 @@ impl Solid {
     }
 
     pub fn face_info(&self, face: FaceId) -> Result<FaceInfo> {
+        let slots = self.face_infos.get_or_init(|| {
+            (0..self.face_count())
+                .map(|_| std::sync::OnceLock::new())
+                .collect()
+        });
+        if let Some(i) = slots.get(face.0 as usize).and_then(|s| s.get()) {
+            return Ok(*i);
+        }
+        let i = self.face_info_now(face)?;
+        if let Some(s) = slots.get(face.0 as usize) {
+            let _ = s.set(i);
+        }
+        Ok(i)
+    }
+
+    fn face_info_now(&self, face: FaceId) -> Result<FaceInfo> {
         let i = native::face_info(&self.shape, face.0)?;
         Ok(FaceInfo {
             kind: match i.kind {
@@ -520,14 +583,19 @@ impl Solid {
     }
 
     pub fn props(&self) -> Result<Props> {
+        if let Some(p) = self.props.get() {
+            return Ok(*p);
+        }
         let p = native::props(&self.shape)?;
-        Ok(Props {
+        let p = Props {
             volume: p.volume,
             area: p.area,
             min: v3(p.min),
             max: v3(p.max),
             centroid: v3(p.centroid),
-        })
+        };
+        let _ = self.props.set(p);
+        Ok(p)
     }
     /// Short technical summary (solids, shells, orientation, largest tolerances) for diagnostics.
     pub fn diagnostics(&self) -> Result<String> {
@@ -544,6 +612,72 @@ impl Solid {
     /// (Valid while a clone of the solid is alive, which is how the display caches use it.)
     pub fn shape_id(&self) -> usize {
         &*self.shape as *const native::Shape as usize
+    }
+
+    /// After a movement as a whole: what was known about `before` (the volume, the area, the centre, what every face is) is known about this solid too, moved.
+    pub(crate) fn carry_from(&mut self, before: &Solid, from: &MovedFrom, history: &History) {
+        self.moved_from = Some(std::sync::Arc::new(*from));
+        if let Some(v) = before.volume.get() {
+            let _ = self.volume.set(*v);
+        }
+        let turned = from.axis.length() > 1e-9 && from.angle.abs() > 1e-12;
+        if let Some(p) = before.props.get() {
+            if !turned {
+                let _ = self.props.set(Props {
+                    min: p.min + from.translation,
+                    max: p.max + from.translation,
+                    centroid: p.centroid + from.translation,
+                    ..*p
+                });
+            }
+        }
+        if let (false, Some(b)) = (turned, before.bbox.get()) {
+            let t = from.translation;
+            let _ = self.bbox.set([
+                b[0] + t.x,
+                b[1] + t.y,
+                b[2] + t.z,
+                b[3] + t.x,
+                b[4] + t.y,
+                b[5] + t.z,
+            ]);
+        }
+        // the faces keep their numbers through a movement (the history says so for every face): what each one is, moved
+        let (Some(slots), n) = (before.face_infos.get(), self.face_count()) else {
+            return;
+        };
+        if slots.len() != n || before.face_count() != n {
+            return;
+        }
+        let mut same = vec![false; n];
+        for (operand, a, b) in &history.links {
+            if *operand == 0 && a.0 == b.0 && (a.0 as usize) < n {
+                same[a.0 as usize] = true;
+            }
+        }
+        if !same.iter().all(|x| *x) {
+            return;
+        }
+        let moved: Vec<std::sync::OnceLock<FaceInfo>> = slots
+            .iter()
+            .map(|slot| {
+                let out = std::sync::OnceLock::new();
+                if let Some(i) = slot.get() {
+                    let _ = out.set(FaceInfo {
+                        normal: from.vector(i.normal),
+                        origin: from.point(i.origin),
+                        ..*i
+                    });
+                }
+                out
+            })
+            .collect();
+        let _ = self.face_infos.set(moved);
+    }
+
+    /// What this solid is a moved copy of, when it was made by `moved` (and the solid it was made of is the one a cache still holds).
+    pub fn moved_from(&self) -> Option<&MovedFrom> {
+        self.moved_from.as_deref()
     }
 
     /// Whether `other` is this very solid (a clone of it), not only one of the same shape: the same one is not made again.
@@ -638,6 +772,22 @@ impl Solid {
     /// True if the point lies inside the solid.
     pub fn contains_point(&self, p: DVec3) -> Result<bool> {
         Ok(native::point_in_solid(&self.shape, p.to_array()))
+    }
+
+    /// True if the point lies outside the solid (a point on its surface is neither inside nor outside).
+    pub fn point_is_outside(&self, p: DVec3) -> bool {
+        native::point_outside(&self.shape, p.to_array())
+    }
+
+    /// Up to `most` corners of the solid, spread over it (the ends of its edges, as the kernel has them).
+    pub fn corner_sample(&self, most: usize) -> Vec<DVec3> {
+        let n = self.edge_count();
+        let step = (n / most.max(1)).max(1);
+        (0..n as u32)
+            .step_by(step)
+            .filter_map(|e| self.edge_info(EdgeId(e)).ok())
+            .map(|i| i.start)
+            .collect()
     }
 
     /// Native validity check plus "exactly one solid" check.

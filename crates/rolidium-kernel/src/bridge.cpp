@@ -106,6 +106,7 @@
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BOPAlgo_Options.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <TColStd_Array1OfReal.hxx>
@@ -1825,20 +1826,101 @@ OpResult defeature_faces(const Shape& sh, rust::Slice<const uint32_t> faces) {
 // A hollow solid: the faces in `faces` are taken away (the openings) and the walls get the thickness `thickness` (negative: inwards, positive: outwards).
 // Without a face to take away the solid is closed and hollow: the outer solid minus the same solid offset inwards. `arcs`: round the corners
 // that stick out (otherwise they are mitred).
+// While it lives, the algorithms of the kernel that are started inside another algorithm (the meetings of the moved faces inside an offset) may use several threads: the offset has
+// no switch of its own for them, and on one thread the shell of a body of 153 freeform faces spent ten minutes there.
+struct InnerParallel {
+    bool before;
+    InnerParallel() : before(BOPAlgo_Options::GetParallelMode()) { BOPAlgo_Options::SetParallelMode(run_parallel()); }
+    ~InnerParallel() { BOPAlgo_Options::SetParallelMode(before); }
+};
+
 OpResult shell_solid(const Shape& sh, rust::Slice<const uint32_t> faces, double thickness, bool arcs) {
     return guarded("shell", [&] {
         check_cancelled();
+        InnerParallel inner_parallel;
         if (!(std::abs(thickness) > 1e-6)) fail("the wall thickness must not be zero");
         GeomAbs_JoinType jt = arcs ? GeomAbs_Arc : GeomAbs_Intersection;
         OpResult r;
         if (faces.size() == 0) {
             // closed: the cavity is the solid offset inwards
+            const double signed_offset = -std::abs(thickness) * (thickness < 0 ? 1.0 : -1.0);
+            auto one_shell = [](const TopoDS_Shape& s, TopoDS_Shell& out) {
+                int n = 0;
+                for (TopExp_Explorer ex(s, TopAbs_SHELL); ex.More(); ex.Next()) { out = TopoDS::Shell(ex.Current()); n++; }
+                return n == 1;
+            };
+            // The hollow body is the outer shell with the inner shell as its cavity: put together from the two shells. (It was the outer solid minus the inner one: on a body of many
+            // freeform faces the two surfaces lie a wall apart everywhere, and the subtraction looked at every pair of an edge and a face for minutes to find that nothing meets.)
+            auto from_two_shells = [&](const TopoDS_Shape& cavity, OpResult& out) {
+                const TopoDS_Shape& outside = thickness < 0 ? sh.s : cavity;
+                const TopoDS_Shape& inside = thickness < 0 ? cavity : sh.s;
+                TopoDS_Shell so, si;
+                if (!one_shell(outside, so) || !one_shell(inside, si)) return false;
+                StageTimer st("shell: the solid of the two shells");
+                // the inside lies in the outside: corners of the inner shell (two dozen, spread over it) are inside the outer solid, at least half a wall from its surface
+                TopTools_IndexedMapOfShape vs;
+                TopExp::MapShapes(si, TopAbs_VERTEX, vs);
+                if (vs.Extent() == 0) return false;
+                BRepClass3d_SolidClassifier cls(outside);
+                const int step = std::max(1, vs.Extent() / 24);
+                for (int i = 1; i <= vs.Extent(); i += step) {
+                    gp_Pnt q = BRep_Tool::Pnt(TopoDS::Vertex(vs(i)));
+                    cls.Perform(q, 1e-7);
+                    if (cls.State() != TopAbs_IN) return false;
+                    BRepExtrema_DistShapeShape gap(BRepBuilderAPI_MakeVertex(q).Vertex(), so);
+                    if (!gap.IsDone() || gap.Value() < 0.5 * std::abs(thickness)) return false;
+                }
+                check_cancelled();
+                TopoDS_Shape cav = si.Reversed();
+                BRepBuilderAPI_MakeSolid ms(so, TopoDS::Shell(cav));
+                if (!ms.IsDone()) return false;
+                TopoDS_Solid hollow = ms.Solid();
+                BRepCheck_Analyzer an(hollow, /*GeomControls=*/false, /*isParallel=*/true);
+                GProp_GProps whole, full;
+                BRepGProp::VolumeProperties(hollow, whole);
+                BRepGProp::VolumeProperties(outside, full);
+                // a body with a cavity: valid, and smaller than the full body
+                if (!an.IsValid() || !(whole.Mass() > 0) || !(whole.Mass() < full.Mass())) return false;
+                out.shape = wrap(hollow);
+                for (int i = 1; i <= sh.faces.Extent(); ++i) {
+                    int idx = out.shape->faces.FindIndex(sh.faces.FindKey(i));
+                    if (idx > 0) { out.history.push_back(0); out.history.push_back(i - 1); out.history.push_back(idx - 1); }
+                }
+                return true;
+            };
+            // First the simple offset (every face moved along its normals, the moved faces joined again): seconds on a body of many smooth freeform faces, where the offset that
+            // works out the meeting of the moved faces takes minutes. Its cavity is taken when it is a closed shell at the right distance; a body with sharp edges that the wall has
+            // to follow does not give one, and the offset with joined faces is made.
+            if (!arcs) {
+                try {
+                    BRepOffsetAPI_MakeOffsetShape simple;
+                    {
+                        StageTimer st("shell: the simple offset");
+                        simple.PerformBySimple(sh.s, signed_offset);
+                    }
+                    check_cancelled();
+                    if (simple.IsDone() && !simple.Shape().IsNull()) {
+                        TopoDS_Shell ss;
+                        OpResult quick;
+                        if (one_shell(simple.Shape(), ss) && BRep_Tool::IsClosed(ss) && from_two_shells(simple.Shape(), quick)) return quick;
+                    }
+                } catch (const Standard_Failure&) {
+                    // the simple way does not take this body: the other one follows
+                }
+                check_cancelled();
+            }
             BRepOffsetAPI_MakeOffsetShape off;
-            off.PerformByJoin(sh.s, -std::abs(thickness) * (thickness < 0 ? 1.0 : -1.0), 1e-4, BRepOffset_Skin, false, false, jt, false, progress());
+            {
+                StageTimer st("shell: the offset surface");
+                off.PerformByJoin(sh.s, signed_offset, 1e-4, BRepOffset_Skin, false, false, jt, false, progress());
+            }
             check_cancelled();
             if (!off.IsDone()) fail("the cavity cannot be made (the walls are thicker than the body allows)");
             TopoDS_Shape cavity = off.Shape();
             if (cavity.IsNull()) fail("the cavity is empty");
+            OpResult two;
+            if (from_two_shells(cavity, two)) return two;
+            StageTimer st("shell: the subtraction");
             BRepAlgoAPI_Cut cut(thickness < 0 ? sh.s : cavity, thickness < 0 ? cavity : sh.s);
             cut.SetToFillHistory(true);
             cut.Build(progress());

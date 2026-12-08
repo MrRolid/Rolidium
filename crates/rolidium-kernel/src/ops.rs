@@ -255,13 +255,23 @@ impl Solid {
                 "the movement must be made of finite numbers".into(),
             ));
         }
-        finish(native::transform_shape(
+        // a solid moved as a whole is as valid as it was: it is not checked again (the check of a body of 150 freeform faces takes seconds), and what is known about it is carried over
+        let mut r = crate::finish_loose(native::transform_shape(
             self.raw(),
             pivot.to_array(),
             axis.to_array(),
             angle,
             translation.to_array(),
-        )?)
+        )?)?;
+        let from = crate::MovedFrom {
+            source: self.shape_id(),
+            translation,
+            pivot,
+            axis,
+            angle,
+        };
+        r.solid.carry_from(self, &from, &r.history);
+        Ok(r)
     }
 
     /// A solid made of flat faces: `faces[f]` are the loops of face `f` (the first is its outline, the others its holes) as indices into `points`. The faces are

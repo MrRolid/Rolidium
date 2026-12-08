@@ -1292,3 +1292,11 @@ The link of the loft keeps the choice (`LoftJoin`, written into the file as `tan
 
 The tests: `crates/rolidium-kernel/tests/loft_tangent.rs`, `crates/rolidium-cli/tests/mcp_elbow.rs`.
 
+## D158. A solid remembers what it was asked; a move carries it; a closed shell is two shells (0.5.0-rc.2)
+
+**The cost of a step grew with the document, and with freeform faces it was minutes.** The measurement of `docs/PERFORMANCE.md` (a document of 578 freeform faces: a move of one body 129 s, a save 64 s): what a face is (`Solid::face_info`, with its area) was worked out for every face of every body about ten thousand times per step, 6 ms each. `Solid` keeps the answer per face, and its properties (volume, area, box, centre) and counts, like it kept its volume and its box; clones share them. Nothing else was changed in the callers: the same question is cheap now.
+
+**A body moved as a whole** (`Solid::moved`) is as valid as it was (no check of the shape), knows what the body before knew (moved), and names the solid it was made of (`MovedFrom`); the cache of the display gives it the triangles of that solid, moved, instead of meshing it again. A copy that was not moved shares the display of its original (D156).
+
+**A closed shell** is the outer shell and the shell of the cavity put together (`BRepBuilderAPI_MakeSolid` with the reversed inner shell), checked: corners of the inner shell are inside the body at least half a wall from its surface, the result is valid and smaller than the body. The subtraction stays as the way for what this does not take. The check of the place of the wall (`shell_sanity`) asks corners of the result instead of making the common part of the result and the body. The inner algorithms of the offset may use the threads of the kernel (`BOPAlgo_Options::SetParallelMode` for the time of the call).
+

@@ -68,3 +68,33 @@ every native call of the kernel except those marked free takes one global lock, 
 
 Opening: the file 1.1 s, the display meshes 3.4 s, together 4.6 s (Auto, 19 threads). Small operations in the document (after / the same body alone): move a screw 21.6 ms / 21.6, pull a face of a small body 56.9 ms / 63.3,
 round one edge 160 ms / 153, rename 2.6 ms / 0, Undo 0.5 ms, Redo 0.6 ms.
+
+## A document of freeform bodies (0.5.0-rc.2, D158)
+
+A model of an aeroplane drawn 1:1 through the live MCP: 8 bodies with 578 freeform faces (the fuselage 11.5 m long, 153 faces), a file of 5.6 MB. Every step took minutes whatever it did. One step asked what every face of every body is about ten thousand times (the lists, the answer of a tool that says what changed, the links, the file), and that question works out the area of the face: 6 ms for a freeform face. A solid now answers it once per face and keeps the answer, with its volume, its area, its box and the numbers of its faces and edges; a body moved as a whole keeps all of it (moved), is not checked again and takes its display with it instead of being meshed again.
+
+Through the server without a window, the same document (a computer with a load of 25 on 20 cores; the time of a call):
+
+| step | before | after |
+|---|---|---|
+| describe the model | 70 s | 3.0 s the first time (every face once), less afterwards |
+| move a body of 34 freeform faces | 129 s | 0.02 s |
+| add a box | 123 s | 0.01 s |
+| save | 64 s | 0.8 s |
+
+In the window, through the live MCP, the call and the display after it (after; the window before could not be measured this way, the agent ran out of time waiting for it):
+
+| step | after | the aim |
+|---|---|---|
+| move a body of 34 freeform faces | 0.6 s | 2 s |
+| add a box, pull its face | 0.8 s, 0.6 s | 2 s |
+| delete a small body | 0.7 s | 1 s |
+| save | 1.4 s | 5 s |
+| move the fuselage (153 faces, 11.5 m) | 0.8 s | |
+| a click on a face (the pick) | 0.03 ms (the largest of twelve 0.2 ms) | 100 ms |
+| the idle window, the processor over 20 s | 0.1 % (before: 107 % two minutes after the start, still at work; idle after seven) | 0 % |
+
+**A closed shell** (no face taken away) of a body of many freeform faces spent its time in three places. The subtraction of the cavity from the body (two surfaces a wall apart everywhere: every pair of an edge and a face was looked at for minutes to find that nothing meets): the hollow body is put together from the outer shell and the shell of the cavity now. The check that the wall lies in the body, made by a common part of the result and the body (more than six minutes after a shell that took two seconds to make): asked at corners of the result now. And the offset of the kernel itself, the meeting of every moved face with its neighbours on one thread: it may use several threads now, and the simple offset (every face moved along its normals) is taken first where it gives a closed cavity. The shell of 1.2 mm of the fuselage is still **more than ten minutes** in that offset (stopped after eleven); it shows that it is working and can be cancelled. Open.
+
+The test `crates/rolidium-cli/tests/big_document.rs` holds the steps on a small body of a document of 2 084 faces under a second, and `crates/rolidium-kernel/tests/shell_closed.rs` the closed shell of a body of 182 curved faces.
+

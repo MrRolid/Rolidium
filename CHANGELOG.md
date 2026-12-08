@@ -23,6 +23,12 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 
 (The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
 
+### Big documents of freeform bodies (D158)
+- **A step no longer pays for every face of the document.** On a document of an aeroplane drawn 1:1 (8 bodies, 578 freeform faces) a move of one body took 129 s, a new box 123 s, a save 64 s: what every face is was worked out ten thousand times per step. A solid keeps the answer; the same steps take 0.02 s, 0.01 s and 0.8 s through the server, and under a second with the display in the window (`docs/PERFORMANCE.md`).
+- **A body moved as a whole keeps its display** (the triangles are moved, not made again) and is not checked again: the fuselage of 11.5 m moves in 0.8 s in the window.
+- **A closed shell of a body of many freeform faces** is put together from the outer shell and the shell of the cavity (not subtracted), its place is checked at corners (not by a common part), and the offset of the kernel may use several threads. The shell of the fuselage itself is still more than ten minutes in the offset of the kernel (it can be cancelled): open.
+- The idle window uses no processor on such a document within seconds of the start (it was at work for minutes).
+
 ### The diameter of a round face, copies of bodies, the elbow (D155 to D157)
 - **The diameter of the outside of a tube can be changed** (it was "The operation produced an invalid solid": the outside of a tube was taken for a hole, because its axis lies in the bore, and the larger diameter cut the whole tube away). A round face moves by a ring between the old and the new radius; a round or a chamfer on its end is made again on the new edge; a round of a corner gets the new radius. A change that cannot be made says why and gives the limit ("The diameter must be larger than the hole of 40 mm inside it"). The same function serves the field of the panel, the pull of a round face and `pull_face`. The tests `diameter.rs` (the volume by the formula, both ways, eleven kinds of faces) and the window test t131.
 - **An invalid result says what is wrong with it** where the check of the kernel names it: nothing would be left, the surface is not closed, a face cuts through itself, the body is turned inside out.

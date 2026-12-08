@@ -225,18 +225,18 @@ fn shell_sanity(base: &Solid, p: &ShellParams, open: &[FaceId], made: &Solid) ->
         ));
     }
     // the wall lies inside the body that was hollowed (a wall that grows inwards) or outside it (one that grows outwards): a result that does not is not a shell
+    // (Asked at corners of the result, spread over it: no corner of a wall that grows inwards is outside the body, none of a wall that grows outwards inside it. It was the common part of the
+    // result and the body: on a fuselage of 153 freeform faces that took more than six minutes after a shell that was made in two seconds, because every face of the result lies on a face of the body.)
     if p.side != ShellSide::Centre {
-        if let Ok(both) = made.boolean_checked(base, BooleanOp::Common) {
-            let shared = both.solid.volume().unwrap_or(0.0);
-            let bad_overlap = match p.side {
-                ShellSide::Inwards => (shared - v1).abs() > 1e-3 * v1.abs().max(1e-9),
-                _ => shared > 1e-3 * v0.abs().max(1e-9),
-            };
-            if bad_overlap {
-                return Err(bad(
-                    "the shell cannot be made (the wall is not where it should be)",
-                ));
-            }
+        let corners = made.corner_sample(48);
+        let bad_place = match p.side {
+            ShellSide::Inwards => v1 > v0 * (1.0 + 1e-9) || corners.iter().any(|c| base.point_is_outside(*c)),
+            _ => corners.iter().any(|c| base.contains_point(*c).unwrap_or(false)),
+        };
+        if bad_place {
+            return Err(bad(
+                "the shell cannot be made (the wall is not where it should be)",
+            ));
         }
     }
     for f in open {

@@ -478,6 +478,34 @@ impl MeshCache {
         for (id, c) in shared {
             self.map.insert(id, c);
         }
+        // a body that was moved as a whole: its display is the display of the body before the move, moved (the triangles of a freeform body take seconds to make)
+        let mut carried: Vec<(BodyId, Cached)> = Vec::new();
+        let todo: Vec<&BodyInput> = todo
+            .into_iter()
+            .filter(|b| {
+                let moved = b.2.moved_from().and_then(|from| {
+                    let c = self.map.values().find(|c| c.solid.shape_id() == from.source)?;
+                    if c.entry.mesh.indices.is_empty() {
+                        return None;
+                    }
+                    let entry = entry_of(b, c.entry.mesh.moved(from)).ok()?;
+                    Some(Cached {
+                        solid: b.2.clone(),
+                        entry,
+                    })
+                });
+                match moved {
+                    Some(c) => {
+                        carried.push((b.0, c));
+                        false
+                    }
+                    None => true,
+                }
+            })
+            .collect();
+        for (id, c) in carried {
+            self.map.insert(id, c);
+        }
         self.last_made = todo.len();
         let made = if self.serial {
             todo.iter().map(|b| mesh_entry(b)).collect::<Vec<_>>()

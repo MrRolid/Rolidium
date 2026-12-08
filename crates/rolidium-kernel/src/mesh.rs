@@ -49,6 +49,33 @@ pub struct Mesh {
     pub face_asked: Vec<f64>,
 }
 
+impl Mesh {
+    /// The mesh moved as a whole (the movement of `Solid::moved`): the same triangles at the new place.
+    pub fn moved(&self, from: &crate::MovedFrom) -> Mesh {
+        let q = from.turn();
+        let point = |p: &Vec3| from.point(p.as_dvec3()).as_vec3();
+        let vector = |v: &Vec3| (q * v.as_dvec3()).as_vec3();
+        Mesh {
+            positions: self.positions.iter().map(point).collect(),
+            normals: self.normals.iter().map(vector).collect(),
+            indices: self.indices.clone(),
+            tri_face: self.tri_face.clone(),
+            edges: self
+                .edges
+                .iter()
+                .map(|e| EdgePolyline {
+                    edge: e.edge,
+                    points: e.points.iter().map(point).collect(),
+                    smooth: e.smooth,
+                })
+                .collect(),
+            deflection: self.deflection,
+            face_deflection: self.face_deflection.clone(),
+            face_asked: self.face_asked.clone(),
+        }
+    }
+}
+
 fn vec3s(f: &[f32]) -> Vec<Vec3> {
     f.as_chunks::<3>()
         .0
