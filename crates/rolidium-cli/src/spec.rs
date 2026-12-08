@@ -1112,10 +1112,123 @@ The curve is made of circular arcs that meet with the same tangent at every poin
         "sketch xy\nspline points 0 0 10 8 25 10 40 0 closed",
     ),
     c(
+        "ellipse",
+        "sketch_ellipse",
+        "Draw an ellipse in the current sketch: the half axes `rx` (along x) and `ry`, the centre and an angle that turns it. One smooth closed curve: a body pulled from it has ONE face round it.",
+        &[
+            p("rx", Kind::Num, "Half axis along x").unit("mm").word("rx").range(0.001, 1.0e5),
+            p("ry", Kind::Num, "Half axis along y").unit("mm").word("ry").range(0.001, 1.0e5),
+            p("center", Kind::Nums, "Centre x y (default 0 0)").opt().word("center").items(2, 2),
+            p("angle", Kind::Num, "Turn of the axes, counter-clockwise").unit("deg").opt().word("angle").range(-360.0, 360.0),
+        ],
+        true,
+        "sketch xy\nellipse rx 30 ry 12",
+    ),
+    c(
+        "superellipse",
+        "sketch_superellipse",
+        "Draw a superellipse |x/rx|^e + |y/ry|^e = 1 in the current sketch: `exponent` 2 is the ellipse, 2.5 the rounded shape of a table top or of a fuselage section, 4 and more a rectangle with round corners, below 2 a shape pointed on its axes. One smooth closed curve.",
+        &[
+            p("rx", Kind::Num, "Half axis along x").unit("mm").word("rx").range(0.001, 1.0e5),
+            p("ry", Kind::Num, "Half axis along y").unit("mm").word("ry").range(0.001, 1.0e5),
+            p("exponent", Kind::Num, "The exponent e, 1.2 to 20").word("exponent").range(1.2, 20.0),
+            p("center", Kind::Nums, "Centre x y (default 0 0)").opt().word("center").items(2, 2),
+            p("angle", Kind::Num, "Turn of the axes, counter-clockwise").unit("deg").opt().word("angle").range(-360.0, 360.0),
+        ],
+        true,
+        "sketch xy\nsuperellipse rx 30 ry 20 exponent 2.5",
+    ),
+    c(
+        "naca",
+        "sketch_naca",
+        "Draw a wing profile of the four-digit series in the current sketch, by the formulas of the literature: `code` (2412: camber 2 %, at 40 % of the chord, thickness 12 %) or `thickness`, `camber` and `camber_position` in % of the chord (they need not be whole numbers). The nose is at `at` (default 0 0), the chord runs along x (turn it with `angle`), `points` is the number of points on each side (cosine spacing, default 40). The trailing edge is closed to a point unless `open_trailing_edge` is given (then it has the small thickness of the classic formula and a short line closes it). A smooth curve round the nose: a wing pulled or lofted from it has ONE face on its upper and ONE on its lower side (parted at the nose, so that the wing can be shelled). The region can be pulled, lofted (a wing through several profiles) or swept.",
+        &[
+            p("code", Kind::Text, "The four digits, for example 2412 or 0012").opt().word("code"),
+            p("thickness", Kind::Num, "Largest thickness (instead of code)").unit("%").opt().word("thickness").range(1.0, 40.0),
+            p("camber", Kind::Num, "Largest camber (default 0)").unit("%").opt().word("camber").range(0.0, 9.5),
+            p("camber_position", Kind::Num, "Where the largest camber is along the chord (default 40)").unit("%").opt().word("camber_position").range(10.0, 90.0),
+            p("chord", Kind::Num, "Length of the chord").unit("mm").word("chord").range(0.01, 1.0e5),
+            p("points", Kind::Int, "Points on each side, 10 to 200 (default 40)").opt().word("points").range(10.0, 200.0),
+            p("at", Kind::Nums, "Where the nose is, x y (default 0 0)").opt().word("at").items(2, 2),
+            p("angle", Kind::Num, "Turn of the chord, counter-clockwise").unit("deg").opt().word("angle").range(-360.0, 360.0),
+            p("open_trailing_edge", Kind::Flag, "Keep the thickness of the trailing edge of the classic formula").opt().word("open_trailing_edge"),
+        ],
+        true,
+        "sketch xz\nnaca code 2412 chord 200",
+    ),
+    files(c(
+        "profile-file",
+        "sketch_profile_file",
+        "Draw a profile from YOUR file of coordinates in the current sketch: a text file with rows of x y (a title row is skipped), either one run from the trailing edge over the nose and back, or two blocks (upper and lower side) after a row with the two counts. The chord of the file is scaled to `chord`, the nose comes to `at`. A trailing edge that is a point closes with a corner, one with a thickness is closed by a line.",
+        &[
+            p("path", Kind::Path, "The file of coordinates (under the root directory of the server)"),
+            p("chord", Kind::Num, "Length of the chord").unit("mm").word("chord").range(0.01, 1.0e5),
+            p("at", Kind::Nums, "Where the nose is, x y (default 0 0)").opt().word("at").items(2, 2),
+            p("angle", Kind::Num, "Turn of the chord, counter-clockwise").unit("deg").opt().word("angle").range(-360.0, 360.0),
+        ],
+        true,
+        "",
+    )),
+    c(
+        "offset",
+        "sketch_offset",
+        "Draw the offset of an outline or of a curve in the current sketch: a curve that keeps the same distance from it. For a closed region (`region`, a label of list_regions; not needed when the sketch has one region) a positive `distance` makes the outline larger and a negative one smaller (the wall of a section: the outline and its offset inwards make a ring that can be pulled). With `curve` the open curve drawn last is taken; a positive distance is to the left of the direction in which it was drawn. Arcs stay arcs with another radius, lines stay lines, a corner that opens is rounded, a corner that closes is cut. Refused in words when the distance is larger than the curve allows (a radius or a piece would shrink to nothing).",
+        &[
+            p("distance", Kind::Num, "The distance; for a region positive outwards").unit("mm").word("distance").range(-1.0e4, 1.0e4),
+            p("region", Kind::Int, "Label of the region (list_regions)").opt().word("region").range(0.0, 100000.0),
+            p("curve", Kind::Flag, "Take the open curve drawn last instead of a region").opt().word("curve"),
+        ],
+        true,
+        "sketch xy\nellipse rx 30 ry 12\noffset distance -2",
+    ),
+    c(
+        "offset-body",
+        "offset_body",
+        "The offset of a body: a new body that is larger (positive `distance`) or smaller (negative) by the same distance all round, every face moved along its normal. Edges that open are rounded (the true offset); with `sharp` the moved faces meet in an edge again. The body itself stays unless `replace` is given. Uses: the allowance for machining, a mould round a part, the clearance of a part that has to fit into another (cut the offset out of the other body with combine_bodies).",
+        &[
+            p("distance", Kind::Num, "The distance, positive outwards").unit("mm").word("distance").range(-1000.0, 1000.0),
+            p("sharp", Kind::Flag, "Keep sharp edges instead of rounding the ones that open").opt().word("sharp"),
+            p("replace", Kind::Flag, "Replace the body by its offset").opt().word("replace"),
+            BODY,
+        ],
+        true,
+        "box 40 30 20\noffset-body distance 2",
+    ),
+    c(
+        "split-body",
+        "split_body",
+        "Split a body by a plane into two bodies (more when a side falls into pieces): the plane is square to `axis` at `position`, or goes through `point` square to `normal`. The parts are named after the body, A on the side of the normal (or of the positive axis) and B on the other; the body itself is gone (one step of Undo brings it back). Refused when the plane does not go through the body.",
+        &[
+            p("axis", Kind::Enum(&["x", "y", "z"]), "The plane is square to this axis").opt().word("axis"),
+            p("position", Kind::Num, "Where along the axis the plane is (default 0)").unit("mm").opt().word("position").range(COORD.0, COORD.1),
+            p("point", Kind::Nums, "A point of the plane, x y z (with normal)").opt().word("point").items(3, 3),
+            p("normal", Kind::Nums, "The normal of the plane, x y z (instead of axis)").opt().word("normal").items(3, 3),
+            BODY,
+        ],
+        true,
+        "box 40 30 20\nsplit-body axis x position 15",
+    ),
+    c(
+        "section-sketch",
+        "section_sketch",
+        "The section of a body with a plane, as a SKETCH: the outline where the plane square to `axis` at `position` cuts the body, drawn on that plane (lines stay lines, arcs arcs, a freeform outline becomes a smooth curve). With `count` and `step` (or `positions`) a row of sections in one call: the ribs of a wing, the frames of a fuselage. Each section is its own sketch with closed regions that can be pulled (a rib: pull the region by the thickness), offset (sketch_offset) or lofted; the last one is the current sketch. The body is not changed.",
+        &[
+            p("axis", Kind::Enum(&["x", "y", "z"]), "The sections are square to this axis").word("axis"),
+            p("position", Kind::Num, "Where along the axis the (first) section is").unit("mm").opt().word("position").range(COORD.0, COORD.1),
+            p("count", Kind::Int, "How many sections (default 1)").opt().word("count").range(1.0, 200.0),
+            p("step", Kind::Num, "The distance from one section to the next").unit("mm").opt().word("step").range(-1.0e5, 1.0e5),
+            p("positions", Kind::Nums, "The places of the sections (instead of position, count and step)").opt().word("positions").items(1, 200),
+            BODY,
+        ],
+        true,
+        "box 40 30 20\nsection-sketch axis x position 10 count 3 step 10",
+    ),
+    c(
         "loft-sections",
         "loft_sections",
         "Make a body by a loft through sections that are given as rows of points, in ONE call (a fuselage of 11 sections is one call instead of 33). `axis` is the direction the sections are spread along (x, y or z): every section lies in the plane square to that axis at its place `at` (mm). \
 A section's `points` are x y of each point in the coordinates of that plane (axis x: x is Y and y is Z; axis y: x is X and y is Z; axis z: x is X and y is Y), and the curve through them is smooth (the same as sketch_spline). A section is a closed curve (default), an open curve with `close_to_axis` true (the two ends lie on the plane of symmetry and a straight line between them closes the shape: draw half a fuselage and mirror it with mirror_body merge), or an open curve (closed: false) that cannot be lofted. \
+With `guide1`..`guide4`, `nose`, `tail` or `wall` the body is a skin through the rows of points with ONE smooth face along it (three faces with flat ends): guide curves lead a line of points between the sections (the answer says how far the surface is from each guide), `nose` and `tail` close the body in a round end, `wall` makes a thin-walled skin as one body. \
 All sections need the same number of points for a clean loft (the first point of each lies at the same place of the outline, for example the top). `kind` smooth (default) gives a smooth surface, ruled straight pieces between the sections. The sections are used up as a sketch is; the answer names the new body. \
 Example, a body from three round sections: {\"axis\":\"x\",\"sections\":[{\"at\":0,\"points\":[0,5,5,0,0,-5,-5,0]},{\"at\":50,\"points\":[0,10,10,0,0,-10,-10,0]},{\"at\":100,\"points\":[0,4,4,0,0,-4,-4,0]}]}. A half fuselage: sections with `close_to_axis` true and the points from the top (on the plane of symmetry) over the side to the bottom (on it).",
         &[
@@ -1123,6 +1236,13 @@ Example, a body from three round sections: {\"axis\":\"x\",\"sections\":[{\"at\"
             p("sections", Kind::Sections, "The sections in order along the axis: {at, points, closed | close_to_axis}").word("sections"),
             p("kind", Kind::Enum(&["smooth", "ruled"]), "smooth (default) or ruled").opt().word("kind"),
             p("mode", Kind::Enum(&["new", "add", "cut"]), "new (default), add or cut").opt().word("mode"),
+            p("guide1", Kind::Nums, "A guide curve: x y z (model coordinates) for each of its points, along the axis. The line of section points nearest to it is led along it between the sections too (the back of a fuselage seen from the side). Needs whole closed sections with the same number of points").opt().word("guide1").items(6, 3000),
+            p("guide2", Kind::Nums, "A second guide curve (the belly)").opt().word("guide2").items(6, 3000),
+            p("guide3", Kind::Nums, "A third guide curve (a side)").opt().word("guide3").items(6, 3000),
+            p("guide4", Kind::Nums, "A fourth guide curve").opt().word("guide4").items(6, 3000),
+            p("nose", Kind::Num, "A round end before the first section, of this length (instead of a flat end)").unit("mm").opt().word("nose").range(0.001, 1.0e5),
+            p("tail", Kind::Num, "A round end after the last section, of this length").unit("mm").opt().word("tail").range(0.001, 1.0e5),
+            p("wall", Kind::Num, "Make a skin instead of a full body: the thickness of the wall, positive inwards from the sections, negative outwards. One body; open at flat ends, closed at round ends").unit("mm").opt().word("wall").range(-1000.0, 1000.0),
             NAME,
         ],
         true,
@@ -1535,7 +1655,7 @@ pub fn usage(cmd: &Cmd) -> String {
     s
 }
 
-fn fmt_num(v: f64) -> String {
+pub(crate) fn fmt_num(v: f64) -> String {
     if v.fract() == 0.0 && v.abs() < 1e15 {
         format!("{}", v as i64)
     } else {

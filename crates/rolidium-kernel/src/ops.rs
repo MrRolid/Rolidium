@@ -66,6 +66,14 @@ pub enum ProfileSegment {
         poles: Vec<[f64; 2]>,
         knots: Vec<f64>,
     },
+    /// One smooth curve through `points` (a cubic spline with a continuous curvature). `closed`: the curve comes back to its first point smoothly (the point is not given again);
+    /// otherwise it leaves along `start` and arrives along `end` (directions).
+    Through {
+        points: Vec<[f64; 2]>,
+        closed: bool,
+        start: [f64; 2],
+        end: [f64; 2],
+    },
     /// A cubic Bezier curve.
     Cubic {
         a: [f64; 2],
@@ -106,6 +114,25 @@ impl Profile {
                     }
                     ProfileSegment::Cubic { a, c1, c2, b } => {
                         v.extend([5.0, a[0], a[1], c1[0], c1[1], c2[0], c2[1], b[0], b[1]])
+                    }
+                    ProfileSegment::Through {
+                        points,
+                        closed,
+                        start,
+                        end,
+                    } => {
+                        v.extend([
+                            7.0,
+                            points.len() as f64,
+                            if *closed { 1.0 } else { 0.0 },
+                            start[0],
+                            start[1],
+                            end[0],
+                            end[1],
+                        ]);
+                        for p in points.iter() {
+                            v.extend([p[0], p[1]]);
+                        }
                     }
                 }
             }
@@ -1712,6 +1739,91 @@ impl Solid {
         }
         let shape = native::loft_finish(l.pin_mut())?;
         Solid::from_shape(shape).validated_body()
+    }
+}
+
+impl Solid {
+    /// A body through sections that are rows of points (the same number in each, the points of the same number belonging together): every section is a closed smooth curve
+    /// through its points, and the wall through the sections is ONE face. `start_tip` and `end_tip`: a point before the first and after the last section where the body closes
+    /// in a round end; without them the ends are flat.
+    pub fn loft_points(
+        sections: &[Vec<DVec3>],
+        start_tip: Option<DVec3>,
+        end_tip: Option<DVec3>,
+    ) -> Result<Solid> {
+        let per = sections.first().map_or(0, Vec::len);
+        if sections.len() < 2 || per < 3 || sections.iter().any(|s| s.len() != per) {
+            return Err(KernelError::Invalid(
+                "a loft through rows of points needs at least two sections with the same number of points (three or more)".into(),
+            ));
+        }
+        let flat: Vec<f64> = sections.iter().flatten().flat_map(|p| [p.x, p.y, p.z]).collect();
+        let tip = |t: Option<DVec3>| t.map_or([0.0; 4], |p| [1.0, p.x, p.y, p.z]);
+        let (a, b) = (tip(start_tip), tip(end_tip));
+        let shape = native::loft_points(&flat, per, [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]])?;
+        Solid::from_shape(shape).validated_body()
+    }
+
+    /// The body with every face moved by `distance` along its outward normal (a negative distance: inwards): larger or smaller by the same amount all round. `round`: the edges
+    /// that open are rounded (the true offset), otherwise the moved faces meet in an edge again.
+    pub fn offset(&self, distance: f64, round: bool) -> Result<Solid> {
+        if distance == 0.0 || !distance.is_finite() {
+            return Err(KernelError::Invalid(
+                "the distance of an offset must not be zero".into(),
+            ));
+        }
+        let shape = native::offset_solid(&self.shape, distance, round)?;
+        let out = Solid::from_shape(shape).validated_body()?;
+        let (before, after) = (self.volume()?, out.volume()?);
+        if (distance > 0.0) != (after > before) {
+            return Err(KernelError::Invalid(
+                "the offset did not come out as a body that is larger (or smaller) all round: the distance is larger than the body allows".into(),
+            ));
+        }
+        Ok(out)
+    }
+
+    /// The two parts of the body on the two sides of the plane through `point` square to `normal`: first the part on the side of the normal. A side with nothing on it gives
+    /// no part.
+    pub fn split_by_plane(&self, point: DVec3, normal: DVec3) -> Result<(Vec<Solid>, Vec<Solid>)> {
+        let n = normal.normalize_or_zero();
+        if n == DVec3::ZERO {
+            return Err(KernelError::Invalid(
+                "the normal of the plane must not be zero".into(),
+            ));
+        }
+        let p = self.props()?;
+        // a slab on the side of the normal that holds all of the body there
+        let reach = (p.max - p.min).length() * 2.0 + 10.0;
+        let x = if n.x.abs() < 0.9 { DVec3::X } else { DVec3::Y };
+        let x = (x - n * x.dot(n)).normalize();
+        // the middle of the body, dropped onto the plane: the slab is centred there
+        let mid = (p.min + p.max) * 0.5;
+        let origin = mid - n * (mid - point).dot(n);
+        let slab = Solid::extrude_profile(
+            &Profile::rectangle(2.0 * reach, 2.0 * reach),
+            origin - x * reach - n.cross(x) * reach,
+            n,
+            x,
+            reach,
+        )?;
+        let front = self
+            .boolean_pieces(&slab, BooleanOp::Common)
+            .or_else(|e| match e {
+                KernelError::Cancelled => Err(e),
+                _ => Ok(Vec::new()),
+            })?;
+        let back = self.boolean_pieces(&slab, BooleanOp::Cut).or_else(|e| match e {
+            KernelError::Cancelled => Err(e),
+            _ => Ok(Vec::new()),
+        })?;
+        Ok((front, back))
+    }
+
+    /// How far each point is from the surface of the body (mm).
+    pub fn surface_distances(&self, points: &[DVec3]) -> Result<Vec<f64>> {
+        let flat: Vec<f64> = points.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+        Ok(native::points_to_surface(&self.shape, &flat)?)
     }
 }
 

@@ -140,6 +140,9 @@ MeshData mesh_shape_regions(const Shape& shape, double linear, double angular, d
 bool check_shape(const Shape& shape);
 int32_t check_reason(const Shape& shape);
 double progress_fraction();
+std::shared_ptr<Shape> loft_points(rust::Slice<const double> pts, size_t per, std::array<double, 8> tips);
+std::shared_ptr<Shape> offset_solid(const Shape& shape, double distance, bool arcs);
+rust::Vec<double> points_to_surface(const Shape& shape, rust::Slice<const double> pts);
 Props props(const Shape& shape);
 rust::Vec<double> section_plane(const Shape& shape, std::array<double, 3> origin, std::array<double, 3> normal, double tolerance);
 rust::Vec<double> section_inertia(const Shape& shape, std::array<double, 3> origin, std::array<double, 3> normal, double thickness);

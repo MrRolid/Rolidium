@@ -589,6 +589,18 @@
     "animation": null
   },
   {
+    "id": "shapes",
+    "title": "Shapes",
+    "shortcut": "E",
+    "text": "Draws the curves that are given by a formula or by a table, in a sketch: an ellipse, a superellipse (the exponent 2 is the ellipse, a larger one goes towards a rectangle with round corners), a wing profile of the four-digit series (2412: camber 2 % at 40 % of the chord, thickness 12 %), a profile from your file of coordinates, and the offset of a closed outline. Type the sizes, click in the sketch where the shape goes (the centre, or the nose of a profile) and press Enter. For an offset click the closed region. Each shape is one smooth curve: a body pulled or lofted from it has one face along it.",
+    "tips": [
+      "A wing: draw a profile on two or three planes and loft through them.",
+      "A wall of a section: the outline and its offset inwards make a ring that can be pulled."
+    ],
+    "illustration": "shapes.svg",
+    "animation": null
+  },
+  {
     "id": "xray",
     "title": "X-ray",
     "shortcut": "Q",

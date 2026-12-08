@@ -29,7 +29,8 @@ vx, vy, vw, vh = p["viewport"]
 def visible(name):
     x, y = screen(p, name)
     return vx + 5 < x < vx + vw - 5 and vy + 5 < y < vy + vh - 5 and not (700 < x < 990 and 55 < y < 360)
-cands = [n for n in (f"k{i}" for i in range(12)) if visible(n)]
+# (the leftmost one: the list of the document on the right is as wide as its longest row, and a point under it is not in the view)
+cands = sorted([n for n in (f"k{i}" for i in range(12)) if visible(n)], key=lambda n: screen(p, n)[0])
 check(cands, f"a point of the circle is in the view: {[screen(p, f'k{i}') for i in range(12)]}")
 move(*screen(p, cands[0]))
 time.sleep(0.5)

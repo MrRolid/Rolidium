@@ -19,6 +19,7 @@ enum Tb {
     Line3d,
     Trim,
     Spline,
+    Shapes,
 }
 
 struct Item {
@@ -111,6 +112,19 @@ impl App {
                         None
                     } else {
                         Some("Spline works in a sketch: press K to start one")
+                    },
+                });
+                items.push(Item {
+                    act: Tb::Shapes,
+                    id: "shapes",
+                    label: "Shapes",
+                    key: "E",
+                    group: 1,
+                    selected: self.shapes.on,
+                    why: if in_sketch {
+                        None
+                    } else {
+                        Some("Shapes work in a sketch: press K to start one")
                     },
                 });
                 // Trim: the piece of a shape between its nearest crossings goes (works in a sketch only)
@@ -226,6 +240,7 @@ impl App {
             Tb::Helix => self.activate_helix(),
             Tb::Trim => self.toggle_trim(),
             Tb::Spline => self.toggle_spline(),
+            Tb::Shapes => self.toggle_shapes(),
             Tb::Line3d => {
                 self.line3.on = !self.line3.on;
                 if !self.line3.on {

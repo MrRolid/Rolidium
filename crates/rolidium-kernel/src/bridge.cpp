@@ -42,6 +42,10 @@
 #include <BRepLProp_SLProps.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
 #include <GC_MakeArcOfCircle.hxx>
+#include <TColStd_HArray1OfReal.hxx>
+#include <GeomAPI_Interpolate.hxx>
+#include <ShapeUpgrade_ShapeConvertToBezier.hxx>
+#include <TColgp_HArray1OfPnt.hxx>
 #include <Geom2d_Line.hxx>
 #include <Geom_ConicalSurface.hxx>
 #include <Geom_CylindricalSurface.hxx>
@@ -715,6 +719,38 @@ std::shared_ptr<Shape> make_planar_face(std::array<double, 9> pl, rust::Slice<co
                     if (!me.IsDone()) fail("a curve of the profile could not be made");
                     e = me.Edge();
                     i += 2 + 2 * np + nk;
+                } else if (kind == 7) {
+                    // one smooth curve through points
+                    if (i + 7 > n_all) fail("malformed profile");
+                    const int np = (int)prof[i + 1];
+                    const bool closed = prof[i + 2] > 0.5;
+                    if (np < 2 || (closed && np < 3) || (size_t)(i + 7 + 2 * np) > n_all) fail("malformed profile");
+                    Handle(TColgp_HArray1OfPnt) pts = new TColgp_HArray1OfPnt(1, np);
+                    for (int k = 0; k < np; ++k) pts->SetValue(k + 1, P(prof[i + 7 + 2 * k], prof[i + 8 + 2 * k]));
+                    given_start = pts->Value(1);
+                    if (!closed) joined(pts->ChangeValue(1), pts->ChangeValue(np));
+                    // the parameter of a point is the length of the chords up to it
+                    Handle(TColStd_HArray1OfReal) par = new TColStd_HArray1OfReal(1, closed ? np + 1 : np);
+                    double run = 0.0;
+                    par->SetValue(1, 0.0);
+                    for (int k = 2; k <= np; ++k) {
+                        run += pts->Value(k).Distance(pts->Value(k - 1));
+                        par->SetValue(k, run);
+                    }
+                    if (closed) par->SetValue(np + 1, run + pts->Value(np).Distance(pts->Value(1)));
+                    GeomAPI_Interpolate ip(pts, par, closed, 1e-9);
+                    if (!closed) {
+                        // the directions at the ends, in the plane of the profile
+                        gp_Pnt o = P(0, 0);
+                        gp_Vec t0(o, P(prof[i + 3], prof[i + 4])), t1(o, P(prof[i + 5], prof[i + 6]));
+                        if (t0.Magnitude() > 1e-12 && t1.Magnitude() > 1e-12) ip.Load(t0.Normalized(), t1.Normalized(), Standard_False);
+                    }
+                    ip.Perform();
+                    if (!ip.IsDone()) fail("a smooth curve of the profile could not be made");
+                    BRepBuilderAPI_MakeEdge me(ip.Curve());
+                    if (!me.IsDone()) fail("a curve of the profile could not be made");
+                    e = me.Edge();
+                    i += 7 + 2 * np;
                 } else {
                     fail("unknown profile segment kind");
                 }
@@ -882,6 +918,43 @@ OpResult scale_shape(const Shape& sh, std::array<double, 3> centre, std::array<d
         }
         return r;
     });
+}
+
+// A wall that was pulled or turned from one curve through many points (the smooth curve of a sketch, D160): the integral of the volume takes a fixed number of points along
+// such a wall, whatever the number of the pieces of its curve, which is too few (the prism of an ellipse of the half axes 30 and 12 came out 1.6 % too small, with any number
+// of points on the curve). A body with such a wall is measured piece by piece.
+static bool has_freeform_border(const TopoDS_Shape& s) {
+    for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next()) {
+        BRepAdaptor_Surface f(TopoDS::Face(ex.Current()), Standard_False);
+        const GeomAbs_SurfaceType t = f.GetType();
+        if (t != GeomAbs_SurfaceOfExtrusion && t != GeomAbs_SurfaceOfRevolution) continue;
+        Handle(Adaptor3d_Curve) c = f.BasisCurve();
+        if (!c.IsNull() && c->GetType() == GeomAbs_BSplineCurve && c->Degree() == 3 && c->NbKnots() > 12) return true;
+    }
+    return false;
+}
+
+// The shape to measure: the body itself, or (see above) the body cut into pieces that are polynomials (one piece of a curve between two of its knots, one patch of a surface),
+// on which the integrals are right piece by piece.
+static TopoDS_Shape measurable(const TopoDS_Shape& s) {
+    if (!has_freeform_border(s)) return s;
+    // (on a copy: the tool repairs what it cuts, and the body itself must stay as it is)
+    BRepBuilderAPI_Copy copy(s, Standard_True, Standard_False);
+    ShapeUpgrade_ShapeConvertToBezier cut(copy.Shape());
+    cut.Set2dConversion(Standard_True);
+    cut.Set3dConversion(Standard_True);
+    cut.SetSurfaceConversion(Standard_True);
+    cut.SetExtrusionMode(Standard_True);
+    cut.SetRevolutionMode(Standard_True);
+    cut.SetBSplineMode(Standard_True);
+    cut.SetPlaneMode(Standard_False);
+    if (!cut.Perform()) return s;
+    TopoDS_Shape pieces = cut.Result();
+    return pieces.IsNull() ? s : pieces;
+}
+
+static void volume_props(const TopoDS_Shape& s, GProp_GProps& v) {
+    BRepGProp::VolumeProperties(measurable(s), v);
 }
 
 /// A solid from flat faces given as loops of points (the first loop of a face is its outline, the others are holes). The faces are made of shared edges (an edge
@@ -1060,7 +1133,7 @@ std::shared_ptr<Shape> solid_from_polygons(rust::Slice<const double> pts, rust::
         TopoDS_Shape solid_shape = solid;
         double signed_volume = run_cancellable<double>("volume_integral", [solid_shape] {
             GProp_GProps v;
-            BRepGProp::VolumeProperties(solid_shape, v);
+            volume_props(solid_shape, v);
             return v.Mass();
         });
         if (signed_volume < 0) solid.Reverse();
@@ -1342,7 +1415,7 @@ std::shared_ptr<Shape> solid_from_surfaces(rust::Slice<const double> pts, rust::
         TopoDS_Shape solid_shape = solid;
         double signed_volume = run_cancellable<double>("volume_integral", [solid_shape] {
             GProp_GProps v;
-            BRepGProp::VolumeProperties(solid_shape, v);
+            volume_props(solid_shape, v);
             return v.Mass();
         });
         if (signed_volume < 0) solid.Reverse();
@@ -1887,8 +1960,8 @@ OpResult shell_solid(const Shape& sh, rust::Slice<const uint32_t> faces, double 
                 TopoDS_Solid hollow = ms.Solid();
                 BRepCheck_Analyzer an(hollow, /*GeomControls=*/false, /*isParallel=*/true);
                 GProp_GProps whole, full;
-                BRepGProp::VolumeProperties(hollow, whole);
-                BRepGProp::VolumeProperties(outside, full);
+                volume_props(hollow, whole);
+                volume_props(outside, full);
                 // a body with a cavity: valid, and smaller than the full body
                 if (!an.IsValid() || !(whole.Mass() > 0) || !(whole.Mass() < full.Mass())) return false;
                 out.shape = wrap(hollow);
@@ -2133,6 +2206,95 @@ std::shared_ptr<Shape> loft_finish(Loft& l) {
     });
 }
 
+
+// A body through sections that are given as rows of points: `per` points in each (x y z), every section a closed smooth curve through its points. All the curves have the same
+// knots (the parameter of a point is its number), so the surface through them is one face with as many poles as there are points, whatever the number of sections. `tips`: a
+// point before the first section and one after the last (flag, x, y, z each): the body closes there in a round end instead of a flat one.
+std::shared_ptr<Shape> loft_points(rust::Slice<const double> pts, size_t per, std::array<double, 8> tips) {
+    return guarded("loft_points", [&] {
+        check_cancelled();
+        if (per < 3 || pts.size() % (3 * per) != 0) fail("malformed sections");
+        const size_t n = pts.size() / (3 * per);
+        if (n < 2) fail("a loft needs at least two sections");
+        auto build = [&](bool check) {
+            BRepOffsetAPI_ThruSections ts(true, false, 1e-6);
+            ts.CheckCompatibility(check);
+            if (tips[0] > 0.5) ts.AddVertex(BRepBuilderAPI_MakeVertex(gp_Pnt(tips[1], tips[2], tips[3])).Vertex());
+            for (size_t k = 0; k < n; ++k) {
+                Handle(TColgp_HArray1OfPnt) p = new TColgp_HArray1OfPnt(1, (int)per);
+                Handle(TColStd_HArray1OfReal) par = new TColStd_HArray1OfReal(1, (int)per + 1);
+                for (size_t i = 0; i < per; ++i) {
+                    const size_t o = 3 * (k * per + i);
+                    p->SetValue((int)i + 1, gp_Pnt(pts[o], pts[o + 1], pts[o + 2]));
+                    par->SetValue((int)i + 1, (double)i);
+                }
+                par->SetValue((int)per + 1, (double)per);
+                GeomAPI_Interpolate ip(p, par, Standard_True, 1e-9);
+                ip.Perform();
+                if (!ip.IsDone()) fail("a section could not be made a smooth curve (two of its points may be the same)");
+                BRepBuilderAPI_MakeEdge me(ip.Curve());
+                if (!me.IsDone()) fail("a section could not be made");
+                BRepBuilderAPI_MakeWire mw(me.Edge());
+                ts.AddWire(mw.Wire());
+            }
+            if (tips[4] > 0.5) ts.AddVertex(BRepBuilderAPI_MakeVertex(gp_Pnt(tips[5], tips[6], tips[7])).Vertex());
+            ts.Build(progress());
+            check_cancelled();
+            if (!ts.IsDone()) fail("the sections cannot be joined (they may cross each other)");
+            return ts.Shape();
+        };
+        TopoDS_Shape result;
+        try {
+            // the sections are made to fit each other: the same knots, the same start, the same direction
+            result = build(false);
+        } catch (const Standard_Failure&) {
+            result = build(true);
+        }
+        return wrap(first_solid(result));
+    });
+}
+
+// The body with every face moved by `distance` along its outward normal (negative: inwards). `arcs`: an edge that opens is rounded, otherwise the moved faces are made to
+// meet in an edge again.
+std::shared_ptr<Shape> offset_solid(const Shape& sh, double distance, bool arcs) {
+    return guarded("offset_solid", [&] {
+        check_cancelled();
+        BRepOffsetAPI_MakeOffsetShape off;
+        off.PerformByJoin(sh.s, distance, 1e-4, BRepOffset_Skin, false, false, arcs ? GeomAbs_Arc : GeomAbs_Intersection, false, progress());
+        check_cancelled();
+        if (!off.IsDone() || off.Shape().IsNull()) fail("the offset cannot be made (the distance is larger than the body allows)");
+        TopoDS_Shape r = off.Shape();
+        if (r.ShapeType() != TopAbs_SOLID) {
+            TopExp_Explorer ex(r, TopAbs_SHELL);
+            if (!ex.More()) fail("the offset is not a closed body");
+            BRepBuilderAPI_MakeSolid ms(TopoDS::Shell(ex.Current()));
+            if (!ms.IsDone()) fail("the offset is not a closed body");
+            r = ms.Solid();
+        }
+        TopoDS_Solid solid = TopoDS::Solid(first_solid(r));
+        GProp_GProps v;
+        volume_props(solid, v);
+        if (v.Mass() < 0) solid.Reverse();
+        return wrap(solid);
+    });
+}
+
+// How far each of the points (x y z) is from the surface of the shape.
+rust::Vec<double> points_to_surface(const Shape& sh, rust::Slice<const double> pts) {
+    return guarded("points_to_surface", [&] {
+        rust::Vec<double> out;
+        BRep_Builder bb;
+        TopoDS_Compound faces;
+        bb.MakeCompound(faces);
+        for (TopExp_Explorer ex(sh.s, TopAbs_FACE); ex.More(); ex.Next()) bb.Add(faces, ex.Current());
+        for (size_t i = 0; i + 2 < pts.size(); i += 3) {
+            check_cancelled();
+            BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(gp_Pnt(pts[i], pts[i + 1], pts[i + 2])).Vertex(), faces);
+            out.push_back(d.IsDone() ? d.Value() : -1.0);
+        }
+        return out;
+    });
+}
 
 // ---- paths (3D curves) and sweeps ----
 
@@ -2825,7 +2987,7 @@ static double common_volume(const TopoDS_Shape& sa, const TopoDS_Shape& sb) {
         check_cancelled();
         if (alg.IsDone() && !alg.HasErrors() && !alg.Shape().IsNull()) {
             GProp_GProps g;
-            BRepGProp::VolumeProperties(alg.Shape(), g);
+            volume_props(alg.Shape(), g);
             return std::max(g.Mass(), 0.0);
         }
     }
@@ -2893,7 +3055,7 @@ rust::Vec<double> section_inertia(const Shape& sh, std::array<double, 3> o, std:
         check_cancelled();
         if (!alg.IsDone() || alg.HasErrors() || alg.Shape().IsNull()) fail("section: the slab of the body could not be made");
         GProp_GProps g;
-        BRepGProp::VolumeProperties(alg.Shape(), g);
+        volume_props(alg.Shape(), g);
         rust::Vec<double> out;
         gp_Pnt c = g.CentreOfMass();
         out.push_back(g.Mass());
@@ -2929,7 +3091,7 @@ double volume_of(const Shape& sh) {
         TopoDS_Shape s = sh.s;
         return run_cancellable<double>("volume_integral", [s] {
             GProp_GProps v;
-            BRepGProp::VolumeProperties(s, v);
+            volume_props(s, v);
             return v.Mass();
         });
     });
@@ -2939,8 +3101,9 @@ Props props(const Shape& sh) {
     return guarded("props", [&] {
         Props p{};
         GProp_GProps v, s;
-        BRepGProp::VolumeProperties(sh.s, v);
-        BRepGProp::SurfaceProperties(sh.s, s);
+        TopoDS_Shape whole = measurable(sh.s);
+        BRepGProp::VolumeProperties(whole, v);
+        BRepGProp::SurfaceProperties(whole, s);
         p.volume = v.Mass();
         p.area = s.Mass();
         gp_Pnt c = v.CentreOfMass();

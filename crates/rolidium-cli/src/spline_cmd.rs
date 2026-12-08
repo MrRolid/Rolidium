@@ -191,6 +191,13 @@ pub fn spline_entities(
             "two neighbouring points coincide in direction (the curve folds back): move a point".into(),
         );
     }
+    Ok(chain_through(points, &tan, closed))
+}
+
+/// The arcs of the smooth curve through `points` with the directions `tan` (unit vectors) at them: a biarc for each span. Returns the entities and the number of spans that
+/// could not be made smooth (they are straight lines).
+pub fn chain_through(points: &[DVec2], tan: &[DVec2], closed: bool) -> (Vec<Entity>, usize) {
+    let n = points.len();
     let spans = if closed { n } else { n - 1 };
     let mut out = Vec::new();
     let mut lines = 0;
@@ -207,7 +214,7 @@ pub fn spline_entities(
             }
         }
     }
-    Ok((out, lines))
+    (out, lines)
 }
 
 impl Runner {
@@ -268,7 +275,7 @@ impl Runner {
         let n = entities.len();
         let c = self
             .doc
-            .apply(Command::AddEntities { target, entities })
+            .apply(Command::AddSmooth { target, entities })
             .map_err(|e| e.to_string())?;
         if let Some(id) = c.created_sketch {
             self.sketch = Some(id);

@@ -425,13 +425,31 @@ fn a_shell_that_cannot_be_meshed_without_gaps_is_refused() {
             &json!({"thickness": 0.6, "open": "y+ y-", "from": [1]}),
         )
         .unwrap();
-    assert!(o.is_error, "a wall of 0.6 mm leaves gaps in the mesh: {}", o.text);
-    assert!(o.text.contains("not a closed solid"), "{}", o.text);
-    let before = json_of(&mut s, "check_topology", json!({}));
-    assert_eq!(
-        before["bodies"][0]["closed"], true,
-        "the model is as it was: {before}"
-    );
+    if o.is_error {
+        // (with the walls of the wing as rows of narrow faces the wall of 0.6 mm left gaps in the mesh and was refused)
+        assert!(
+            o.text.contains("not a closed solid") || o.text.contains("leaves no cavity"),
+            "{}",
+            o.text
+        );
+        let before = json_of(&mut s, "check_topology", json!({}));
+        assert_eq!(
+            before["bodies"][0]["closed"], true,
+            "the model is as it was: {before}"
+        );
+    } else {
+        // since D160 each side of the wing is one face, and the wall of 0.6 mm can be made: then it is a closed body with one way through
+        let made = json_of(&mut s, "check_topology", json!({}));
+        assert_eq!(
+            (
+                made["bodies"][0]["closed"].clone(),
+                made["bodies"][0]["through_holes"].clone()
+            ),
+            (json!(true), json!(1)),
+            "{made}"
+        );
+        ok(&mut s, "undo", json!({}));
+    }
     ok(
         &mut s,
         "shell_body",

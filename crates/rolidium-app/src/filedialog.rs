@@ -17,6 +17,8 @@ pub enum Purpose {
     ExportStep,
     /// The report of a strength analysis: a PDF, or Markdown.
     ExportReport,
+    /// The coordinates of a profile for the Shapes tool of the sketch.
+    ProfileFile,
 }
 
 impl Purpose {
@@ -28,6 +30,7 @@ impl Purpose {
             Purpose::ImportStl => "Import STL or 3MF",
             Purpose::ExportStep => "Export STEP",
             Purpose::ExportReport => "Export report",
+            Purpose::ProfileFile => "Profile coordinates",
         }
     }
     pub fn saving(self) -> bool {
@@ -43,6 +46,7 @@ impl Purpose {
             Purpose::ImportStep | Purpose::ExportStep => &["step", "stp"],
             Purpose::ImportStl => &["stl", "3mf"],
             Purpose::ExportReport => &["pdf", "md"],
+            Purpose::ProfileFile => &["dat", "txt", "csv"],
         }
     }
     pub fn type_label(self) -> &'static str {
@@ -51,6 +55,7 @@ impl Purpose {
             Purpose::ImportStep | Purpose::ExportStep => "STEP files (*.step, *.stp)",
             Purpose::ImportStl => "STL and 3MF files (*.stl, *.3mf)",
             Purpose::ExportReport => "Reports (*.pdf, *.md)",
+            Purpose::ProfileFile => "Coordinates (*.dat, *.txt, *.csv)",
         }
     }
     /// Documents are remembered separately from exported and imported exchange files.

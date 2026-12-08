@@ -18,6 +18,8 @@ pub struct Region {
     pub border_entities: Vec<EntityId>,
     /// Entities that border this region and no other region: they disappear when the region is used.
     pub exclusive_entities: Vec<EntityId>,
+    /// The centre and the radius of the arcs of the border that are pieces of smooth curves (`Sketch::add_smooth`).
+    pub smooth: Vec<(DVec2, f64)>,
 }
 
 impl Region {
@@ -611,6 +613,7 @@ pub(crate) fn find_regions(entities: &[(EntityId, Entity)]) -> Vec<Region> {
             holes,
             border_entities: ents.into_iter().collect(),
             exclusive_entities: Vec::new(),
+            smooth: Vec::new(),
         });
     }
     let _ = face_index_of_cycle;

@@ -32,7 +32,7 @@ pub(super) struct SplineUi {
 }
 
 /// The polyline of the entities that the curve is made of (the arcs sampled).
-fn sample(entities: &[Entity]) -> Vec<Vec<DVec2>> {
+pub(super) fn sample(entities: &[Entity]) -> Vec<Vec<DVec2>> {
     let mut out = Vec::new();
     for e in entities {
         match e {
@@ -133,7 +133,7 @@ impl App {
                 return;
             }
         };
-        if self.add_entities(es) {
+        if self.add_entities_as(es, true) {
             self.spline.points.clear();
             self.spline.start = None;
             self.spline.end = None;

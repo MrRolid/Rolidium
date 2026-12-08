@@ -70,6 +70,7 @@ mod revolve;
 mod roundpull;
 mod selftest;
 mod shapedrag;
+mod shapetool;
 mod shelltool;
 mod snap;
 mod sources;
@@ -357,6 +358,7 @@ pub struct App {
     text: texttool::TextUi,
     hole: holetool::HoleUi,
     spline: splinetool::SplineUi,
+    shapes: shapetool::ShapeUi,
     /// How many vertices of curves the last uploaded layers hold (for the self-test: what is drawn must match the document).
     drawn_curve_vertices: usize,
     /// The line vertices of the blue preview of a pattern of sketch shapes that were drawn last (the probe and the tests read it).
@@ -714,6 +716,7 @@ impl App {
             text: Default::default(),
             hole: Default::default(),
             spline: Default::default(),
+            shapes: Default::default(),
             drawn_curve_vertices: 0,
             drawn_sk_preview: 0,
             status: Status {
@@ -2807,6 +2810,11 @@ impl App {
 
     /// Draws one or several shapes as one step of Undo.
     fn add_entities(&mut self, es: Vec<Entity>) -> bool {
+        self.add_entities_as(es, false)
+    }
+
+    /// Adds shapes to the sketch; `smooth`: they are the pieces of one smooth curve (a body takes them as one curve and gets one face from it).
+    fn add_entities_as(&mut self, es: Vec<Entity>, smooth: bool) -> bool {
         let Some(sm) = &self.sk else { return false };
         let target = match sm.sketch {
             Some(id) if self.doc.sketch(id).is_some() => SketchTarget::Existing(id),
@@ -2820,7 +2828,9 @@ impl App {
                 },
             },
         };
-        let cmd = if let [entity] = es[..] {
+        let cmd = if smooth {
+            Command::AddSmooth { target, entities: es }
+        } else if let [entity] = es[..] {
             Command::AddEntity { target, entity }
         } else {
             Command::AddEntities { target, entities: es }
@@ -3296,10 +3306,15 @@ impl App {
         if self.sk.is_some() && self.spline_key(key) {
             return;
         }
+        if self.sk.is_some() && self.shapes_key(key) {
+            return;
+        }
         if self.sk.is_some() {
             match key {
                 // W: the Spline tool (a smooth curve through points); W is the Sweep outside a sketch
                 Key::W => self.toggle_spline(),
+                // E: the shapes by a formula (ellipse, superellipse, wing profile, offset); E is Measure outside a sketch
+                Key::E => self.toggle_shapes(),
                 Key::L => self.sk.as_mut().unwrap().set_tool(SkTool::Line),
                 Key::R => self.sk.as_mut().unwrap().set_tool(SkTool::Rect),
                 Key::C => self.sk.as_mut().unwrap().set_tool(SkTool::Circle),
@@ -4433,6 +4448,7 @@ impl App {
         self.view_mode_chip_paint(ui, rect);
         self.trim_paint(ui, rect);
         self.spline_paint(ui, rect);
+        self.shapes_paint(ui, rect);
         self.plane_move_paint(ui, rect);
         self.plane_at_paint(ui, rect);
         self.paint_curve_ends(ui, rect);
@@ -4754,6 +4770,16 @@ impl App {
             let raw = hit.map(|(r, _)| r);
             let mpp = raw.map_or(1.0, |r| self.mm_per_px(&plane, r, rect));
             if self.spline_input(resp, raw, mpp, rect, pointer) {
+                return;
+            }
+        }
+        // the Shapes tool, the same way
+        if self.shapes.on && tool_now != SkTool::None {
+            self.shapes_cancel();
+        }
+        if self.shapes.on {
+            let raw = hit.map(|(r, _)| r);
+            if self.shapes_input(resp, raw) {
                 return;
             }
         }
@@ -6722,6 +6748,7 @@ impl eframe::App for App {
         prof!("text_panel", self.text_panel(&ctx, vr));
         self.hole_panel(&ctx, vr);
         self.spline_panel(&ctx, vr);
+        self.shapes_panel(&ctx, vr);
         prof!("busy_overlay", self.busy_overlay(&ctx, vr));
         self.crash_offer_window(&ctx);
         self.live_overlay(&ctx, vr);

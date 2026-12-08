@@ -85,6 +85,13 @@ impl Runner {
         if let Some(bad) = sections.iter().position(|s| s.mode == "open") {
             return Err(format!("section {} is an open curve: a loft needs closed shapes. Use closed (the default) or close_to_axis for a half section", bad + 1));
         }
+        // guide curves, round ends or a wall: the skin through rows of points (D161)
+        if ["guide1", "guide2", "guide3", "guide4", "nose", "tail", "wall"]
+            .iter()
+            .any(|k| w.contains(k))
+        {
+            return self.run_skin(w, &axis, &sections, kind, mode, name);
+        }
         let counts: Vec<usize> = sections.iter().map(|s| s.points.len() / 2).collect();
         if counts.iter().any(|c| *c != counts[0]) {
             self.say(format!(
@@ -155,6 +162,108 @@ impl Runner {
             "loft-sections: {} sections lofted ({kind})",
             sections.len()
         ));
+        Ok(true)
+    }
+
+    /// `loft-sections` with guide curves, round ends or a wall.
+    fn run_skin(
+        &mut self,
+        w: &[&str],
+        axis: &str,
+        sections: &[Section],
+        kind: &str,
+        mode: &str,
+        name: Option<String>,
+    ) -> Result<bool, String> {
+        use crate::skin_cmd::{skin, SkinInput};
+        if kind != "smooth" {
+            return Err("guide curves, round ends and a wall are for a smooth loft (kind smooth)".into());
+        }
+        if mode != "new" {
+            return Err("a loft with guide curves, round ends or a wall makes a new body (mode new); join it to another body with combine_bodies".into());
+        }
+        if let Some(bad) = sections.iter().position(|s| s.mode != "closed") {
+            return Err(format!(
+                "section {} is not a closed curve: with guide curves, round ends or a wall every section is a whole closed outline (draw the whole section, not a half with close_to_axis)",
+                bad + 1
+            ));
+        }
+        let numbers = |word: &str| -> Option<Vec<f64>> {
+            let i = w.iter().position(|t| *t == word)?;
+            Some(
+                w[i + 1..]
+                    .iter()
+                    .map_while(|t| t.replace(',', ".").parse::<f64>().ok())
+                    .collect(),
+            )
+        };
+        let one = |word: &str| -> Result<Option<f64>, String> {
+            match numbers(word) {
+                None => Ok(None),
+                Some(v) if v.len() == 1 => Ok(Some(v[0])),
+                Some(_) => Err(format!("'{word}' needs one number (mm)")),
+            }
+        };
+        let mut guides = Vec::new();
+        for g in ["guide1", "guide2", "guide3", "guide4"] {
+            if let Some(v) = numbers(g) {
+                if v.len() < 6 || v.len() % 3 != 0 {
+                    return Err(format!(
+                        "'{g}' needs x y z for at least two points of the guide curve"
+                    ));
+                }
+                guides.push(v.chunks(3).map(|c| glam::DVec3::new(c[0], c[1], c[2])).collect());
+            }
+        }
+        let input = SkinInput {
+            axis: match axis {
+                "x" => 0,
+                "y" => 1,
+                _ => 2,
+            },
+            sections: sections
+                .iter()
+                .map(|s| {
+                    (
+                        s.at,
+                        s.points.chunks(2).map(|c| glam::DVec2::new(c[0], c[1])).collect(),
+                    )
+                })
+                .collect(),
+            guides,
+            nose: one("nose")?,
+            tail: one("tail")?,
+            wall: one("wall")?,
+        };
+        let made = skin(&input)?;
+        let (faces, volume) = (
+            made.solid.face_count(),
+            made.solid.volume().map_err(|e| e.to_string())?,
+        );
+        self.doc
+            .apply(rolidium_doc::Command::AddNamedSolids {
+                solids: vec![(made.solid, name.unwrap_or_default())],
+            })
+            .map_err(|e| e.to_string())?;
+        let mut text = format!(
+            "loft-sections: a body through {} given sections ({} with the ones worked out between them and in the round ends), {faces} faces, volume {volume:.3} mm3",
+            sections.len(),
+            made.stations
+        );
+        if let Some(t) = input.wall {
+            text.push_str(&format!(
+                "; a skin with a wall of {} mm {} the sections",
+                t.abs(),
+                if t > 0.0 { "inside" } else { "outside" }
+            ));
+        }
+        for (k, (index, off, dev)) in made.guides.iter().enumerate() {
+            text.push_str(&format!(
+                "\nguide {}: leads point {index} of the sections; the given sections were up to {off:.3} mm from it; the surface is within {dev:.3} mm of it",
+                k + 1
+            ));
+        }
+        self.say(text);
         Ok(true)
     }
 }

@@ -23,6 +23,14 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 
 (The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
 
+### Curves and surfaces (D160, D161)
+- **A smooth curve of a sketch gives one face** on the body made from it (a spline, a section of a loft, the new shapes); documents made before open unchanged.
+- **The Shapes tool of the sketch (E)** and the tools `sketch_ellipse`, `sketch_superellipse`, `sketch_naca`, `sketch_profile_file`, `sketch_offset`: the ellipse, the superellipse, the wing profile of the four-digit series by the formulas of the literature, a profile from your file of coordinates, the offset of an outline or a curve.
+- **`loft_sections` with guide curves, round ends and a wall:** a fuselage follows its back and its belly between the sections, closes in a round nose, and can be a skin of a given thickness as one body; one smooth face along it.
+- **`offset_body`, `split_body`, `section_sketch`:** a body larger or smaller all round, a body split by a plane, the sections of a body as sketches (a row of ribs or frames in one call).
+- The volume of a body with a wall pulled from one curve through many points is measured piece by piece (the plain integral was up to 1.6 % off).
+- The tests `smooth_curve.rs`, `mcp_curves.rs`, `mcp_skin.rs`, `mcp_bodytools.rs` and the window test t135.
+
 ### The live MCP: the queue, cancel, long calls, batch (D159)
 - **A call that the client cancels is not carried out** (it is taken out of the queue; the call that runs is asked to stop, also in the window).
 - **A call over the time limit never runs on unseen:** it is stopped, or answered with the number of a job whose answer `job_status` gives; `job_status` says how far the kernel is and about how long it still needs.

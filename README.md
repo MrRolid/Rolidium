@@ -113,6 +113,8 @@ Everything listed here works today.
   welded, larger ones get a line; live dashed preview, one step of Undo.
 * Revolve a profile about an axis.
 * Loft between two or more profiles (sketch regions, flat faces or circular edges), ruled or smooth, with rings and holes; a ruled loft
+* Curves by formula in a sketch (`E`): an ellipse, a superellipse, a wing profile of the four-digit series, a profile from your file of coordinates, the offset of an outline; a smooth curve of a sketch gives ONE face on the body made from it.
+* A skin through sections with guide curves, round ends and a wall (a fuselage, a wing), the offset of a body, a body split by a plane, the sections of a body as sketches (ribs, frames): tools of the agent and of scripts.
 * An elbow between two tubes: a loft of two profiles with *tangent* ends leaves each profile square to its plane and goes on from the walls of the tubes (an exact part of a torus when one arc fits, a smooth path otherwise; profiles with a hole give a hollow elbow).
 * The diameter of a round face is changed in the panel, by a pull or by the agent: the outside or the bore of a tube, a hole, a pin, a round of a corner, also with a chamfer or a round on its end; a change that cannot be made says why and gives the limit.
 * Copies of bodies: Ctrl+C / Ctrl+V (also between documents), Ctrl+D, *Duplicate* in the menu of a body, `duplicate_body` for the agent.
@@ -278,6 +280,7 @@ the network, and `ROLIDIUM_OFFLINE=1` switches all of it off. Details: [docs/PRI
 | `J` | Join ends (connect open lines that almost meet) |
 | `K` | Sketch (on the selected flat face, or choose a base plane) |
 | `L` `R` `C` `A` (in a sketch) | Line, rectangle, circle, arc |
+| `W` `E` (in a sketch) | Spline through points; shapes by formula (ellipse, superellipse, wing profile, offset) |
 | `V` / `D` (in a sketch) | Plan view / leave the sketch and go back to 3D |
 | `X` `Y` `Z` (3D line) | Lock the next segment to an axis; type a length and press `Enter` |
 | `U` | Pull *up to* a vertex, edge or face |

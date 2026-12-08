@@ -289,6 +289,9 @@ impl Entity {
 pub struct Sketch {
     entities: Vec<(EntityId, Entity)>,
     next_id: EntityId,
+    /// The arcs that are pieces of one smooth curve (a spline, an ellipse, a wing profile: D160). The sketch works with them as with any arcs; a body made from the region takes a run
+    /// of such arcs that continue each other as ONE curve, so its wall is one face.
+    smooth: Vec<EntityId>,
 }
 
 impl Sketch {
@@ -296,7 +299,42 @@ impl Sketch {
         Sketch {
             entities: Vec::new(),
             next_id: 1,
+            smooth: Vec::new(),
         }
+    }
+
+    /// Adds a piece of a smooth curve (see `smooth`).
+    pub fn add_smooth(&mut self, e: Entity) -> Result<EntityId, SketchError> {
+        let id = self.add(e)?;
+        if matches!(e, Entity::Arc { .. }) {
+            self.smooth.push(id);
+        }
+        Ok(id)
+    }
+
+    /// The entity is a piece of a smooth curve.
+    pub fn is_smooth(&self, id: EntityId) -> bool {
+        self.smooth.contains(&id)
+    }
+
+    /// The places in the list of the entities of the pieces of smooth curves (for the file: the ids are given again when a file is read).
+    pub fn smooth_places(&self) -> Vec<usize> {
+        self.entities
+            .iter()
+            .enumerate()
+            .filter(|(_, (id, _))| self.smooth.contains(id))
+            .map(|(k, _)| k)
+            .collect()
+    }
+
+    /// Marks the entities at these places of the list as pieces of smooth curves (when a file is read).
+    pub fn set_smooth_places(&mut self, places: &[usize]) {
+        self.smooth = places
+            .iter()
+            .filter_map(|k| self.entities.get(*k))
+            .filter(|(_, e)| matches!(e, Entity::Arc { .. }))
+            .map(|(id, _)| *id)
+            .collect();
     }
 
     pub fn entities(&self) -> &[(EntityId, Entity)] {
@@ -333,11 +371,26 @@ impl Sketch {
 
     pub fn remove(&mut self, ids: &[EntityId]) {
         self.entities.retain(|(i, _)| !ids.contains(i));
+        self.smooth.retain(|i| !ids.contains(i));
     }
 
     /// Closed regions formed by the curves (open chains are ignored).
     pub fn regions(&self) -> Vec<Region> {
-        regions::find_regions(&self.entities)
+        let mut regions = regions::find_regions(&self.entities);
+        if !self.smooth.is_empty() {
+            for r in regions.iter_mut() {
+                r.smooth = r
+                    .border_entities
+                    .iter()
+                    .filter(|id| self.smooth.contains(id))
+                    .filter_map(|id| match self.entity(*id) {
+                        Some(Entity::Arc { center, radius, .. }) => Some((*center, *radius)),
+                        _ => None,
+                    })
+                    .collect();
+            }
+        }
+        regions
     }
 }
 

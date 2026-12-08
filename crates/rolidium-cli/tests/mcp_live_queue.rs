@@ -35,7 +35,7 @@ fn window(sock: &str, hello: &'static str, answer_after: Duration, calls: Arc<At
         let _ = writeln!(
             w,
             "{}",
-            json!({"hello": hello, "why": "The person refused the connection in the Rolidium window."})
+            json!({"hello": hello, "build": rolidium_cli::report::program_version(), "why": "The person refused the connection in the Rolidium window."})
         );
         if hello != "ok" {
             return;
@@ -46,6 +46,10 @@ fn window(sock: &str, hello: &'static str, answer_after: Duration, calls: Arc<At
                 return;
             }
             let v: Value = serde_json::from_str(&line).unwrap();
+            // (the bridge also says which calls wait behind the one it sends: that is no call)
+            if v.get("tool").is_none() {
+                continue;
+            }
             calls.fetch_add(1, Ordering::SeqCst);
             let _ = writeln!(w, "{}", json!({"id": v["id"], "text": "done", "is_error": false}));
         }

@@ -679,6 +679,8 @@ pub(crate) mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
+        // the Shapes tool of the sketch: the labels of its kinds and fields, the titles of its file dialog
+        "Ellipse", "Superellipse", "Wing profile", "Profile from a file", "Half axis X", "Half axis Y", "Exponent", "Profile (four digits)", "Chord", "Points on a side", "Profile coordinates", "Coordinates (*.dat, *.txt, *.csv)", "Choose a file of coordinates", "No closed region there",
         "The wall of the body is thinner than two elements of {} mm at about {} % of the surface (the thinnest {} mm): bending is stiffer in the result than in the part, and the stress there is not to be trusted; ask for smaller elements", "The body can move as a whole or the system cannot be solved: the supports hold {} nodes of the mesh of {} (a fixed face holds the body in all directions; a face that only slides holds it in the directions that it takes away). If the held face is narrower than the elements of {} mm, ask for smaller elements",
         "There is only one body in the document: a shape pulled from a body is added to it; pull it as a New body to get a second one",
         "Mesh of {} mm", "Finer mesh, round {} of {} ({} places)",

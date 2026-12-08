@@ -57,7 +57,9 @@ mod links_cmd;
 pub mod live;
 mod scene_cmd;
 pub use scene_cmd::parse_color;
+pub mod bodytools_cmd;
 pub mod check_cmd;
+pub mod curves_cmd;
 pub mod hole_cmd;
 pub mod loft_cmd;
 pub mod mcp;
@@ -67,6 +69,7 @@ pub mod phases;
 pub mod picture_text;
 pub mod regions;
 pub mod report;
+pub mod skin_cmd;
 pub mod soft;
 pub mod spec;
 pub mod spline_cmd;
@@ -2746,6 +2749,12 @@ Try a deviation of 0.02 to 0.1 mm, or check the body (describe_model shows valid
             }
             "loft-sections" => {
                 self.run_loft_sections(&w)?;
+            }
+            "offset-body" | "split-body" | "section-sketch" => {
+                self.run_bodytools_command(&w)?;
+            }
+            "ellipse" | "superellipse" | "naca" | "profile-file" | "offset" => {
+                self.run_curves_command(&w)?;
             }
             other => return Err(format!("unknown command '{other}'")),
         }

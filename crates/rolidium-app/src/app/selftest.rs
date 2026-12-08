@@ -768,7 +768,11 @@ impl App {
                 check(
                     &mut st,
                     "vertices of the other body are snap targets",
-                    cands.iter().any(|c| matches!(c.target, SnapTarget::Vertex(_))),
+                    // (along the normal of the face every vertex of these two bodies lies on a flat face, and the face is the target that is kept; along a slanted
+                    // direction no face is square to the pull and the vertices are the targets)
+                    snap::candidates(&self.meshes, meta.origin, DVec3::new(0.0, 0.6, 0.8))
+                        .iter()
+                        .any(|c| matches!(c.target, SnapTarget::Vertex(p) if p.x >= 50.0)),
                 );
                 let (d, t) = snap::snap_distance(want - 0.3, &cands, 10.0, 1.0, true, false);
                 check(

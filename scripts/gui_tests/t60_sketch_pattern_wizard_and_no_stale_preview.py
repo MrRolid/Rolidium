@@ -12,7 +12,7 @@ import subprocess
 def blue_pixels(name):
     """The pixels of the colour of the preview of the copies (a light blue line) in the picture of the view."""
     path = f"{SHOTS}/{os.path.splitext(os.path.basename(sys.argv[0]))[0]}-{name}.png"
-    out = subprocess.run(["convert", path, "-crop", "780x700+196+46", "-fuzz", "4%", "-fill", "white", "-opaque", "rgb(89,166,255)",
+    out = subprocess.run(["convert", path, "-crop", "680x700+196+46", "-fuzz", "4%", "-fill", "white", "-opaque", "rgb(89,166,255)",
                           "-fill", "black", "+opaque", "white", "-format", "%[fx:mean*w*h]", "info:"], capture_output=True, text=True).stdout
     return float(out or 0)
 

@@ -191,6 +191,9 @@ pub mod ffi {
         fn check_shape(shape: &Shape) -> bool;
         fn check_reason(shape: &Shape) -> i32;
         fn progress_fraction() -> f64;
+        fn loft_points(pts: &[f64], per: usize, tips: [f64; 8]) -> Result<SharedPtr<Shape>>;
+        fn offset_solid(shape: &Shape, distance: f64, arcs: bool) -> Result<SharedPtr<Shape>>;
+        fn points_to_surface(shape: &Shape, pts: &[f64]) -> Result<Vec<f64>>;
         fn props(shape: &Shape) -> Result<Props>;
         /// Section with a plane: flat encoding, see `section` in lib.rs.
         fn section_plane(

@@ -467,6 +467,7 @@ impl App {
                         Purpose::SaveAs => self.save_to(path),
                         Purpose::ImportStl => self.start_stl_read(vec![path]),
                         Purpose::ExportReport => self.analysis_export_report(path),
+                        Purpose::ProfileFile => self.shapes_file_chosen(path),
                         Purpose::ImportStep => {
                             if self.worker.send(Work::ReadStep { path }) {
                                 self.busy = Busy::File;

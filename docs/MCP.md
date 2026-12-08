@@ -152,6 +152,14 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `projected_area` | The area of the shadow of bodies on a plane square to a direction (frontal area, plan area) |
 | `add_hole` | Holes in a flat face in one step, at many points: a diameter or a screw size M2 to M10 (tap drill, clearance hole or counterbore for the head), a depth or through, a teardrop point for a printed horizontal hole |
 | `sketch_spline` | A smooth curve through points in the current sketch (open or closed, with the tangents at the ends): a chain of arcs that meet with one tangent at every point |
+| `sketch_ellipse` | An ellipse: the half axes, the centre, an angle. One smooth closed curve (a body pulled from it has one face round it) |
+| `sketch_superellipse` | \|x/rx\|^e + \|y/ry\|^e = 1: the exponent 2 is the ellipse, 2.5 the section of a fuselage, 4 and more a rectangle with round corners |
+| `sketch_naca` | A wing profile of the four-digit series by the formulas of the literature: `code` (2412) or `thickness`, `camber`, `camber_position` in %, the chord, the number of points, a trailing edge that is a point or has the thickness of the classic formula |
+| `sketch_profile_file` | A profile from your file of coordinates (rows of x y; one run from the trailing edge over the nose and back, or two blocks), scaled to the chord |
+| `sketch_offset` | The offset of the outline of a region (positive outwards) or of the open curve drawn last: arcs stay arcs, lines lines, a corner that opens is rounded |
+| `offset_body` | A body larger or smaller by the same distance all round (a new body, or `replace`) |
+| `split_body` | A body split by a plane (an axis and a place, or a point and a normal) into two bodies |
+| `section_sketch` | The section of a body with a plane as a sketch, also a row of them (`count` and `step`, or `positions`): the ribs of a wing, the frames of a fuselage |
 | `set_section` | Cut the picture of the live window with a plane (the model is not changed) |
 | `undo` | Undo the last change of the model |
 | `redo` | Redo the change that was undone |
@@ -318,4 +326,12 @@ The server carries one call out at a time, in the order the calls came. The read
 **The bridge and the window are one program.** When a client still runs the bridge (`rolidium mcp --live`) of the build before an update, or the window is the older one, the connection is refused with what to do: end the session of the client and start a new one.
 
 **A picture of a section** (`render_view` with `section_axis`, `snapshot_view` with the section of the window on) is taken from where the whole cut is seen: the observer stands on the side that was cut away, the view is fitted to the kept part. `view` or `from` choose another view.
+
+## Curves, skins and sections (D160, D161)
+
+* **One curve, one face.** A smooth curve of a sketch (`sketch_spline`, `sketch_ellipse`, `sketch_superellipse`, `sketch_naca`, `sketch_profile_file`, the sections of `loft_sections`) is kept in the sketch as arcs that continue each other, and a body made from its region takes it as ONE curve: a wing pulled from a profile has one face on its upper and one on its lower side, not eighty. Documents made before keep the faces they have.
+* **A wing**: `sketch_naca` on two or three planes (`start_sketch` with an offset), then `loft` through the sketches; or one profile and `pull_region`.
+* **A fuselage**: `loft_sections` with whole closed sections of the same number of points (the first point of each at the top), `guide1` the back and `guide2` the belly as x y z points along the body, `nose` and `tail` for round ends. The answer says how far the surface is from each guide (the sections between the given ones are worked out until it is within a quarter of a millimetre). With `wall` the body is a skin of that thickness, as one body.
+* **Ribs and frames**: `section_sketch` with `count` and `step` gives a sketch at every place; `sketch_offset` with a negative distance draws the inner outline; `pull_region` makes the rib.
+* `offset_body` for an allowance or a clearance all round, `split_body` to cut a body in two.
 

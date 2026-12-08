@@ -970,6 +970,13 @@ pub fn save_to_bytes(
                 "entities".into(),
                 Value::Array(s.sketch.entities().iter().map(|(_, e)| entity_json(e)).collect()),
             );
+            // the arcs that are pieces of smooth curves, by their places in the list (a file without any is the file of the versions before)
+            let smooth = s.sketch.smooth_places();
+            if smooth.is_empty() {
+                j.remove("smooth");
+            } else {
+                j.insert("smooth".into(), json!(smooth));
+            }
             // shapes of a newer program that this one cannot show, written back as they were
             if let Some(Value::Array(u)) = j.remove("entities_unknown") {
                 if let Some(Value::Array(list)) = j.get_mut("entities") {
@@ -1355,6 +1362,8 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
         };
         let mut sketch = Sketch::new();
         let mut unknown = Vec::new();
+        // the place in the sketch of every entity of the file (an entity that this program does not know has none)
+        let mut places: Vec<Option<usize>> = Vec::new();
         for e in j
             .get("entities")
             .and_then(Value::as_array)
@@ -1366,9 +1375,21 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
                     sketch
                         .add(ent)
                         .map_err(|er| corrupt(format!("sketch {id}: {er}")))?;
+                    places.push(Some(sketch.entities().len() - 1));
                 }
-                None => unknown.push(e),
+                None => {
+                    unknown.push(e);
+                    places.push(None);
+                }
             }
+        }
+        if let Some(list) = j.get("smooth").and_then(Value::as_array) {
+            let marked: Vec<usize> = list
+                .iter()
+                .filter_map(Value::as_u64)
+                .filter_map(|k| places.get(k as usize).copied().flatten())
+                .collect();
+            sketch.set_smooth_places(&marked);
         }
         let doc = SketchDoc {
             id,
@@ -1395,6 +1416,7 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
                 "plane",
                 "target_body",
                 "entities",
+                "smooth",
                 "visible",
                 "fill",
                 "anchor",

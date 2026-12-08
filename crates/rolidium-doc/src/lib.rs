@@ -438,6 +438,11 @@ pub enum Command {
         target: SketchTarget,
         entities: Vec<Entity>,
     },
+    /// The pieces (arcs) of one smooth curve drawn at once: a body made from its region takes them as one curve, so its wall is one face (D160).
+    AddSmooth {
+        target: SketchTarget,
+        entities: Vec<Entity>,
+    },
     /// Pull a closed region of a sketch. `region` is the index in `Sketch::regions()`.
     PullRegion {
         sketch: SketchId,
@@ -861,29 +866,185 @@ fn group_bodies(st: &State, group: GroupId) -> Result<Vec<BodyId>, DocError> {
     Ok(out)
 }
 
-/// Converts a closed sketch contour into a kernel profile loop.
-fn contour_loop(c: &Contour) -> Vec<ProfileSegment> {
+/// Converts a closed sketch contour into a kernel profile loop. The arcs listed in `smooth` (centre, radius) are pieces of smooth curves: a run of them that continue each other with
+/// the same direction becomes ONE curve through their ends and middles, so the wall that a body gets from it is one face (D160).
+fn contour_loop_smooth(c: &Contour, smooth: &[(rolidium_sketch::DVec2, f64)]) -> Vec<ProfileSegment> {
     let p = |v: rolidium_sketch::DVec2| [v.x, v.y];
-    c.segments
-        .iter()
-        .map(|s| match *s {
-            Segment::Line { a, b } => ProfileSegment::Line { a: p(a), b: p(b) },
+    let one = |s: &Segment| match *s {
+        Segment::Line { a, b } => ProfileSegment::Line { a: p(a), b: p(b) },
+        Segment::Arc {
+            center,
+            radius,
+            sweep,
+            ..
+        } if sweep.abs() >= std::f64::consts::TAU - 1e-9 => ProfileSegment::Circle {
+            center: p(center),
+            radius,
+        },
+        seg => ProfileSegment::Arc {
+            a: p(seg.start_point()),
+            mid: p(seg.mid_point()),
+            b: p(seg.end_point()),
+        },
+    };
+    let n = c.segments.len();
+    let is_smooth = |s: &Segment| match *s {
+        Segment::Arc {
+            center,
+            radius,
+            sweep,
+            ..
+        } => {
+            sweep.abs() < std::f64::consts::TAU - 1e-9
+                && smooth
+                    .iter()
+                    .any(|(c0, r0)| c0.distance(center) < 1e-7 && (r0 - radius).abs() < 1e-7)
+        }
+        _ => false,
+    };
+    if smooth.is_empty() || n == 0 || !c.segments.iter().any(is_smooth) {
+        return c.segments.iter().map(one).collect();
+    }
+    // the direction of an arc at its start and at its end
+    let dirs = |s: &Segment| -> (rolidium_sketch::DVec2, rolidium_sketch::DVec2) {
+        match *s {
+            Segment::Arc { start, sweep, .. } => {
+                let t = |ang: f64| {
+                    let r = rolidium_sketch::DVec2::from_angle(ang);
+                    let l = rolidium_sketch::DVec2::new(-r.y, r.x);
+                    if sweep >= 0.0 {
+                        l
+                    } else {
+                        -l
+                    }
+                };
+                (t(start), t(start + sweep))
+            }
+            Segment::Line { a, b } => {
+                let d = (b - a).normalize_or_zero();
+                (d, d)
+            }
+        }
+    };
+    // the points of an arc after its start, to its end: a step of at most 7.5 degrees (the curve through them is then the arc within a few millionths of its radius)
+    let along = |s: &Segment| -> Vec<[f64; 2]> {
+        match *s {
             Segment::Arc {
                 center,
                 radius,
+                start,
                 sweep,
-                ..
-            } if sweep.abs() >= std::f64::consts::TAU - 1e-9 => ProfileSegment::Circle {
-                center: p(center),
-                radius,
-            },
-            seg => ProfileSegment::Arc {
-                a: p(seg.start_point()),
-                mid: p(seg.mid_point()),
-                b: p(seg.end_point()),
-            },
-        })
-        .collect()
+            } => {
+                let steps = ((sweep.abs() / 7.5f64.to_radians()).ceil() as usize).clamp(1, 48);
+                (1..=steps)
+                    .map(|k| {
+                        if k == steps {
+                            p(s.end_point())
+                        } else {
+                            p(center
+                                + rolidium_sketch::DVec2::from_angle(start + sweep * k as f64 / steps as f64)
+                                    * radius)
+                        }
+                    })
+                    .collect()
+            }
+            Segment::Line { b, .. } => vec![p(b)],
+        }
+    };
+    // segment k continues segment k-1 as one smooth curve
+    let continues = |k: usize| -> bool {
+        let (a, b) = (&c.segments[(k + n - 1) % n], &c.segments[k]);
+        is_smooth(a)
+            && is_smooth(b)
+            && a.end_point().distance(b.start_point()) < 2e-5
+            && dirs(a).1.dot(dirs(b).0) > 1.0 - 1e-6
+    };
+    // where a run starts: a place where the segment does not continue the one before
+    let start = (0..n).find(|k| !continues(*k));
+    let mut out = Vec::new();
+    let Some(start) = start else {
+        // the whole outline is one smooth closed curve
+        let mut points = Vec::new();
+        points.push(p(c.segments[0].start_point()));
+        for s in &c.segments {
+            points.extend(along(s));
+        }
+        // the curve comes back to its first point by itself
+        points.pop();
+        return vec![ProfileSegment::Through {
+            points,
+            closed: true,
+            start: [0.0, 0.0],
+            end: [0.0, 0.0],
+        }];
+    };
+    let mut k = 0;
+    while k < n {
+        let i = (start + k) % n;
+        let s = &c.segments[i];
+        if !is_smooth(s) {
+            out.push(one(s));
+            k += 1;
+            continue;
+        }
+        // the run of smooth arcs from here
+        let mut len = 1;
+        while k + len < n && continues((start + k + len) % n) {
+            len += 1;
+        }
+        if len == 1 {
+            // one arc alone stays the arc that it is (a circle is a circle)
+            out.push(one(s));
+        } else {
+            // A curve that comes back towards its own start (a wing profile, from the trailing edge round the nose to the trailing edge) is two curves, parted where it has
+            // made half of its turn (the nose): as one face its two sides would lie a wall apart from each other at the trailing edge, and a shell or an offset of the body
+            // cannot part a face from itself. A curve that turns less (a spline, an arch) is one.
+            let sweep_of = |seg: &Segment| match *seg {
+                Segment::Arc { sweep, .. } => sweep.abs(),
+                _ => 0.0,
+            };
+            let turn: f64 = (0..len).map(|j| sweep_of(&c.segments[(i + j) % n])).sum();
+            let mut parts: Vec<(usize, usize)> = vec![(0, len)];
+            // (it has turned round, and its end is near its start compared with its size)
+            let first_point = c.segments[i].start_point();
+            let gap = c.segments[(i + len - 1) % n].end_point().distance(first_point);
+            let reach = (0..len)
+                .map(|j| c.segments[(i + j) % n].end_point().distance(first_point))
+                .fold(0.0, f64::max);
+            if turn > 0.8 * std::f64::consts::PI && gap < 0.25 * reach {
+                let mut run = 0.0;
+                let mut cut = len / 2;
+                for j in 0..len {
+                    run += sweep_of(&c.segments[(i + j) % n]);
+                    if run >= turn / 2.0 {
+                        cut = (j + 1).clamp(1, len - 1);
+                        break;
+                    }
+                }
+                parts = vec![(0, cut), (cut, len)];
+            }
+            for (from, to) in parts {
+                let first = &c.segments[(i + from) % n];
+                let last = &c.segments[(i + to - 1) % n];
+                if to - from == 1 {
+                    out.push(one(first));
+                    continue;
+                }
+                let mut points = vec![p(first.start_point())];
+                for j in from..to {
+                    points.extend(along(&c.segments[(i + j) % n]));
+                }
+                out.push(ProfileSegment::Through {
+                    points,
+                    closed: false,
+                    start: p(dirs(first).0),
+                    end: p(dirs(last).1),
+                });
+            }
+        }
+        k += len;
+    }
+    out
 }
 
 /// The rounds and chamfers of every body, recognised from its geometry (so also for a body read from a STEP file or a file
@@ -1119,8 +1280,8 @@ fn apply_tool(
 }
 
 pub fn region_profile(r: &Region) -> Profile {
-    let mut loops = vec![contour_loop(&r.outer)];
-    loops.extend(r.holes.iter().map(contour_loop));
+    let mut loops = vec![contour_loop_smooth(&r.outer, &r.smooth)];
+    loops.extend(r.holes.iter().map(|h| contour_loop_smooth(h, &r.smooth)));
     Profile { loops }
 }
 
@@ -2062,10 +2223,13 @@ impl Job {
                 st.curves.retain(|c| !removed.contains(&c.id));
                 Ok(self.done(st, "Join ends"))
             }
-            Command::AddEntity { .. } | Command::AddEntities { .. } => {
+            Command::AddEntity { .. } | Command::AddEntities { .. } | Command::AddSmooth { .. } => {
+                let smooth = matches!(self.command, Command::AddSmooth { .. });
                 let (target, list): (&SketchTarget, Vec<Entity>) = match &self.command {
                     Command::AddEntity { target, entity } => (target, vec![*entity]),
-                    Command::AddEntities { target, entities } => (target, entities.clone()),
+                    Command::AddEntities { target, entities } | Command::AddSmooth { target, entities } => {
+                        (target, entities.clone())
+                    }
                     _ => unreachable!(),
                 };
                 if list.is_empty() {
@@ -2129,7 +2293,11 @@ impl Job {
                     .find(|s| s.id == id)
                     .ok_or(DocError::NoSuchSketch)?;
                 for e in list {
-                    sk.sketch.add(e)?;
+                    if smooth {
+                        sk.sketch.add_smooth(e)?;
+                    } else {
+                        sk.sketch.add(e)?;
+                    }
                 }
                 let mut c = self.done(st, "Draw");
                 c.created_sketch = created;

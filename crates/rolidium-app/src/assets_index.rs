@@ -70,6 +70,7 @@ pub static ICONS: &[(&str, &str)] = &[
     ("text", include_str!("../../../assets/icons/text.svg")),
     ("hole", include_str!("../../../assets/icons/hole.svg")),
     ("spline", include_str!("../../../assets/icons/spline.svg")),
+    ("shapes", include_str!("../../../assets/icons/shapes.svg")),
     ("xray", include_str!("../../../assets/icons/xray.svg")),
     ("section", include_str!("../../../assets/icons/section.svg")),
 ];
@@ -141,6 +142,7 @@ pub static HELP_ART: &[(&str, &str)] = &[
     ("text", include_str!("../../../assets/help/text.svg")),
     ("hole", include_str!("../../../assets/help/hole.svg")),
     ("spline", include_str!("../../../assets/help/spline.svg")),
+    ("shapes", include_str!("../../../assets/help/shapes.svg")),
     ("xray", include_str!("../../../assets/help/xray.svg")),
     ("section", include_str!("../../../assets/help/section.svg")),
     ("round", include_str!("../../../assets/help/round.svg")),
