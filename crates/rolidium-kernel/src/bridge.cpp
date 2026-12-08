@@ -934,23 +934,55 @@ static bool has_freeform_border(const TopoDS_Shape& s) {
     return false;
 }
 
+// The volume of a shape from triangles on a copy of it (fine ones: a ten-thousandth of its size): not exact, but never far off. It says which of two integrals to believe.
+static double triangle_volume(const TopoDS_Shape& s) {
+    BRepBuilderAPI_Copy copy(s, Standard_True, Standard_False);
+    TopoDS_Shape c = copy.Shape();
+    Bnd_Box box;
+    BRepBndLib::Add(c, box);
+    const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+    BRepMesh_IncrementalMesh mesh(c, std::max(size * 1e-4, 1e-4), Standard_False, 0.05, Standard_True);
+    GProp_GProps g;
+    BRepGProp::VolumeProperties(c, g, Standard_False, Standard_False, Standard_True);
+    return g.Mass();
+}
+
 // The shape to measure: the body itself, or (see above) the body cut into pieces that are polynomials (one piece of a curve between two of its knots, one patch of a surface),
-// on which the integrals are right piece by piece.
+// on which the integrals are right piece by piece. Neither is right for every body: the plain integral is wrong for a wall pulled from one curve through many points, and the
+// pieces came out wrong for a skin merged with its ribs (a tenth of the ribs was counted) and for one body of the machine of the examples (0.05 %). Where the two differ, the
+// one that agrees with the volume of fine triangles is taken.
 static TopoDS_Shape measurable(const TopoDS_Shape& s) {
     if (!has_freeform_border(s)) return s;
-    // (on a copy: the tool repairs what it cuts, and the body itself must stay as it is)
-    BRepBuilderAPI_Copy copy(s, Standard_True, Standard_False);
-    ShapeUpgrade_ShapeConvertToBezier cut(copy.Shape());
-    cut.Set2dConversion(Standard_True);
-    cut.Set3dConversion(Standard_True);
-    cut.SetSurfaceConversion(Standard_True);
-    cut.SetExtrusionMode(Standard_True);
-    cut.SetRevolutionMode(Standard_True);
-    cut.SetBSplineMode(Standard_True);
-    cut.SetPlaneMode(Standard_False);
-    if (!cut.Perform()) return s;
-    TopoDS_Shape pieces = cut.Result();
-    return pieces.IsNull() ? s : pieces;
+    TopoDS_Shape pieces;
+    try {
+        // (on a copy: the tool repairs what it cuts, and the body itself must stay as it is)
+        BRepBuilderAPI_Copy copy(s, Standard_True, Standard_False);
+        ShapeUpgrade_ShapeConvertToBezier cut(copy.Shape());
+        cut.Set2dConversion(Standard_True);
+        cut.Set3dConversion(Standard_True);
+        cut.SetSurfaceConversion(Standard_True);
+        cut.SetExtrusionMode(Standard_True);
+        cut.SetRevolutionMode(Standard_True);
+        cut.SetBSplineMode(Standard_True);
+        cut.SetPlaneMode(Standard_False);
+        if (!cut.Perform()) return s;
+        pieces = cut.Result();
+    } catch (const Standard_Failure&) {
+        return s;
+    }
+    if (pieces.IsNull()) return s;
+    GProp_GProps plain, cutv;
+    BRepGProp::VolumeProperties(s, plain);
+    BRepGProp::VolumeProperties(pieces, cutv);
+    const double a = plain.Mass(), b = cutv.Mass();
+    if (std::abs(a - b) <= 1e-6 * std::max(std::abs(a), std::abs(b))) return pieces;
+    double t = a;
+    try {
+        t = triangle_volume(s);
+    } catch (const Standard_Failure&) {
+        return s;
+    }
+    return std::abs(b - t) < std::abs(a - t) ? pieces : s;
 }
 
 static void volume_props(const TopoDS_Shape& s, GProp_GProps& v) {

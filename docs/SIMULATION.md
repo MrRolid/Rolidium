@@ -10,6 +10,8 @@ must not be the only check of a part that people depend on. The methods are thos
 
 ## 1. Strength analysis (the goal of 0.5)
 
+**What kind of calculation it is.** The solver computes the general three-dimensional elasticity on solid elements, so it is not limited to bars and beams: any shape that can be meshed with tetrahedra (a bracket, a housing, a hub, a thick plate) is calculated the same way, and the verification cases on bars are only the ones with exact answers. **What it does not have:** shell and beam elements (a thin wall or a slender member has to be meshed through its thickness, at least two elements, which makes thin-walled structures expensive or out of reach), contact between parts, plasticity, large deformations and dynamics. A printed part is taken as a full part of one uniform material: the layers, the infill and the direction of printing are not modelled. The designs for shell and beam elements, for parts joined at the level of the mesh, and for the export of the places of high stress are in [docs/design/](design/README.md).
+
 ### Method
 
 1. **The surface** of the body comes from the kernel (the triangles of the display, every triangle knows the face of the body it belongs to).

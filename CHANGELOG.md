@@ -23,6 +23,10 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 
 (The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
 
+### Documents
+- README and SIMULATION.md say what kind of calculation the strength analysis is (general three-dimensional elasticity on solid elements) and what it does not have (shell and beam elements, contact, plasticity, large deformations, dynamics; a printed part is a full part of one uniform material).
+- **Design notes** in `docs/design/` (no code yet): shell and beam elements for thin-walled structures, parts joined for the analysis at the level of the mesh, measuring an imported mesh and drawing simple parts again, the places of high stress as bodies for a slicer. The roadmap is put in that order.
+
 ### Curves and surfaces (D160, D161)
 - **A smooth curve of a sketch gives one face** on the body made from it (a spline, a section of a loft, the new shapes); documents made before open unchanged.
 - **The Shapes tool of the sketch (E)** and the tools `sketch_ellipse`, `sketch_superellipse`, `sketch_naca`, `sketch_profile_file`, `sketch_offset`: the ellipse, the superellipse, the wing profile of the four-digit series by the formulas of the literature, a profile from your file of coordinates, the offset of an outline or a curve.
