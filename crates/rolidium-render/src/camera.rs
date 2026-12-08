@@ -219,6 +219,41 @@ impl Camera {
     }
 
     /// Frames a bounding box.
+    /// Turns the camera so that the cut of a section is seen, all of it: the observer stands on the side that the plane took away (the kept side is where `n . p + d >= 0`), a little to the
+    /// side and above, and the view is fitted to the part of the box `min`..`max` that is kept.
+    pub fn look_at_section(&mut self, plane: [f32; 4], min: Vec3, max: Vec3) {
+        let n = Vec3::new(plane[0], plane[1], plane[2]).normalize_or_zero();
+        if n == Vec3::ZERO {
+            return self.fit(min, max);
+        }
+        let e = -n;
+        if e.z.abs() > 0.9 {
+            // a cut square to Z: from above or below, tilted so that the depth of the part shows
+            self.yaw = -std::f32::consts::FRAC_PI_2 + 25f32.to_radians();
+            self.pitch = e.z.signum() * 62f32.to_radians();
+        } else {
+            self.yaw = e.y.atan2(e.x) + 28f32.to_radians();
+            self.pitch = (e.z.asin() + 22f32.to_radians()).clamp(-MAX_PITCH, MAX_PITCH);
+        }
+        // the kept part of the box: its eight corners cut to the kept side along the normal of the plane
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for k in 0..8 {
+            let c = Vec3::new(
+                if k & 1 == 0 { min.x } else { max.x },
+                if k & 2 == 0 { min.y } else { max.y },
+                if k & 4 == 0 { min.z } else { max.z },
+            );
+            let d = n.dot(c) + plane[3];
+            let c = if d < 0.0 { c - n * d } else { c };
+            lo = lo.min(c);
+            hi = hi.max(c);
+        }
+        if lo.x > hi.x {
+            return self.fit(min, max);
+        }
+        self.fit(lo, hi);
+    }
+
     pub fn fit(&mut self, min: Vec3, max: Vec3) {
         self.target = (min + max) * 0.5;
         let radius = ((max - min).length() * 0.5).max(1.0);

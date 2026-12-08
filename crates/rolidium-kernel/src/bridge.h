@@ -139,6 +139,7 @@ MeshData mesh_shape_private(const Shape& shape, double linear, double angular);
 MeshData mesh_shape_regions(const Shape& shape, double linear, double angular, double min_size, rust::Slice<const uint8_t> fine);
 bool check_shape(const Shape& shape);
 int32_t check_reason(const Shape& shape);
+double progress_fraction();
 Props props(const Shape& shape);
 rust::Vec<double> section_plane(const Shape& shape, std::array<double, 3> origin, std::array<double, 3> normal, double tolerance);
 rust::Vec<double> section_inertia(const Shape& shape, std::array<double, 3> origin, std::array<double, 3> normal, double thickness);

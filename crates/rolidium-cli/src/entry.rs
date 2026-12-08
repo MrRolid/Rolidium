@@ -199,9 +199,8 @@ pub fn mcp(mut args: Vec<String>) -> i32 {
         eprintln!("rolidium-mcp: no --root given, file tools are disabled");
     }
     server.live_wanted = live;
-    let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    if let Err(e) = server.serve(stdin.lock(), stdout.lock()) {
+    // (not the locked handles: the reading and the writing are on threads of their own)
+    if let Err(e) = server.serve(std::io::BufReader::new(std::io::stdin()), std::io::stdout()) {
         eprintln!("rolidium-mcp: {e}");
         return 1;
     }

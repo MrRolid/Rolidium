@@ -2159,3 +2159,5 @@ there is nothing to copy => コピーするものがありません
 {} copies made: drag them away, or type the distance (Ctrl+Z takes them back) => {} 個のコピーを作りました。ドラッグで動かすか、距離を入力してください(Ctrl+Z で取り消し)
 All profiles must have the same number of holes: profile {} has {}, profile {} has {} => すべてのプロファイルの穴の数は同じでなければなりません:プロファイル {} は {} 個、プロファイル {} は {} 個です
 The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Lower the strength of the tangents, or move the profiles further apart => プロファイル間の経路は、その大きさに対して曲がりがきつすぎます。最小半径は {} mm で、プロファイルは中心から {} mm まで広がっているため、壁が自分自身と交差します。接線の強さを下げるか、プロファイルを離してください
+Running: {} ({} s) => 実行中:{}({} 秒)
+Waiting: {} ({}) => 待機中:{}({})

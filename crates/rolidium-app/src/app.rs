@@ -317,6 +317,8 @@ pub struct App {
     after_unlink: Option<Command>,
     /// Why the path of a tangent join cannot be shown (the profiles are too close for their size): said in the panel of the Loft tool.
     loft_path_note: Option<String>,
+    /// A snapshot for the agent is being taken with the section on: its camera looks at the whole cut.
+    snapshot_section_view: bool,
     /// The clipboard of the program (Ctrl+C): bodies to paste, also into another document.
     clip: Option<clipboard::Clip>,
     /// The line for the clipboard of the system after Ctrl+C of bodies, put there at the start of the next frame.
@@ -861,6 +863,7 @@ impl App {
             combine_sent: None,
             after_unlink: None,
             loft_path_note: None,
+            snapshot_section_view: false,
             clip: None,
             clip_text: None,
             select_copies: None,

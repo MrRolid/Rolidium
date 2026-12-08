@@ -126,6 +126,7 @@ Restart Claude Desktop. A small icon of tools appears in the message box.
 - The **caption** (bottom left) is what the agent says it is doing (the tool `set_caption`), or the name of the operation. The **counter** (top right) counts the steps.
 - **Camera**: *Follow the build* (the camera moves to what was just changed and goes back to the whole model), *Orbit* (slowly circles the model), *Fixed*. **Your mouse always wins**: when you touch the view, the automatic camera waits for 8 seconds.
 - **Pace**: the shortest time between two steps, 0 to 5 s (default 1 s). The calls of the agent wait in a queue and none is lost.
+- **What runs and what waits**: under the counter the window says which call of the agent runs (and for how long) and which calls wait behind it. A call that the agent gives up while it waits is never carried out; a call that runs longer than the time limit of a call goes on as a job that the agent asks about (`job_status`), it does not run on unseen.
 - If **you change the model** while the agent works, its next step is made on your version.
 - Press **Disconnect** (the red label, or the panel) to cut the agent at any time.
 
@@ -196,6 +197,7 @@ Also: the channel is a local file that only you can open, there is no port; the 
 - **The copy button gives nothing / Shift+Insert pastes nothing**: press **Save to a file** in the panel (the file is `rolidium-live-mcp.txt` in your home folder) or run `rolidium mcp-config`; for kitty see "Connect Rolidium" above.
 - **The agent says a body "is made by the link"**: a body of a pattern, a mirror, a shell or a text can take material (merge, cut, extrude a sketch) and can be moved or turned without any trouble; for another edit the message names the tool `unlink` and the number of the link: the agent calls it and repeats the step (the body stays as it is; Ctrl+Z brings the link back).
 - **The agent used a region that "no longer exists"**: the labels of the regions of a sketch (`list_regions`) do not change when another region is used; a used region is gone, and the message lists the regions that are left.
+- **"The MCP bridge and the Rolidium window are different builds of the program"**: the agent still runs the bridge of the version before an update (or the window is the older one). End the session of the agent and start a new one; if the window is the older one, close it and start Rolidium again.
 - **The agent says the tools are not there**: in Claude Code check `/mcp`; after `claude mcp add` start a new Claude Code session.
 - **A step is refused with "The model was changed in the window while this step was calculated"**: you edited at the same moment three times in a row; tell the agent to repeat it.
 - **Nothing is drawn / the window is black**: see `docs/WINDOWS.md` and the setting *Graphics backend*; the live mode works with software drawing.

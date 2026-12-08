@@ -108,6 +108,24 @@ struct BgJob {
     call_limit: Duration,
 }
 
+/// What the kernel says about the operation that runs: how far it is and, from that and the time it took so far, how long it still needs (empty when the operation does not report).
+pub fn progress_and_rest(elapsed_s: f64) -> String {
+    let f = rolidium_kernel::progress_fraction();
+    if !(0.02..=0.999).contains(&f) {
+        return String::new();
+    }
+    let rest = elapsed_s * (1.0 - f) / f;
+    format!("; {:.0} % done, about {} left", f * 100.0, human_time(rest))
+}
+
+fn human_time(s: f64) -> String {
+    if s < 90.0 {
+        format!("{s:.0} s")
+    } else {
+        format!("{:.0} min", s / 60.0)
+    }
+}
+
 /// The bytes of a base64 text (`None` when it is not one).
 pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     let val = |c: u8| -> Option<u32> {
@@ -491,16 +509,18 @@ impl Server {
     fn job_status(&mut self) -> ToolOutput {
         if let Some(job) = &self.bg {
             let progress = crate::analyze::progress_now();
+            let secs = job.started.elapsed().as_secs_f64();
             return ToolOutput {
                 text: format!(
-                    "running: '{}' for {:.0} s{}",
+                    "running: '{}' for {:.0} s{}{}",
                     job.tool,
-                    job.started.elapsed().as_secs_f64(),
+                    secs,
                     if progress.is_empty() {
                         String::new()
                     } else {
                         format!("; {progress}")
-                    }
+                    },
+                    progress_and_rest(secs)
                 ),
                 image: None,
                 is_error: false,
@@ -581,7 +601,19 @@ impl Server {
             image: None,
             is_error,
         };
+        // for the tests of the queue: `mass` takes this long and cannot be stopped (an operation of the kernel that does not look at the cancel flag)
+        if tool == "mass" {
+            if let Some(ms) = std::env::var("ROLIDIUM_TEST_SLOW_MASS_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                std::thread::sleep(Duration::from_millis(ms));
+            }
+        }
         match tool {
+            "batch" => return Ok(self.batch_tool(args)),
+            // the queue is kept by the loop that reads the calls (`serve`); a call that gets here found nothing running and nothing waiting
+            "queue_status" => return Ok(note("nothing is running and no call is waiting".into(), false)),
             "job_status" => return Ok(self.job_status()),
             "job_cancel" => {
                 return Ok(if self.bg.is_some() {
@@ -881,6 +913,95 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         }
     }
 
+    /// The tool `batch`: several calls in one, all or nothing, one step of Undo.
+    fn batch_tool(&mut self, args: &Value) -> ToolOutput {
+        let fail = |text: String| ToolOutput {
+            text,
+            image: None,
+            is_error: true,
+        };
+        let Some(calls) = args
+            .get("calls")
+            .and_then(Value::as_array)
+            .filter(|c| !c.is_empty())
+        else {
+            return fail("batch needs `calls`: a list of {\"tool\": name, \"args\": {...}}".into());
+        };
+        if calls.len() > 500 {
+            return fail(format!(
+                "A batch takes at most 500 calls ({} were given)",
+                calls.len()
+            ));
+        }
+        let before = self.runner.doc.clone();
+        let numbers = self.runner.numbers.clone();
+        let view = self.view.clone();
+        let depth0 = before.undo_depth();
+        let t0 = std::time::Instant::now();
+        let mut rows = Vec::new();
+        for (i, c) in calls.iter().enumerate() {
+            let tool = c.get("tool").and_then(Value::as_str).unwrap_or("");
+            let step_args = c.get("args").cloned().unwrap_or_else(|| json!({}));
+            let refused = matches!(tool, "batch" | "job_status" | "job_cancel" | "queue_status")
+                || step_args
+                    .get("background")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+            let out = if refused {
+                Err(format!(
+                    "'{tool}' (or `background`) cannot be used inside a batch"
+                ))
+            } else {
+                self.call_tool(tool, &step_args)
+                    .and_then(|o| if o.is_error { Err(o.text) } else { Ok(o) })
+            };
+            match out {
+                Ok(o) => rows.push(format!(
+                    "{}. {tool}: {}",
+                    i + 1,
+                    o.text
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(160)
+                        .collect::<String>()
+                )),
+                Err(e) => {
+                    // all or nothing: the model, the numbers of its bodies and the view are as they were before the batch
+                    self.runner.doc = before;
+                    self.runner.numbers = numbers;
+                    self.view = view;
+                    return fail(format!(
+                        "Step {} of {} ('{tool}') failed: {e}\nNothing of the batch was kept: the model is as it was before it ({} steps had worked).",
+                        i + 1,
+                        calls.len(),
+                        i
+                    ));
+                }
+            }
+        }
+        // the whole batch is one step of Undo
+        let grown = self.runner.doc.undo_depth().saturating_sub(depth0);
+        if grown >= 2 {
+            self.runner.doc.merge_undo_steps(grown);
+        }
+        let d = &self.runner.doc;
+        ToolOutput {
+            text: format!(
+                "batch: {} steps done in {:.1} s (one step of Undo)\n{}\nNow {} bodies, {} sketches, {} curves.",
+                calls.len(),
+                t0.elapsed().as_secs_f64(),
+                rows.join("\n"),
+                d.bodies().len(),
+                d.sketches().len(),
+                d.curves().len()
+            ),
+            image: None,
+            is_error: false,
+        }
+    }
+
     /// The tool `analyze`: the strength analysis of one body of the document (the document is not changed).
     fn analyze_tool(&mut self, args: &Value) -> ToolOutput {
         let empty = Map::new();
@@ -1097,6 +1218,7 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
             hi = Vec3::splat(50.0);
         }
         let mut camera = Camera::default();
+        let mut section_view = false;
         let from = obj.get("from").and_then(Value::as_str);
         if let Some(side) = from {
             let Some(sv) = StandardView::from_side(side) else {
@@ -1116,6 +1238,15 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                 Some(num("azimuth").unwrap_or(30.0) as f32),
                 Some(num("elevation").unwrap_or(25.0) as f32),
             );
+        } else if let (Some(plane), None) = (clip, obj.get("view")) {
+            // a picture of a section with no view asked for: the view that shows the whole cut (the observer on the side that was cut away)
+            camera.look_at_section(plane, lo, hi);
+            camera.turn_deg(
+                true,
+                num("azimuth").map(|a| a as f32),
+                num("elevation").map(|e| e as f32),
+            );
+            section_view = true;
         } else {
             camera.set_view(match view {
                 "top" => StandardView::Top,
@@ -1132,8 +1263,13 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                 num("elevation").map(|e| e as f32),
             );
         }
-        camera.fit(lo, hi);
+        if !section_view {
+            camera.fit(lo, hi);
+        }
         let mut notes = Vec::new();
+        if section_view {
+            notes.push("The view was chosen to show the whole cut of the section (give `view` or `from` for another one).".to_string());
+        }
         let mut labels_f: Vec<(u32, glam::DVec3)> = Vec::new();
         let mut labels_e: Vec<(u32, glam::DVec3)> = Vec::new();
         if !hf.is_empty() || !he.is_empty() {
@@ -1367,40 +1503,376 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         )
     }
 
-    /// Reads messages line by line until the input ends and writes the answers.
-    pub fn serve<R: BufRead, W: Write>(&mut self, mut input: R, mut output: W) -> std::io::Result<()> {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let n = std::io::Read::take(&mut input, MAX_LINE as u64 + 1).read_line(&mut line)?;
-            if n == 0 {
-                return Ok(());
+    /// Reads messages until the input ends and writes the answers. The calls are carried out one at a time, in the order they came; while one runs the others wait in a queue, and the
+    /// reading goes on on a thread of its own, so that:
+    /// * a call that the client cancels while it waits (`notifications/cancelled`) is taken out of the queue and never carried out; a cancel of the call that runs asks it to stop;
+    /// * `queue_status` is answered at once, also while a long call runs;
+    /// * a call that runs longer than the time limit of a call (and a little more, for the operation to stop) is answered with the number of a job, and goes on: `job_status` gives its
+    ///   answer when it is done, `job_cancel` stops it. A call never runs on without the client knowing.
+    pub fn serve<R: BufRead + Send, W: Write + Send>(&mut self, input: R, output: W) -> std::io::Result<()> {
+        use std::sync::{Arc, Condvar, Mutex};
+        let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
+        let out = Arc::new(Mutex::new(output));
+        let write = |out: &Mutex<W>, text: &str| -> std::io::Result<()> {
+            let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
+            writeln!(o, "{text}")?;
+            o.flush()
+        };
+        let limit = self.timeout + Self::grace();
+        let live = self.live_wanted;
+        std::thread::scope(|scope| -> std::io::Result<()> {
+            // the reader
+            {
+                let (shared, out) = (shared.clone(), out.clone());
+                scope.spawn(move || {
+                    let mut input = input;
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        let n = std::io::Read::take(&mut input, MAX_LINE as u64 + 1)
+                            .read_line(&mut line)
+                            .unwrap_or_default();
+                        if n == 0 {
+                            break;
+                        }
+                        if line.len() > MAX_LINE {
+                            let _ = write(
+                                &out,
+                                &rpc_error(&Value::Null, -32600, "The message is too large", None)
+                                    .to_string(),
+                            );
+                            loop {
+                                let mut rest = String::new();
+                                let k = std::io::Read::take(&mut input, 1 << 20)
+                                    .read_line(&mut rest)
+                                    .unwrap_or(0);
+                                if k == 0 || rest.ends_with('\n') {
+                                    break;
+                                }
+                            }
+                            continue;
+                        }
+                        let text = line.trim();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+                        let method = v.get("method").and_then(Value::as_str).unwrap_or("");
+                        let (lock, wake) = &*shared;
+                        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        if method == "notifications/cancelled" {
+                            if let Some(id) = v.get("params").and_then(|p| p.get("requestId")) {
+                                let before = q.waiting.len();
+                                q.waiting.retain(|w| w.id.as_ref() != Some(id));
+                                q.dropped += (before - q.waiting.len()) as u64;
+                                if q.running.as_ref().is_some_and(|r| r.id.as_ref() == Some(id)) {
+                                    q.cancel_running();
+                                }
+                                q.tell_window();
+                            }
+                            continue;
+                        }
+                        let tool = if method == "tools/call" {
+                            v.get("params")
+                                .and_then(|p| p.get("name"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string()
+                        } else {
+                            String::new()
+                        };
+                        // what is answered here, at once: the queue, and the job that a call became when it ran over its limit
+                        let own_job =
+                            q.running.as_ref().is_some_and(|r| r.job.is_some()) || q.finished.is_some();
+                        let direct = match tool.as_str() {
+                            "queue_status" => Some(q.status_text(live)),
+                            "job_status" if own_job => Some(q.job_status_text()),
+                            "job_cancel" if q.running.as_ref().is_some_and(|r| r.job.is_some()) => {
+                                q.cancel_running();
+                                Some(("Cancel asked: call job_status in a moment".to_string(), false))
+                            }
+                            _ => None,
+                        };
+                        if let (Some((text, is_error)), Some(id)) = (direct, v.get("id")) {
+                            drop(q);
+                            let mut r = json!({"content": [{"type": "text", "text": text}]});
+                            if is_error {
+                                r["isError"] = json!(true);
+                            }
+                            let _ = write(
+                                &out,
+                                &json!({"jsonrpc": "2.0", "id": id, "result": r}).to_string(),
+                            );
+                            continue;
+                        }
+                        q.waiting.push_back(Waiting {
+                            id: v.get("id").cloned(),
+                            tool,
+                            since: std::time::Instant::now(),
+                            line: text.to_string(),
+                        });
+                        q.tell_window();
+                        wake.notify_all();
+                    }
+                    let (lock, wake) = &*shared;
+                    lock.lock().unwrap_or_else(|e| e.into_inner()).eof = true;
+                    wake.notify_all();
+                });
             }
-            if line.len() > MAX_LINE {
-                writeln!(
-                    output,
-                    "{}",
-                    rpc_error(&Value::Null, -32600, "The message is too large", None)
-                )?;
-                output.flush()?;
-                // skip the rest of the oversized line
-                loop {
-                    let mut rest = String::new();
-                    let k = std::io::Read::take(&mut input, 1 << 20).read_line(&mut rest)?;
-                    if k == 0 || rest.ends_with('\n') {
+            // the watch: a call that runs over its limit is answered with the number of a job
+            {
+                let (shared, out) = (shared.clone(), out.clone());
+                scope.spawn(move || loop {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let (lock, _) = &*shared;
+                    let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if q.done {
                         break;
                     }
+                    let jobs = q.jobs;
+                    let Some(r) = q.running.as_mut() else { continue };
+                    // a call that answers at once by itself (a job in the background, the tools of the jobs) is never over the limit
+                    if r.job.is_some() || r.tool.is_empty() || r.since.elapsed() < limit {
+                        continue;
+                    }
+                    let n = jobs + 1;
+                    r.job = Some(n);
+                    let text = format!(
+                        "'{}' runs longer than the time limit of a call ({:.0} s) and goes on as job {n}. Call job_status for its answer (it is kept until asked for) or job_cancel to stop it. Calls made meanwhile wait in the queue behind it; queue_status lists them.",
+                        r.tool,
+                        limit.as_secs_f64()
+                    );
+                    let id = r.id.clone().unwrap_or(Value::Null);
+                    q.jobs = n;
+                    drop(q);
+                    let _ = write(
+                        &out,
+                        &json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}]}}).to_string(),
+                    );
+                });
+            }
+            // the calls, one at a time
+            let result = loop {
+                let next = {
+                    let (lock, wake) = &*shared;
+                    let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some(w) = q.waiting.pop_front() {
+                            q.running = Some(Running {
+                                id: w.id.clone(),
+                                tool: w.tool.clone(),
+                                since: std::time::Instant::now(),
+                                job: None,
+                                live_cancel: self.live.as_ref().map(|l| l.canceller()),
+                            });
+                            break Some(w);
+                        }
+                        if q.eof {
+                            break None;
+                        }
+                        q = wake.wait(q).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+                let Some(w) = next else { break Ok(()) };
+                // the window shows what waits behind the call that it is given
+                if let Some(l) = self.live.as_mut() {
+                    let names: Vec<String> = {
+                        let (lock, _) = &*shared;
+                        lock.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .waiting
+                            .iter()
+                            .map(|x| x.tool.clone())
+                            .filter(|t| !t.is_empty())
+                            .collect()
+                    };
+                    l.note_queue(&names);
                 }
-                continue;
+                let answer = self.handle(&w.line);
+                let job = {
+                    let (lock, _) = &*shared;
+                    let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let r = q.running.take();
+                    let job = r.as_ref().and_then(|r| r.job);
+                    if let (Some(n), Some(r)) = (job, r) {
+                        // the client has the number of the job already: the answer waits for job_status
+                        q.finished = Some((
+                            n,
+                            r.tool,
+                            r.since.elapsed().as_secs_f64(),
+                            answer.clone().unwrap_or_default(),
+                        ));
+                    }
+                    job
+                };
+                if job.is_none() {
+                    if let Some(a) = answer {
+                        if let Err(e) = write(&out, &a) {
+                            break Err(e);
+                        }
+                    }
+                }
+            };
+            let (lock, wake) = &*shared;
+            lock.lock().unwrap_or_else(|e| e.into_inner()).done = true;
+            wake.notify_all();
+            result
+        })
+    }
+
+    /// How long after the time limit of a call the call is given to stop before it is answered as a job (`ROLIDIUM_MCP_GRACE_MS`, 10 s by default).
+    fn grace() -> Duration {
+        Duration::from_millis(
+            std::env::var("ROLIDIUM_MCP_GRACE_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(10_000),
+        )
+    }
+}
+
+/// A message that waits to be carried out.
+struct Waiting {
+    id: Option<Value>,
+    /// The tool of a `tools/call` (empty for the other messages).
+    tool: String,
+    since: std::time::Instant,
+    line: String,
+}
+
+/// The call that is being carried out.
+struct Running {
+    id: Option<Value>,
+    tool: String,
+    since: std::time::Instant,
+    /// The call ran over its limit and was answered with this number of a job.
+    job: Option<u64>,
+    /// In the live mode: the way to tell the window to stop the call.
+    live_cancel: Option<crate::live::Canceller>,
+}
+
+/// What the loop of `serve` shares between its threads.
+#[derive(Default)]
+struct Queue {
+    waiting: std::collections::VecDeque<Waiting>,
+    running: Option<Running>,
+    /// The job that is done and was not asked for yet: its number, its tool, how long it took and its answer (the JSON-RPC message).
+    finished: Option<(u64, String, f64, String)>,
+    jobs: u64,
+    /// How many waiting calls the client cancelled (they were never carried out).
+    dropped: u64,
+    eof: bool,
+    done: bool,
+}
+
+impl Queue {
+    /// In the live mode: the window is told which calls wait behind the one it is carrying out.
+    fn tell_window(&self) {
+        if let Some(c) = self.running.as_ref().and_then(|r| r.live_cancel.as_ref()) {
+            let tools: Vec<String> = self
+                .waiting
+                .iter()
+                .map(|w| w.tool.clone())
+                .filter(|t| !t.is_empty())
+                .collect();
+            c.note_queue(&tools);
+        }
+    }
+
+    fn cancel_running(&mut self) {
+        rolidium_kernel::request_cancel();
+        crate::analyze::request_analysis_cancel();
+        if let Some(c) = self.running.as_ref().and_then(|r| r.live_cancel.as_ref()) {
+            c.cancel();
+        }
+    }
+
+    fn status_text(&self, live: bool) -> (String, bool) {
+        let mut t = String::new();
+        match &self.running {
+            Some(r) if !r.tool.is_empty() => {
+                let secs = r.since.elapsed().as_secs_f64();
+                t.push_str(&format!(
+                    "running: '{}' for {:.0} s{}{}\n",
+                    r.tool,
+                    secs,
+                    r.job.map_or(String::new(), |n| format!(" (job {n})")),
+                    if live {
+                        String::new()
+                    } else {
+                        progress_and_rest(secs)
+                    }
+                ));
             }
-            let text = line.trim();
-            if text.is_empty() {
-                continue;
+            _ => t.push_str("running: nothing\n"),
+        }
+        let waiting: Vec<&Waiting> = self.waiting.iter().filter(|w| !w.tool.is_empty()).collect();
+        if waiting.is_empty() {
+            t.push_str("waiting: nothing");
+        } else {
+            t.push_str(&format!("waiting: {} call(s)", waiting.len()));
+            for (i, w) in waiting.iter().enumerate() {
+                t.push_str(&format!(
+                    "\n{}. '{}' for {:.0} s",
+                    i + 1,
+                    w.tool,
+                    w.since.elapsed().as_secs_f64()
+                ));
             }
-            if let Some(answer) = self.handle(text) {
-                writeln!(output, "{answer}")?;
-                output.flush()?;
+        }
+        if self.dropped > 0 {
+            t.push_str(&format!(
+                "\ncancelled by the client while they waited (never carried out): {}",
+                self.dropped
+            ));
+        }
+        (t, false)
+    }
+
+    fn job_status_text(&mut self) -> (String, bool) {
+        if let Some(r) = self.running.as_ref().filter(|r| r.job.is_some()) {
+            let secs = r.since.elapsed().as_secs_f64();
+            return (
+                format!(
+                    "running: job {} '{}' for {:.0} s{}; {} call(s) wait behind it",
+                    r.job.unwrap_or(0),
+                    r.tool,
+                    secs,
+                    progress_and_rest(secs),
+                    self.waiting.iter().filter(|w| !w.tool.is_empty()).count()
+                ),
+                false,
+            );
+        }
+        match self.finished.take() {
+            Some((n, tool, secs, answer)) => {
+                // the answer of the call, as it would have been given
+                let v: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
+                let r = v.get("result");
+                let text = r
+                    .and_then(|r| r.get("content"))
+                    .and_then(|c| c.get(0))
+                    .and_then(|c| c.get("text"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .or_else(|| {
+                        v.get("error")
+                            .and_then(|e| e.get("message"))
+                            .and_then(Value::as_str)
+                            .map(String::from)
+                    })
+                    .unwrap_or_default();
+                let is_error = r
+                    .and_then(|r| r.get("isError"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    || v.get("error").is_some();
+                (
+                    format!("done: job {n} '{tool}' took {secs:.0} s\n{text}"),
+                    is_error,
+                )
             }
+            None => ("no job".to_string(), false),
         }
     }
 }

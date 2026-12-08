@@ -23,6 +23,15 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 
 (The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
 
+### The live MCP: the queue, cancel, long calls, batch (D159)
+- **A call that the client cancels is not carried out** (it is taken out of the queue; the call that runs is asked to stop, also in the window).
+- **A call over the time limit never runs on unseen:** it is stopped, or answered with the number of a job whose answer `job_status` gives; `job_status` says how far the kernel is and about how long it still needs.
+- **`queue_status`** and the live panel of the window show what runs and what waits, and for how long.
+- **`batch`:** several calls in one, all or nothing, one step of Undo, one drawing of the view.
+- **The bridge and the window check that they are the same build**; otherwise the connection is refused with what to do.
+- **A picture of a section** is taken from where the whole cut is seen.
+- The tests `mcp_queue.rs` and the window test t134.
+
 ### Big documents of freeform bodies (D158)
 - **A step no longer pays for every face of the document.** On a document of an aeroplane drawn 1:1 (8 bodies, 578 freeform faces) a move of one body took 129 s, a new box 123 s, a save 64 s: what every face is was worked out ten thousand times per step. A solid keeps the answer; the same steps take 0.02 s, 0.01 s and 0.8 s through the server, and under a second with the display in the window (`docs/PERFORMANCE.md`).
 - **A body moved as a whole keeps its display** (the triangles are moved, not made again) and is not checked again: the fuselage of 11.5 m moves in 0.8 s in the window.

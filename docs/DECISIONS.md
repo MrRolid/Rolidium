@@ -1300,3 +1300,15 @@ The tests: `crates/rolidium-kernel/tests/loft_tangent.rs`, `crates/rolidium-cli/
 
 **A closed shell** is the outer shell and the shell of the cavity put together (`BRepBuilderAPI_MakeSolid` with the reversed inner shell), checked: corners of the inner shell are inside the body at least half a wall from its surface, the result is valid and smaller than the body. The subtraction stays as the way for what this does not take. The check of the place of the wall (`shell_sanity`) asks corners of the result instead of making the common part of the result and the body. The inner algorithms of the offset may use the threads of the kernel (`BOPAlgo_Options::SetParallelMode` for the time of the call).
 
+## D159. The calls of an agent wait in a queue that can be seen, a cancel is obeyed, a long call becomes a job (0.5.0-rc.2)
+
+From the drawing of an aeroplane through the live MCP: calls waited behind each other for up to 87 s without anything saying so, a call that the client had given up was carried out later anyway, and an operation went on in the window after the bridge had answered that its time was over.
+
+The loop of the server (`Server::serve`, the same code in the bridge of the live window and in the server without a window) reads on a thread of its own and keeps the waiting messages in a queue. A `notifications/cancelled` for a waiting call removes it (it is never carried out); for the running call it asks the operation to stop (the cancel flag of the kernel, the cancel of the analysis, and through the channel the same in the window: the window reads the lines of the bridge while it carries a call out). `queue_status` and, for a call that became a job, `job_status` and `job_cancel` are answered by the reading thread, at once. A third thread watches the running call: at the time limit plus ten seconds it answers the call with the number of a job, and the answer of the call, when it comes, is kept for `job_status`. The window shows what runs and what waits in the bridge behind it.
+
+`batch` carries a list of calls out as one call of the window: one step of Undo, one drawing of the view, and the document of before when a step fails. `job_status` adds what the progress indicator of the kernel says and the time left by it.
+
+The bridge sends its build with the hello and the window answers with its own; either side refuses the other build with the advice to end the session of the client and start a new one (`ROLIDIUM_LIVE_ANY_BUILD=1` switches the check of the window off, for the development of the two sides).
+
+A picture of a section looks at the cut (`Camera::look_at_section`): the snapshot of the window turns its own camera for the picture and leaves the view of the person alone.
+

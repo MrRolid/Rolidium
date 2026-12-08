@@ -118,6 +118,8 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `combine_bodies` | Combine bodies: merge (union) the tools into the target, cut (subtract) the tools from the target, or intersect (keep the … |
 | `move_body` | Move a body by a vector (mm), or move a copy of it |
 | `duplicate_body` | Copies of a body (or of `bodies`): `count` copies in a row, copy k moved by k times `dx dy dz` and turned by k times `angle` about `axis` through `pivot`; each copy is a body of its own with the material, the colours, the visibility and a numbered name ("Tube (2)"); one step of Undo |
+| `batch` | Several calls in one: `calls` is a list of {"tool", "args"} carried out in order; all or nothing (a failing step leaves the model as it was before the batch and the answer names the step), one step of Undo, and in the live window the view is drawn once, after the last step |
+| `queue_status` | The call that runs (its tool, for how long) and the calls that wait behind it, each with its waiting time; answered at once, also while a long call runs |
 | `rotate_body` | Rotate a body about an axis parallel to X, Y or Z through the centre of its bounding box (or through a given pivot), by an … |
 | `delete_item` | Delete a body, a sketch or a curve by its number (as listed by describe_model) |
 | `add_3d_line` | Add a 3D line (a path, not a body) through points x y z; with a radius the corners are rounded |
@@ -302,3 +304,18 @@ The mesh is made by Netgen (a graded mesh that follows the curvature, the qualit
 * **The stress that is believed** is a peak of the part outside the places that are left out, never the end of a support (D150).
 * **`check_collisions`** reports bodies that cut a little into each other as `overlap` with the volume, in both modes, also for bodies with spline faces. `overlap_mm3: null` with `volume` says that a point lies inside both bodies and the kernel could not work out how much they share.
 * **`sketch_spline`**: give the first point again as the last one for a closed shape with one sharp corner there (the trailing edge of a profile). The outline of a profile with many points close together is a region that can be pulled wherever it lies; when pieces of a profile do not meet, the error names the segments and the gap ("segment 3 of 4 starts 0.002 mm from the end of segment 2").
+
+## The queue, a call that is cancelled, a call that runs long (D159)
+
+The server carries one call out at a time, in the order the calls came. The reading goes on meanwhile:
+
+* **A call that the client cancels while it waits** (`notifications/cancelled` with its `requestId`) is taken out of the queue and never carried out; there is no answer for it. A cancel of the call that runs asks the operation to stop: its answer is *cancelled, the model is unchanged*.
+* **`queue_status`** is answered at once: what runs, what waits, how long, and how many waiting calls were cancelled.
+* **A call that runs longer than the time limit of a call** (`--timeout`, 120 s) is told to stop at the limit, as before. When it has not stopped ten seconds later (the kernel does not look at the cancel flag everywhere; an analysis or a job of the window may simply take long), the call is answered with **the number of a job**: *'shell_body' runs longer than the time limit of a call and goes on as job 3*. `job_status` then says how far it is and gives its answer when it is done (the answer is kept until it is asked for); `job_cancel` stops it; the calls made meanwhile wait behind it. A call never runs on without the client knowing.
+* **`job_status`** of a job says how far the kernel is and about how long it still needs, when the operation reports its progress: `running: 'combine_bodies' for 40 s; 35 % done, about 74 s left`. Every tool takes `background: true`.
+* **`batch`** for a series that belongs together: one call, one drawing of the view, one step of Undo, all or nothing.
+
+**The bridge and the window are one program.** When a client still runs the bridge (`rolidium mcp --live`) of the build before an update, or the window is the older one, the connection is refused with what to do: end the session of the client and start a new one.
+
+**A picture of a section** (`render_view` with `section_axis`, `snapshot_view` with the section of the window on) is taken from where the whole cut is seen: the observer stands on the side that was cut away, the view is fitted to the kept part. `view` or `from` choose another view.
+

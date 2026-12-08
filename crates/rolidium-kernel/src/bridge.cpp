@@ -427,6 +427,16 @@ static Handle(CancelIndicator) g_indicator = new CancelIndicator();
 
 static Message_ProgressRange progress() { return g_indicator->Start(); }
 
+// How far the operation that reports to the indicator is, 0 to 1 (0 when it does not report).
+static double progress_fraction_now() {
+    try {
+        double p = g_indicator->GetPosition();
+        return (p >= 0.0 && p <= 1.0) ? p : 0.0;
+    } catch (...) {
+        return 0.0;
+    }
+}
+
 static void check_cancelled() {
     if (g_cancel.load() || g_hit.load()) fail("cancelled");
 }
@@ -2645,6 +2655,8 @@ rust::Vec<double> shape_distance(const Shape& a, std::array<uint32_t, 2> ka, std
 
 // Why a shape is not a valid solid, as a number for the message: 0 nothing is wrong, 1 nothing is left (no solid), 2 the surface is not closed, 3 a face or its outline cuts through itself,
 // 4 a face is turned the wrong way (a body inside out), 5 something else.
+double progress_fraction() { return progress_fraction_now(); }
+
 int32_t check_reason(const Shape& sh) {
     try {
         std::lock_guard<std::recursive_mutex> lock(g_lock);

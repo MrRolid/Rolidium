@@ -1290,6 +1290,26 @@ Where the observer stands: top = +z (above, X to the right, Y up); bottom = -z; 
         "",
     ),
     Cmd {
+        name: "batch",
+        tool: "batch",
+        summary: "Several tool calls in ONE call: `calls` is a list of {\"tool\": name, \"args\": {...}} carried out in order. In the live window the view is drawn again once, after the last one (a series of single calls draws it after each), and the whole batch is one step of Undo. When a step fails nothing of the batch is kept: the model is as it was before it, and the answer says which step failed and why. Use it for a series that belongs together (a sketch, its shapes and the pull; twenty holes; a body and its name and colour). Not inside a batch: batch, job_status, job_cancel, queue_status, and `background`.",
+        params: &[],
+        changes: true,
+        files: false,
+        exec: Exec::Special,
+        example: "",
+    },
+    Cmd {
+        name: "queue-status",
+        tool: "queue_status",
+        summary: "What the server is doing now: the call that runs (its tool and for how long) and the calls that wait behind it, in order, each with how long it has waited. Answered at once, also while a long call runs. A call that the client cancels while it waits is taken out of the queue and never carried out.",
+        params: &[],
+        changes: false,
+        files: false,
+        exec: Exec::Special,
+        example: "",
+    },
+    Cmd {
         name: "job-status",
         tool: "job_status",
         summary: "The state of the job that was started in the background (a tool called with `background` true): how long it has been running and how far it is (for `analyze`: the mesh and the round of the check of the settling), and when it is done its answer, as if the tool had been called without `background`. Answers `no job` when none runs.",
@@ -1473,7 +1493,14 @@ pub fn input_schema(cmd: &Cmd) -> Value {
         }
     }
     // every tool can run as a job in the background (the answer is at once, `job_status` gives the progress and the result); the tools of the jobs themselves cannot
-    if !matches!(cmd.name, "job-status" | "job-cancel") {
+    if cmd.name == "batch" {
+        props.insert(
+            "calls".into(),
+            json!({"type": "array", "minItems": 1, "maxItems": 500, "description": "The calls, carried out in order", "items": {"type": "object", "properties": {"tool": {"type": "string", "description": "The name of the tool"}, "args": {"type": "object", "description": "Its arguments"}}, "required": ["tool"]}}),
+        );
+        required.push("calls");
+    }
+    if !matches!(cmd.name, "job-status" | "job-cancel" | "queue-status" | "batch") {
         props.insert(
             "background".into(),
             json!({"type": "boolean", "description": "Run it as a job in the background: the answer comes at once, call job_status to see how far it is and to get the result (job_cancel stops it). Use it for what takes minutes (analyze, combine_bodies of many bodies, check_collisions, big imports). No other tool is carried out while a job runs."}),

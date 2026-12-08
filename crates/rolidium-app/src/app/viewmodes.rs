@@ -76,6 +76,11 @@ impl App {
         (lo.x <= hi.x).then(|| (lo.as_dvec3(), hi.as_dvec3()))
     }
 
+    /// The box of everything that is shown (for a picture that has to show all of it).
+    pub(super) fn model_box_pub(&self) -> Option<(DVec3, DVec3)> {
+        self.model_box()
+    }
+
     /// The range of the position along the axis (for the tool `set_section` of the live MCP).
     pub(super) fn section_range_pub(&mut self) {
         self.section_range();

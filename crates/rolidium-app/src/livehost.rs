@@ -38,6 +38,8 @@ pub enum HostEvent {
         args: Value,
         reply: Sender<Answer>,
     },
+    /// The calls that wait in the bridge behind the one that the window was given (their tools, in order).
+    Queue { conn: u64, tools: Vec<String> },
     /// The connection is gone (the client ended, or was cut).
     Gone { conn: u64 },
 }
@@ -107,6 +109,24 @@ fn serve(reader: Box<dyn Read + Send>, mut writer: Box<dyn Write + Send>, tx: Se
     if hello.get("hello").and_then(Value::as_str).is_none() {
         return;
     }
+    // the bridge and the window are one program: a bridge of another build (the client still runs the one of the version before an update, or the other way round) is refused with
+    // what to do. A bridge of a build before this check says nothing about its build: that is another build too.
+    let mine = rolidium_cli::report::program_version();
+    let theirs = hello
+        .get("build")
+        .and_then(Value::as_str)
+        .unwrap_or("an older build")
+        .to_string();
+    if theirs != mine && std::env::var_os("ROLIDIUM_LIVE_ANY_BUILD").is_none() {
+        let _ = send(
+            &mut writer,
+            json!({"hello": "refused", "why": rolidium_cli::live::version_mismatch(&theirs, &mine)}),
+        );
+        crate::logging::log(&format!(
+            "live: a bridge of another build was refused ({theirs}; this window is {mine})"
+        ));
+        return;
+    }
     let (rtx, rrx) = channel::<bool>();
     let _ = tx.send(HostEvent::Hello {
         conn,
@@ -123,7 +143,7 @@ fn serve(reader: Box<dyn Read + Send>, mut writer: Box<dyn Write + Send>, tx: Se
     // the person may take a while to answer
     match rrx.recv_timeout(Duration::from_secs(180)) {
         Ok(true) => {
-            if !send(&mut writer, json!({"hello": "ok"})) {
+            if !send(&mut writer, json!({"hello": "ok", "build": mine})) {
                 let _ = tx.send(HostEvent::Gone { conn });
                 return;
             }
@@ -137,19 +157,59 @@ fn serve(reader: Box<dyn Read + Send>, mut writer: Box<dyn Write + Send>, tx: Se
             return;
         }
     }
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+    // The lines of the bridge are read on a thread of their own, so that what comes while a call is carried out is seen at once: a cancel of that call (the client gave it up) and the
+    // list of the calls that wait behind it.
+    let (ltx, lrx) = channel::<Value>();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if ltx.send(v).is_err() {
+                    break;
+                }
+            }
         }
+    });
+    let mut later: std::collections::VecDeque<Value> = Default::default();
+    // what a line that is no call means; true for a cancel
+    let side_line = |v: &Value, tx: &Sender<HostEvent>| -> Option<bool> {
+        if v.get("cancel").is_some() {
+            return Some(true);
+        }
+        if let Some(q) = v.get("queue").and_then(Value::as_array) {
+            let tools = q.iter().filter_map(|t| t.as_str().map(String::from)).collect();
+            let _ = tx.send(HostEvent::Queue { conn, tools });
+            return Some(false);
+        }
+        None
+    };
+    'calls: loop {
+        let v = match later.pop_front() {
+            Some(v) => v,
+            None => match lrx.recv_timeout(Duration::from_millis(500)) {
+                Ok(v) => v,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if closed.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    continue;
+                }
+                Err(_) => break,
+            },
+        };
         if closed.load(Ordering::SeqCst) {
             break;
         }
-        let v: Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
+        // a cancel that comes when nothing runs has nothing to stop
+        if side_line(&v, &tx).is_some() {
+            wake();
+            continue;
+        }
         let id = v.get("id").cloned().unwrap_or(Value::Null);
         let Some(tool) = v.get("tool").and_then(Value::as_str) else {
             continue;
@@ -169,11 +229,32 @@ fn serve(reader: Box<dyn Read + Send>, mut writer: Box<dyn Write + Send>, tx: Se
         wake();
         // a call is answered when the window has done it (a long operation takes minutes); a cut connection ends the wait
         let answer = loop {
-            match arx.recv_timeout(Duration::from_millis(500)) {
+            match arx.recv_timeout(Duration::from_millis(100)) {
                 Ok(a) => break Some(a),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if closed.load(Ordering::SeqCst) {
                         break None;
+                    }
+                    // what the bridge says meanwhile
+                    loop {
+                        match lrx.try_recv() {
+                            Ok(v) => match side_line(&v, &tx) {
+                                // the client gave the call up: the operation is asked to stop (it ends with "cancelled", the model unchanged)
+                                Some(true) => {
+                                    rolidium_kernel::request_cancel();
+                                    rolidium_cli::analyze::request_analysis_cancel();
+                                    crate::logging::log("live: the client cancelled the call that runs");
+                                }
+                                Some(false) => wake(),
+                                None => later.push_back(v),
+                            },
+                            Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                // the bridge is gone: its call is given up too
+                                rolidium_kernel::request_cancel();
+                                break 'calls;
+                            }
+                        }
                     }
                 }
                 Err(_) => break None,

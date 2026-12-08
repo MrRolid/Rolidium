@@ -190,6 +190,7 @@ pub mod ffi {
         ) -> Result<MeshData>;
         fn check_shape(shape: &Shape) -> bool;
         fn check_reason(shape: &Shape) -> i32;
+        fn progress_fraction() -> f64;
         fn props(shape: &Shape) -> Result<Props>;
         /// Section with a plane: flat encoding, see `section` in lib.rs.
         fn section_plane(

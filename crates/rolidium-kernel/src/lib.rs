@@ -209,6 +209,11 @@ pub fn progress_count() -> u64 {
     PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// How far the long operation of the kernel that runs now says it is, 0 to 1 (0 when it does not say): for the progress of a job and the estimate of the time it still needs.
+pub fn progress_fraction() -> f64 {
+    native::progress_fraction()
+}
+
 /// Clears the flag; every job calls this before it starts.
 pub fn reset_cancel() {
     native::set_cancel(false);

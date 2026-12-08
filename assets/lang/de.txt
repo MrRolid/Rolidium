@@ -2159,3 +2159,5 @@ there is nothing to copy => es gibt nichts zu kopieren
 {} copies made: drag them away, or type the distance (Ctrl+Z takes them back) => {} Kopie erstellt: ziehen Sie sie weg oder geben Sie den Abstand ein (Strg+Z nimmt sie zurück) | {} Kopien erstellt: ziehen Sie sie weg oder geben Sie den Abstand ein (Strg+Z nimmt sie zurück)
 All profiles must have the same number of holes: profile {} has {}, profile {} has {} => Alle Profile müssen gleich viele Löcher haben: Profil {} hat {}, Profil {} hat {}
 The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Lower the strength of the tangents, or move the profiles further apart => Der Pfad zwischen den Profilen biegt für ihre Größe zu scharf ab: sein kleinster Radius ist {} mm, und die Profile reichen {} mm von ihrer Mitte, sodass die Wand sich selbst schneiden würde. Verringern Sie die Stärke der Tangenten oder rücken Sie die Profile weiter auseinander
+Running: {} ({} s) => Läuft: {} ({} s)
+Waiting: {} ({}) => Wartend: {} ({})

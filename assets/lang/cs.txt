@@ -2159,3 +2159,5 @@ there is nothing to copy => není co kopírovat
 {} copies made: drag them away, or type the distance (Ctrl+Z takes them back) => Vytvořena {} kopie: odtáhněte ji, nebo zadejte vzdálenost (Ctrl+Z ji vrátí) | Vytvořeny {} kopie: odtáhněte je, nebo zadejte vzdálenost (Ctrl+Z je vrátí) | Vytvořeno {} kopií: odtáhněte je, nebo zadejte vzdálenost (Ctrl+Z je vrátí)
 All profiles must have the same number of holes: profile {} has {}, profile {} has {} => Všechny profily musí mít stejný počet otvorů: profil {} jich má {}, profil {} jich má {}
 The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Lower the strength of the tangents, or move the profiles further apart => Dráha mezi profily se na jejich velikost stáčí příliš ostře: její nejmenší poloměr je {} mm a profily sahají {} mm od svého středu, takže by stěna protnula sama sebe. Zmenšete sílu tečen, nebo profily oddalte
+Running: {} ({} s) => Běží: {} ({} s)
+Waiting: {} ({}) => Čeká: {} ({})

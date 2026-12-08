@@ -102,6 +102,7 @@ struct Call {
 
 struct Running {
     call: Call,
+    since: Instant,
 }
 
 /// A body that was just made or changed: outlined for a moment.
@@ -132,6 +133,8 @@ pub struct LiveUi {
     conn: Option<Conn>,
     asking: Option<Ask>,
     queue: VecDeque<Call>,
+    /// The calls that wait in the bridge behind the one that the window has (their tools, in order), as the bridge last said.
+    waiting: Vec<String>,
     running: Option<Running>,
     last_done: Option<Instant>,
     /// The shortest time between two steps (s).
@@ -167,6 +170,7 @@ impl Default for LiveUi {
             conn: None,
             asking: None,
             queue: VecDeque::new(),
+            waiting: Vec::new(),
             running: None,
             last_done: None,
             pace: 1.0,
@@ -441,9 +445,15 @@ impl App {
                         });
                     }
                 }
+                HostEvent::Queue { conn, tools } => {
+                    if self.live.conn.as_ref().is_some_and(|c| c.id == conn) {
+                        self.live.waiting = tools;
+                    }
+                }
                 HostEvent::Gone { conn } => {
                     if self.live.conn.as_ref().is_some_and(|c| c.id == conn) {
                         self.live.conn = None;
+                        self.live.waiting.clear();
                         if self.live.running.take().is_some() && self.busy == Busy::Command {
                             self.busy = Busy::No;
                         }
@@ -597,7 +607,10 @@ impl App {
             crate::logging::log(&format!("live: starts {} {}", call.tool, call.args));
             // the window is "computing" while the step of the agent runs: no stale display meshes, no finer mesh for the zoom in the way, and the Cancel button and Esc work
             self.busy = Busy::Command;
-            self.live.running = Some(Running { call });
+            self.live.running = Some(Running {
+                call,
+                since: Instant::now(),
+            });
             self.set_status(
                 trf(
                     "Agent: {}",
@@ -1010,9 +1023,21 @@ impl App {
             "snapshot_view" => {
                 let w = num("width").unwrap_or(960.0).clamp(64.0, 2048.0) as u32;
                 let h = num("height").unwrap_or(540.0).clamp(64.0, 2048.0) as u32;
-                match self.live_snapshot(w, h) {
+                // with the section on the picture shows the whole cut (the camera of the picture is turned and fitted; the view of the window is not touched)
+                let section = self.view_clip().is_some();
+                self.snapshot_section_view = section;
+                let made = self.live_snapshot(w, h);
+                self.snapshot_section_view = false;
+                match made {
                     Ok(png) => Answer {
-                        text: format!("a picture of the live view, {w} x {h} pixels"),
+                        text: format!(
+                            "a picture of the live view, {w} x {h} pixels{}",
+                            if section {
+                                "; the section is on: the picture is taken from where the whole cut is seen"
+                            } else {
+                                ""
+                            }
+                        ),
                         is_error: false,
                         image: Some(png),
                     },
@@ -1140,6 +1165,15 @@ impl App {
             return Err("There is nothing to draw yet: the document has no body.".into());
         }
         let mut cam = self.camera;
+        // a section that the camera of the window does not look at (the observer stands on the kept side, where the cut is hidden), or only at a part of it: the picture is taken from
+        // where the whole cut is seen. The view of the window stays as the person has it.
+        if let (Some(plane), Some((lo, hi))) = (self.view_clip(), self.model_box_pub()) {
+            let n = glam::Vec3::new(plane[0], plane[1], plane[2]);
+            let hidden = n.dot(cam.eye() - cam.target) > 0.0;
+            if hidden || self.snapshot_section_view {
+                cam.look_at_section(plane, lo.as_vec3(), hi.as_vec3());
+            }
+        }
         // the window's own camera is for the shape of the viewport; the picture has the shape that was asked for
         if self.viewport_rect.width() > 1.0
             && (self.viewport_rect.width() / self.viewport_rect.height() - w as f32 / h as f32).abs() > 0.05
@@ -1258,7 +1292,41 @@ impl App {
             painter.galley(pos + pad, galley, Color32::WHITE);
         }
         if self.live.conn.is_some() {
-            let text = trf("Step {}", &[self.live.steps.to_string()]);
+            let mut text = trf("Step {}", &[self.live.steps.to_string()]);
+            // what the agent runs now and what waits behind it in its queue
+            if let Some(r) = &self.live.running {
+                text.push_str(&format!(
+                    "\n{}",
+                    trf(
+                        "Running: {} ({} s)",
+                        &[
+                            r.call.tool.clone(),
+                            format!("{:.0}", r.since.elapsed().as_secs_f64())
+                        ],
+                    )
+                ));
+            }
+            if !self.live.waiting.is_empty() {
+                let shown: Vec<&str> = self.live.waiting.iter().take(5).map(|t| t.as_str()).collect();
+                text.push_str(&format!(
+                    "\n{}",
+                    trf(
+                        "Waiting: {} ({})",
+                        &[
+                            self.live.waiting.len().to_string(),
+                            format!(
+                                "{}{}",
+                                shown.join(", "),
+                                if self.live.waiting.len() > shown.len() {
+                                    ", ..."
+                                } else {
+                                    ""
+                                }
+                            ),
+                        ],
+                    )
+                ));
+            }
             let font = egui::FontId::proportional(16.0);
             let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
             let size = galley.size() + Vec2::new(20.0, 10.0);
@@ -1389,6 +1457,24 @@ impl App {
                         }
                     }
                 });
+                // what the agent is doing now and what waits behind it
+                if let Some(r) = &self.live.running {
+                    ui.label(trf(
+                        "Running: {} ({} s)",
+                        &[r.call.tool.clone(), format!("{:.0}", r.since.elapsed().as_secs_f64())],
+                    ));
+                    ctx.request_repaint_after(std::time::Duration::from_millis(500));
+                }
+                if !self.live.waiting.is_empty() {
+                    let shown: Vec<&str> = self.live.waiting.iter().take(6).map(|t| t.as_str()).collect();
+                    ui.label(trf(
+                        "Waiting: {} ({})",
+                        &[
+                            self.live.waiting.len().to_string(),
+                            format!("{}{}", shown.join(", "), if self.live.waiting.len() > shown.len() { ", ..." } else { "" }),
+                        ],
+                    ));
+                }
                 if let Some(e) = self.live.host_error.clone() {
                     ui.colored_label(Color32::from_rgb(230, 120, 60), trf("The Live MCP cannot listen: {}", std::slice::from_ref(&e)));
                     ui.label(tr("Another Rolidium window already listens for agents on this computer. Close that window: this one takes its place over by itself after a moment (or press Try again). Or start this window with its own channel: ROLIDIUM_LIVE_CHANNEL=<a file name> (and give the same variable to the agent's command)."));
@@ -1504,6 +1590,8 @@ impl App {
             "asking": self.live.asking.is_some(),
             "steps": self.live.steps,
             "queued": self.live.queue.len(),
+            "waiting": self.live.waiting,
+            "running_tool": self.live.running.as_ref().map(|r| r.call.tool.clone()),
             "running": self.live.running.is_some(),
             "flashes": self.live.flashes.len(),
             "caption": self.live.caption.as_ref().map(|c| c.text.clone()),

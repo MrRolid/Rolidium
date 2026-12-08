@@ -2159,3 +2159,5 @@ there is nothing to copy => no hay nada que copiar
 {} copies made: drag them away, or type the distance (Ctrl+Z takes them back) => {} copia hecha: arrástrela o escriba la distancia (Ctrl+Z la deshace) | {} copias hechas: arrástrelas o escriba la distancia (Ctrl+Z las deshace)
 All profiles must have the same number of holes: profile {} has {}, profile {} has {} => Todos los perfiles deben tener el mismo número de agujeros: el perfil {} tiene {}, el perfil {} tiene {}
 The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Lower the strength of the tangents, or move the profiles further apart => El camino entre los perfiles gira demasiado bruscamente para su tamaño: su radio menor es {} mm y los perfiles llegan a {} mm de su centro, por lo que la pared se cortaría a sí misma. Reduzca la fuerza de las tangentes o separe más los perfiles
+Running: {} ({} s) => En curso: {} ({} s)
+Waiting: {} ({}) => En espera: {} ({})
