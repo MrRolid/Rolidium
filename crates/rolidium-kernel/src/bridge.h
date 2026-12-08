@@ -115,6 +115,9 @@ std::shared_ptr<Shape> edges_wire(const Shape& shape, rust::Slice<const uint32_t
 rust::Vec<double> path_info(const Shape& path);
 rust::Vec<double> path_points(const Shape& path, double deflection);
 std::shared_ptr<Shape> sweep_face(const Shape& face, const Shape& path, bool fixed, double ax, double ay, double az, bool rounded);
+rust::Vec<double> face_frame(const Shape& face);
+bool face_matches_turned(const Shape& a, const Shape& b, std::array<double, 3> p, std::array<double, 3> d, double angle);
+std::shared_ptr<Shape> loft_along(const Shape& a, const Shape& b, rust::Slice<const double> poles);
 std::unique_ptr<Loft> new_loft(bool ruled);
 void loft_add(Loft& l, const Shape& face);
 std::shared_ptr<Shape> loft_finish(Loft& l);
@@ -135,6 +138,7 @@ MeshData mesh_shape(const Shape& shape, double linear, double angular);
 MeshData mesh_shape_private(const Shape& shape, double linear, double angular);
 MeshData mesh_shape_regions(const Shape& shape, double linear, double angular, double min_size, rust::Slice<const uint8_t> fine);
 bool check_shape(const Shape& shape);
+int32_t check_reason(const Shape& shape);
 Props props(const Shape& shape);
 rust::Vec<double> section_plane(const Shape& shape, std::array<double, 3> origin, std::array<double, 3> normal, double tolerance);
 rust::Vec<double> section_inertia(const Shape& shape, std::array<double, 3> origin, std::array<double, 3> normal, double thickness);

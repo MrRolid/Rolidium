@@ -659,6 +659,24 @@ Bodies are numbered from 1 as in describe_model. Refused with an explanation whe
         "",
     ),
     c(
+        "duplicate",
+        "duplicate_body",
+        "Make copies of a body (or of several: `bodies`): each copy is a body of its own with the shape, the material, the colours and the visibility of the original and a numbered name (\"Tube (2)\"); a later change of the original does not change the copy. With `count` several copies are made in a row: copy k is moved by k times the shift `dx dy dz` and turned by k times `angle` degrees about `axis` (through `pivot`, default the centre of the original). Without a shift and an angle the copies stay where the original is (move them afterwards). One step of Undo. The answer gives the number and the box of each copy.",
+        &[
+            p("count", Kind::Num, "How many copies (default 1)").opt().word("count").range(1.0, 500.0),
+            p("dx", Kind::Num, "Shift of each copy along X against the one before").unit("mm").opt().word("dx").range(COORD.0, COORD.1),
+            p("dy", Kind::Num, "Shift along Y").unit("mm").opt().word("dy").range(COORD.0, COORD.1),
+            p("dz", Kind::Num, "Shift along Z").unit("mm").opt().word("dz").range(COORD.0, COORD.1),
+            p("axis", AXIS, "Axis of the turn: x, y or z").opt().word("axis"),
+            p("angle", Kind::Num, "Turn of each copy against the one before").unit("degrees").opt().word("angle").range(-3600.0, 3600.0),
+            p("pivot", Kind::Nums, "A point of the axis of the turn: x y z (default: the centre of the original)").opt().word("pivot").items(3, 3),
+            BODY,
+            BODIES,
+        ],
+        true,
+        "box 20 10 5\nduplicate count 3 dx 30",
+    ),
+    c(
         "delete",
         "delete_item",
         "Delete bodies, sketches, curves and links by their numbers (as listed by describe_model), in one step of Undo. One kind: `what` and `number` or `numbers`. Several kinds at once: `bodies`, `sketches`, `curves`, `links` (lists of numbers), for example {\"bodies\":[3,5,7],\"sketches\":[1,2],\"links\":[4]}. The step is all or nothing: a number that does not exist refuses all of it. The numbers of bodies and links do not change when another is deleted. Deleting a link deletes the bodies it made.",
@@ -726,12 +744,20 @@ Fails with an explanation when the swept body would cut through itself (profile 
         "loft",
         "loft_profiles",
         "Join closed regions of sketches into one body (ruled = straight between profiles, smooth = a smooth surface). `sketches` names the sketches that are the profiles, in order (numbers from 1 as in describe_model), \
-and `regions` which region of each (default the first); only those sketches are used up. Without `sketches` every sketch of the document is a profile, in the order they were made.",
+and `regions` which region of each (default the first); only those sketches are used up. Without `sketches` every sketch of the document is a profile, in the order they were made. \
+`faces` takes flat faces of bodies as the profiles instead (a body number and a face for each: the ring ends of two tubes). `ends tangent` joins TWO profiles so that the join leaves each of them square to its plane \
+and continues the walls of the body whose face it is: an ELBOW between two tubes (the direct join of the same faces is a skew cone). Two equal profiles whose axes meet at the same distance from both are joined \
+by an exact arc (a part of a torus, one face per wall); any other pair by a smooth path. `start` and `end` are the strengths of the tangents (1 = natural; larger = a longer straight run before the turn). \
+A path that would turn too sharply for the profiles is refused with the radius it has and what the profiles need.",
         &[
             p("kind", Kind::Enum(&["ruled", "smooth"]), "ruled or smooth"),
             p("mode", Kind::Enum(&["new", "add", "cut"]), "new, add or cut").opt(),
             p("sketches", Kind::Nums, "The sketches to join, in order (at least two)").opt().word("sketches").items(2, 200),
             p("regions", Kind::Nums, "The region (label from list_regions) of each of the sketches; default 0 for each").opt().word("regions").items(2, 200),
+            p("faces", Kind::Words, "Flat faces of bodies as the profiles: <body number> <face> for each, the face as top, bottom, #N or a query like +x@80").opt().word("faces"),
+            p("ends", Kind::Enum(&["direct", "tangent"]), "How the two ends are joined: direct (default) or tangent (two profiles)").opt().word("ends"),
+            p("start", Kind::Num, "Strength of the tangent at the first profile (default 1)").opt().word("start").range(0.01, 20.0),
+            p("end", Kind::Num, "Strength of the tangent at the second profile (default 1)").opt().word("end").range(0.01, 20.0),
             NAME,
         ],
         true,

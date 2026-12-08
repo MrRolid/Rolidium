@@ -32,6 +32,7 @@ mod bodydims;
 mod boxselect;
 mod busy;
 mod checks;
+mod clipboard;
 mod combinetool;
 mod curvetools;
 mod dock;
@@ -122,6 +123,46 @@ fn plane_name(p: &PlaneDef) -> &'static str {
     } else {
         "?"
     }
+}
+
+/// Where a sketch lies, for the tree: a face of a body (with the name of the body), a base plane, a base plane moved along its normal, or a plane tilted from the nearest base plane.
+fn plane_text(p: &PlaneDef, on_body: Option<&str>) -> String {
+    if let Some(body) = on_body {
+        return trf("on a face of {}", &[body.to_string()]);
+    }
+    let n = p.normal.normalize_or_zero();
+    // the base plane that the plane is nearest to: the axis that its normal is closest to
+    let (axis, name, along) = [
+        (DVec3::Z, "XY", n.z),
+        (DVec3::Y, "XZ", n.y),
+        (DVec3::X, "YZ", n.x),
+    ]
+    .into_iter()
+    .max_by(|a, b| a.2.abs().total_cmp(&b.2.abs()))
+    .unwrap_or((DVec3::Z, "XY", 1.0));
+    if along.abs() > 0.999_999 {
+        let offset = p.origin.dot(axis);
+        return if offset.abs() < 1e-6 {
+            trf("on {}", &[name.to_string()])
+        } else {
+            trf(
+                "on {} moved by {} mm",
+                &[
+                    name.to_string(),
+                    format!(
+                        "{}{}",
+                        if offset > 0.0 { "+" } else { "-" },
+                        fmt_num(offset.abs())
+                    ),
+                ],
+            )
+        };
+    }
+    let tilt = along.abs().clamp(-1.0, 1.0).acos().to_degrees();
+    trf(
+        "on a plane tilted {}° from {}",
+        &[fmt_num((tilt * 10.0).round() / 10.0), name.to_string()],
+    )
 }
 
 /// A number for display: up to three decimals, no trailing zeros.
@@ -274,6 +315,14 @@ pub struct App {
     combine_sent: Option<Command>,
     /// The command to run once the link is removed.
     after_unlink: Option<Command>,
+    /// Why the path of a tangent join cannot be shown (the profiles are too close for their size): said in the panel of the Loft tool.
+    loft_path_note: Option<String>,
+    /// The clipboard of the program (Ctrl+C): bodies to paste, also into another document.
+    clip: Option<clipboard::Clip>,
+    /// The line for the clipboard of the system after Ctrl+C of bodies, put there at the start of the next frame.
+    clip_text: Option<String>,
+    /// A step of copies was sent: the bodies that were there before it (the new ones are marked when it is done).
+    select_copies: Option<Vec<BodyId>>,
     meshes: Arc<Vec<MeshEntry>>,
     scene_radius_cache: (usize, f32),
     meshes_changed: bool,
@@ -811,6 +860,10 @@ impl App {
             combine_ask: None,
             combine_sent: None,
             after_unlink: None,
+            loft_path_note: None,
+            clip: None,
+            clip_text: None,
+            select_copies: None,
             hover_body: None,
             pick_cycle: None,
             revolve: None,
@@ -1190,6 +1243,9 @@ impl App {
                     if let Some(next) = self.after_unlink.take() {
                         self.submit(next);
                     }
+                    if let Some(before) = self.select_copies.take() {
+                        self.copies_made(before);
+                    }
                 }
                 Done::Derived(b) => {
                     let (cmd, link, link_name, body_name) = *b;
@@ -1207,6 +1263,7 @@ impl App {
                     self.mesh_ui.keep_face = None;
                     self.mesh_ui.keep_body = None;
                     self.after_unlink = None;
+                    self.select_copies = None;
                     self.fill_pending = false;
                     self.reselect_blend = None;
                     self.pending = None;
@@ -2964,6 +3021,9 @@ impl App {
 
     #[allow(deprecated)]
     fn handle_keys(&mut self, ctx: &egui::Context, rect: Rect) {
+        if let Some(text) = self.clip_text.take() {
+            ctx.copy_text(text);
+        }
         // the file dialogs read the keyboard themselves
         if self.file_dialog.is_some() || self.export.open {
             return;
@@ -3009,6 +3069,46 @@ impl App {
                     }
                 }
             }
+            // The copies of bodies work while a field of the sizes has the keyboard too (a click on a round face puts the cursor into the field of its diameter): Ctrl+D means nothing to a
+            // field; Ctrl+C in a field that was not typed in copies the marked bodies; Ctrl+V of the line that Ctrl+C of the bodies put into the clipboard of the system pastes the bodies
+            // (the field gets its number back)
+            let (mut duplicate, mut copy, mut paste) = (false, false, false);
+            for ev in &events {
+                match ev {
+                    egui::Event::Key {
+                        key: Key::D,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command => duplicate = true,
+                    egui::Event::Copy if in_dim && self.dim_untouched() => copy = true,
+                    egui::Event::Paste(t)
+                        if in_dim && t.starts_with(clipboard::CLIP_TEXT) && self.clip.is_some() =>
+                    {
+                        paste = true
+                    }
+                    _ => {}
+                }
+            }
+            if duplicate || copy || paste {
+                if paste {
+                    self.dim_restore();
+                }
+                if duplicate || paste {
+                    ctx.memory_mut(|m| m.stop_text_input());
+                    if let Some(id) = ctx.memory(|m| m.focused()) {
+                        ctx.memory_mut(|m| m.surrender_focus(id));
+                    }
+                }
+                if copy {
+                    self.copy_marked(ctx);
+                } else if paste {
+                    self.paste_clip();
+                } else {
+                    self.duplicate(None);
+                }
+                return;
+            }
             for ev in events {
                 if let egui::Event::Key {
                     key,
@@ -3033,6 +3133,10 @@ impl App {
                     modifiers,
                     ..
                 } => self.key_pressed(key, modifiers, rect),
+                // the copy and paste keys of the system (Ctrl+C, Ctrl+V) come as events of their own, not as keys
+                egui::Event::Copy => self.copy_marked(ctx),
+                // bodies are pasted when the clipboard of the system still holds the line of the last Ctrl+C of bodies (a text copied elsewhere since then is not bodies)
+                egui::Event::Paste(t) if t.starts_with(clipboard::CLIP_TEXT) => self.paste_clip(),
                 egui::Event::Text(t) => {
                     for ch in t.chars() {
                         self.typed_char(ch, rect);
@@ -3082,6 +3186,7 @@ impl App {
             Key::Z if modifiers.command => return self.undo(),
             Key::Y if modifiers.command => return self.redo(),
             Key::G if modifiers.command => return self.group_marked(),
+            Key::D if modifiers.command => return self.duplicate(None),
             Key::N if modifiers.command => return self.request(Pending::New),
             Key::O if modifiers.command => return self.request(Pending::OpenDialog),
             Key::S if modifiers.command && modifiers.shift => return self.save_clicked(true),
@@ -3509,6 +3614,14 @@ impl App {
             CtxTarget::Body(body) => {
                 if ui.button(tr("Delete body")).clicked() {
                     chosen = Some((Command::DeleteBody { body }, "Deleted (Ctrl+Z brings it back)"));
+                }
+                let dup = ui.button(tr("Duplicate")).on_hover_text(tr(
+                    "A copy of the body (Ctrl+D); Ctrl+C and Ctrl+V carry a body to another document too",
+                ));
+                self.probe_widget("ctx_duplicate_body", dup.rect);
+                if dup.clicked() {
+                    self.duplicate(Some(body));
+                    ui.close();
                 }
                 let hide = ui.button(tr("Hide"));
                 self.probe_widget("ctx_hide_body", hide.rect);
@@ -6061,6 +6174,7 @@ impl eframe::App for App {
                                 ui.add_space(4.0);
                                 ui.label(egui::RichText::new(tr("Document")).strong());
                                 let mut tree_cmd: Option<(Command, &str)> = None;
+                                let mut tree_dup: Option<BodyId> = None;
                                 egui::CollapsingHeader::new(tr("Bodies"))
                                     .default_open(true)
                                     .show(ui, |ui| {
@@ -6156,6 +6270,12 @@ impl eframe::App for App {
                                                                     Command::DeleteBody { body: b.id },
                                                                     "Deleted (Ctrl+Z brings it back)",
                                                                 ));
+                                                                ui.close();
+                                                            }
+                                                            let dup = ui.button(tr("Duplicate")).on_hover_text(tr("A copy of the body (Ctrl+D); Ctrl+C and Ctrl+V carry a body to another document too"));
+                                                            self.probe_widget("tree_duplicate_body", dup.rect);
+                                                            if dup.clicked() {
+                                                                tree_dup = Some(b.id);
                                                                 ui.close();
                                                             }
                                                             let hide_btn = ui.button(tr(if b.visible {
@@ -6271,10 +6391,14 @@ impl eframe::App for App {
                                                     .iter()
                                                     .find(|r| r.id == s.id)
                                                     .map_or(0, |r| r.regions.len());
-                                                let on = if s.target.is_some() {
-                                                    tr("on a face")
-                                                } else {
-                                                    trf("on {}", &[plane_name(&s.plane).to_string()])
+                                                let body_name = s
+                                                    .target
+                                                    .and_then(|b| self.doc.body(b))
+                                                    .map(|b| b.name.clone());
+                                                let on = match (s.target, &body_name) {
+                                                    // the body of the face is gone: the sketch is still where the face was
+                                                    (Some(_), None) => tr("on a face"),
+                                                    _ => plane_text(&s.plane, body_name.as_deref()),
                                                 };
                                                 let t = trf(
                                                     "{}  ({} shapes, {} regions, {})",
@@ -6405,6 +6529,9 @@ impl eframe::App for App {
                                         }
                                     });
                                 self.checks_ui(ui);
+                                if let Some(b) = tree_dup {
+                                    self.duplicate(Some(b));
+                                }
                                 if let Some((cmd, text)) = tree_cmd {
                                     self.run_doc_command(cmd, text);
                                 }
@@ -7048,6 +7175,39 @@ fn scene_bounds(meshes: &[MeshEntry], lo: &mut Vec3, hi: &mut Vec3) {
 
 #[cfg(test)]
 mod marks_tests {
+    #[test]
+    fn the_plane_of_a_sketch_is_described_for_the_tree() {
+        crate::i18n::set_language("en");
+        let plane = |origin: DVec3, normal: DVec3| PlaneDef {
+            origin,
+            normal,
+            x_dir: if normal.cross(DVec3::X).length() > 0.1 {
+                DVec3::X
+            } else {
+                DVec3::Y
+            },
+        };
+        assert_eq!(plane_text(&plane(DVec3::ZERO, DVec3::Z), None), "on XY");
+        assert_eq!(
+            plane_text(&plane(DVec3::new(3.0, 4.0, 12.5), DVec3::Z), None),
+            "on XY moved by +12.5 mm"
+        );
+        assert_eq!(
+            plane_text(&plane(DVec3::new(0.0, -7.0, 0.0), DVec3::Y), None),
+            "on XZ moved by -7 mm"
+        );
+        assert_eq!(plane_text(&plane(DVec3::ZERO, -DVec3::X), None), "on YZ");
+        let tilted = DVec3::new(0.0, (30f64).to_radians().sin(), (30f64).to_radians().cos());
+        assert_eq!(
+            plane_text(&plane(DVec3::ZERO, tilted), None),
+            "on a plane tilted 30° from XY"
+        );
+        assert_eq!(
+            plane_text(&plane(DVec3::ZERO, DVec3::Z), Some("Tube")),
+            "on a face of Tube"
+        );
+    }
+
     use super::*;
 
     #[test]

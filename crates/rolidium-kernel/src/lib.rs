@@ -11,6 +11,7 @@
 //! * shapes are immutable, so a failed operation can never damage its inputs.
 
 mod blend;
+mod diameter;
 mod feature;
 mod frustum;
 pub mod journal;
@@ -58,9 +59,29 @@ const BASE_THIN_RATIO: f64 = 0.3;
 pub use looptool::{LoopEdge, LoopError, PlanarLoop};
 pub use measure::{measure, Angle, Elem, Measurement};
 pub use mesh::{EdgePolyline, Mesh, Topology};
+/// A pattern with `{}` for its values, filled in (the messages that the program translates by their pattern).
+pub fn fill_pattern(pattern: &str, values: &[String]) -> String {
+    let mut out = String::new();
+    let mut parts = pattern.split("{}");
+    if let Some(first) = parts.next() {
+        out.push_str(first);
+    }
+    for (i, part) in parts.enumerate() {
+        out.push_str(values.get(i).map_or("", |v| v.as_str()));
+        out.push_str(part);
+    }
+    out
+}
+
+/// A length in millimetres with at most two decimals and no zeros at the end.
+pub fn short_mm(v: f64) -> String {
+    let t = format!("{v:.2}");
+    t.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 pub use ops::{
-    BlendCombo, BlendGroup, BlendInput, ConeInfo, CylinderInfo, EdgeSpec, FaceSpec, LoftInput, Profile,
-    ProfileSegment, SectionCurve, SurfaceSpec,
+    BlendCombo, BlendGroup, BlendInput, ConeInfo, CylinderInfo, EdgeSpec, FaceSpec, JoinMade, LoftInput,
+    LoftJoin, Profile, ProfileSegment, SectionCurve, SurfaceSpec, HOLES_DIFFER, LOFT_TOO_SHARP,
 };
 pub use sweep::{
     estimated_sweep_seconds, polyline_segments, HelixDef, Path, PathSeg, PathSource, SweepOptions,
@@ -71,6 +92,12 @@ use cxx::SharedPtr;
 use occt::ffi as native;
 
 /// Errors from kernel operations. The `Display` text is meant to be shown to users.
+/// The messages of an invalid result whose fault is known.
+pub const NOTHING_LEFT: &str = "The operation would leave nothing of the body, so it was not applied";
+pub const NOT_CLOSED: &str = "The operation produced a body whose surface is not closed (a face is missing or does not meet its neighbour), so it was not applied";
+pub const CUTS_ITSELF: &str = "The operation produced a body with a face that cuts through itself (the shape folds over itself here: a smaller distance or radius may work), so it was not applied";
+pub const TURNED: &str = "The operation produced a body that is turned inside out at a face (the shape passes through itself here: a smaller distance may work), so it was not applied";
+
 #[derive(Debug, thiserror::Error)]
 pub enum KernelError {
     #[error("{0}")]
@@ -81,6 +108,9 @@ pub enum KernelError {
     ZeroDistance,
     #[error("The operation produced an invalid solid, so it was not applied")]
     InvalidResult,
+    /// An invalid result whose fault is known (`Solid::validated`): nothing is left, the surface is open, a face cuts through itself, a face is turned the wrong way.
+    #[error("{0}")]
+    InvalidBecause(&'static str),
     #[error("The operation would split the body into several pieces, so it was not applied")]
     SplitResult,
     #[error("{0}")]
@@ -649,7 +679,14 @@ impl Solid {
             return Err(KernelError::SplitResult);
         }
         if !native::check_shape(&self.shape) || native::solid_count(&self.shape) != 1 {
-            return Err(KernelError::InvalidResult);
+            // what is wrong with it, where the check of the kernel says it
+            return Err(match native::check_reason(&self.shape) {
+                1 => KernelError::InvalidBecause(NOTHING_LEFT),
+                2 => KernelError::InvalidBecause(NOT_CLOSED),
+                3 => KernelError::InvalidBecause(CUTS_ITSELF),
+                4 => KernelError::InvalidBecause(TURNED),
+                _ => KernelError::InvalidResult,
+            });
         }
         Ok(self)
     }

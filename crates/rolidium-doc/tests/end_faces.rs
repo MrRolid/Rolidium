@@ -49,6 +49,7 @@ fn frustum_doc() -> (Document, BodyId, (SketchId, u32), (SketchId, u32)) {
                 ],
                 ruled: true,
                 mode: PatternMode::New,
+                join: Default::default(),
             },
             sources: Vec::new(),
             name: String::new(),

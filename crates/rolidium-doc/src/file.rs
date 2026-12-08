@@ -391,8 +391,13 @@ fn link_json(l: &crate::Link) -> Value {
             profiles,
             ruled,
             mode: m,
+            join,
         } => {
             j.insert("type".into(), json!("loft"));
+            // the tangent join is written only when it is chosen: a file without it is read by the versions before it
+            if let rolidium_kernel::LoftJoin::Tangent { start, end } = join {
+                j.insert("tangent".into(), json!([start, end]));
+            }
             mode(m, &mut j);
             j.insert(
                 "profiles".into(),
@@ -681,6 +686,13 @@ fn link_from(
                 .collect::<Result<_, _>>()?,
             ruled: j["ruled"].as_bool().unwrap_or(false),
             mode: mode()?,
+            join: match j.get("tangent").and_then(|t| t.as_array()) {
+                Some(t) if t.len() == 2 => rolidium_kernel::LoftJoin::Tangent {
+                    start: t[0].as_f64().unwrap_or(1.0),
+                    end: t[1].as_f64().unwrap_or(1.0),
+                },
+                _ => rolidium_kernel::LoftJoin::Direct,
+            },
         },
         Some("shell") => LinkKind::Shell(crate::ShellParams {
             target: j["target"]
@@ -787,8 +799,11 @@ fn link_from(
         stamp: 0,
         fill,
         produced: None,
+        anchors: Vec::new(),
         after: Vec::new(),
     };
+    // the faces that are profiles of the link, as the bodies of the file have them (the link was calculated with them)
+    link.anchors = crate::links::face_anchors(bodies, &link.kind);
     if link.kind.works_in_place() {
         // the body in the file is what the link made
         link.produced = link

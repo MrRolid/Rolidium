@@ -2190,6 +2190,157 @@ std::shared_ptr<Shape> sweep_face(const Shape& face, const Shape& path, bool fix
     });
 }
 
+// ---- a join of two flat profiles that leaves each of them square to its plane ----
+
+static TopoDS_Face flat_face_of(const Shape& face) {
+    if (face.s.ShapeType() == TopAbs_FACE) return TopoDS::Face(face.s);
+    TopExp_Explorer ex(face.s, TopAbs_FACE);
+    if (!ex.More()) fail("a profile is not a face");
+    return TopoDS::Face(ex.Current());
+}
+
+// The middle of a flat face (the centre of its area), its normal as the face is turned, its area, how far its outline reaches from the middle, and the number of its holes: 9 numbers.
+rust::Vec<double> face_frame(const Shape& face) {
+    return guarded("face_frame", [&] {
+        TopoDS_Face f = flat_face_of(face);
+        BRepAdaptor_Surface sf(f);
+        if (sf.GetType() != GeomAbs_Plane) fail("a profile is not flat");
+        GProp_GProps props;
+        BRepGProp::SurfaceProperties(f, props);
+        gp_Pnt c = props.CentreOfMass();
+        gp_Dir n = sf.Plane().Axis().Direction();
+        if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+        double reach = 0.0;
+        TopoDS_Wire outer = BRepTools::OuterWire(f);
+        for (TopExp_Explorer ex(outer, TopAbs_EDGE); ex.More(); ex.Next()) {
+            BRepAdaptor_Curve cu(TopoDS::Edge(ex.Current()));
+            for (int i = 0; i <= 16; ++i) {
+                double t = cu.FirstParameter() + (cu.LastParameter() - cu.FirstParameter()) * i / 16.0;
+                reach = std::max(reach, cu.Value(t).Distance(c));
+            }
+        }
+        int holes = 0;
+        for (TopExp_Explorer ex(f, TopAbs_WIRE); ex.More(); ex.Next()) {
+            if (!ex.Current().IsSame(outer)) holes++;
+        }
+        rust::Vec<double> out;
+        for (double v : {c.X(), c.Y(), c.Z(), n.X(), n.Y(), n.Z(), props.Mass(), reach, (double)holes}) out.push_back(v);
+        return out;
+    });
+}
+
+// Whether the flat face `a`, turned by `angle` round the axis, lies on the flat face `b`: the outlines and the holes of the two are the same curves in space.
+bool face_matches_turned(const Shape& a, const Shape& b, std::array<double, 3> p, std::array<double, 3> d, double angle) {
+    try {
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        TopoDS_Face fa = flat_face_of(a), fb = flat_face_of(b);
+        gp_Trsf rot;
+        rot.SetRotation(gp_Ax1(gp_Pnt(p[0], p[1], p[2]), gp_Dir(d[0], d[1], d[2])), angle);
+        BRep_Builder bb;
+        TopoDS_Compound wb;
+        bb.MakeCompound(wb);
+        int nb = 0, na = 0;
+        for (TopExp_Explorer ex(fb, TopAbs_WIRE); ex.More(); ex.Next()) { bb.Add(wb, ex.Current()); nb++; }
+        Bnd_Box box;
+        BRepBndLib::Add(fb, box);
+        const double tol = 1e-6 * std::sqrt(box.SquareExtent()) + 1e-7;
+        for (TopExp_Explorer ew(fa, TopAbs_WIRE); ew.More(); ew.Next()) {
+            na++;
+            for (TopExp_Explorer ex(ew.Current(), TopAbs_EDGE); ex.More(); ex.Next()) {
+                BRepAdaptor_Curve cu(TopoDS::Edge(ex.Current()));
+                for (int i = 0; i < 12; ++i) {
+                    double t = cu.FirstParameter() + (cu.LastParameter() - cu.FirstParameter()) * (i + 0.5) / 12.0;
+                    gp_Pnt q = cu.Value(t).Transformed(rot);
+                    BRepExtrema_DistShapeShape dist(BRepBuilderAPI_MakeVertex(q).Vertex(), wb);
+                    if (!dist.IsDone() || dist.Value() > tol) return false;
+                }
+            }
+        }
+        return na == nb;
+    } catch (...) {
+        return false;
+    }
+}
+
+// A body from the flat face `a` to the flat face `b` along a path (a Bezier curve of four poles that leaves `a` and arrives at `b` square to them): the outline changes smoothly from the one to the
+// other along the path. The holes of the faces are joined the same way and taken out.
+std::shared_ptr<Shape> loft_along(const Shape& a, const Shape& b, rust::Slice<const double> poles) {
+    return guarded("loft_along", [&] {
+        check_cancelled();
+        if (poles.size() != 12) fail("the path needs four poles");
+        TopoDS_Face fa = flat_face_of(a), fb = flat_face_of(b);
+        TColgp_Array1OfPnt pp(1, 4);
+        for (int i = 0; i < 4; ++i) pp.SetValue(i + 1, gp_Pnt(poles[3 * i], poles[3 * i + 1], poles[3 * i + 2]));
+        Handle(Geom_BezierCurve) curve = new Geom_BezierCurve(pp);
+        BRepBuilderAPI_MakeEdge me(curve);
+        if (!me.IsDone()) fail("the path between the profiles cannot be built");
+        TopoDS_Wire spine = BRepBuilderAPI_MakeWire(me.Edge()).Wire();
+        TopoDS_Vertex v0, v1;
+        TopExp::Vertices(spine, v0, v1);
+        gp_Vec t0(pp(1), pp(2)), t1(pp(3), pp(4));
+        // both outlines run the same way round the path
+        auto turned = [](const TopoDS_Face& f, const TopoDS_Wire& w, const gp_Vec& along) {
+            BRepAdaptor_Surface sf(f);
+            gp_Dir n = sf.Plane().Axis().Direction();
+            if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+            TopoDS_Wire out = w;
+            if (gp_Vec(n).Dot(along) < 0) out.Reverse();
+            return out;
+        };
+        auto wires = [](const TopoDS_Face& f) {
+            std::vector<TopoDS_Wire> v;
+            TopoDS_Wire outer = BRepTools::OuterWire(f);
+            v.push_back(outer);
+            for (TopExp_Explorer ex(f, TopAbs_WIRE); ex.More(); ex.Next()) {
+                TopoDS_Wire w = TopoDS::Wire(ex.Current());
+                if (!w.IsSame(outer)) v.push_back(w);
+            }
+            return v;
+        };
+        std::vector<TopoDS_Wire> wa = wires(fa), wb = wires(fb);
+        if (wa.size() != wb.size()) fail("all profiles must have the same number of holes");
+        // the holes of the two faces are paired by their places (the nearest middles)
+        auto middle = [](const TopoDS_Wire& w) {
+            GProp_GProps g;
+            BRepGProp::LinearProperties(w, g);
+            return g.CentreOfMass();
+        };
+        auto pipe = [&](const TopoDS_Wire& first, const TopoDS_Wire& last) {
+            BRepOffsetAPI_MakePipeShell mk(spine);
+            mk.SetMode(Standard_False);
+            mk.Add(turned(fa, first, t0), v0, Standard_False, Standard_False);
+            mk.Add(turned(fb, last, t1), v1, Standard_False, Standard_False);
+            {
+                StageTimer st("pipe shell");
+                mk.Build(progress());
+            }
+            check_cancelled();
+            if (!mk.IsDone()) fail("the profiles cannot be joined along this path (the path may turn too sharply for the profiles)");
+            if (!mk.MakeSolid()) fail("the joined surface cannot be closed into a solid");
+            return mk.Shape();
+        };
+        TopoDS_Shape result = pipe(wa[0], wb[0]);
+        // where a profile leaves its face, in the frame of the path: the hole of `b` that belongs to a hole of `a` is the one at the same place relative to the middle of the outline
+        gp_Pnt ca = middle(wa[0]), cb = middle(wb[0]);
+        std::vector<bool> used(wb.size(), false);
+        for (size_t k = 1; k < wa.size(); ++k) {
+            gp_Vec off(ca, middle(wa[k]));
+            size_t best = 0;
+            double bd = 1e300;
+            for (size_t j = 1; j < wb.size(); ++j) {
+                if (used[j]) continue;
+                double dd = std::fabs(gp_Vec(cb, middle(wb[j])).Magnitude() - off.Magnitude());
+                if (dd < bd) { bd = dd; best = j; }
+            }
+            if (best == 0) fail("all profiles must have the same number of holes");
+            used[best] = true;
+            TopoDS_Shape hole = pipe(wa[k], wb[best]);
+            result = cut_cancellable(result, hole, "the inner contours could not be subtracted");
+        }
+        return wrap(first_solid(result));
+    });
+}
+
 std::unique_ptr<Sewer> new_sewer(double tol) { return std::make_unique<Sewer>(tol); }
 
 void sewer_add(Sewer& sw, const Shape& sh) {
@@ -2408,6 +2559,55 @@ rust::Vec<double> shape_distance(const Shape& a, std::array<uint32_t, 2> ka, std
         for (double v : {p1.X(), p1.Y(), p1.Z(), p2.X(), p2.Y(), p2.Z()}) out.push_back(v);
         return out;
     });
+}
+
+// Why a shape is not a valid solid, as a number for the message: 0 nothing is wrong, 1 nothing is left (no solid), 2 the surface is not closed, 3 a face or its outline cuts through itself,
+// 4 a face is turned the wrong way (a body inside out), 5 something else.
+int32_t check_reason(const Shape& sh) {
+    try {
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        if (sh.s.IsNull()) return 1;
+        int solids = 0;
+        for (TopExp_Explorer ex(sh.s, TopAbs_SOLID); ex.More(); ex.Next()) solids++;
+        if (solids == 0) return 1;
+        BRepCheck_Analyzer an(sh.s, /*GeomControls=*/false, /*isParallel=*/true);
+        if (an.IsValid()) return 0;
+        bool open = false, cuts = false, turned = false;
+        const TopAbs_ShapeEnum kinds[] = {TopAbs_EDGE, TopAbs_WIRE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID};
+        for (TopAbs_ShapeEnum kind : kinds) {
+            TopTools_IndexedMapOfShape m;
+            TopExp::MapShapes(sh.s, kind, m);
+            for (int i = 1; i <= m.Extent(); ++i) {
+                Handle(BRepCheck_Result) r = an.Result(m(i));
+                if (r.IsNull()) continue;
+                for (BRepCheck_ListOfStatus::Iterator it(r->Status()); it.More(); it.Next()) {
+                    switch (it.Value()) {
+                        case BRepCheck_NotClosed:
+                        case BRepCheck_NotConnected:
+                        case BRepCheck_FreeEdge:
+                            open = true;
+                            break;
+                        case BRepCheck_SelfIntersectingWire:
+                        case BRepCheck_IntersectingWires:
+                        case BRepCheck_InvalidMultiConnexity:
+                            cuts = true;
+                            break;
+                        case BRepCheck_BadOrientation:
+                        case BRepCheck_BadOrientationOfSubshape:
+                        case BRepCheck_UnorientableShape:
+                        case BRepCheck_EnclosedRegion:
+                            turned = true;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            }
+        }
+        return cuts ? 3 : open ? 2 : turned ? 4 : 5;
+    } catch (...) {
+        return 5;
+    }
 }
 
 bool check_shape(const Shape& sh) {

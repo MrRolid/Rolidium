@@ -140,6 +140,8 @@ pub enum LinkKind {
         profiles: Vec<LoftRef>,
         ruled: bool,
         mode: PatternMode,
+        /// How the two ends are joined (remembered: the link is calculated the same way when its tubes change).
+        join: rolidium_kernel::LoftJoin,
     },
     /// The body made hollow (see `bodyfeat`): it works on the body `target`, whose solid before the shell is the `base` of the link.
     Shell(ShellParams),
@@ -230,6 +232,9 @@ pub struct Link {
     pub fill: Option<FillRule>,
     /// For a shell or a text: the solid this link made last (kept alive, so that it can be told whether another link changed the body since).
     pub produced: Option<Solid>,
+    /// For a loft or a sweep whose profile is a face of a body: what that face is and where it lies, as it was at the last good calculation. The numbers of the faces of a body change with every
+    /// operation on it (the outside of a tube gets another diameter): the face is found again by this before the link is calculated (not saved: made again from the bodies of the file).
+    pub anchors: Vec<(BodyId, rolidium_kernel::FaceId, bodyfeat::FaceAnchor)>,
     /// For a link that works on one body (it is the `target`): the material that was added to the body by hand (`true`) or taken out of it (`false`) after the link
     /// had made it, as the tools of those operations, in order. Every calculation of the link does them again, so that posts put into a hollow box stay when
     /// the thickness of the wall changes (D89).
@@ -546,7 +551,12 @@ fn calculate_generated(st: &State, link: &Link) -> Result<Outcome, DocError> {
         return calculate_in_place(st, link);
     }
     let made = match &link.kind {
-        LinkKind::Loft { profiles, ruled, .. } => generate::loft(&at, profiles, *ruled)?,
+        LinkKind::Loft {
+            profiles,
+            ruled,
+            join,
+            ..
+        } => generate::loft(&at, profiles, *ruled, *join)?,
         LinkKind::Sweep {
             profile,
             path,
@@ -1001,10 +1011,12 @@ pub(crate) fn create_with(
         stamp: 0,
         fill,
         produced: None,
+        anchors: Vec::new(),
         after: Vec::new(),
     };
     let out = calculate(st, &link)?;
     apply(st, &mut link, out, next);
+    link.anchors = face_anchors(&st.bodies, &link.kind);
     link.stamp = stamp_of(st, &link);
     // the sketches a loft or a sweep was made from are its sources: they are hidden, the link keeps them (Delete link shows them again)
     for sk in generate::deps(&link.kind).sketches {
@@ -1227,6 +1239,7 @@ pub(crate) fn refresh(st: &mut State, next: &mut u64) -> Vec<String> {
         match followed {
             Ok(out) => {
                 apply(st, &mut link, out, next);
+                link.anchors = face_anchors(&st.bodies, &link.kind);
                 if !link.warnings.is_empty() {
                     notes.push(format!("{}: {}", link.name, link.warnings.join("; ")));
                 }
@@ -1720,7 +1733,64 @@ pub(crate) fn rect_of_rule(st: &State, base: Option<&Solid>, r: &RectRef) -> Res
 }
 
 /// Places the source of a link with a [`FillRule`] and makes the pattern again from the rectangle as it is now.
+/// What the faces of bodies that a loft or a sweep takes as its profiles are, and where they lie now.
+pub(crate) fn face_anchors(
+    bodies: &[Body],
+    kind: &LinkKind,
+) -> Vec<(BodyId, rolidium_kernel::FaceId, bodyfeat::FaceAnchor)> {
+    let refs: Vec<&LoftRef> = match kind {
+        LinkKind::Loft { profiles, .. } => profiles.iter().collect(),
+        LinkKind::Sweep { profile, .. } => vec![profile],
+        _ => Vec::new(),
+    };
+    refs.into_iter()
+        .filter_map(|r| match r {
+            LoftRef::Face { body, face } => {
+                let b = bodies.iter().find(|b| b.id == *body)?;
+                bodyfeat::FaceAnchor::of(&b.solid, *face)
+                    .ok()
+                    .map(|a| (*body, *face, a))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The faces of bodies that are profiles of the link are found again on the bodies as they are now (their numbers change with every operation on the body).
+fn follow_faces(st: &State, link: &mut Link) {
+    if link.anchors.is_empty() {
+        return;
+    }
+    let anchors = link.anchors.clone();
+    let found = |r: &mut LoftRef| {
+        let LoftRef::Face { body, face } = r else { return };
+        let Some((_, _, anchor)) = anchors.iter().find(|a| a.0 == *body && a.1 == *face) else {
+            return;
+        };
+        let Some(b) = st.bodies.iter().find(|b| b.id == *body) else {
+            return;
+        };
+        // the same number is still the same face: nothing to do
+        if bodyfeat::FaceAnchor::of(&b.solid, *face).is_ok_and(|now| {
+            now.kind == anchor.kind
+                && now.normal.dot(anchor.normal) > 0.9999
+                && (now.origin - anchor.origin).dot(anchor.normal).abs() < 1e-3
+        }) {
+            return;
+        }
+        if let Some(f) = anchor.find(&b.solid) {
+            *face = f;
+        }
+    };
+    match &mut link.kind {
+        LinkKind::Loft { profiles, .. } => profiles.iter_mut().for_each(found),
+        LinkKind::Sweep { profile, .. } => found(profile),
+        _ => {}
+    }
+}
+
 pub(crate) fn follow(st: &mut State, link: &mut Link) -> Result<(), DocError> {
+    follow_faces(st, link);
     // a pattern along a curve that is kept: the polyline is read from the curve again
     if let LinkKind::Path(p, m) = &link.kind {
         if let Some(src) = &p.source {

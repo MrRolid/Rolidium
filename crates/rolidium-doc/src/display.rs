@@ -447,6 +447,37 @@ impl MeshCache {
                     .is_none_or(|c| c.solid.shape_id() != b.2.shape_id())
             })
             .collect();
+        // a body that is the very solid of another one (a copy that was not moved yet): its display is the one of that body, nothing is made
+        let mut shared: Vec<(BodyId, Cached)> = Vec::new();
+        let todo: Vec<&BodyInput> = todo
+            .into_iter()
+            .filter(|b| {
+                let same = self
+                    .map
+                    .values()
+                    .find(|c| c.solid.shape_id() == b.2.shape_id())
+                    .map(|c| {
+                        let mut entry = c.entry.clone();
+                        entry.id = b.0;
+                        // its own number: the triangles are shared, the buffers of the graphics card and the caches of the picking are per body
+                        entry.stamp = next_stamp();
+                        Cached {
+                            solid: b.2.clone(),
+                            entry,
+                        }
+                    });
+                match same {
+                    Some(c) => {
+                        shared.push((b.0, c));
+                        false
+                    }
+                    None => true,
+                }
+            })
+            .collect();
+        for (id, c) in shared {
+            self.map.insert(id, c);
+        }
         self.last_made = todo.len();
         let made = if self.serial {
             todo.iter().map(|b| mesh_entry(b)).collect::<Vec<_>>()

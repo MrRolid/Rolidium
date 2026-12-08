@@ -595,6 +595,9 @@ def big_mesh_perf(stl, label, edit=False, cancel=False):
 
         wait_for(lambda q: not q["busy"] and q["mesh_job"] is None, "the program is idle before the pull", 900)
         for _ in range(5):
+            # Esc first: a click of the picks before may have left the keyboard in a field of the panel, where the letter would be typed
+            key("Escape")
+            state(lambda q: False, 1.0)
             key("p")
             if state(lambda q: q["tool"] == "Pull", 60):
                 break
@@ -603,10 +606,11 @@ def big_mesh_perf(stl, label, edit=False, cancel=False):
         for _ in range(5):
             x, y = steady("top")
             click(x, y)
-            taken = state(lambda q: len(q["selection"]) == 1 and q["extra"]["pull_active"], 300)
+            # the wall is selected in the Pull tool (the pull itself starts with the first digit or with a drag)
+            taken = state(lambda q: len(q["selection"]) == 1 and q["tool"] == "Pull" and not q["busy"], 300)
             if taken:
                 break
-        check(taken is not None, "the top wall is taken by the Pull tool")
+        check(taken is not None, "the top wall is selected in the Pull tool")
         wait_for(lambda q: not q["busy"], "the program is idle", 240)
         # the state of the program says when a key arrived, not the clock: on a loaded machine a frame of two million triangles takes seconds, and a key that is sent before the tool
         # takes the keyboard is lost (the pull then ended with "zero distance")

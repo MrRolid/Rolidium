@@ -1319,9 +1319,8 @@ impl Runner {
                     o => return Err(format!("unknown loft type '{o}'")),
                 };
                 let mode = match w.get(2).copied() {
-                    None | Some("new") | Some("sketches") | Some("regions") => {
-                        rolidium_doc::LoftMode::NewBody
-                    }
+                    None | Some("new") | Some("sketches") | Some("regions") | Some("faces")
+                    | Some("ends") | Some("start") | Some("end") => rolidium_doc::LoftMode::NewBody,
                     Some("add") => rolidium_doc::LoftMode::Add,
                     Some("cut") => rolidium_doc::LoftMode::Cut,
                     Some(o) => return Err(format!("unknown mode '{o}'")),
@@ -1340,47 +1339,106 @@ impl Runner {
                 };
                 let chosen = ints_after("sketches");
                 let region_labels = ints_after("regions");
-                let profiles: Vec<rolidium_doc::LoftRef> = match chosen {
-                    None => self
-                        .doc
-                        .sketches()
-                        .iter()
-                        .map(|s| rolidium_doc::LoftRef::Region {
-                            sketch: s.id,
-                            region: 0,
-                        })
-                        .collect(),
-                    Some(list) => {
-                        if list.len() < 2 {
-                            return Err("a loft needs at least two sketches".into());
-                        }
-                        if region_labels.as_ref().is_some_and(|r| r.len() != list.len()) {
-                            return Err("'regions' needs one region for each of the sketches".into());
-                        }
+                // `ends tangent [start s] [end e]`: the join leaves each of the two profiles square to its plane
+                let after = |word: &str| {
+                    w.iter()
+                        .position(|t| *t == word)
+                        .and_then(|i| w.get(i + 1))
+                        .copied()
+                };
+                let strength = |word: &str| -> Result<f64, String> {
+                    match after(word) {
+                        None => Ok(1.0),
+                        Some(t) => t.parse::<f64>().map_err(|_| {
+                            format!(
+                                "'{t}' is not a number (the strength of a tangent, 1 is the natural amount)"
+                            )
+                        }),
+                    }
+                };
+                let join = match after("ends") {
+                    None | Some("direct") => rolidium_doc::LoftJoin::Direct,
+                    Some("tangent") => rolidium_doc::LoftJoin::Tangent {
+                        start: strength("start")?,
+                        end: strength("end")?,
+                    },
+                    Some(o) => return Err(format!("unknown way of joining '{o}': direct or tangent")),
+                };
+                // `faces <body> <face> <body> <face> ...`: flat faces of bodies as the profiles (the ends of two tubes), each a body number and a face selector
+                let face_profiles: Option<Vec<rolidium_doc::LoftRef>> = match w
+                    .iter()
+                    .position(|t| *t == "faces")
+                {
+                    None => None,
+                    Some(i) => {
+                        let stop = ["ends", "start", "end", "name", "sketches", "regions"];
                         let mut out = Vec::new();
-                        for (k, n) in list.iter().enumerate() {
-                            let sk = self.doc.sketches().get(n.wrapping_sub(1)).ok_or_else(|| {
-                                format!(
-                                    "there is no sketch {n}; the document has {} sketch(es)",
-                                    self.doc.sketches().len()
-                                )
+                        let mut j = i + 1;
+                        while let (Some(b), Some(f)) = (w.get(j), w.get(j + 1)) {
+                            if stop.contains(b) {
+                                break;
+                            }
+                            let n: usize = b.parse().map_err(|_| {
+                                format!("'{b}' is not the number of a body (faces <body> <face> ...)")
                             })?;
-                            let (sid, all) = (sk.id, sk.sketch.regions());
-                            let region = match &region_labels {
-                                None => 0,
-                                Some(r) if self.stable_regions => {
-                                    let listed = self.region_labels.sync(sid, &all);
-                                    listed
-                                        .iter()
-                                        .find(|x| x.label == r[k])
-                                        .map(|x| x.index)
-                                        .ok_or_else(|| format!("sketch {n} has no region {}", r[k]))?
-                                }
-                                Some(r) => r[k],
-                            };
-                            out.push(rolidium_doc::LoftRef::Region { sketch: sid, region });
+                            let id = self.body_by_number(n)?;
+                            let face = select_face(&self.doc.body(id).ok_or("the body is gone")?.solid, f)?;
+                            out.push(rolidium_doc::LoftRef::Face { body: id, face });
+                            j += 2;
                         }
-                        out
+                        if out.len() < 2 {
+                            return Err(
+                                "'faces' needs at least two faces: a body number and a face for each".into(),
+                            );
+                        }
+                        Some(out)
+                    }
+                };
+                let profiles: Vec<rolidium_doc::LoftRef> = if let Some(f) = face_profiles {
+                    f
+                } else {
+                    match chosen {
+                        None => self
+                            .doc
+                            .sketches()
+                            .iter()
+                            .map(|s| rolidium_doc::LoftRef::Region {
+                                sketch: s.id,
+                                region: 0,
+                            })
+                            .collect(),
+                        Some(list) => {
+                            if list.len() < 2 {
+                                return Err("a loft needs at least two sketches".into());
+                            }
+                            if region_labels.as_ref().is_some_and(|r| r.len() != list.len()) {
+                                return Err("'regions' needs one region for each of the sketches".into());
+                            }
+                            let mut out = Vec::new();
+                            for (k, n) in list.iter().enumerate() {
+                                let sk = self.doc.sketches().get(n.wrapping_sub(1)).ok_or_else(|| {
+                                    format!(
+                                        "there is no sketch {n}; the document has {} sketch(es)",
+                                        self.doc.sketches().len()
+                                    )
+                                })?;
+                                let (sid, all) = (sk.id, sk.sketch.regions());
+                                let region = match &region_labels {
+                                    None => 0,
+                                    Some(r) if self.stable_regions => {
+                                        let listed = self.region_labels.sync(sid, &all);
+                                        listed
+                                            .iter()
+                                            .find(|x| x.label == r[k])
+                                            .map(|x| x.index)
+                                            .ok_or_else(|| format!("sketch {n} has no region {}", r[k]))?
+                                    }
+                                    Some(r) => r[k],
+                                };
+                                out.push(rolidium_doc::LoftRef::Region { sketch: sid, region });
+                            }
+                            out
+                        }
                     }
                 };
                 self.doc
@@ -1388,6 +1446,7 @@ impl Runner {
                         profiles,
                         ruled,
                         mode,
+                        join,
                     })
                     .map_err(|e| e.to_string())?;
                 let vol: f64 = self
@@ -1900,6 +1959,94 @@ impl Runner {
                 self.say(format!(
                     "pull-region {region} {d}: {ms:.1} ms, total volume {vol:.3} mm3, {} body(ies)",
                     self.doc.bodies().len()
+                ));
+            }
+            "duplicate" => {
+                // duplicate [count n] [dx a] [dy b] [dz c] [axis x|y|z] [angle d] [pivot x y z]
+                let ids = self.scope_bodies()?;
+                let word = |name: &str| w.iter().position(|t| *t == name);
+                let value = |name: &str| -> Result<f64, String> {
+                    match word(name) {
+                        Some(i) => num(i + 1),
+                        None => Ok(0.0),
+                    }
+                };
+                let count = match word("count") {
+                    Some(i) => num(i + 1)?.round().max(1.0) as usize,
+                    None => 1,
+                };
+                let shift = DVec3::new(value("dx")?, value("dy")?, value("dz")?);
+                let angle = value("angle")?.to_radians();
+                let axis = match word("axis").and_then(|i| w.get(i + 1)).copied() {
+                    None => DVec3::Z,
+                    Some("x") => DVec3::X,
+                    Some("y") => DVec3::Y,
+                    Some("z") => DVec3::Z,
+                    Some(o) => return Err(format!("unknown axis '{o}'")),
+                };
+                let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+                for id in &ids {
+                    let p = self
+                        .doc
+                        .body(*id)
+                        .ok_or("the body is gone")?
+                        .solid
+                        .props()
+                        .map_err(|e| e.to_string())?;
+                    lo = lo.min(p.min);
+                    hi = hi.max(p.max);
+                }
+                let pivot = match word("pivot") {
+                    Some(i) => DVec3::new(num(i + 1)?, num(i + 2)?, num(i + 3)?),
+                    None => (lo + hi) * 0.5,
+                };
+                let before: Vec<BodyId> = self.doc.bodies().iter().map(|b| b.id).collect();
+                let originals = self.doc.copies_of(&ids);
+                let mut copies = Vec::new();
+                for k in 1..=count {
+                    for o in &originals {
+                        let mut c = o.clone();
+                        c.translation = shift * k as f64;
+                        c.pivot = pivot;
+                        c.axis = axis;
+                        c.angle = angle * k as f64;
+                        copies.push(c);
+                    }
+                }
+                let t0 = std::time::Instant::now();
+                self.doc
+                    .apply(Command::AddCopies { copies, group: None })
+                    .map_err(|e| e.to_string())?;
+                let ms = t0.elapsed().as_secs_f64() * 1e3;
+                self.sync_numbers();
+                let made: Vec<BodyId> = self
+                    .doc
+                    .bodies()
+                    .iter()
+                    .map(|b| b.id)
+                    .filter(|id| !before.contains(id))
+                    .collect();
+                let mut rows = Vec::new();
+                for id in made.iter().take(12) {
+                    let b = self.doc.body(*id).ok_or("the body is gone")?;
+                    let p = b.solid.props().map_err(|e| e.to_string())?;
+                    rows.push(format!(
+                        "body {} '{}' box {:.3} {:.3} {:.3} .. {:.3} {:.3} {:.3}",
+                        self.body_label(*id),
+                        b.name,
+                        p.min.x,
+                        p.min.y,
+                        p.min.z,
+                        p.max.x,
+                        p.max.y,
+                        p.max.z
+                    ));
+                }
+                self.say(format!(
+                    "duplicate: {} copies made in {ms:.1} ms: {}{}",
+                    made.len(),
+                    rows.join("; "),
+                    if made.len() > rows.len() { "; ..." } else { "" }
                 ));
             }
             "move" | "rotate" => {

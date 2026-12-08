@@ -93,6 +93,9 @@ pub mod ffi {
         /// `plane` = origin, normal, x direction (9 numbers). See `Profile` encoding in lib.rs.
         fn make_planar_face(plane: [f64; 9], profile: &[f64]) -> Result<SharedPtr<Shape>>;
         fn revolve(shape: &Shape, point: [f64; 3], dir: [f64; 3], angle: f64) -> Result<SharedPtr<Shape>>;
+        fn face_frame(face: &Shape) -> Result<Vec<f64>>;
+        fn face_matches_turned(a: &Shape, b: &Shape, point: [f64; 3], dir: [f64; 3], angle: f64) -> bool;
+        fn loft_along(a: &Shape, b: &Shape, poles: &[f64]) -> Result<SharedPtr<Shape>>;
         fn transform_shape(
             shape: &Shape,
             pivot: [f64; 3],
@@ -186,6 +189,7 @@ pub mod ffi {
             fine: &[u8],
         ) -> Result<MeshData>;
         fn check_shape(shape: &Shape) -> bool;
+        fn check_reason(shape: &Shape) -> i32;
         fn props(shape: &Shape) -> Result<Props>;
         /// Section with a plane: flat encoding, see `section` in lib.rs.
         fn section_plane(

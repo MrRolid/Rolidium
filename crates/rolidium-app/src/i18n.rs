@@ -616,6 +616,7 @@ pub(crate) mod coverage {
     const NOT_MESSAGES: &[&str] = &[
         "distance {} edges {} on {} faces",
         "face {} distance {} on {} faces",
+        "face {} to {} on {} faces",
         "radius {} edges {} on {} faces",
         "size {} chamfer {} faces {} on {} faces",
         "thickness {} {} open faces {} round corners {} on {} faces ({})",
@@ -799,6 +800,15 @@ pub(crate) mod coverage {
         "The body cannot be analysed as it is: its surface is not closed ({} edges belong to one face only). Repair the body (the button Repair the body in the panel Analysis merges the faces that lie on one surface and tidies the edges), or make it again from its parts",
         "The body cannot be analysed as it is: it is made of {} separate pieces. Analyse the pieces one by one, or join them into one body with Combine",
         "Repair body", "The body was repaired",
+        // an invalid result whose fault the check of the kernel names (the constants of the kernel)
+        // the messages of a join of profiles that the kernel puts together from a pattern
+        "All profiles must have the same number of holes: profile {} has {}, profile {} has {}",
+        "The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Lower the strength of the tangents, or move the profiles further apart",
+        "Nothing of the body would be left at this diameter",
+        "The operation would leave nothing of the body, so it was not applied",
+        "The operation produced a body whose surface is not closed (a face is missing or does not meet its neighbour), so it was not applied",
+        "The operation produced a body with a face that cuts through itself (the shape folds over itself here: a smaller distance or radius may work), so it was not applied",
+        "The operation produced a body that is turned inside out at a face (the shape passes through itself here: a smaller distance may work), so it was not applied",
         "Out of date: the body, what is held, the loads or the material changed after the calculation. The numbers below are those of the setup before the change: calculate again",
         "The result is out of date (the model or the setup changed after the calculation): calculate again, then export the report",
         "The result is NOT SETTLED: the mesh with {} elements and the one with {} differ by {} % in the stress that can be believed and by {} % in the largest movement, which is within the limits (5 % and 3 %), but the stress went the same way in the round before and the last step is above {} %: it is still on its way. Refine further.",

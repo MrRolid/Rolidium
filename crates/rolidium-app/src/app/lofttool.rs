@@ -12,6 +12,10 @@ pub struct LoftUi {
     /// Set once the user chose Ruled or Smooth; until then 3 or more profiles default to Smooth.
     pub chosen: bool,
     pub mode: LoftMode,
+    /// The two ends are joined so that the join leaves each profile square to its plane (two profiles), with these strengths of the tangents (as typed).
+    pub tangent: bool,
+    pub start: String,
+    pub end: String,
 }
 
 impl Default for LoftUi {
@@ -21,8 +25,82 @@ impl Default for LoftUi {
             ruled: true,
             chosen: false,
             mode: LoftMode::NewBody,
+            tangent: false,
+            start: "1".into(),
+            end: "1".into(),
         }
     }
+}
+
+impl LoftUi {
+    /// The way the ends are joined, as the panel says it (a strength that is not a number counts as 1).
+    pub fn join(&self) -> rolidium_doc::LoftJoin {
+        let n = |t: &str| {
+            t.replace(',', ".")
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| *v > 0.01 && *v <= 20.0)
+                .unwrap_or(1.0)
+        };
+        if self.tangent && self.profiles.len() == 2 {
+            rolidium_doc::LoftJoin::Tangent {
+                start: n(&self.start),
+                end: n(&self.end),
+            }
+        } else {
+            rolidium_doc::LoftJoin::Direct
+        }
+    }
+}
+
+/// The outlines of a join that follows `path` from the outline `a` to the outline `b` (the same number of points, in step): at every point of the path the outline is the one between the two, carried
+/// along the path without turning about it more than the path does.
+pub fn rings_along(a: &[Vec3], b: &[Vec3], path: &[glam::DVec3]) -> Vec<Vec<Vec3>> {
+    let n = path.len();
+    if n < 2 || a.len() != b.len() || a.is_empty() {
+        return vec![a.to_vec(), b.to_vec()];
+    }
+    let p: Vec<Vec3> = path.iter().map(|q| q.as_vec3()).collect();
+    let tangent = |i: usize| -> Vec3 {
+        let (lo, hi) = (i.saturating_sub(1), (i + 1).min(n - 1));
+        (p[hi] - p[lo]).normalize_or_zero()
+    };
+    let middle = |o: &[Vec3]| o.iter().fold(Vec3::ZERO, |s, q| s + *q) / o.len() as f32;
+    let (ca, cb) = (middle(a), middle(b));
+    // a frame carried along the path: it starts with any direction square to the path and is turned with the path only
+    let t0 = tangent(0);
+    let mut u = if t0.cross(Vec3::Z).length() > 0.1 {
+        t0.cross(Vec3::Z).normalize()
+    } else {
+        t0.cross(Vec3::X).normalize()
+    };
+    let mut frames = Vec::with_capacity(n);
+    let mut prev = t0;
+    for i in 0..n {
+        let t = tangent(i);
+        let q = glam::Quat::from_rotation_arc(prev, t);
+        u = (q * u).normalize_or_zero();
+        u = (u - t * u.dot(t)).normalize_or_zero();
+        frames.push((u, t.cross(u), t));
+        prev = t;
+    }
+    let local = |o: &[Vec3], c: Vec3, f: &(Vec3, Vec3, Vec3)| -> Vec<[f32; 2]> {
+        o.iter().map(|q| [(*q - c).dot(f.0), (*q - c).dot(f.1)]).collect()
+    };
+    let (la, lb) = (local(a, ca, &frames[0]), local(b, cb, &frames[n - 1]));
+    (0..n)
+        .map(|i| {
+            let s = i as f32 / (n - 1) as f32;
+            let f = &frames[i];
+            la.iter()
+                .zip(&lb)
+                .map(|(x, y)| {
+                    p[i] + f.0 * (x[0] * (1.0 - s) + y[0] * s) + f.1 * (x[1] * (1.0 - s) + y[1] * s)
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// `n` points evenly spaced along the closed polyline `pts` (by length), starting at its first point.
@@ -241,6 +319,15 @@ impl App {
             let a = align_loop(aligned.last().unwrap(), o);
             aligned.push(a);
         }
+        // a tangent join: the outline is carried along the path that the join will follow (the strips between the two outlines would show the direct join)
+        self.loft_path_note = None;
+        if let rolidium_doc::LoftJoin::Tangent { start, end } = self.loft.join() {
+            match self.doc.loft_path(&self.loft.profiles, start, end) {
+                Ok(path) if path.len() >= 2 => aligned = rings_along(&aligned[0], &aligned[1], &path),
+                Ok(_) => {}
+                Err(e) => self.loft_path_note = Some(e.to_string()),
+            }
+        }
         let mut tris = Vec::new();
         let mut lines = Vec::new();
         for w in aligned.windows(2) {
@@ -273,10 +360,12 @@ impl App {
         }
         self.pending = None;
         // a loft is a link: it remembers its profiles and follows them when a sketch changes
-        let kind = match self
-            .doc
-            .loft_link(&self.loft.profiles, self.loft.ruled, self.loft.mode)
-        {
+        let kind = match self.doc.loft_link_joined(
+            &self.loft.profiles,
+            self.loft.ruled,
+            self.loft.mode,
+            self.loft.join(),
+        ) {
             Ok(k) => k,
             Err(e) => {
                 self.set_status(e.to_string(), true);
@@ -403,6 +492,42 @@ impl App {
                         changed = true;
                     }
                 });
+                // how the two ends are joined (two profiles): directly, or leaving each profile square to its plane (an elbow between two tubes)
+                if self.loft.profiles.len() == 2 {
+                    ui.horizontal(|ui| {
+                        ui.label(tr("Ends"));
+                        let d = ui.selectable_value(&mut self.loft.tangent, false, tr("Directly")).on_hover_text(tr(
+                            "The shortest way from the one profile to the other",
+                        ));
+                        let t = ui.selectable_value(&mut self.loft.tangent, true, tr("Tangent")).on_hover_text(tr(
+                            "The join leaves each profile square to its plane and goes on smoothly from the walls of a body whose face the profile is: an elbow between two tubes. Two equal profiles whose axes meet are joined by an exact arc",
+                        ));
+                        self.probe_widget("loft_direct", d.rect);
+                        self.probe_widget("loft_tangent", t.rect);
+                        if d.clicked() || t.clicked() {
+                            changed = true;
+                        }
+                    });
+                    if self.loft.tangent {
+                        ui.horizontal(|ui| {
+                            ui.label(tr("Strength of the tangents"));
+                            let a = ui
+                                .add(egui::TextEdit::singleline(&mut self.loft.start).desired_width(42.0))
+                                .on_hover_text(tr("At the first profile: 1 is the natural amount, a larger number a longer straight run before the turn"));
+                            let b = ui
+                                .add(egui::TextEdit::singleline(&mut self.loft.end).desired_width(42.0))
+                                .on_hover_text(tr("At the second profile: 1 is the natural amount, a larger number a longer straight run before the turn"));
+                            self.probe_widget("loft_start", a.rect);
+                            self.probe_widget("loft_end", b.rect);
+                            if a.changed() || b.changed() {
+                                changed = true;
+                            }
+                        });
+                        if let Some(note) = &self.loft_path_note {
+                            ui.colored_label(crate::theme::rgb(240, 120, 110), tr(note));
+                        }
+                    }
+                }
                 ui.horizontal(|ui| {
                     for (m, n) in [
                         (LoftMode::NewBody, "New body"),
@@ -413,10 +538,9 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(self.loft.profiles.len() >= 2, egui::Button::new(tr("Apply")))
-                        .clicked()
-                    {
+                    let r = ui.add_enabled(self.loft.profiles.len() >= 2, egui::Button::new(tr("Apply")));
+                    self.probe_widget("loft_apply", r.rect);
+                    if r.clicked() {
                         apply = true;
                     }
                     if ui.button(tr("Clear")).clicked() {
@@ -429,6 +553,7 @@ impl App {
         let _ = dock;
         if changed {
             self.layers_changed = true;
+            self.update_loft_preview();
         }
         if apply {
             self.apply_loft();

@@ -117,12 +117,14 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `chamfer_edges` | Chamfer (bevel) edges: cut the corner by a distance in mm, or with an angle (a second distance = distance times tan(angle)) |
 | `combine_bodies` | Combine bodies: merge (union) the tools into the target, cut (subtract) the tools from the target, or intersect (keep the … |
 | `move_body` | Move a body by a vector (mm), or move a copy of it |
+| `duplicate_body` | Copies of a body (or of `bodies`): `count` copies in a row, copy k moved by k times `dx dy dz` and turned by k times `angle` about `axis` through `pivot`; each copy is a body of its own with the material, the colours, the visibility and a numbered name ("Tube (2)"); one step of Undo |
 | `rotate_body` | Rotate a body about an axis parallel to X, Y or Z through the centre of its bounding box (or through a given pivot), by an … |
 | `delete_item` | Delete a body, a sketch or a curve by its number (as listed by describe_model) |
 | `add_3d_line` | Add a 3D line (a path, not a body) through points x y z; with a radius the corners are rounded |
 | `add_helix` | Add a helix (a path, not a body): a spiral about an axis, for springs and threads |
 | `sweep_along_path` | Sweep a closed region of the current sketch along a path: a 3D line / helix from add_3d_line / add_helix (curve number), or a … |
 | `loft_profiles` | Join the first closed region of every sketch, in the order the sketches were made, into one body (ruled = straight between … |
+| | `loft_profiles` with `faces` ("<body> <face> <body> <face>": flat faces of bodies, the ring ends of two tubes) and `ends tangent` makes an **elbow**: the join leaves each profile square to its plane; two equal profiles whose axes meet are joined by an exact arc (a part of a torus), others by a smooth path; `start` and `end` are the strengths of the tangents |
 | `revolve_region` | Revolve a closed region of the current sketch about an axis through the origin parallel to X, Y or Z (in the coordinates of … |
 | `measure` | Measure the distance (and angle, parallel-face distance, axes distance where they apply) between two elements of a body |
 | `set_material` | Set the material of a body, which decides its mass: steel, aluminium, brass, copper, PLA, PETG, ABS, or a density in g/cm3 |

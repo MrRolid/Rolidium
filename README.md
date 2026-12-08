@@ -113,6 +113,9 @@ Everything listed here works today.
   welded, larger ones get a line; live dashed preview, one step of Undo.
 * Revolve a profile about an axis.
 * Loft between two or more profiles (sketch regions, flat faces or circular edges), ruled or smooth, with rings and holes; a ruled loft
+* An elbow between two tubes: a loft of two profiles with *tangent* ends leaves each profile square to its plane and goes on from the walls of the tubes (an exact part of a torus when one arc fits, a smooth path otherwise; profiles with a hole give a hollow elbow).
+* The diameter of a round face is changed in the panel, by a pull or by the agent: the outside or the bore of a tube, a hole, a pin, a round of a corner, also with a chamfer or a round on its end; a change that cannot be made says why and gives the limit.
+* Copies of bodies: Ctrl+C / Ctrl+V (also between documents), Ctrl+D, *Duplicate* in the menu of a body, `duplicate_body` for the agent.
   between coaxial circles is a real cone.
 * Sweep a profile along a path: a 3D line, a helix, a chain of sketch lines and arcs or a chain of edges; hollow profiles (pipes), sharp or rounded corners,
   Add / Cut / New body. Threads and springs come from a helix; results are checked and a self-intersecting sweep is refused.
@@ -267,6 +270,8 @@ the network, and `ROLIDIUM_OFFLINE=1` switches all of it off. Details: [docs/PRI
 | --- | --- |
 | `S` `P` `M` `I` `L` `W` | Select, Pull, Move, Combine, Loft, Sweep |
 | `T` `B` `Ctrl+G` | Pattern, Mirror, group the marked bodies |
+| `Ctrl+C` `Ctrl+V` | Copy the marked bodies and paste them (also into another document that is opened afterwards); the copies are marked and the Move tool is on |
+| `Ctrl+D` | Duplicate the marked bodies in one step (also *Duplicate* in the menu of a body) |
 | `H` | Helix |
 | `E` | Measure |
 | `F` | Fill (a closed loop of edges or lines becomes a region) |

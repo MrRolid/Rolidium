@@ -23,6 +23,7 @@ pub use endface::{end_circle, end_face_of, EndFace, EndKind};
 use rolidium_sketch::{Contour, Entity, PlaneDef, Region, Segment, Sketch, SketchError};
 use std::sync::Arc;
 
+pub use rolidium_kernel::LoftJoin;
 pub use rolidium_sketch;
 
 pub mod display;
@@ -139,6 +140,54 @@ pub struct Body {
     pub features: Vec<Feature>,
     /// `None`: the default material (steel) was never changed; such a body is saved exactly as before.
     pub material: Option<Material>,
+}
+
+/// A copy for [`Command::AddCopies`]: what is copied (taken from a document, possibly another one), the colours of its single faces, and where the copy goes (the same movement as [`Command::Move`];
+/// nothing moves with a zero `translation` and a zero `angle`).
+#[derive(Debug, Clone)]
+pub struct BodyCopy {
+    pub what: Copied,
+    pub face_colors: Vec<(FaceAnchor, [f32; 3])>,
+    pub translation: DVec3,
+    pub pivot: DVec3,
+    pub axis: DVec3,
+    pub angle: f64,
+}
+
+#[derive(Debug, Clone)]
+pub enum Copied {
+    Body(Box<Body>),
+    Mesh(MeshBody),
+}
+
+impl BodyCopy {
+    /// A copy that stays where the original is.
+    pub fn in_place(what: Copied, face_colors: Vec<(FaceAnchor, [f32; 3])>) -> Self {
+        BodyCopy {
+            what,
+            face_colors,
+            translation: DVec3::ZERO,
+            pivot: DVec3::ZERO,
+            axis: DVec3::Z,
+            angle: 0.0,
+        }
+    }
+}
+
+/// The name of a copy of `name`: the name with the first free number in brackets, "Tube (2)", "Tube (3)" (a name that already ends with a number in brackets counts on from its base).
+pub fn copy_name(name: &str, taken: &dyn Fn(&str) -> bool) -> String {
+    let base = match name.rfind(" (") {
+        Some(i) if name.ends_with(')') && name[i + 2..name.len() - 1].parse::<u32>().is_ok() => &name[..i],
+        _ => name,
+    };
+    let mut n = 2;
+    loop {
+        let candidate = format!("{base} ({n})");
+        if !taken(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
 }
 
 /// What a body is made of (for its mass).
@@ -668,6 +717,8 @@ pub enum Command {
         profiles: Vec<LoftRef>,
         ruled: bool,
         mode: LoftMode,
+        /// How the two ends are joined: straight (the lofts made before the choice was there), or leaving each profile square to its plane (two profiles only).
+        join: LoftJoin,
     },
     /// Add solids (STEP import) as new bodies.
     AddSolids {
@@ -716,6 +767,13 @@ pub enum Command {
     /// Dissolve a group: its bodies and groups go one level up.
     Ungroup {
         group: GroupId,
+    },
+    /// Copies of bodies and meshes put into the document (the clipboard of the program, Duplicate, the tool of the agent). A copy is a body of its own with the shape, the material, the colours and the
+    /// visibility of what it was copied from and a numbered name ("Tube (2)"); it shares the geometry until one of the two is changed. With `group` the copies are put into a new group of that
+    /// name. One step of Undo.
+    AddCopies {
+        copies: Vec<BodyCopy>,
+        group: Option<String>,
     },
     /// Tidies a body for the tools that need a clean closed solid (the strength analysis): the neighbouring faces that lie on one surface are merged and the tolerances of the edges and the vertices
     /// are limited. Refused when the result is not a valid closed solid of the same volume.
@@ -2660,7 +2718,7 @@ impl Job {
                     };
                     let r = match cur.boolean_checked(tool, bop) {
                         Ok(r) => r,
-                        Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))
+                        Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::InvalidBecause(_) | KernelError::Native(_))
                             if bop != BooleanOp::Cut && apart() && !queue.is_empty() && put_off < tool_solids.len() =>
                         {
                             // it does not touch what is in yet: it may touch a body that comes later
@@ -2668,12 +2726,12 @@ impl Job {
                             queue.push_back((tool_id_v, tool_v.clone()));
                             continue;
                         }
-                        Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))
+                        Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::InvalidBecause(_) | KernelError::Native(_))
                             if bop != BooleanOp::Cut && apart() =>
                         {
                             return Err(KernelError::Invalid(explain()).into());
                         }
-                        Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))
+                        Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::InvalidBecause(_) | KernelError::Native(_))
                             if bop != BooleanOp::Cut =>
                         {
                             return Err(KernelError::Invalid(explain()).into())
@@ -2685,7 +2743,7 @@ impl Job {
                         Err(KernelError::SplitResult) => {
                             return Err(KernelError::Invalid("The body would fall into pieces before the last tool; cut with the tools one after another".into()).into())
                         }
-                        Err(KernelError::InvalidResult) => {
+                        Err(KernelError::InvalidResult | KernelError::InvalidBecause(_)) => {
                             return Err(KernelError::Invalid(explain()).into())
                         }
                         Err(e) => return Err(e.into()),
@@ -3293,10 +3351,11 @@ impl Job {
                 profiles,
                 ruled,
                 mode,
+                join,
             } => {
                 let generate::Made {
                     tool, target, used, ..
-                } = generate::loft(&st, profiles, *ruled)?;
+                } = generate::loft(&st, profiles, *ruled, *join)?;
                 let touched = match mode {
                     LoftMode::NewBody => apply_tool(&mut st, None, tool, BooleanOp::Fuse, self.next_id)?,
                     LoftMode::Add => {
@@ -4069,6 +4128,109 @@ impl Job {
                 c.touched_body = first;
                 Ok(c)
             }
+            Command::AddCopies { copies, group } => {
+                if copies.is_empty() {
+                    return Err(KernelError::Invalid("there is nothing to copy".into()).into());
+                }
+                let mut next = self.next_id;
+                let mut made: Vec<BodyId> = Vec::new();
+                let mut names: Vec<String> = st
+                    .bodies
+                    .iter()
+                    .map(|b| b.name.clone())
+                    .chain(st.meshes.iter().map(|m| m.name.clone()))
+                    .collect();
+                for c in copies {
+                    let moves =
+                        c.translation.length() > 1e-12 || (c.axis.length() > 1e-9 && c.angle.abs() > 1e-12);
+                    let q = if c.axis.length() > 1e-9 && c.angle.abs() > 1e-12 {
+                        glam::DQuat::from_axis_angle(c.axis.normalize(), c.angle)
+                    } else {
+                        glam::DQuat::IDENTITY
+                    };
+                    let id = next;
+                    next += 1;
+                    made.push(id);
+                    match &c.what {
+                        Copied::Body(b) => {
+                            let name = copy_name(&b.name, &|n| names.iter().any(|x| x == n));
+                            names.push(name.clone());
+                            let mut features = b.features.clone();
+                            // a copy that stays in place is the same solid: the geometry (and its display) is shared, nothing is calculated
+                            let solid = if moves {
+                                let r = b.solid.moved(c.translation, c.pivot, c.axis, c.angle)?;
+                                remap_features(&mut features, &r.history);
+                                r.solid
+                            } else {
+                                b.solid.clone()
+                            };
+                            st.body_counter += 1;
+                            st.bodies.push(Body {
+                                id,
+                                name,
+                                solid,
+                                color: b.color,
+                                visible: b.visible,
+                                features,
+                                material: b.material.clone(),
+                            });
+                            for (a, colour) in &c.face_colors {
+                                let mut a = a.clone();
+                                if moves {
+                                    a.origin = c.pivot + q * (a.origin - c.pivot) + c.translation;
+                                    a.normal = q * a.normal;
+                                }
+                                st.face_colors.push((id, a, *colour));
+                            }
+                        }
+                        Copied::Mesh(m) => {
+                            let name = copy_name(&m.name, &|n| names.iter().any(|x| x == n));
+                            names.push(name.clone());
+                            let mesh = if moves {
+                                let mut t = (*m.mesh).clone();
+                                if c.axis.length() > 1e-9 && c.angle.abs() > 1e-12 {
+                                    rolidium_mesh::transform::rotate(
+                                        &mut t,
+                                        c.pivot.to_array(),
+                                        c.axis.to_array(),
+                                        c.angle,
+                                    );
+                                }
+                                rolidium_mesh::transform::translate(&mut t, c.translation.to_array());
+                                Arc::new(t)
+                            } else {
+                                m.mesh.clone()
+                            };
+                            st.meshes.push(MeshBody {
+                                id,
+                                name,
+                                mesh,
+                                ..m.clone()
+                            });
+                        }
+                    }
+                }
+                if let Some(name) = group {
+                    st.group_counter += 1;
+                    let taken = |n: &str| st.groups.iter().any(|g| g.name == n);
+                    let name = if taken(name) {
+                        copy_name(name, &taken)
+                    } else {
+                        name.clone()
+                    };
+                    st.groups.push(Group {
+                        id: next,
+                        name,
+                        parent: None,
+                        visible: true,
+                        bodies: made.clone(),
+                    });
+                }
+                let n = made.len();
+                let mut c = self.done(st, if n == 1 { "Copy body" } else { "Copy bodies" });
+                c.touched_body = made.first().copied();
+                Ok(c)
+            }
             Command::RepairBody { body } => {
                 let pos = st
                     .bodies
@@ -4638,7 +4800,23 @@ impl Document {
     /// The kind of link for a loft through `profiles` (what `Command::Loft` would make, but following its sources); the result is calculated
     /// once to find the body it works on. Use it with `Command::AddLink`.
     pub fn loft_link(&self, profiles: &[LoftRef], ruled: bool, mode: LoftMode) -> Result<LinkKind, DocError> {
-        generate::loft_kind(self.state(), profiles, ruled, mode)
+        generate::loft_kind(self.state(), profiles, ruled, mode, LoftJoin::Direct)
+    }
+
+    /// The path of a tangent join of two profiles (see `rolidium_kernel::Solid::loft_tangent_path`), for a preview.
+    pub fn loft_path(&self, profiles: &[LoftRef], start: f64, end: f64) -> Result<Vec<DVec3>, DocError> {
+        generate::loft_path(self.state(), profiles, start, end)
+    }
+
+    /// `loft_link` with the way the two ends are joined.
+    pub fn loft_link_joined(
+        &self,
+        profiles: &[LoftRef],
+        ruled: bool,
+        mode: LoftMode,
+        join: LoftJoin,
+    ) -> Result<LinkKind, DocError> {
+        generate::loft_kind(self.state(), profiles, ruled, mode, join)
     }
 
     /// The same for a sweep of `profile` along `path`.
@@ -4780,6 +4958,25 @@ impl Document {
     }
 
     /// The faces of a body that have a colour of their own, by the number of the face now.
+    /// What [`Command::AddCopies`] needs to copy the bodies and meshes `ids` of this document (in the order of the document): the copies stay in place until the caller moves them.
+    pub fn copies_of(&self, ids: &[BodyId]) -> Vec<BodyCopy> {
+        let st = &self.current;
+        let mut out = Vec::new();
+        for b in st.bodies.iter().filter(|b| ids.contains(&b.id)) {
+            let colours = st
+                .face_colors
+                .iter()
+                .filter(|(id, _, _)| *id == b.id)
+                .map(|(_, a, c)| (a.clone(), *c))
+                .collect();
+            out.push(BodyCopy::in_place(Copied::Body(Box::new(b.clone())), colours));
+        }
+        for m in st.meshes.iter().filter(|m| ids.contains(&m.id)) {
+            out.push(BodyCopy::in_place(Copied::Mesh(m.clone()), Vec::new()));
+        }
+        out
+    }
+
     pub fn face_colors_of(&self, body: BodyId) -> Vec<(u32, [f32; 3])> {
         face_colors_in(&self.current, body)
     }
@@ -6886,6 +7083,7 @@ mod loft_tests {
             ],
             ruled: true,
             mode: LoftMode::NewBody,
+            join: Default::default(),
         })
         .unwrap();
         assert!((d.bodies()[0].solid.volume().unwrap() - 21991.15).abs() < 0.05);
@@ -6910,6 +7108,7 @@ mod loft_tests {
             ],
             ruled: true,
             mode: LoftMode::NewBody,
+            join: Default::default(),
         })
         .unwrap();
         assert!((d.bodies()[0].solid.volume().unwrap() - 5277.88).abs() < 0.05);
@@ -6930,6 +7129,7 @@ mod loft_tests {
                 ],
                 ruled: true,
                 mode: LoftMode::NewBody,
+                join: Default::default(),
             })
             .unwrap_err();
         assert!(e.to_string().contains("same number of holes"), "{e}");
@@ -6956,6 +7156,7 @@ mod loft_tests {
             ],
             ruled: true,
             mode: LoftMode::Add,
+            join: Default::default(),
         })
         .unwrap();
         assert_eq!(d.bodies().len(), 1);
@@ -7035,6 +7236,7 @@ mod loft_edge_tests {
             ],
             ruled: true,
             mode: LoftMode::Add,
+            join: Default::default(),
         })
         .unwrap();
         let v = d.bodies()[0].solid.volume().unwrap();

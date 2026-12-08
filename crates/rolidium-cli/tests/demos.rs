@@ -86,7 +86,7 @@ fn overlapping_pairs(solids: &[Solid], names: &[String]) -> Vec<(String, String,
                     }
                 }
                 // nothing in common (they only touch, or the boxes overlap but the shapes do not)
-                Err(KernelError::InvalidResult) => {}
+                Err(KernelError::InvalidResult | KernelError::InvalidBecause(_)) => {}
                 // the common part is in several pieces: the bodies overlap in more than one place
                 Err(KernelError::SplitResult) => out.push((
                     format!("{} {}", i + 1, names[i]),

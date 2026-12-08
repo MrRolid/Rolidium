@@ -449,7 +449,10 @@ impl Solid {
         if first.is_err()
             && !matches!(
                 first,
-                Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::Native(_))
+                Err(KernelError::SplitResult
+                    | KernelError::InvalidResult
+                    | KernelError::InvalidBecause(_)
+                    | KernelError::Native(_))
             )
         {
             return first;
@@ -1671,8 +1674,23 @@ impl Solid {
             }
         }
         let mut l = native::new_loft(ruled);
+        let mut holes: Vec<usize> = Vec::new();
         for i in inputs {
             let face = Solid::profile_face(i)?;
+            let n = native::face_frame(&face).ok().map_or(0, |v| v[8] as usize);
+            // which profile has how many holes (the message of the kernel says only that they differ)
+            if let Some(k) = holes.iter().position(|h| *h != n) {
+                return Err(KernelError::Invalid(crate::fill_pattern(
+                    HOLES_DIFFER,
+                    &[
+                        (k + 1).to_string(),
+                        holes[k].to_string(),
+                        (holes.len() + 1).to_string(),
+                        n.to_string(),
+                    ],
+                )));
+            }
+            holes.push(n);
             native::loft_add(l.pin_mut(), &face).map_err(|e| {
                 let m = e.what().to_string();
                 if m.contains("same number of holes") {
@@ -1685,6 +1703,279 @@ impl Solid {
         let shape = native::loft_finish(l.pin_mut())?;
         Solid::from_shape(shape).validated_body()
     }
+}
+
+/// How a loft of two profiles joins them (D155).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum LoftJoin {
+    /// The shortest way: straight from the one outline to the other (the loft of the documents made before the choice was there).
+    #[default]
+    Direct,
+    /// The join leaves each profile square to its plane (and so continues the walls of a body whose face the profile is). `start` and `end` say how far it runs straight on from each profile before it
+    /// turns: 1 is the natural amount (a quarter turn comes out as a circle), a larger number a longer straight run.
+    Tangent { start: f64, end: f64 },
+}
+
+/// The message of a tangent join whose path turns more sharply than the profiles allow.
+pub const LOFT_TOO_SHARP: &str = "The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Lower the strength of the tangents, or move the profiles further apart";
+
+/// What a tangent join was made as (for the tests and the notes of the program).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum JoinMade {
+    /// A part of a torus: the profiles are the same and one circular arc is tangent to both their axes (the radius of the arc and its angle in radians).
+    Arc { radius: f64, angle: f64 },
+    /// A straight piece: the profiles are the same and face each other on one axis.
+    Straight,
+    /// A smooth path that leaves and arrives square to the profiles.
+    Path,
+}
+
+impl Solid {
+    /// Joins two flat profiles so that the join leaves each of them square to its plane. A profile that is a face of a body is left along the outward normal of the face (the join continues the walls
+    /// of the body); a profile of a sketch on the side of the other profile. When the two profiles are the same shape and one circular arc is tangent to both their axes (the axes meet, and the profiles
+    /// are equally far from where they meet), the result is exact: the profile turned along the arc, a part of a torus with one face per wall. Otherwise the outline changes smoothly from the one to
+    /// the other along a path that is tangent at both ends. Profiles with a hole give a hollow join.
+    pub fn loft_tangent(a: &LoftInput, b: &LoftInput, start: f64, end: f64) -> Result<(Solid, JoinMade)> {
+        let plan = TangentPlan::new(a, b, start, end)?;
+        match plan.way {
+            TangentWay::Straight => Ok((
+                Solid::loft(&[clone_input(a), clone_input(b)], false)?,
+                JoinMade::Straight,
+            )),
+            TangentWay::Arc {
+                centre,
+                axis,
+                radius,
+                angle,
+            } => {
+                let shape = native::revolve(&plan.fa, centre.to_array(), axis.to_array(), angle)?;
+                Ok((
+                    Solid::from_shape(shape).validated_body()?,
+                    JoinMade::Arc { radius, angle },
+                ))
+            }
+            TangentWay::Path(poles) => {
+                let tightest = bezier_min_radius(&poles);
+                if tightest < plan.reach * 1.02 {
+                    return Err(KernelError::Invalid(crate::fill_pattern(
+                        LOFT_TOO_SHARP,
+                        &[crate::short_mm(tightest), crate::short_mm(plan.reach)],
+                    )));
+                }
+                let flat: Vec<f64> = poles.iter().flat_map(|p| p.to_array()).collect();
+                let shape = native::loft_along(&plan.fa, &plan.fb, &flat).map_err(|e| {
+                    let m = e.what().to_string();
+                    if m.contains("same number of holes") {
+                        KernelError::Invalid("All profiles must have the same number of holes".into())
+                    } else {
+                        KernelError::Native(m)
+                    }
+                })?;
+                Ok((Solid::from_shape(shape).validated_body()?, JoinMade::Path))
+            }
+        }
+    }
+
+    /// The path that `loft_tangent` of the same profiles follows, as points from the middle of the first profile to the middle of the second one (for a preview of the join before it is made).
+    pub fn loft_tangent_path(a: &LoftInput, b: &LoftInput, start: f64, end: f64) -> Result<Vec<DVec3>> {
+        let plan = TangentPlan::new(a, b, start, end)?;
+        const N: usize = 24;
+        Ok(match plan.way {
+            TangentWay::Straight => vec![plan.ca, plan.cb],
+            TangentWay::Arc {
+                centre, axis, angle, ..
+            } => (0..=N)
+                .map(|i| {
+                    centre
+                        + glam::DQuat::from_axis_angle(axis, angle * i as f64 / N as f64) * (plan.ca - centre)
+                })
+                .collect(),
+            TangentWay::Path(p) => (0..=N)
+                .map(|i| {
+                    let t = i as f64 / N as f64;
+                    let s = 1.0 - t;
+                    p[0] * (s * s * s)
+                        + p[1] * (3.0 * s * s * t)
+                        + p[2] * (3.0 * s * t * t)
+                        + p[3] * (t * t * t)
+                })
+                .collect(),
+        })
+    }
+}
+
+/// How a tangent join of two profiles will be made: worked out once, used to make it and to preview it.
+struct TangentPlan {
+    fa: cxx::SharedPtr<native::Shape>,
+    fb: cxx::SharedPtr<native::Shape>,
+    ca: DVec3,
+    cb: DVec3,
+    /// How far the outlines reach from their middles.
+    reach: f64,
+    way: TangentWay,
+}
+
+enum TangentWay {
+    Straight,
+    Arc {
+        centre: DVec3,
+        axis: DVec3,
+        radius: f64,
+        angle: f64,
+    },
+    Path([DVec3; 4]),
+}
+
+impl TangentPlan {
+    fn new(a: &LoftInput, b: &LoftInput, start: f64, end: f64) -> Result<TangentPlan> {
+        if !(start.is_finite()
+            && end.is_finite()
+            && start > 0.01
+            && end > 0.01
+            && start <= 20.0
+            && end <= 20.0)
+        {
+            return Err(KernelError::Invalid(
+                "The strength of a tangent is a number between 0.01 and 20 (1 is the natural amount)".into(),
+            ));
+        }
+        let (fa, fb) = (Solid::profile_face(a)?, Solid::profile_face(b)?);
+        let frame = |f: &cxx::SharedPtr<native::Shape>| -> Result<(DVec3, DVec3, f64, f64, usize)> {
+            let v = native::face_frame(f)?;
+            Ok((
+                DVec3::new(v[0], v[1], v[2]),
+                DVec3::new(v[3], v[4], v[5]).normalize(),
+                v[6],
+                v[7],
+                v[8] as usize,
+            ))
+        };
+        let (ca, na, area_a, reach_a, holes_a) = frame(&fa)?;
+        let (cb, nb, area_b, reach_b, holes_b) = frame(&fb)?;
+        if holes_a != holes_b {
+            return Err(KernelError::Invalid(crate::fill_pattern(
+                HOLES_DIFFER,
+                &["1".into(), holes_a.to_string(), "2".into(), holes_b.to_string()],
+            )));
+        }
+        let chord = cb - ca;
+        if chord.length() < 1e-6 {
+            return Err(KernelError::Invalid(
+                "The two profiles lie on each other: there is nothing to join".into(),
+            ));
+        }
+        // the way out of the first profile and the way into the second one: a face of a body is left along its outward normal (the join goes on from the walls of the body), a profile of a sketch on
+        // the side of the other profile
+        let of_body = |i: &LoftInput| matches!(i, LoftInput::Face { .. });
+        let da = if of_body(a) || na.dot(chord).abs() < 1e-9 * chord.length() {
+            na
+        } else {
+            na * na.dot(chord).signum()
+        };
+        let eb = if of_body(b) || nb.dot(chord).abs() < 1e-9 * chord.length() {
+            -nb
+        } else {
+            nb * nb.dot(chord).signum()
+        };
+        let scale = chord.length().max(reach_a).max(reach_b);
+        let reach = reach_a.max(reach_b);
+        let same_size =
+            (area_a - area_b).abs() < 1e-6 * area_a.max(area_b) && (reach_a - reach_b).abs() < 1e-6 * scale;
+        let theta = da.dot(eb).clamp(-1.0, 1.0).acos();
+        let mut way = None;
+        if same_size && natural(start, end) {
+            // the same axis, the profiles face each other: the straight join is the tangent one
+            if theta < 1e-9 && chord.cross(da).length() < 1e-7 * scale && chord.dot(da) > 0.0 {
+                way = Some(TangentWay::Straight);
+            } else if theta > 1e-3 && theta < std::f64::consts::PI - 1e-3 {
+                // one circular arc tangent to both axes
+                let w = da.cross(eb).normalize();
+                let u = w.cross(da);
+                let (x, y, z) = (chord.dot(da), chord.dot(u), chord.dot(w));
+                let (r1, r2) = (x / theta.sin(), y / (1.0 - theta.cos()));
+                if z.abs() < 1e-7 * scale && r1 > 0.0 && (r1 - r2).abs() < 1e-7 * scale {
+                    let centre = ca + u * r1;
+                    if reach_a < r1 * (1.0 - 1e-9)
+                        && native::face_matches_turned(&fa, &fb, centre.to_array(), w.to_array(), theta)
+                    {
+                        way = Some(TangentWay::Arc {
+                            centre,
+                            axis: w,
+                            radius: r1,
+                            angle: theta,
+                        });
+                    }
+                }
+            }
+        }
+        // otherwise a smooth path: a cubic curve that leaves the first profile along `da` and arrives at the second one along `eb`
+        let k = 0.4 * chord.length();
+        let way = way.unwrap_or(TangentWay::Path([
+            ca,
+            ca + da * (k * start),
+            cb - eb * (k * end),
+            cb,
+        ]));
+        Ok(TangentPlan {
+            fa,
+            fb,
+            ca,
+            cb,
+            reach,
+            way,
+        })
+    }
+}
+
+/// The message of profiles whose numbers of holes differ: which profile has how many.
+pub const HOLES_DIFFER: &str =
+    "All profiles must have the same number of holes: profile {} has {}, profile {} has {}";
+
+fn clone_input<'a>(i: &LoftInput<'a>) -> LoftInput<'a> {
+    match i {
+        LoftInput::Profile {
+            profile,
+            origin,
+            normal,
+            x_dir,
+        } => LoftInput::Profile {
+            profile,
+            origin: *origin,
+            normal: *normal,
+            x_dir: *x_dir,
+        },
+        LoftInput::Face { solid, face } => LoftInput::Face { solid, face: *face },
+        LoftInput::Edge { solid, edge } => LoftInput::Edge { solid, edge: *edge },
+    }
+}
+
+impl Solid {
+    /// Whether a face of the solid cuts through another one (the check of the kernel; slow on big bodies).
+    pub fn cuts_itself(&self) -> bool {
+        native::has_self_intersections(self.raw())
+    }
+}
+
+/// The strengths are the natural ones (the exact arc is the answer only then).
+fn natural(start: f64, end: f64) -> bool {
+    (start - 1.0).abs() < 1e-9 && (end - 1.0).abs() < 1e-9
+}
+
+/// The smallest radius of curvature of a cubic Bezier curve (sampled).
+fn bezier_min_radius(p: &[DVec3; 4]) -> f64 {
+    let mut least = f64::MAX;
+    for i in 0..=200 {
+        let t = i as f64 / 200.0;
+        let s = 1.0 - t;
+        let d1 =
+            (p[1] - p[0]) * (3.0 * s * s) + (p[2] - p[1]) * (6.0 * s * t) + (p[3] - p[2]) * (3.0 * t * t);
+        let d2 = (p[2] - p[1] * 2.0 + p[0]) * (6.0 * s) + (p[3] - p[2] * 2.0 + p[1]) * (6.0 * t);
+        let c = d1.cross(d2).length();
+        if c > 1e-12 {
+            least = least.min(d1.length().powi(3) / c);
+        }
+    }
+    least
 }
 
 /// An existing round or chamfer, for [`Solid::blend_with_neighbours`].
@@ -1821,7 +2112,25 @@ impl Solid {
         }
         let base = info.origin + axis * lo;
         let mid = base + axis * (height * 0.5);
-        let is_hole = !self.contains_point(mid)?;
+        // a hole has the material outside its wall, a pin (or the outside of a tube) inside it: asked just beside the wall, in four directions (the axis of a tube lies in its bore, so the
+        // axis says nothing: the outside of a tube was taken for a hole, and a larger diameter cut the whole tube away)
+        let x = if axis.cross(DVec3::Z).length() > 1e-6 {
+            axis.cross(DVec3::Z).normalize()
+        } else {
+            DVec3::X
+        };
+        let y = axis.cross(x).normalize();
+        let step = (info.radius * 1e-3).clamp(1e-5, 0.01);
+        let (mut inside, mut outside) = (0, 0);
+        for d in [x, y, -x, -y] {
+            if self.contains_point(mid + d * (info.radius - step))? {
+                inside += 1;
+            }
+            if self.contains_point(mid + d * (info.radius + step))? {
+                outside += 1;
+            }
+        }
+        let is_hole = outside > inside;
         Ok(Some(CylinderInfo {
             axis,
             base,
@@ -1852,66 +2161,6 @@ impl Solid {
             }
         }
         Ok(None)
-    }
-
-    /// Rebuilds a hole or pin with a new diameter. Fails (leaving the solid untouched) if the result is not valid.
-    pub fn set_cylinder_diameter(&self, face: FaceId, diameter: f64) -> Result<OpResult> {
-        if !(diameter.is_finite() && diameter > 1e-6) {
-            return Err(KernelError::Invalid(
-                "the diameter must be a positive number".into(),
-            ));
-        }
-        let c = self
-            .cylinder_info(face)?
-            .ok_or_else(|| KernelError::Invalid("only a complete hole or pin can be resized".into()))?;
-        let new_r = diameter / 2.0;
-        if (new_r - c.radius).abs() < 1e-9 {
-            return Err(KernelError::ZeroDistance);
-        }
-        let before = self.volume()?;
-        let cyl = |r: f64| Solid::cylinder(r, c.height, c.base, c.axis);
-        let x = if c.axis.cross(DVec3::Z).length() > 1e-6 {
-            c.axis.cross(DVec3::Z)
-        } else {
-            DVec3::X
-        };
-        let circle = |r: f64| ProfileSegment::Circle {
-            center: [0.0, 0.0],
-            radius: r,
-        };
-        let res = if c.is_hole {
-            if new_r < c.radius {
-                let filled = self.boolean(&cyl(c.radius)?, BooleanOp::Fuse)?;
-                let cut = filled.solid.boolean(&cyl(new_r)?, BooleanOp::Cut)?;
-                OpResult {
-                    history: filled.history.compose(&cut.history),
-                    solid: cut.solid,
-                }
-            } else {
-                self.boolean(&cyl(new_r)?, BooleanOp::Cut)?
-            }
-        } else if new_r > c.radius {
-            self.boolean(&cyl(new_r)?, BooleanOp::Fuse)?
-        } else {
-            let tube = Profile {
-                loops: vec![vec![circle(c.radius)], vec![circle(new_r)]],
-            };
-            let tool = Solid::extrude_profile(&tube, c.base, c.axis, x, c.height)?;
-            self.boolean(&tool, BooleanOp::Cut)?
-        };
-        let after = res.solid.volume()?;
-        let grew = new_r > c.radius;
-        let ok = if c.is_hole == grew {
-            after < before
-        } else {
-            after > before
-        };
-        if !ok {
-            return Err(KernelError::Invalid(
-                "the resized shape does not fit the model".into(),
-            ));
-        }
-        Ok(res)
     }
 }
 

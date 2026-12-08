@@ -460,6 +460,11 @@ impl App {
         self.dim.fields == self.dim.initial
     }
 
+    /// The fields of the sizes get the numbers back that they had before anything was typed (or pasted) into them.
+    pub(super) fn dim_restore(&mut self) {
+        self.dim.fields = self.dim.initial.clone();
+    }
+
     /// A letter that was a shortcut and landed in a field of the sizes: takes it out again.
     pub(super) fn dim_drop_letter(&mut self, letter: &str) {
         for f in self.dim.fields.iter_mut() {

@@ -288,7 +288,7 @@ fn boolean_disjoint_fuse_is_refused_not_corrupted() {
     let b = Solid::cuboid(DVec3::new(100.0, 0.0, 0.0), DVec3::new(110.0, 10.0, 10.0)).unwrap();
     assert!(matches!(
         a.boolean(&b, BooleanOp::Fuse),
-        Err(KernelError::SplitResult) | Err(KernelError::InvalidResult)
+        Err(KernelError::SplitResult) | Err(KernelError::InvalidResult) | Err(KernelError::InvalidBecause(_))
     ));
 }
 

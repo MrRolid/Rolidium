@@ -79,7 +79,12 @@ fn input<'a>(st: &'a State, g: &'a Gathered) -> Result<rolidium_kernel::LoftInpu
 }
 
 /// The solid of a loft through `profiles`.
-pub(crate) fn loft(st: &State, profiles: &[LoftRef], ruled: bool) -> Result<Made, DocError> {
+pub(crate) fn loft(
+    st: &State,
+    profiles: &[LoftRef],
+    ruled: bool,
+    join: rolidium_kernel::LoftJoin,
+) -> Result<Made, DocError> {
     if profiles.len() < 2 {
         return Err(KernelError::Invalid("A loft needs at least two profiles".into()).into());
     }
@@ -91,7 +96,20 @@ pub(crate) fn loft(st: &State, profiles: &[LoftRef], ruled: bool) -> Result<Made
         .collect::<Result<_, _>>()?;
     let inputs: Vec<rolidium_kernel::LoftInput> =
         gathered.iter().map(|g| input(st, g)).collect::<Result<_, _>>()?;
-    let tool = Solid::loft(&inputs, ruled).map_err(|e| match e {
+    let made = match join {
+        rolidium_kernel::LoftJoin::Direct => Solid::loft(&inputs, ruled),
+        rolidium_kernel::LoftJoin::Tangent { start, end } => {
+            if inputs.len() != 2 {
+                return Err(KernelError::Invalid(format!(
+                    "A tangent join is made between two profiles; {} are chosen (join them two at a time, or choose the direct join)",
+                    inputs.len()
+                ))
+                .into());
+            }
+            Solid::loft_tangent(&inputs[0], &inputs[1], start, end).map(|x| x.0)
+        }
+    };
+    let tool = made.map_err(|e| match e {
         KernelError::Native(m) => KernelError::Invalid(format!("The loft failed: {m}")),
         e => e,
     })?;
@@ -101,6 +119,26 @@ pub(crate) fn loft(st: &State, profiles: &[LoftRef], ruled: bool) -> Result<Made
         used,
         notice: None,
     })
+}
+
+/// The path of a tangent join of the two `profiles` (points from the middle of the first one to the middle of the second one), for the preview of the Loft tool.
+pub(crate) fn loft_path(
+    st: &State,
+    profiles: &[LoftRef],
+    start: f64,
+    end: f64,
+) -> Result<Vec<DVec3>, DocError> {
+    if profiles.len() != 2 {
+        return Err(KernelError::Invalid("A tangent join is made between two profiles".into()).into());
+    }
+    let (mut used, mut target) = (Vec::new(), None);
+    let gathered: Vec<Gathered> = profiles
+        .iter()
+        .map(|p| gather(st, p, &mut used, &mut target))
+        .collect::<Result<_, _>>()?;
+    let inputs: Vec<rolidium_kernel::LoftInput> =
+        gathered.iter().map(|g| input(st, g)).collect::<Result<_, _>>()?;
+    Ok(Solid::loft_tangent_path(&inputs[0], &inputs[1], start, end)?)
 }
 
 /// A curve (a curve of the document, the shapes of a sketch that continue each other, edges of a body) as a polyline, and whether it is closed.
@@ -369,8 +407,9 @@ pub(crate) fn loft_kind(
     profiles: &[LoftRef],
     ruled: bool,
     mode: LoftMode,
+    join: rolidium_kernel::LoftJoin,
 ) -> Result<LinkKind, DocError> {
-    let made = loft(st, profiles, ruled)?;
+    let made = loft(st, profiles, ruled, join)?;
     let way = match mode {
         LoftMode::NewBody => Way::New,
         LoftMode::Add => Way::Add,
@@ -380,6 +419,7 @@ pub(crate) fn loft_kind(
         profiles: profiles.to_vec(),
         ruled,
         mode: pattern_mode(st, &made, way)?,
+        join,
     })
 }
 

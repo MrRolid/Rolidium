@@ -19,6 +19,8 @@ In this order (D142 to D146 say what the candidate does and does not do):
 
 ## Next
 
+* **A tool for elbows** (the loft with tangent ends makes one between two profiles, D157): an elbow of its own with a radius and an angle from one end of a tube, and an elbow of segments (welded pieces) with their number.
+
 Questions that are open and that the people who use the program can answer are in [OPEN-QUESTIONS.md](OPEN-QUESTIONS.md).
 
 The theme of the next releases (0.2.1 and following, numbered in small steps): **Rolidium for 3D printing.** In rough order:
