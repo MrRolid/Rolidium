@@ -106,6 +106,7 @@ impl App {
         self.spline.grab = None;
         if self.spline.on {
             self.trim.on = false;
+            self.shapes_disarm();
             if let Some(sm) = &mut self.sk {
                 sm.set_tool(SkTool::None);
             }

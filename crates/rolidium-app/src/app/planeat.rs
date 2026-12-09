@@ -556,6 +556,7 @@ impl App {
         let mut sm = SketchMode::new(plane, None, None);
         sm.anchor =
             anchor.and_then(|(curve, end, kind)| kind.map(|plane| SketchAnchor { curve, end, plane }));
+        self.shapes_cancel();
         self.sk = Some(sm);
         self.turn_to_sketch();
         self.layers_changed = true;

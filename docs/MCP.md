@@ -160,7 +160,7 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `sketch_star` | A star of 3 to 64 `tips`: the radii `outer` and `inner`, the centre, an angle. ONE shape, one region |
 | `sketch_slot` | A slot (a long hole): `length` (the distance of the centres of the round ends) and `width`, the centre, an angle. ONE shape, one region |
 | `sketch_rounded_rectangle` | A rectangle `width` × `height` with round corners of `radius` (0 to half the shorter side), the centre, an angle. ONE shape, one region |
-| `sketch_annulus` | Two circles about a centre, the diameters `outer` and `inner`: ONE shape; the ring is one region with a hole (the inside of the inner circle is a region of its own) |
+| `sketch_annulus` | Two circles about a centre, the diameters `outer` and `inner`: ONE shape; the ring is one region with a hole, the inside of the inner circle is not a region (two circles drawn one by one keep both regions) |
 | `sketch_offset` | The offset of the outline of a region (positive outwards) or of the open curve drawn last: arcs stay arcs, lines lines, a corner that opens is rounded |
 | `move_shapes` | Moves and turns shapes of a sketch (`shapes`: their numbers in `shape_list` of `describe`, default all): `dx`, `dy`, `angle` about `pivot` (default the middle of the shapes); with `copy` the moved copies are added and the shapes stay. A shape of several pieces moves whole; bodies already made from the sketch do not change; one step of Undo |
 | `copy_sketch` | A copy of a whole sketch: on its own plane (with `dx`, `dy`, `angle`), or with `here` on the current plane (after `sketch xz 10`, for example); the copy is the current sketch; one step of Undo |

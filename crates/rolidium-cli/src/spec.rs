@@ -1217,7 +1217,7 @@ The curve is made of circular arcs that meet with the same tangent at every poin
     c(
         "annulus",
         "sketch_annulus",
-        "Draw an annulus in the current sketch: two circles about `center` with the diameters `outer` and `inner` (smaller), ONE shape. The ring between them is one region with a hole (pulled, it is a tube); the inside of the inner circle is a region of its own.",
+        "Draw an annulus in the current sketch: two circles about `center` with the diameters `outer` and `inner` (smaller), ONE shape. The ring between them is one region with a hole (pulled, it is a tube); the inside of the inner circle is its hole, not a region.",
         &[
             p("outer", Kind::Num, "Outer diameter").unit("mm").word("outer").range(0.001, 1.0e5),
             p("inner", Kind::Num, "Inner diameter (smaller)").unit("mm").word("inner").range(0.001, 1.0e5),

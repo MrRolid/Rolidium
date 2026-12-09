@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The section Shapes of the top bar (D170): the button Shapes opens it with an icon for each of the nine shapes (beside the other buttons, or on a row of its own when it does
 not fit); nothing is drawn until an icon is chosen. Each icon opens the window of its shape: a polygon, a star, a slot, a rounded rectangle and an annulus are placed by a click
-or by Enter, each one shape with one region (the annulus a ring with a hole, its inside a region of its own); Esc cancels a shape before it is placed. The wing profile takes
+or by Enter, each one shape with one region (the annulus a ring with a hole); Esc cancels a shape before it is placed. The wing profile takes
 five digits and says what they mean, and a number outside the series is answered with what is allowed. Offset has its own button beside Trim."""
 # FIXTURE: box 240 160 10
 # POINTS: top=230,150,10;a=40,40,10;b=110,40,10;c=180,40,10;d=50,110,10;e=130,110,10;f=200,110,10
@@ -88,7 +88,11 @@ for icon, at in [("tb_shape_slot", "c"), ("tb_shape_rounded_rect", "d"), ("tb_sh
     click(*screen(probe(), at))
     p = settle(0.8)
 check(sk(p)["shapes"] == 5 and p["shape_tool"]["error"] is None, f"the slot, the rounded rectangle and the annulus are three more shapes: {sk(p)} {p['shape_tool']}")
-check(sk(p)["regions"] == 6, f"one region each, the annulus two (the ring and its inside): {sk(p)}")
+check(sk(p)["regions"] == 5, f"one region each, the annulus its ring with a hole: {sk(p)}")
+# the pointer out of the view leaves no place for Enter behind
+move(*screen(probe(), "tb_shape_annulus"))
+p = settle(0.5)
+check(p["shape_tool"]["hover"] is None, f"the pointer on the bar leaves no place under it: {p['shape_tool']}")
 shot("02-the-new-shapes")
 
 # the wing profile of five digits

@@ -340,6 +340,17 @@ impl App {
         self.layers_changed = true;
     }
 
+    /// Trim or Spline was turned on: no shape waits and the offset ends (the section stays open).
+    pub(super) fn shapes_disarm(&mut self) {
+        if self.shapes.chosen.is_some() || self.shapes.offset_on {
+            self.shapes.chosen = None;
+            self.shapes.offset_on = false;
+            self.shapes.hover = None;
+            self.shapes.error = None;
+            self.layers_changed = true;
+        }
+    }
+
     /// A shape waits to be placed, or the tool Offset is on: the pointer of the sketch is for it.
     pub(super) fn shapes_placing(&self) -> bool {
         self.sk.is_some() && (self.shapes.chosen.is_some() || self.shapes.offset_on)
@@ -365,6 +376,7 @@ impl App {
             self.shapes.on = false;
         }
         self.shapes.error = None;
+        self.shapes.hover = None;
         self.layers_changed = true;
     }
 
@@ -508,8 +520,10 @@ impl App {
                 at
             }
         });
-        if self.shapes.hover != snapped && resp.hovered() {
-            self.shapes.hover = snapped;
+        // the pointer out of the view (in the window of the shape, on the bar) leaves no place behind: Enter then places at the point of the window
+        let hover = if resp.hovered() { snapped } else { None };
+        if self.shapes.hover != hover {
+            self.shapes.hover = hover;
             self.layers_changed = true;
         }
         if resp.clicked_by(PointerButton::Primary) {

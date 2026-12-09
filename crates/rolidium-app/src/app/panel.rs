@@ -627,11 +627,52 @@ impl App {
             self.dim.initial = self.dim.fields.clone();
         }
         let anchor_screen = self.project(anchor, rect).unwrap_or(rect.center());
-        let pos = anchor_screen;
-        let pos = Pos2::new(
-            (pos.x + 24.0).clamp(rect.min.x + 4.0, (rect.max.x - 230.0).max(rect.min.x + 4.0)),
-            (pos.y + 16.0).clamp(rect.min.y + 4.0, (rect.max.y - 230.0).max(rect.min.y + 4.0)),
-        );
+        // a shape of a sketch: the fields stand beside its outline (right, left, below or above, where they fit in the view), so its inside stays free to be
+        // dragged (D170); other targets keep the place right below their point
+        let outline = match &target {
+            Target::Entity { sketch, e, .. } => self.doc.sketch(*sketch).and_then(|sk| {
+                let pts: Vec<Pos2> = e
+                    .polylines()
+                    .iter()
+                    .flatten()
+                    .filter_map(|q| self.project(sk.plane.to_3d(*q).as_vec3(), rect))
+                    .collect();
+                (!pts.is_empty()).then(|| Rect::from_points(&pts))
+            }),
+            _ => None,
+        };
+        let size = egui::vec2(250.0, 130.0);
+        let room = rect.shrink(4.0);
+        let beside = outline.and_then(|b| {
+            let (cy, cx) = (b.center().y - size.y / 2.0, b.center().x - size.x / 2.0);
+            // right and left keep their x and may slide up or down to stay in the view, below and above keep their y and may slide sideways
+            [
+                (Pos2::new(b.max.x + 16.0, cy), true),
+                (Pos2::new(b.min.x - 16.0 - size.x, cy), true),
+                (Pos2::new(cx, b.max.y + 16.0), false),
+                (Pos2::new(cx, b.min.y - 16.0 - size.y), false),
+            ]
+            .into_iter()
+            .find_map(|(p, keep_x)| {
+                let q = Pos2::new(
+                    p.x.clamp(room.min.x, (room.max.x - size.x).max(room.min.x)),
+                    p.y.clamp(room.min.y, (room.max.y - size.y).max(room.min.y)),
+                );
+                let kept = if keep_x {
+                    (q.x - p.x).abs() < 0.5
+                } else {
+                    (q.y - p.y).abs() < 0.5
+                };
+                (kept && !Rect::from_min_size(q, size).intersects(b)).then_some(q)
+            })
+        });
+        let pos = match beside {
+            Some(q) => q,
+            None => Pos2::new(
+                (anchor_screen.x + 24.0).clamp(rect.min.x + 4.0, (rect.max.x - 230.0).max(rect.min.x + 4.0)),
+                (anchor_screen.y + 16.0).clamp(rect.min.y + 4.0, (rect.max.y - 230.0).max(rect.min.y + 4.0)),
+            ),
+        };
         let title = target.title();
         let is_edges = matches!(target, Target::Edges { .. });
         let pull_controls = target.has_pull_controls();

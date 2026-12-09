@@ -92,6 +92,7 @@ impl App {
         self.sketch_sel = Some(id);
         let mut sm = SketchMode::new(s.plane, s.target, Some(id));
         sm.focus = s.plane.origin.as_vec3();
+        self.shapes_cancel();
         self.sk = Some(sm);
         self.turn_to_sketch();
         self.layers_changed = true;

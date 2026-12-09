@@ -2760,6 +2760,7 @@ impl App {
             sm.set_tool(t);
             self.quick_first = true;
         }
+        self.shapes_cancel();
         self.sk = Some(sm);
         // the view turns square to the plane of the sketch, also when the sketch was started from the 3D view by a click (the first point stays where it was clicked)
         self.turn_to_sketch();
@@ -2816,6 +2817,7 @@ impl App {
 
     fn leave_sketch(&mut self) {
         self.spline_cancel();
+        self.shapes_cancel();
         self.trim.on = false;
         self.trim.preview = None;
         if self.sk.take().is_some() {

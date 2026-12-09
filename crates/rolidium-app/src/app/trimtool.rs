@@ -25,6 +25,8 @@ impl App {
         self.trim.down = false;
         self.trim.preview = None;
         if self.trim.on {
+            self.shapes_disarm();
+            self.spline_cancel();
             if let Some(sm) = &mut self.sk {
                 sm.set_tool(SkTool::None);
             }

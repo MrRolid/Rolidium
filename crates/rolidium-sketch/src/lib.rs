@@ -694,6 +694,7 @@ impl Sketch {
     /// Closed regions formed by the curves (open chains are ignored).
     pub fn regions(&self) -> Vec<Region> {
         let mut regions = regions::find_regions(&self.entities);
+        self.drop_annulus_discs(&mut regions);
         if !self.smooth.is_empty() {
             for r in regions.iter_mut() {
                 r.smooth = r
@@ -708,6 +709,49 @@ impl Sketch {
             }
         }
         regions
+    }
+
+    /// An annulus (D170) is one shape of exactly two concentric circles: the ring is its one region, the disc inside the inner circle is its hole and not a
+    /// region (a region whose outer border is the whole inner circle is left out). The inner circle then borders the ring alone and goes with it. Two circles
+    /// drawn one by one are not a group and keep both regions.
+    fn drop_annulus_discs(&self, regions: &mut Vec<Region>) {
+        for g in &self.groups {
+            let [a, b] = g[..] else { continue };
+            let (
+                Some(Entity::Circle {
+                    center: ca,
+                    radius: ra,
+                }),
+                Some(Entity::Circle {
+                    center: cb,
+                    radius: rb,
+                }),
+            ) = (self.entity(a), self.entity(b))
+            else {
+                continue;
+            };
+            if ca.distance(*cb) > 1e-9 * ra.max(*rb) || (ra - rb).abs() <= 1e-9 * ra.max(*rb) {
+                continue;
+            }
+            let (inner, r) = if ra < rb { (a, *ra) } else { (b, *rb) };
+            let disc = std::f64::consts::PI * r * r;
+            let before = regions.len();
+            regions.retain(|reg| {
+                !(reg.border_entities.contains(&inner)
+                    && (reg.outer.signed_area().abs() - disc).abs() <= 1e-6 * disc)
+            });
+            if regions.len() < before {
+                let mut with: Vec<&mut Region> = regions
+                    .iter_mut()
+                    .filter(|reg| reg.border_entities.contains(&inner))
+                    .collect();
+                if let [only] = &mut with[..] {
+                    if !only.exclusive_entities.contains(&inner) {
+                        only.exclusive_entities.push(inner);
+                    }
+                }
+            }
+        }
     }
 }
 

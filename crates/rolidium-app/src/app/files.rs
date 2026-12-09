@@ -190,6 +190,7 @@ impl App {
         self.clear_edge_preview();
         self.pull = None;
         self.sk = None;
+        self.shapes_cancel();
         self.close_sketch_pattern();
         self.view_before_sketch = None;
         self.pending = None;

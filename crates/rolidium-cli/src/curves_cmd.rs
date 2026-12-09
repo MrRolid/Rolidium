@@ -1018,7 +1018,7 @@ impl Runner {
                 let es = crate::figures::annulus_entities(d, di, at("center")?)?;
                 self.add_figure(es)?;
                 self.say(format!(
-                    "annulus: diameters {d} and {di} mm; area of the ring {:.3} mm2; one shape, the ring is one region with a hole (the inside of the inner circle is a region of its own)",
+                    "annulus: diameters {d} and {di} mm; area of the ring {:.3} mm2; one shape, the ring is one region with a hole (the inside of the inner circle is not a region)",
                     std::f64::consts::PI / 4.0 * (d * d - di * di)
                 ));
             }

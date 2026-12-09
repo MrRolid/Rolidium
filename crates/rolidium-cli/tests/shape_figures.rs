@@ -156,16 +156,30 @@ fn slot_rounded_rectangle_and_annulus() {
     );
     let want = PI / 4.0 * (d * d - di * di);
     assert_eq!(shapes, 1, "the two circles are one shape");
+    assert_eq!(regions.len(), 1, "the ring is the one region: {regions:?}");
     assert_eq!(regions[0].1, 1, "the ring is one region with a hole: {regions:?}");
     assert!(
         close(regions[0].0, want, 1e-3),
         "annulus: {} against {want}",
         regions[0].0
     );
-    assert!(
-        close(v, want, 1e-6) || close(v, PI / 4.0 * di * di, 1e-6),
-        "annulus: volume {v}"
+    assert!(close(v, want, 1e-6), "annulus: volume {v} against {want}");
+
+    // two circles drawn one by one are not an annulus: the disc inside stays a region of its own
+    let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
+    ok(&mut s, "start_sketch", json!({"on": "xy"}));
+    ok(
+        &mut s,
+        "sketch_circle",
+        json!({"cx": 0.0, "cy": 0.0, "diameter": 40.0}),
     );
+    ok(
+        &mut s,
+        "sketch_circle",
+        json!({"cx": 0.0, "cy": 0.0, "diameter": 24.0}),
+    );
+    let n = s.runner.doc.sketches().last().unwrap().sketch.regions().len();
+    assert_eq!(n, 2, "two separate circles give the ring and the disc");
 
     // refused in words
     let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
