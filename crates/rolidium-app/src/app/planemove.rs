@@ -199,7 +199,7 @@ impl App {
                 .sk
                 .as_ref()
                 .is_some_and(|sm| sm.drawing.is_none() && (sm.tool == SkTool::None || self.offset_focused))
-            && !self.shapes.on
+            && !self.shapes_placing()
             && self.shapes_move.is_none()
             && self.shape_drag.is_none()
     }
@@ -231,7 +231,14 @@ impl App {
         };
         let ab = b - a;
         let t = ((press - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
-        if (press - (a + ab * t)).length() > 12.0 || t < 0.15 {
+        // only its tip and its upper half: at its foot the handle of the move of the selected shapes comes first (D170)
+        if (press - (a + ab * t)).length() > 12.0 || t < 0.5 {
+            return false;
+        }
+        if self
+            .move_handle(rect)
+            .is_some_and(|(_, _, q)| q.distance(press) <= 11.0)
+        {
             return false;
         }
         let start = self.sk.as_ref().map_or(0.0, |s| s.offset);
@@ -263,7 +270,11 @@ impl App {
                 col,
                 Stroke::NONE,
             ));
-            self.probe_widget("plane_arrow", Rect::from_two_pos(a, b).expand(4.0));
+            // the part that takes a drag: the upper half and the tip (D170)
+            self.probe_widget(
+                "plane_arrow",
+                Rect::from_two_pos(a + (b - a) * 0.6, b).expand(4.0),
+            );
             let off = self.sk.as_ref().map_or(0.0, |s| s.offset);
             crate::viewlabel::text(
                 &painter,
@@ -279,7 +290,10 @@ impl App {
         let Some((a, b)) = self.plane_arrow(rect) else {
             return;
         };
-        self.probe_widget("plane_arrow", Rect::from_two_pos(a, b).expand(4.0));
+        self.probe_widget(
+            "plane_arrow",
+            Rect::from_two_pos(a + (b - a) * 0.6, b).expand(4.0),
+        );
         let painter = ui.painter().with_clip_rect(rect);
         let col = crate::theme::rgb(255, 200, 80);
         painter.line_segment([a, b], Stroke::new(4.0, col));

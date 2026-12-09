@@ -796,3 +796,104 @@ def rapid_clicks(scale):
 
 
 P_XY = {f"p{j * 5 + i}": (5 + 14 * i, 5 + 14 * j) for j in range(4) for i in range(5)}
+
+
+# The shapes of an open sketch dragged by the inside and by the outline (D170), the same in a view square to the sketch and in a slanted one (t145, t146). The fixture has
+# a circle 100 60 of the diameter 40, a rectangle 130 40 170 80 and an ellipse rx 25 ry 12 about 45 60 in a sketch on the top of a box 10 high (see the POINTS of t145).
+def shape_drag_checks(view):
+    import re
+
+    def sk(p):
+        return p["sketches"][0]
+
+    def mids(p):
+        return sk(p)["middles"]
+
+    def radius(p):
+        for e in p["extra"]["sketch_entities"][0]:
+            m = re.match(r"Circle \{ center: DVec2\([^)]*\), radius: ([0-9.eE+-]+) \}", e)
+            if m:
+                return float(m.group(1))
+        return None
+
+    def undo():
+        click(*screen(probe(), "void"))
+        settle(0.2)
+        key("z", ctrl=True)
+        return settle(0.6)
+
+    def drag_points(a, b):
+        p = probe()
+        x0, y0 = screen(p, a)
+        x1, y1 = screen(p, b)
+        release = drag(x0, y0, x1, y1)
+        time.sleep(0.4)
+        release()
+        return settle(0.8)
+
+    p = settle()
+    click(*screen(p, "top"))
+    key("k")
+    p = settle(1.5)
+    check(p["extra"]["sketch_plane"] is not None and len(sk(p)["middles"]) == 3, f"{view}: the sketch with the three shapes is open: {p['sketches']}")
+    key("s")
+    p = settle(0.3)
+    m0 = mids(p)
+    z0 = p["extra"]["sketch_plane"]["origin"][2]
+    want = (-6.0, 10.0)
+    names = ["circle", "rectangle", "ellipse"]
+
+    def moved_by(p, i):
+        m = mids(p)
+        d = [m[i][0] - m0[i][0], m[i][1] - m0[i][1]]
+        others = all(abs(m[k][0] - m0[k][0]) < 1e-6 and abs(m[k][1] - m0[k][1]) < 1e-6 for k in range(3) if k != i)
+        return d, others
+
+    for i, (inside, outline) in enumerate([("c_in", "c_out"), ("r_in", "r_out"), ("e_in", "e_out")]):
+        # by the outline (no selection needed)
+        p = drag_points(outline, outline + "_to")
+        d, others = moved_by(p, i)
+        check(abs(d[0] - want[0]) < 0.01 and abs(d[1] - want[1]) < 0.01 and others, f"{view}: the {names[i]} dragged by its outline moved by {d} (want {want}), the others stayed: {others}")
+        check(p["shapes_move"]["dragging"] is None and close(p["extra"]["sketch_plane"]["origin"][2], z0, 1e-6), f"{view}: the drag ended and the plane stayed")
+        p = undo()
+        check(mids(p)[i] == m0[i], f"{view}: one Undo took the {names[i]} back: {mids(p)[i]} was {m0[i]}")
+        # by the inside of the selected shape
+        click(*screen(p, outline))
+        p = settle(0.4)
+        check(p["shapes_move"]["selected_shapes"] == 1 and "shape_move_handle" in p["widgets"], f"{view}: the {names[i]} is selected and shows the handle of the move: {p['shapes_move']}")
+        shot(f"{view}-01-{names[i]}-selected")
+        p = drag_points(inside, inside + "_to")
+        d, others = moved_by(p, i)
+        check(abs(d[0] - want[0]) < 0.01 and abs(d[1] - want[1]) < 0.01 and others, f"{view}: the {names[i]} dragged by its inside moved by {d} (want {want}), the others stayed: {others} ({p.get('status')}, {p['shapes_move']})")
+        p = undo()
+        check(mids(p)[i] == m0[i], f"{view}: one Undo took the {names[i]} back: {mids(p)[i]}")
+
+    # the handle of the move in the middle of the selected circle (where the arrow of the plane may start): the circle moves, the plane does not
+    click(*screen(probe(), "c_out"))
+    p = settle(0.4)
+    x0, y0 = screen(p, "shape_move_handle")
+    x1, y1 = screen(p, "c_in_to")
+    x2, y2 = screen(p, "c_in")
+    release = drag(x0, y0, x0 + (x1 - x2), y0 + (y1 - y2))
+    time.sleep(0.4)
+    release()
+    p = settle(0.8)
+    d, others = moved_by(p, 0)
+    check(abs(d[0] - want[0]) < 0.01 and abs(d[1] - want[1]) < 0.01 and others and close(p["extra"]["sketch_plane"]["origin"][2], z0, 1e-6),
+          f"{view}: the handle of the move moved the circle by {d}, not the plane ({p['extra']['sketch_plane']['origin'][2]})")
+    p = undo()
+
+    # the grips of the size still work: a quadrant of the circle (the radius), a corner of the rectangle
+    click(*screen(p, "c_out"))
+    settle(0.4)
+    p = drag_points("cq", "cq_to")
+    check(close(radius(p) or 0, 25.0, 0.01) and mids(p)[0] == m0[0], f"{view}: the grip on the rim made the radius {radius(p)} (want 25), the centre stayed: {mids(p)[0]}")
+    p = undo()
+    check(close(radius(p) or 0, 20.0, 1e-6), f"{view}: one Undo took the radius back: {radius(p)}")
+    click(*screen(p, "r_out"))
+    settle(0.4)
+    p = drag_points("rc", "rc_to")
+    check(abs(mids(p)[1][0] - 152.5) < 0.01 and abs(mids(p)[1][1] - 62.5) < 0.01, f"{view}: the corner grip made the rectangle larger: its middle {mids(p)[1]} (want [152.5, 62.5])")
+    p = undo()
+    check(mids(p)[1] == m0[1], f"{view}: one Undo took the rectangle back: {mids(p)[1]}")
+    shot(f"{view}-02-after-the-drags")

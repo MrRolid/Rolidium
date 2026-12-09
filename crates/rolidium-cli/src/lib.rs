@@ -61,6 +61,7 @@ pub mod bodytools_cmd;
 pub mod check_cmd;
 pub mod curves_cmd;
 pub mod field_export;
+pub mod figures;
 pub mod hole_cmd;
 pub mod loft_cmd;
 pub mod mcp;
@@ -2773,7 +2774,8 @@ Try a deviation of 0.02 to 0.1 mm, or check the body (describe_model shows valid
             "offset-body" | "split-body" | "section-sketch" => {
                 self.run_bodytools_command(&w)?;
             }
-            "ellipse" | "superellipse" | "naca" | "profile-file" | "offset" => {
+            "ellipse" | "superellipse" | "naca" | "profile-file" | "offset" | "polygon" | "star" | "slot"
+            | "rounded-rect" | "annulus" => {
                 self.run_curves_command(&w)?;
             }
             "move-shapes" | "copy-sketch" => {

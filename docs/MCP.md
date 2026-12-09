@@ -154,8 +154,13 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `sketch_spline` | A smooth curve through points in the current sketch (open or closed, with the tangents at the ends): a chain of arcs that meet with one tangent at every point |
 | `sketch_ellipse` | An ellipse: the half axes, the centre, an angle. One smooth closed curve (a body pulled from it has one face round it) |
 | `sketch_superellipse` | \|x/rx\|^e + \|y/ry\|^e = 1: the exponent 2 is the ellipse, 2.5 the section of a fuselage, 4 and more a rectangle with round corners |
-| `sketch_naca` | A wing profile of the four-digit series by the formulas of the literature: `code` (2412) or `thickness`, `camber`, `camber_position` in %, the chord, the number of points, a trailing edge that is a point or has the thickness of the classic formula |
+| `sketch_naca` | A wing profile of the four-digit or the five-digit series by the formulas and the tabulated constants of the literature: `code` (2412; 23012 with a plain, 23112 with a reflexed mean line) or `thickness`, `camber`, `camber_position` in %, the chord, the number of points, a trailing edge that is a point or has the thickness of the classic formula |
 | `sketch_profile_file` | A profile from your file of coordinates (rows of x y; one run from the trailing edge over the nose and back, or two blocks), scaled to the chord |
+| `sketch_polygon` | A regular polygon of 3 to 64 `sides`: `radius` of the circumscribed circle, or with `inscribed` of the inscribed one; the centre, an angle. ONE shape, one region |
+| `sketch_star` | A star of 3 to 64 `tips`: the radii `outer` and `inner`, the centre, an angle. ONE shape, one region |
+| `sketch_slot` | A slot (a long hole): `length` (the distance of the centres of the round ends) and `width`, the centre, an angle. ONE shape, one region |
+| `sketch_rounded_rectangle` | A rectangle `width` × `height` with round corners of `radius` (0 to half the shorter side), the centre, an angle. ONE shape, one region |
+| `sketch_annulus` | Two circles about a centre, the diameters `outer` and `inner`: ONE shape; the ring is one region with a hole (the inside of the inner circle is a region of its own) |
 | `sketch_offset` | The offset of the outline of a region (positive outwards) or of the open curve drawn last: arcs stay arcs, lines lines, a corner that opens is rounded |
 | `move_shapes` | Moves and turns shapes of a sketch (`shapes`: their numbers in `shape_list` of `describe`, default all): `dx`, `dy`, `angle` about `pivot` (default the middle of the shapes); with `copy` the moved copies are added and the shapes stay. A shape of several pieces moves whole; bodies already made from the sketch do not change; one step of Undo |
 | `copy_sketch` | A copy of a whole sketch: on its own plane (with `dx`, `dy`, `angle`), or with `here` on the current plane (after `sketch xz 10`, for example); the copy is the current sketch; one step of Undo |
@@ -341,6 +346,10 @@ The server carries one call out at a time, in the order the calls came. The read
 ## The field of a result as a file (D163)
 
 `analyze` with `export: "name.csv"` or `"name.vtk"` (under the root directory) also writes the whole field of the result: a row for every node (place, movement, the six components of the stress, von Mises), or an unstructured grid of the quadratic tetrahedra with the same at the nodes and the estimate of the error at the elements. The answer ends with `FIELD: path (nodes, elements, size)`. The summary has the row *Elements through the thinnest wall*: below two the stress in that wall is not to be trusted, and smaller elements (`size`) are the cure.
+
+## The figures of the Shapes and the five-digit profiles (D170)
+
+`sketch_polygon`, `sketch_star`, `sketch_slot`, `sketch_rounded_rectangle` and `sketch_annulus` draw ONE shape of lines, arcs and circles that bounds one region; the answer gives the area by the formula (polygon n R² sin(2π/n) / 2 with R the radius of the circumscribed circle, star n R r sin(π/n), slot L w + π w² / 4, rounded rectangle w h − (4 − π) r², annulus π / 4 (D² − d²)), and a pull of that region by 1 mm gives a body of that volume. They are not smooth curves: the pieces keep their own faces. `sketch_naca` takes five digits LPQXX too: the design lift coefficient 0.15 L, the largest camber at 5 P % of the chord, Q 0 a plain and Q 1 a reflexed mean line (the cubic mean line of the literature with its tabulated m, k1 and k2/k1, scaled by the lift coefficient), XX the thickness; a number outside the two series is refused with what is allowed.
 
 ## Shapes as one, moved, turned and copied (D168)
 

@@ -5,6 +5,7 @@
 //! The place snaps to the grid and to the points of the other shapes (Shift: free). The arrow keys move the selection by a step of the grid; the tool Move (M)
 //! in a sketch has the fields dX, dY and the angle about a point. Each move is one command (one Undo); the regions are found again, bodies stay as they are.
 
+use super::shapedrag::ShapeHandle;
 use super::*;
 use rolidium_doc::rolidium_sketch::EntityId;
 
@@ -43,6 +44,52 @@ fn num(t: &str) -> Option<f64> {
         return Some(0.0);
     }
     t.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// What a press in an open sketch takes hold of (D170).
+pub(super) enum PressTarget {
+    /// Whole shapes that move; `true`: by the handle or the inside (the middle snaps).
+    Move(SketchId, Vec<EntityId>, bool),
+    /// A grip that changes the size of a shape of one piece.
+    Grip(SketchId, EntityId, super::shapedrag::ShapeHandle),
+}
+
+/// Whether the pieces close: every end meets another end.
+fn closed_outline(lines: &[Vec<DVec2>]) -> bool {
+    let ends: Vec<DVec2> = lines
+        .iter()
+        .filter(|l| l.len() >= 2)
+        .flat_map(|l| [l[0], l[l.len() - 1]])
+        .collect();
+    if ends.is_empty() {
+        return false;
+    }
+    let size = ends
+        .iter()
+        .fold(0.0f64, |m, p| m.max(p.abs().max_element()))
+        .max(1.0);
+    ends.iter().enumerate().all(|(i, p)| {
+        ends.iter()
+            .enumerate()
+            .any(|(j, q)| i != j && p.distance(*q) <= 1e-6 * size)
+    })
+}
+
+/// The even-odd rule: a ray from `q` along +X crosses the outline an odd number of times.
+fn inside(lines: &[Vec<DVec2>], q: DVec2) -> bool {
+    let mut odd = false;
+    for l in lines {
+        for w in l.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if (a.y > q.y) != (b.y > q.y) {
+                let x = a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x);
+                if x > q.x {
+                    odd = !odd;
+                }
+            }
+        }
+    }
+    odd
 }
 
 /// The shape moved by `d`.
@@ -176,6 +223,208 @@ impl App {
         let Some((s, ids)) = self.shapes_move_target(press, rect) else {
             return false;
         };
+        self.shapes_move_start(resp, press, rect, s, ids, false)
+    }
+
+    /// The handle of the move of the selected shapes in an open sketch with no drawing tool (D170): the middle of the selection, on the screen.
+    pub(super) fn move_handle(&self, rect: Rect) -> Option<(SketchId, Vec<EntityId>, Pos2)> {
+        let sm = self.sk.as_ref()?;
+        if sm.tool != SkTool::None
+            || sm.drawing.is_some()
+            || self.shapes_placing()
+            || self.trim.on
+            || self.spline.on
+            || self.helpers_hidden()
+        {
+            return None;
+        }
+        let (s, ids) = self.selected_shapes()?;
+        let sk = self.doc.sketch(s)?;
+        let c = rolidium_cli::shapes_cmd::middle_of(&sk.sketch, &ids);
+        let q = self.project(sk.plane.to_3d(c).as_vec3(), rect)?;
+        Some((s, ids, q))
+    }
+
+    /// The shape whose outline is under the pointer (within 7 points).
+    fn outline_at(&self, p: Pos2, rect: Rect) -> Option<(SketchId, EntityId)> {
+        self.outline_at_among(p, rect, None)
+    }
+
+    /// The same among the pieces `among` of one sketch (all the shapes when `None`).
+    fn outline_at_among(
+        &self,
+        p: Pos2,
+        rect: Rect,
+        among: Option<&(SketchId, Vec<EntityId>)>,
+    ) -> Option<(SketchId, EntityId)> {
+        let mut best: Option<(f32, SketchId, EntityId)> = None;
+        let mut n = 0;
+        for sk in self.doc.sketches().iter().filter(|s| s.visible) {
+            if among.is_some_and(|(s, _)| *s != sk.id) {
+                continue;
+            }
+            for (id, e) in sk.sketch.entities() {
+                if among.is_some_and(|(_, ids)| !ids.contains(id)) {
+                    continue;
+                }
+                n += 1;
+                if n > 3000 {
+                    return best.map(|b| (b.1, b.2));
+                }
+                for pl in e.polylines() {
+                    let pts: Vec<Option<Pos2>> = pl
+                        .iter()
+                        .map(|q| self.project(sk.plane.to_3d(*q).as_vec3(), rect))
+                        .collect();
+                    for w in pts.windows(2) {
+                        if let (Some(a), Some(b)) = (w[0], w[1]) {
+                            let (d, _) = pick::dist_to_segment(p, a, b);
+                            if d <= 7.0 && best.as_ref().is_none_or(|x| d < x.0) {
+                                best = Some((d, sk.id, *id));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|b| (b.1, b.2))
+    }
+
+    /// Whether `press` is inside one of the closed shapes among `ids` (of the sketch `s`).
+    fn inside_shapes(&self, s: SketchId, ids: &[EntityId], press: Pos2, rect: Rect) -> bool {
+        let Some(sk) = self.doc.sketch(s) else {
+            return false;
+        };
+        let aspect = rect.width() / rect.height().max(1.0);
+        let (o, d) = self.camera.ray(Self::ndc(press, rect), aspect);
+        let Some((q, _)) = sk.plane.ray_hit(o.as_dvec3(), d.as_dvec3()) else {
+            return false;
+        };
+        let mut done: Vec<EntityId> = Vec::new();
+        for id in ids {
+            if done.contains(id) {
+                continue;
+            }
+            let shape = sk.sketch.shape_of(*id);
+            done.extend(shape.iter().copied());
+            let lines: Vec<Vec<DVec2>> = shape
+                .iter()
+                .filter_map(|i| sk.sketch.entity(*i))
+                .flat_map(|e| e.polylines())
+                .collect();
+            if closed_outline(&lines) && inside(&lines, q) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// What a press in an open sketch takes (D170): the handle of the move of the selection, a grip that changes the size of a shape of one piece, the
+    /// outline of a shape (the selection when the shape is in it, else that shape) or the inside of a selected closed shape.
+    pub(super) fn sketch_press_target(&self, press: Pos2, rect: Rect) -> Option<PressTarget> {
+        let handle = self.move_handle(rect);
+        if let Some((s, ids, q)) = &handle {
+            if q.distance(press) <= 11.0 {
+                return Some(PressTarget::Move(*s, ids.clone(), true));
+            }
+        }
+        // a grip of the size, or the centre of a circle or an arc and the middle of a line (they move the shape): the nearer one
+        let screen_of = |s: SketchId, q: DVec2| {
+            self.doc
+                .sketch(s)
+                .and_then(|k| self.project(k.plane.to_3d(q).as_vec3(), rect))
+                .map_or(f32::MAX, |p| p.distance(press))
+        };
+        let grip = self.shape_handle_at_ex(press, rect, true).map(|(s, e, h)| {
+            let d = self
+                .doc
+                .sketch(s)
+                .and_then(|k| k.sketch.entity(e))
+                .map_or(f32::MAX, |en| {
+                    super::shapedrag::grip_points(en)
+                        .into_iter()
+                        .filter(|(g, _)| *g == h)
+                        .map(|(_, q)| screen_of(s, q))
+                        .fold(f32::MAX, f32::min)
+                });
+            (s, e, h, d)
+        });
+        let centre = self
+            .shape_handle_at(press, rect)
+            .filter(|(_, _, h)| matches!(h, ShapeHandle::Centre | ShapeHandle::Mid))
+            .and_then(|(s, e, h)| {
+                let sk = self.doc.sketch(s)?;
+                if sk.sketch.shape_of(e).len() > 1 {
+                    return None;
+                }
+                let q = match (*sk.sketch.entity(e)?, h) {
+                    (Entity::Circle { center, .. } | Entity::Arc { center, .. }, _) => center,
+                    (Entity::Line { a, b } | Entity::Axis { a, b }, _) => (a + b) * 0.5,
+                    _ => return None,
+                };
+                Some((s, e, screen_of(s, q)))
+            });
+        // the outline of a selected shape comes before a grip or a centre of a shape that is not selected (a quadrant of a small circle on the end of a selected ellipse)
+        let selected = self.selected_shapes();
+        let in_selection = |s: SketchId, e: EntityId| {
+            selected
+                .as_ref()
+                .is_some_and(|(ss, ids)| *ss == s && ids.contains(&e))
+        };
+        let other = grip.as_ref().is_some_and(|g| !in_selection(g.0, g.1))
+            || centre.as_ref().is_some_and(|c| !in_selection(c.0, c.1));
+        if other {
+            if let (Some((ss, ids)), Some((s, e))) =
+                (&selected, self.outline_at_among(press, rect, selected.as_ref()))
+            {
+                if *ss == s && ids.contains(&e) {
+                    let sk = &self.doc.sketch(s)?.sketch;
+                    let compound = ids.iter().any(|i| sk.shape_of(*i).len() > 1);
+                    return Some(PressTarget::Move(s, ids.clone(), compound));
+                }
+            }
+        }
+        match (grip, centre) {
+            (Some((s, e, h, dg)), c) if c.is_none_or(|c| dg <= c.2) => {
+                return Some(PressTarget::Grip(s, e, h))
+            }
+            (_, Some((s, e, _))) => {
+                let shape = self.doc.sketch(s)?.sketch.shape_of(e);
+                return Some(PressTarget::Move(s, shape, true));
+            }
+            _ => {}
+        }
+        if let Some((s, e)) = self.outline_at(press, rect) {
+            // a shape of several pieces snaps by its middle (its pieces have no points of their own to snap by), the others by their point nearest to the grab
+            let sk = &self.doc.sketch(s)?.sketch;
+            let compound = |ids: &[EntityId]| ids.iter().any(|i| sk.shape_of(*i).len() > 1);
+            if let Some((ss, ids)) = &selected {
+                if *ss == s && ids.contains(&e) {
+                    return Some(PressTarget::Move(s, ids.clone(), compound(ids)));
+                }
+            }
+            let shape = sk.shape_of(e);
+            let by_middle = compound(&shape);
+            return Some(PressTarget::Move(s, shape, by_middle));
+        }
+        if let Some((s, ids)) = &selected {
+            if handle.is_some() && self.inside_shapes(*s, ids, press, rect) {
+                return Some(PressTarget::Move(*s, ids.clone(), true));
+            }
+        }
+        None
+    }
+
+    /// Starts a drag of the shapes `ids`; `by_middle`: the middle of the selection is the point that snaps (else the point of the shapes nearest to the grab).
+    pub(super) fn shapes_move_start(
+        &mut self,
+        resp: &egui::Response,
+        press: Pos2,
+        rect: Rect,
+        s: SketchId,
+        ids: Vec<EntityId>,
+        by_middle: bool,
+    ) -> bool {
         let Some(sk) = self.doc.sketch(s) else {
             return false;
         };
@@ -190,11 +439,14 @@ impl App {
             .filter_map(|i| sk.sketch.entity(*i).map(|e| (*i, *e)))
             .collect();
         // the point of the shapes nearest to the grab is the one that snaps
-        let anchor = olds
-            .iter()
-            .flat_map(|(_, e)| e.snap_points().into_iter().map(|(p, _)| p))
-            .min_by(|a, b| a.distance(grab).total_cmp(&b.distance(grab)))
-            .unwrap_or(grab);
+        let anchor = if by_middle {
+            rolidium_cli::shapes_cmd::middle_of(&sk.sketch, &ids)
+        } else {
+            olds.iter()
+                .flat_map(|(_, e)| e.snap_points().into_iter().map(|(p, _)| p))
+                .min_by(|a, b| a.distance(grab).total_cmp(&b.distance(grab)))
+                .unwrap_or(grab)
+        };
         let points = self.shape_points_except(&plane, s, &ids);
         // the selection is the shapes that move
         self.clear_selection();
@@ -362,6 +614,9 @@ impl App {
                 }
             }
         }
+        if self.shapes_move.is_none() && self.shape_drag.is_none() {
+            self.move_handle_paint(ui, rect);
+        }
         let Some(m) = &self.shapes_move else { return };
         let painter = ui.painter().with_clip_rect(rect);
         let at = m.anchor + m.delta;
@@ -380,6 +635,65 @@ impl App {
             egui::FontId::proportional(13.0),
             col,
         );
+    }
+
+    /// The handle of the move in the middle of the selection (a cross with four arrows) and the grips of the size of the selected shapes of one piece (D170).
+    fn move_handle_paint(&self, ui: &egui::Ui, rect: Rect) {
+        let Some((s, ids, q)) = self.move_handle(rect) else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(rect);
+        let Some(sk) = self.doc.sketch(s) else { return };
+        let grip_col = crate::theme::rgb(255, 215, 90);
+        let mut outline_probe: Option<Pos2> = None;
+        for id in &ids {
+            let Some(e) = sk.sketch.entity(*id) else { continue };
+            if outline_probe.is_none() {
+                // a point of the outline away from the grips: a quarter into the segment an eighth along it
+                if let Some(pl) = e.polylines().into_iter().next() {
+                    let k = (pl.len().saturating_sub(1)) / 8;
+                    if let (Some(a), Some(b)) = (pl.get(k), pl.get(k + 1)) {
+                        outline_probe = self.project(sk.plane.to_3d(a.lerp(*b, 0.25)).as_vec3(), rect);
+                    }
+                }
+            }
+            if sk.sketch.shape_of(*id).len() > 1 {
+                continue;
+            }
+            for (_, g) in super::shapedrag::grip_points(e) {
+                if let Some(p) = self.project(sk.plane.to_3d(g).as_vec3(), rect) {
+                    let r = Rect::from_center_size(p, Vec2::splat(7.0));
+                    painter.rect_filled(r, 1.0, Color32::from_black_alpha(200));
+                    painter.rect_stroke(r, 1.0, Stroke::new(1.5, grip_col), egui::StrokeKind::Inside);
+                }
+            }
+        }
+        let col = crate::theme::rgb(120, 220, 255);
+        painter.circle_filled(q, 11.0, Color32::from_black_alpha(170));
+        for dir in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+            let tip = q + dir * 10.0;
+            painter.line_segment([q, tip - dir * 2.0], Stroke::new(2.0, col));
+            let n = Vec2::new(-dir.y, dir.x);
+            painter.add(egui::Shape::convex_polygon(
+                vec![tip, tip - dir * 4.5 + n * 3.5, tip - dir * 4.5 - n * 3.5],
+                col,
+                Stroke::NONE,
+            ));
+        }
+        self.probe_widget("shape_move_handle", Rect::from_center_size(q, Vec2::splat(2.0)));
+        if let Some(o) = outline_probe {
+            self.probe_widget(
+                "selected_shape_outline",
+                Rect::from_center_size(o, Vec2::splat(2.0)),
+            );
+        }
+        // the pointer over the handle or the inside of the selection says that a drag moves
+        if let Some(h) = ui.ctx().pointer_hover_pos().filter(|h| rect.contains(*h)) {
+            let over_handle = h.distance(q) <= 11.0;
+            if over_handle || self.inside_shapes(s, &ids, h, rect) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+            }
+        }
     }
 
     /// The arrow keys move the selected shapes by a step of the grid, in the direction on the screen (the axis of the sketch that is nearest to it).

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Rolid spol. s r.o.
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The curves of a sketch that are given by a formula or by a table (D160): the ellipse, the superellipse, the wing profile of the four-digit series, a profile from a file of
+//! The curves of a sketch that are given by a formula or by a table (D160): the ellipse, the superellipse, the wing profile of the four-digit and the five-digit series, a profile from a file of
 //! coordinates and the offset. The numbers they are checked against are the ones of the formulas: the area of an ellipse and of a superellipse (with the gamma function), the area
 //! of the symmetric profile (0.68504 t c^2 for the classic formula), the offset of a circle and of a rectangle.
 
@@ -180,8 +180,146 @@ fn the_profile_of_four_digits_follows_the_formulas() {
     // refused in words
     let e = err(&mut s, "sketch_naca", json!({"chord": 100.0}));
     assert!(e.contains("code") && e.contains("thickness"), "{e}");
-    let e = err(&mut s, "sketch_naca", json!({"code": "24122", "chord": 100.0}));
-    assert!(e.contains("four digits"), "{e}");
+    let e = err(&mut s, "sketch_naca", json!({"code": "26012", "chord": 100.0}));
+    assert!(
+        e.contains("four digits") && e.contains("five digits LPQXX"),
+        "{e}"
+    );
+}
+
+/// The five-digit series (D170): the points of 23012 (plain mean line) and 23112 (reflexed) against the numbers worked out by hand from the formulas of the literature
+/// (the cubic mean line with m = 0.2025, k1 = 15.957 and m = 0.2170, k1 = 15.793, k2/k1 = 0.00677; the thickness of the classic formula laid off square to the mean line).
+#[test]
+fn the_profile_of_five_digits_follows_the_formulas() {
+    type Row = (f64, [f64; 2], [f64; 2]);
+    let table: [(&str, [Row; 5]); 2] = [
+        (
+            "23012",
+            [
+                (
+                    0.05,
+                    [0.044265405474, 0.046628787719],
+                    [0.055734594526, -0.023533693874],
+                ),
+                (
+                    0.15,
+                    [0.150004977630, 0.071838048989],
+                    [0.149995022370, -0.035065154956],
+                ),
+                (
+                    0.3,
+                    [0.301325090108, 0.075461341898],
+                    [0.298674909892, -0.044543931346],
+                ),
+                (
+                    0.6,
+                    [0.601007522596, 0.054456112890],
+                    [0.598992477404, -0.036789021147],
+                ),
+                (
+                    0.9,
+                    [0.900319633990, 0.016682030236],
+                    [0.899680366010, -0.012265257300],
+                ),
+            ],
+        ),
+        (
+            "23112",
+            [
+                (
+                    0.05,
+                    [0.043541168103, 0.047819701177],
+                    [0.056458831897, -0.022090599087],
+                ),
+                (
+                    0.15,
+                    [0.150000174827, 0.074238647840],
+                    [0.149999825173, -0.032664556568],
+                ),
+                (
+                    0.3,
+                    [0.302104253901, 0.076251660831],
+                    [0.297895746099, -0.043709072427],
+                ),
+                (
+                    0.6,
+                    [0.601259410048, 0.052243364114],
+                    [0.598740589952, -0.038989253067],
+                ),
+                (
+                    0.9,
+                    [0.900152182602, 0.015144674160],
+                    [0.899847817398, -0.013808071497],
+                ),
+            ],
+        ),
+    ];
+    for (code, rows) in table {
+        let n = Naca4 {
+            closed: false,
+            ..Naca4::from_code(code).unwrap()
+        };
+        let f = n.five.expect("a profile of five digits");
+        assert!(
+            (f.lift - 0.3).abs() < 1e-12 && (f.position - 0.15).abs() < 1e-12,
+            "{code}: {f:?}"
+        );
+        assert_eq!(f.reflex, code == "23112");
+        for (x, up, lo) in rows {
+            let (u, l) = n.at(x);
+            for (got, want) in [(u.x, up[0]), (u.y, up[1]), (l.x, lo[0]), (l.y, lo[1])] {
+                assert!((got - want).abs() < 1e-9, "{code} at {x}: {got} against {want}");
+            }
+        }
+        // the mean line starts and ends on the chord, the largest camber lies at 15 % of the chord
+        assert!(
+            n.mean_line(0.0).0.abs() < 1e-12 && n.mean_line(1.0).0.abs() < 1e-12,
+            "{code}"
+        );
+        let top = (0..=10000)
+            .map(|i| i as f64 / 10000.0)
+            .max_by(|a, b| n.mean_line(*a).0.total_cmp(&n.mean_line(*b).0))
+            .unwrap();
+        assert!((top - 0.15).abs() < 2e-3, "{code}: the largest camber at {top}");
+    }
+    // the largest camber of 23012 is 1.84 % of the chord; the design lift coefficient scales the mean line (43012: 0.6, twice the camber)
+    let a = Naca4::from_code("23012").unwrap();
+    assert!((a.mean_line(0.15).0 - 0.018386).abs() < 2e-6);
+    let b = Naca4::from_code("43012").unwrap();
+    assert!((b.mean_line(0.3).0 - 2.0 * a.mean_line(0.3).0).abs() < 1e-12);
+    // the reflexed mean line bends up behind its largest camber: its slope at the trailing edge is smaller (less steep) than that of the plain one
+    let r = Naca4::from_code("23112").unwrap();
+    assert!(
+        r.mean_line(0.99).1 > a.mean_line(0.99).1,
+        "{} {}",
+        r.mean_line(0.99).1,
+        a.mean_line(0.99).1
+    );
+    // what does not belong to the series
+    for bad in ["03012", "26012", "21112", "23212", "230120", "23O12"] {
+        let e = Naca4::from_code(bad).unwrap_err();
+        assert!(e.contains("five digits LPQXX"), "{bad}: {e}");
+    }
+    assert!(
+        Naca4::from_code("2312").is_ok() && Naca4::from_code("2012").is_err(),
+        "four digits: a camber needs its place"
+    );
+
+    // drawn through the MCP: the chord, the nose and one face on each side
+    let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
+    ok(&mut s, "start_sketch", json!({"on": "xy"}));
+    let t = ok(&mut s, "sketch_naca", json!({"code": "23112", "chord": 120.0}));
+    assert!(t.contains("five-digit") && t.contains("reflexed"), "{t}");
+    let (_, faces) = pulled(&mut s);
+    assert_eq!(faces, 4, "the upper and the lower side and two ends");
+    let p = s.runner.doc.bodies().last().unwrap().solid.props().unwrap();
+    // the lower side round the nose lies a little ahead of it (the thickness is laid off square to the mean line, which rises steeply there)
+    assert!(
+        p.min.x.abs() < 0.15 && (p.max.x - 120.0).abs() < 1e-6,
+        "{} {}",
+        p.min.x,
+        p.max.x
+    );
 }
 
 #[test]

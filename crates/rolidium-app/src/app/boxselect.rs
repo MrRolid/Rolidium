@@ -88,6 +88,7 @@ impl App {
             && resp.drag_started_by(PointerButton::Primary)
             && self.hole_drag.is_none()
             && self.shape_drag.is_none()
+            && self.shapes_move.is_none()
             && self.pull.is_none()
         {
             if let Some(p) = press.or(resp.hover_pos()) {

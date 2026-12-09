@@ -5,6 +5,7 @@
 //! straight edges are shown and can be typed over (see `edgeedit.rs`); the whole drag is one command, so one Undo takes it back.
 
 use super::edgeedit::*;
+use super::shapemove::PressTarget;
 use super::*;
 use rolidium_doc::rolidium_sketch::edgedims::{nearest_edges, EdgeDims, EdgeSnap};
 use rolidium_doc::rolidium_sketch::EntityId;
@@ -96,6 +97,30 @@ fn rim_point(e: &Entity) -> Option<DVec2> {
         Some(center + DVec2::new(t.cos(), t.sin()) * radius)
     } else {
         None
+    }
+}
+
+/// The handles that change the size of a shape, as points (in an open sketch).
+pub(super) fn grip_points(e: &Entity) -> Vec<(ShapeHandle, DVec2)> {
+    match *e {
+        Entity::Circle { center, radius } => [0.0, 0.5, 1.0, 1.5]
+            .iter()
+            .map(|k: &f64| {
+                let t = k * std::f64::consts::PI;
+                (ShapeHandle::Rim, center + DVec2::new(t.cos(), t.sin()) * radius)
+            })
+            .collect(),
+        Entity::Arc { .. } => rim_point(e).map(|q| (ShapeHandle::Rim, q)).into_iter().collect(),
+        Entity::Line { a, b } | Entity::Axis { a, b } => {
+            vec![(ShapeHandle::End(0), a), (ShapeHandle::End(1), b)]
+        }
+        Entity::Rect { a, b } => {
+            let c = Entity::rect_corners(a, b);
+            (0..4)
+                .map(|i| (ShapeHandle::Corner(i), c[i]))
+                .chain((0..4).map(|i| (ShapeHandle::Edge(i), (c[i] + c[(i + 1) % 4]) * 0.5)))
+                .collect()
+        }
     }
 }
 
@@ -279,6 +304,41 @@ impl App {
 
     /// The shape and the handle under the pointer: a centre, a middle, an end or a corner within 9 points, else a rim or a side within 7.
     pub(super) fn shape_handle_at(&self, p: Pos2, rect: Rect) -> Option<(SketchId, EntityId, ShapeHandle)> {
+        self.shape_handle_at_ex(p, rect, false)
+    }
+
+    /// With `grips` (an open sketch): only the handles that change the size, as points (the ends of a line, the corners and the middles of the sides of a
+    /// rectangle, the four quadrants of a circle, the middle of an arc), and only of a shape of one piece; the rest of a shape moves it whole (see `shapemove.rs`).
+    pub(super) fn shape_handle_at_ex(
+        &self,
+        p: Pos2,
+        rect: Rect,
+        grips: bool,
+    ) -> Option<(SketchId, EntityId, ShapeHandle)> {
+        if grips {
+            let mut best: Option<(f32, SketchId, EntityId, ShapeHandle)> = None;
+            let mut n = 0;
+            for sk in self.doc.sketches().iter().filter(|s| s.visible) {
+                for (id, e) in sk.sketch.entities() {
+                    n += 1;
+                    if n > 3000 {
+                        break;
+                    }
+                    if sk.sketch.shape_of(*id).len() > 1 {
+                        continue;
+                    }
+                    for (h, q) in grip_points(e) {
+                        if let Some(s) = self.project(sk.plane.to_3d(q).as_vec3(), rect) {
+                            let d = s.distance(p);
+                            if d <= 9.0 && best.as_ref().is_none_or(|b| d < b.0) {
+                                best = Some((d, sk.id, *id, h));
+                            }
+                        }
+                    }
+                }
+            }
+            return best.map(|b| (b.1, b.2, b.3));
+        }
         let mut best: Option<(u8, f32, SketchId, EntityId, ShapeHandle)> = None;
         let mut consider = |prio: u8, d: f32, s: SketchId, e: EntityId, h: ShapeHandle| {
             if best.as_ref().is_none_or(|b| (prio, d) < (b.0, b.1)) {
@@ -341,27 +401,51 @@ impl App {
         if self.shapes_move.is_some() {
             return self.shapes_move_drag(resp, pointer, rect);
         }
-        if self.shape_drag.is_none()
+        let starts = self.shape_drag.is_none()
             && self.hole_drag.is_none()
             && resp.drag_started_by(PointerButton::Primary)
-            && self.idle()
-        {
-            if let Some(press) = resp.ctx.input(|i| i.pointer.press_origin()).or(pointer) {
+            && self.idle();
+        if starts {
+            let Some(press) = resp.ctx.input(|i| i.pointer.press_origin()).or(pointer) else {
+                return;
+            };
+            if self.sk.is_some() {
+                // an open sketch: a grip changes the size, the handle of the move, the outline and the inside of a selected shape move it (D170)
+                match self.sketch_press_target(press, rect) {
+                    Some(PressTarget::Move(s, ids, by_middle)) => {
+                        self.shapes_move_start(resp, press, rect, s, ids, by_middle);
+                        return;
+                    }
+                    Some(PressTarget::Grip(s, e, h)) => self.shape_drag_begin(resp, press, rect, s, e, h),
+                    None => return,
+                }
+            } else {
                 if self.shapes_move_begin(resp, press, rect) {
                     return;
                 }
+                let Some((s, e, handle)) = self.shape_handle_at(press, rect) else {
+                    return;
+                };
+                self.shape_drag_begin(resp, press, rect, s, e, handle);
             }
         }
-        if self.shape_drag.is_none()
-            && self.hole_drag.is_none()
-            && resp.drag_started_by(PointerButton::Primary)
-            && self.idle()
+        if self.shape_drag.is_none() {
+            return;
+        }
+        self.shape_drag_follow(resp, pointer, rect);
+    }
+
+    /// Takes hold of the handle `handle` of the shape `e`.
+    fn shape_drag_begin(
+        &mut self,
+        resp: &egui::Response,
+        press: Pos2,
+        rect: Rect,
+        s: SketchId,
+        e: EntityId,
+        handle: ShapeHandle,
+    ) {
         {
-            let press = resp.ctx.input(|i| i.pointer.press_origin()).or(pointer);
-            let Some(press) = press else { return };
-            let Some((s, e, handle)) = self.shape_handle_at(press, rect) else {
-                return;
-            };
             let Some(sk) = self.doc.sketch(s) else { return };
             let Some(old) = sk.sketch.entity(e).copied() else {
                 return;
@@ -373,9 +457,20 @@ impl App {
             let Some((grab, _)) = plane.ray_hit(o.as_dvec3(), d.as_dvec3()) else {
                 return;
             };
-            let Some(point0) = handle_point(&old, handle) else {
+            let Some(mut point0) = handle_point(&old, handle) else {
                 return;
             };
+            // a rim is held where it was taken (a quadrant of a circle, any place of its rim)
+            if let (
+                ShapeHandle::Rim,
+                Entity::Circle { center, radius } | Entity::Arc { center, radius, .. },
+            ) = (handle, old)
+            {
+                let d = grab - center;
+                if d.length() > 1e-9 {
+                    point0 = center + d.normalize() * radius;
+                }
+            }
             let edges = self.edges_except(&plane, target, s, e);
             let curves = self.snap_curves_except(Some((s, e)));
             let points = self.snap_points_except(Some((s, e)));
@@ -417,9 +512,10 @@ impl App {
             );
             self.layers_changed = true;
         }
-        if self.shape_drag.is_none() {
-            return;
-        }
+    }
+
+    /// The handle follows the pointer; the drag ends with the button.
+    fn shape_drag_follow(&mut self, resp: &egui::Response, pointer: Option<Pos2>, rect: Rect) {
         if resp.dragged_by(PointerButton::Primary) {
             if let Some(p) = pointer {
                 let aspect = rect.width() / rect.height().max(1.0);

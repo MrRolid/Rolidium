@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Rolid spol. s r.o.
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The Shapes tool of the sketch (E, 0.5): the curves that are given by a formula or by a table. An ellipse, a superellipse, a wing profile of the four-digit series, a profile
-//! from a file of coordinates, and the offset of a closed outline. The sizes are typed in the panel, a click in the sketch says where the shape goes (the centre, or the nose of a
-//! profile) and Enter makes it; for the offset a click in a closed region makes its offset. The shapes are the same as the tools `sketch_ellipse`, `sketch_superellipse`,
-//! `sketch_naca`, `sketch_profile_file` and `sketch_offset` of the MCP (`rolidium_cli::curves_cmd`): one smooth curve of the sketch, so a body made from it has one face along it.
+//! The Shapes of the sketch (E, 0.5, D170): the button Shapes opens a section of the top bar with an icon for each shape; nothing is drawn until one is chosen. Its window has its
+//! sizes, a click in the sketch or Enter places it (the centre, or the nose of a profile), Esc cancels. The shapes: an ellipse, a superellipse, a wing profile of the four-digit or
+//! the five-digit series and a profile from a file of coordinates (one smooth curve, so a body made from it has one face along it), a regular polygon, a star, a slot, a rounded
+//! rectangle and an annulus (`rolidium_cli::figures`). Each is ONE shape (D168). The offset of a closed outline is a tool of its own (the button Offset beside Trim). The same as
+//! the tools `sketch_ellipse` … `sketch_annulus` and `sketch_offset` of the MCP.
 
 use super::*;
 use crate::i18n::tr;
@@ -17,12 +18,35 @@ pub(super) enum ShapeKind {
     Superellipse,
     Profile,
     ProfileFile,
-    Offset,
+    Polygon,
+    Star,
+    Slot,
+    RoundedRect,
+    Annulus,
+}
+
+/// The icons of the section Shapes (D170): the shape, its icon, its name and what it is (the tooltip), in the language of the program.
+pub(super) fn shape_icons() -> [(ShapeKind, &'static str, String, String); 9] {
+    [
+        (ShapeKind::Ellipse, "shape_ellipse", tr("Ellipse"), tr("Two half axes and an angle; one smooth curve")),
+        (ShapeKind::Superellipse, "shape_superellipse", tr("Superellipse"), tr("Between an ellipse (exponent 2) and a rectangle with round corners; one smooth curve")),
+        (ShapeKind::Profile, "shape_profile", tr("Wing profile"), tr("A profile of the four-digit or the five-digit series by the formulas of the literature")),
+        (ShapeKind::ProfileFile, "shape_profile_file", tr("Profile from a file"), tr("A profile from your file of coordinates, scaled to the chord")),
+        (ShapeKind::Polygon, "shape_polygon", tr("Polygon"), tr("A regular polygon of 3 to 64 sides by the radius of the circumscribed or the inscribed circle")),
+        (ShapeKind::Star, "shape_star", tr("Star"), tr("3 to 64 tips, the outer and the inner radius")),
+        (ShapeKind::Slot, "shape_slot", tr("Slot"), tr("A long hole: the distance of the centres and the width")),
+        (ShapeKind::RoundedRect, "shape_rounded_rect", tr("Rounded rectangle"), tr("The width, the height and the radius of the corners")),
+        (ShapeKind::Annulus, "shape_annulus", tr("Annulus"), tr("A ring: the outer and the inner diameter, one region with a hole")),
+    ]
 }
 
 pub(super) struct ShapeUi {
+    /// The section Shapes in the top bar is open (button Shapes, E).
     pub on: bool,
-    pub kind: ShapeKind,
+    /// The shape whose window is open: it is placed by a click in the sketch or by Enter.
+    pub chosen: Option<ShapeKind>,
+    /// The tool Offset (its own button beside Trim): a click in a closed region makes its offset.
+    pub offset_on: bool,
     pub rx: String,
     pub ry: String,
     pub exponent: String,
@@ -34,8 +58,24 @@ pub(super) struct ShapeUi {
     /// The file of coordinates and its text.
     pub file: Option<(std::path::PathBuf, String)>,
     pub distance: String,
-    /// Where the shape goes: the centre, or the nose of a profile.
+    pub sides: String,
+    pub radius: String,
+    /// The radius of the polygon is the one of the inscribed circle.
+    pub inscribed: bool,
+    pub tips: String,
+    pub outer: String,
+    pub inner: String,
+    pub length: String,
+    pub width: String,
+    pub rw: String,
+    pub rh: String,
+    pub rr: String,
+    pub dout: String,
+    pub din: String,
+    /// Where the shape went last (the centre, or the nose of a profile); Enter puts it under the pointer, or here when the pointer is not in the view.
     pub at: DVec2,
+    /// The place under the pointer in the plane of the sketch (on the grid when it snaps).
+    pub hover: Option<DVec2>,
     pub error: Option<String>,
 }
 
@@ -43,7 +83,8 @@ impl Default for ShapeUi {
     fn default() -> Self {
         ShapeUi {
             on: false,
-            kind: ShapeKind::Ellipse,
+            chosen: None,
+            offset_on: false,
             rx: "30".into(),
             ry: "15".into(),
             exponent: "2.5".into(),
@@ -54,100 +95,334 @@ impl Default for ShapeUi {
             open_edge: false,
             file: None,
             distance: "2".into(),
+            sides: "6".into(),
+            radius: "20".into(),
+            inscribed: false,
+            tips: "5".into(),
+            outer: "20".into(),
+            inner: "8".into(),
+            length: "40".into(),
+            width: "10".into(),
+            rw: "60".into(),
+            rh: "40".into(),
+            rr: "8".into(),
+            dout: "40".into(),
+            din: "20".into(),
             at: DVec2::ZERO,
+            hover: None,
             error: None,
         }
     }
 }
 
 fn number(text: &str, what: &str) -> Result<f64, String> {
-    text.trim()
-        .replace(',', ".")
-        .parse::<f64>()
-        .ok()
+    crate::i18n::parse_num(text)
         .filter(|v| v.is_finite())
-        .ok_or_else(|| format!("{what}: a number is needed"))
+        .ok_or_else(|| crate::i18n::trf("{}: a number is needed", &[tr(what)]))
+}
+
+fn whole(text: &str, what: &str) -> Result<usize, String> {
+    let v = number(text, what)?;
+    if v.fract() != 0.0 || v < 0.0 {
+        return Err(crate::i18n::trf("{}: a whole number is needed", &[tr(what)]));
+    }
+    Ok(v as usize)
+}
+
+/// What the number of a wing profile means, or what numbers are allowed (D170).
+pub(super) fn naca_meaning(code: &str) -> Result<String, String> {
+    let n = Naca4::from_code(code).map_err(|_| {
+        tr("Not a profile of the series. Allowed: four digits MPXX (M the camber 0 to 9 % of the chord, P its place 1 to 9 tenths of the chord, XX the thickness 1 to 40 %, for example 2412), or five digits LPQXX (L 1 to 9: the design lift coefficient 0.15·L, P 1 to 5: the largest camber at 5·P % of the chord, Q 0: a plain mean line or 1: a reflexed one with P 2 to 5, XX the thickness 1 to 40 %, for example 23012 or 23112)")
+    })?;
+    let code = code.trim();
+    let pct = |v: f64| fmt_num(v * 100.0);
+    Ok(match n.five {
+        Some(f) => {
+            let v = [
+                code.to_string(),
+                format!("{:.2}", f.lift),
+                pct(f.position),
+                pct(n.thickness),
+            ];
+            if f.reflex {
+                crate::i18n::trf("{}: design lift coefficient {}, the largest camber at {} % of the chord, a reflexed mean line, thickness {} %", &v)
+            } else {
+                crate::i18n::trf("{}: design lift coefficient {}, the largest camber at {} % of the chord, a plain mean line, thickness {} %", &v)
+            }
+        }
+        None if n.camber == 0.0 => crate::i18n::trf(
+            "{}: symmetric, thickness {} %",
+            &[code.to_string(), pct(n.thickness)],
+        ),
+        None => crate::i18n::trf(
+            "{}: camber {} % at {} % of the chord, thickness {} %",
+            &[code.to_string(), pct(n.camber), pct(n.position), pct(n.thickness)],
+        ),
+    })
 }
 
 impl ShapeUi {
-    /// The entities of the shape as the fields say (not for the offset, which needs a region).
-    fn entities(&self) -> Result<Vec<Entity>, String> {
-        let angle = number(&self.angle, "Angle")?;
-        match self.kind {
+    /// The pieces of the chosen shape at `at` and whether they are the pieces of one smooth curve.
+    fn entities_at(&self, kind: ShapeKind, at: DVec2) -> Result<(Vec<Entity>, bool), String> {
+        use rolidium_cli::figures::*;
+        let angle = || number(&self.angle, "Angle");
+        Ok(match kind {
             ShapeKind::Ellipse | ShapeKind::Superellipse => {
-                let e = if self.kind == ShapeKind::Ellipse {
+                let e = if kind == ShapeKind::Ellipse {
                     2.0
                 } else {
                     number(&self.exponent, "Exponent")?
                 };
-                Ok(superellipse_entities(
+                let es = superellipse_entities(
                     number(&self.rx, "Half axis X")?,
                     number(&self.ry, "Half axis Y")?,
                     e,
-                    self.at,
-                    angle,
+                    at,
+                    angle()?,
                 )?
-                .0)
+                .0;
+                (es, true)
             }
             ShapeKind::Profile => {
-                let mut n = Naca4::from_code(&self.code)?;
+                let mut n =
+                    Naca4::from_code(&self.code).map_err(|_| naca_meaning(&self.code).unwrap_err())?;
                 n.closed = !self.open_edge;
-                naca_entities(
+                let es = naca_entities(
                     &n,
                     number(&self.chord, "Chord")?,
-                    number(&self.points, "Points on a side")? as usize,
-                    self.at,
-                    angle,
-                )
+                    whole(&self.points, "Points on a side")?,
+                    at,
+                    angle()?,
+                )?;
+                (es, true)
             }
             ShapeKind::ProfileFile => {
-                let (_, text) = self.file.as_ref().ok_or("Choose a file of coordinates")?;
-                Ok(file_profile(text, number(&self.chord, "Chord")?, self.at, angle)?.entities)
+                let (_, text) = self
+                    .file
+                    .as_ref()
+                    .ok_or_else(|| tr("Choose a file of coordinates"))?;
+                (
+                    file_profile(text, number(&self.chord, "Chord")?, at, angle()?)?.entities,
+                    true,
+                )
             }
-            ShapeKind::Offset => Err("Click a closed region to offset it".into()),
-        }
+            ShapeKind::Polygon => (
+                polygon_entities(
+                    whole(&self.sides, "Sides")?,
+                    number(&self.radius, "Radius")?,
+                    self.inscribed,
+                    at,
+                    angle()?,
+                )?,
+                false,
+            ),
+            ShapeKind::Star => (
+                star_entities(
+                    whole(&self.tips, "Tips")?,
+                    number(&self.outer, "Outer radius")?,
+                    number(&self.inner, "Inner radius")?,
+                    at,
+                    angle()?,
+                )?,
+                false,
+            ),
+            ShapeKind::Slot => (
+                slot_entities(
+                    number(&self.length, "Distance of the centres")?,
+                    number(&self.width, "Width")?,
+                    at,
+                    angle()?,
+                )?,
+                false,
+            ),
+            ShapeKind::RoundedRect => (
+                rounded_rect_entities(
+                    number(&self.rw, "Width")?,
+                    number(&self.rh, "Height")?,
+                    number(&self.rr, "Radius of the corners")?,
+                    at,
+                    angle()?,
+                )?,
+                false,
+            ),
+            ShapeKind::Annulus => (
+                annulus_entities(
+                    number(&self.dout, "Outer diameter")?,
+                    number(&self.din, "Inner diameter")?,
+                    at,
+                )?,
+                false,
+            ),
+        })
+    }
+
+    /// Where the shape goes now: under the pointer, or where it went last.
+    fn place(&self) -> DVec2 {
+        self.hover.unwrap_or(self.at)
     }
 }
 
+fn kind_name(kind: ShapeKind) -> String {
+    shape_icons()
+        .into_iter()
+        .find(|k| k.0 == kind)
+        .map_or_else(|| tr("Shapes"), |k| k.2)
+}
+
 impl App {
+    /// The button Shapes and E: the section of the shapes in the top bar opens or closes; nothing is drawn until a shape is chosen.
     pub(super) fn toggle_shapes(&mut self) {
         if self.sk.is_none() {
             self.set_status("Shapes work in a sketch: press K to start one", true);
             return;
         }
-        self.shapes.on = !self.shapes.on;
+        let open = !self.shapes.on;
+        self.shapes_cancel();
+        self.shapes.on = open;
+        if open {
+            self.trim.on = false;
+            self.spline_cancel();
+            if let Some(sm) = &mut self.sk {
+                sm.set_tool(SkTool::None);
+            }
+            self.set_status("Shapes: choose a shape in the top bar", false);
+        }
+        self.layers_changed = true;
+    }
+
+    /// A shape chosen by its icon: its window opens; a click in the sketch or Enter places it.
+    pub(super) fn choose_shape(&mut self, kind: ShapeKind) {
+        if self.sk.is_none() {
+            return;
+        }
+        if self.shapes.chosen == Some(kind) {
+            self.shapes.chosen = None;
+            self.layers_changed = true;
+            return;
+        }
+        self.shapes.on = true;
+        self.shapes.chosen = Some(kind);
+        self.shapes.offset_on = false;
         self.shapes.error = None;
-        if self.shapes.on {
+        self.trim.on = false;
+        self.spline_cancel();
+        if let Some(sm) = &mut self.sk {
+            sm.set_tool(SkTool::None);
+        }
+        self.set_status(
+            "Click in the sketch where the shape goes, or press Enter; Esc cancels",
+            false,
+        );
+        self.layers_changed = true;
+    }
+
+    /// The button Offset (beside Trim).
+    pub(super) fn toggle_offset(&mut self) {
+        if self.sk.is_none() {
+            self.set_status("Offset works in a sketch: press K to start one", true);
+            return;
+        }
+        let on = !self.shapes.offset_on;
+        self.shapes.chosen = None;
+        self.shapes.offset_on = on;
+        self.shapes.error = None;
+        if on {
             self.trim.on = false;
             self.spline_cancel();
             if let Some(sm) = &mut self.sk {
                 sm.set_tool(SkTool::None);
             }
             self.set_status(
-                "Shapes: choose the shape and type its sizes, click in the sketch where it goes, Enter makes it; for an offset click a closed region",
+                "Offset: type the distance and click a closed region (a positive distance makes it larger)",
                 false,
             );
         }
         self.layers_changed = true;
     }
 
+    /// A shape waits to be placed, or the tool Offset is on: the pointer of the sketch is for it.
+    pub(super) fn shapes_placing(&self) -> bool {
+        self.sk.is_some() && (self.shapes.chosen.is_some() || self.shapes.offset_on)
+    }
+
+    /// Ends all of it: the section, the chosen shape and the offset (a drawing tool was chosen, the sketch ended).
     pub(super) fn shapes_cancel(&mut self) {
         self.shapes.on = false;
+        self.shapes.chosen = None;
+        self.shapes.offset_on = false;
+        self.shapes.error = None;
+        self.shapes.hover = None;
+        self.layers_changed = true;
+    }
+
+    /// Esc: the chosen shape is cancelled first, then the offset, then the section closes.
+    fn shapes_escape(&mut self) {
+        if self.shapes.chosen.take().is_some() {
+            self.set_status("Cancelled", false);
+        } else if self.shapes.offset_on {
+            self.shapes.offset_on = false;
+        } else {
+            self.shapes.on = false;
+        }
         self.shapes.error = None;
         self.layers_changed = true;
     }
 
-    /// Makes the shape in the sketch.
-    pub(super) fn shapes_apply(&mut self) {
-        match self.shapes.entities() {
-            Ok(es) => {
-                if self.add_entities_as(es, true) {
+    /// Makes the chosen shape at `at` in the sketch: one shape (D168, D170).
+    pub(super) fn shapes_apply_at(&mut self, at: DVec2) {
+        let Some(kind) = self.shapes.chosen else { return };
+        match self.shapes.entities_at(kind, at) {
+            Ok((es, smooth)) => {
+                let ok = if smooth {
+                    self.add_entities_as(es, true)
+                } else {
+                    self.add_one_shape(es)
+                };
+                if ok {
+                    self.shapes.at = at;
                     self.shapes.error = None;
                     self.regions_rev = u64::MAX;
-                    self.set_status("The shape is made", false);
+                    self.set_status(
+                        "The shape is made (Ctrl+Z takes it back); click for another one, Esc ends",
+                        false,
+                    );
                 }
             }
             Err(e) => self.shapes.error = Some(e),
+        }
+    }
+
+    /// Adds pieces as ONE shape that is not a smooth curve (a polygon, a star, a slot, a rounded rectangle, an annulus).
+    fn add_one_shape(&mut self, pieces: Vec<Entity>) -> bool {
+        let Some(sm) = &self.sk else { return false };
+        let target = match sm.sketch {
+            Some(id) if self.doc.sketch(id).is_some() => SketchTarget::Existing(id),
+            _ => match &sm.anchor {
+                Some(anchor) => SketchTarget::Anchored {
+                    anchor: anchor.clone(),
+                },
+                None => SketchTarget::New {
+                    plane: sm.plane,
+                    body: sm.body,
+                },
+            },
+        };
+        let shapes = vec![rolidium_doc::rolidium_sketch::ShapeCopy {
+            smooth: vec![false; pieces.len()],
+            pieces,
+        }];
+        match self.doc.apply(Command::AddShapes { target, shapes }) {
+            Ok(c) => {
+                if let (Some(id), Some(sm)) = (c.created_sketch, self.sk.as_mut()) {
+                    sm.sketch = Some(id);
+                }
+                self.layers_changed = true;
+                true
+            }
+            Err(e) => {
+                self.shapes.error = Some(e.to_string());
+                false
+            }
         }
     }
 
@@ -220,24 +495,29 @@ impl App {
         }
     }
 
-    /// The pointer in the plane of the sketch while the tool is on. Gives true when the tool took the input.
+    /// The pointer in the plane of the sketch while a shape waits to be placed or the offset is on. Gives true when the tool took the input.
     pub(super) fn shapes_input(&mut self, resp: &egui::Response, raw: Option<DVec2>) -> bool {
-        if !self.shapes.on {
+        if !self.shapes_placing() {
             return false;
         }
-        let pressed = resp.ctx.input(|i| i.pointer.primary_pressed());
-        if pressed && resp.hovered() {
-            if let Some(at) = raw {
-                if self.shapes.kind == ShapeKind::Offset {
+        let g = self.settings.grid_step;
+        let snapped = raw.map(|at| {
+            if self.settings.snap && g > 0.0 {
+                DVec2::new((at.x / g).round() * g, (at.y / g).round() * g)
+            } else {
+                at
+            }
+        });
+        if self.shapes.hover != snapped && resp.hovered() {
+            self.shapes.hover = snapped;
+            self.layers_changed = true;
+        }
+        if resp.clicked_by(PointerButton::Primary) {
+            if let (Some(at), Some(sn)) = (raw, snapped) {
+                if self.shapes.offset_on {
                     self.shapes_offset_at(at);
                 } else {
-                    let g = self.settings.grid_step;
-                    self.shapes.at = if self.settings.snap {
-                        DVec2::new((at.x / g).round() * g, (at.y / g).round() * g)
-                    } else {
-                        at
-                    };
-                    self.shapes.error = None;
+                    self.shapes_apply_at(sn);
                 }
                 self.layers_changed = true;
             }
@@ -246,16 +526,14 @@ impl App {
     }
 
     pub(super) fn shapes_paint(&self, ui: &egui::Ui, rect: Rect) {
-        let (true, Some(sm)) = (self.shapes.on, &self.sk) else {
+        let (Some(kind), Some(sm)) = (self.shapes.chosen, &self.sk) else {
             return;
         };
-        if self.shapes.kind == ShapeKind::Offset {
-            return;
-        }
         let painter = ui.painter().with_clip_rect(rect);
         let to_screen = |p: DVec2| self.project(sm.plane.to_3d(p).as_vec3(), rect);
         let orange = crate::theme::rgb(255, 184, 64);
-        if let Ok(es) = self.shapes.entities() {
+        let at = self.shapes.place();
+        if let Ok((es, _)) = self.shapes.entities_at(kind, at) {
             for poly in super::splinetool::sample(&es) {
                 let pts: Vec<Pos2> = poly.iter().filter_map(|p| to_screen(*p)).collect();
                 for w in pts.windows(2) {
@@ -263,85 +541,145 @@ impl App {
                 }
             }
         }
-        if let Some(q) = to_screen(self.shapes.at) {
+        if let Some(q) = to_screen(at) {
             painter.circle_filled(q, 5.0, crate::theme::rgb(120, 255, 160));
             painter.circle_stroke(q, 5.0, Stroke::new(1.5, Color32::BLACK));
         }
     }
 
+    /// The icons of the section Shapes (in the top bar, or on a row of its own when they do not fit beside the other buttons).
+    pub(super) fn shapes_section(&mut self, ui: &mut egui::Ui, icon_w: f32) {
+        ui.label(egui::RichText::new(tr("Shapes")).small().weak());
+        let mut chosen = None;
+        for (kind, id, name, what) in shape_icons() {
+            let b = egui::Button::image(crate::icons::icon(id, 27.0))
+                .selected(self.shapes.chosen == Some(kind))
+                .min_size(egui::Vec2::new(icon_w, 34.0));
+            let r = ui.add(b).on_hover_ui(|ui| {
+                ui.set_max_width(260.0);
+                ui.strong(name);
+                ui.label(what);
+            });
+            self.probe_widget(&format!("tb_{id}"), r.rect);
+            if r.clicked() {
+                chosen = Some(kind);
+            }
+        }
+        if let Some(k) = chosen {
+            self.choose_shape(k);
+        }
+    }
+
+    /// The width the section of the shapes takes in a row.
+    pub(super) fn shapes_section_width(&self, ui: &egui::Ui, icon_w: f32) -> f32 {
+        let gap = ui.spacing().item_spacing.x;
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let caption = ui
+            .painter()
+            .layout_no_wrap(tr("Shapes"), font, Color32::WHITE)
+            .size()
+            .x;
+        caption + gap + shape_icons().len() as f32 * (icon_w + gap) + 8.0 + gap
+    }
+
     pub(super) fn shapes_panel(&mut self, ctx: &egui::Context, rect: Rect) {
-        if !self.shapes.on || self.sk.is_none() {
+        if self.sk.is_none() || !(self.shapes.chosen.is_some() || self.shapes.offset_on) {
             return;
         }
         let mut docks = std::mem::take(&mut self.docks);
         let mut u = std::mem::take(&mut self.shapes);
         let (mut apply, mut cancel, mut choose) = (false, false, false);
         let probe_w: std::cell::RefCell<Vec<(&'static str, Rect)>> = std::cell::RefCell::new(Vec::new());
+        // Enter in a field places the shape (where the pointer was in the sketch), Esc in a field cancels it
+        let keys: std::cell::Cell<(bool, bool)> = std::cell::Cell::new((false, false));
+        let title = match u.chosen {
+            Some(k) => kind_name(k),
+            None => tr("Offset"),
+        };
         docks.panel(
             ctx,
             "shapes",
             Pos2::new(rect.max.x - 300.0, rect.min.y + 10.0),
             None,
             280.0,
-            &tr("Shapes"),
+            &title,
             false,
             |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (kind, label, name) in [
-                        (ShapeKind::Ellipse, "Ellipse", "shape_ellipse"),
-                        (ShapeKind::Superellipse, "Superellipse", "shape_superellipse"),
-                        (ShapeKind::Profile, "Wing profile", "shape_profile"),
-                        (ShapeKind::ProfileFile, "Profile from a file", "shape_file"),
-                        (ShapeKind::Offset, "Offset", "shape_offset"),
-                    ] {
-                        let r = ui.selectable_label(u.kind == kind, tr(label));
-                        probe_w.borrow_mut().push((name, r.rect));
-                        if r.clicked() {
-                            u.kind = kind;
-                            u.error = None;
-                        }
-                    }
-                });
-                let field = |ui: &mut egui::Ui, label: &str, text: &mut String, unit: &str, name: &'static str| {
-                    ui.label(tr(label));
-                    // the four digits of a wing profile (and a sign and decimals of the sizes) fit with room to spare
+                let field = |ui: &mut egui::Ui, label: String, text: &mut String, unit: &str, name: &'static str| {
+                    ui.label(label);
+                    // the five digits of a wing profile (and a sign and decimals of the sizes) fit with room to spare
                     let width = if name == "shape_code" { 110.0 } else { 72.0 };
                     let r = ui.add(egui::TextEdit::singleline(text).desired_width(width).clip_text(false));
                     probe_w.borrow_mut().push((name, r.rect));
+                    if r.lost_focus() {
+                        let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+                        let (e0, x0) = keys.get();
+                        keys.set((e0 || enter, x0 || esc));
+                    }
                     ui.label(unit);
                     ui.end_row();
                 };
+                let kind = u.chosen;
                 egui::Grid::new("shapes_fields").num_columns(3).show(ui, |ui| {
-                    match u.kind {
-                        ShapeKind::Ellipse | ShapeKind::Superellipse => {
-                            field(ui, "Half axis X", &mut u.rx, "mm", "shape_rx");
-                            field(ui, "Half axis Y", &mut u.ry, "mm", "shape_ry");
-                            if u.kind == ShapeKind::Superellipse {
-                                field(ui, "Exponent", &mut u.exponent, "", "shape_exponent");
+                    match kind {
+                        Some(ShapeKind::Ellipse) | Some(ShapeKind::Superellipse) => {
+                            field(ui, tr("Half axis X"), &mut u.rx, "mm", "shape_rx");
+                            field(ui, tr("Half axis Y"), &mut u.ry, "mm", "shape_ry");
+                            if kind == Some(ShapeKind::Superellipse) {
+                                field(ui, tr("Exponent"), &mut u.exponent, "", "shape_exponent");
                             }
                         }
-                        ShapeKind::Profile => {
-                            field(ui, "Profile (four digits)", &mut u.code, "", "shape_code");
-                            field(ui, "Chord", &mut u.chord, "mm", "shape_chord");
-                            field(ui, "Points on a side", &mut u.points, "", "shape_points");
+                        Some(ShapeKind::Profile) => {
+                            field(ui, tr("Profile (four or five digits)"), &mut u.code, "", "shape_code");
+                            field(ui, tr("Chord"), &mut u.chord, "mm", "shape_chord");
+                            field(ui, tr("Points on a side"), &mut u.points, "", "shape_points");
                         }
-                        ShapeKind::ProfileFile => {
-                            field(ui, "Chord", &mut u.chord, "mm", "shape_chord");
+                        Some(ShapeKind::ProfileFile) => {
+                            field(ui, tr("Chord"), &mut u.chord, "mm", "shape_chord");
                         }
-                        ShapeKind::Offset => {
-                            field(ui, "Distance", &mut u.distance, "mm", "shape_distance");
+                        Some(ShapeKind::Polygon) => {
+                            field(ui, tr("Sides"), &mut u.sides, "", "shape_sides");
+                            field(ui, tr("Radius"), &mut u.radius, "mm", "shape_radius");
+                        }
+                        Some(ShapeKind::Star) => {
+                            field(ui, tr("Tips"), &mut u.tips, "", "shape_tips");
+                            field(ui, tr("Outer radius"), &mut u.outer, "mm", "shape_outer");
+                            field(ui, tr("Inner radius"), &mut u.inner, "mm", "shape_inner");
+                        }
+                        Some(ShapeKind::Slot) => {
+                            field(ui, tr("Distance of the centres"), &mut u.length, "mm", "shape_length");
+                            field(ui, tr("Width"), &mut u.width, "mm", "shape_width");
+                        }
+                        Some(ShapeKind::RoundedRect) => {
+                            field(ui, tr("Width"), &mut u.rw, "mm", "shape_rw");
+                            field(ui, tr("Height"), &mut u.rh, "mm", "shape_rh");
+                            field(ui, tr("Radius of the corners"), &mut u.rr, "mm", "shape_rr");
+                        }
+                        Some(ShapeKind::Annulus) => {
+                            field(ui, tr("Outer diameter"), &mut u.dout, "mm", "shape_dout");
+                            field(ui, tr("Inner diameter"), &mut u.din, "mm", "shape_din");
+                        }
+                        None => {
+                            field(ui, tr("Distance"), &mut u.distance, "mm", "shape_distance");
                         }
                     }
-                    if u.kind != ShapeKind::Offset {
-                        field(ui, "Angle", &mut u.angle, "°", "shape_angle");
+                    if kind.is_some_and(|k| k != ShapeKind::Annulus) {
+                        field(ui, tr("Angle"), &mut u.angle, "°", "shape_angle");
                     }
                 });
-                match u.kind {
-                    ShapeKind::Profile => {
+                match kind {
+                    Some(ShapeKind::Profile) => {
                         ui.checkbox(&mut u.open_edge, tr("Trailing edge with a thickness"));
-                        ui.weak(tr("2412: camber 2 % at 40 % of the chord, thickness 12 %"));
+                        match naca_meaning(&u.code) {
+                            Ok(t) => {
+                                ui.weak(t);
+                            }
+                            Err(e) => {
+                                ui.colored_label(crate::theme::rgb(255, 120, 120), e);
+                            }
+                        }
                     }
-                    ShapeKind::ProfileFile => {
+                    Some(ShapeKind::ProfileFile) => {
                         ui.horizontal(|ui| {
                             let r = ui.button(tr("Choose the file…"));
                             probe_w.borrow_mut().push(("shape_choose", r.rect));
@@ -354,29 +692,37 @@ impl App {
                         });
                         ui.weak(tr("A text file with rows of x y, from the trailing edge over the nose and back, or the upper and the lower side as two blocks"));
                     }
-                    ShapeKind::Offset => {
+                    Some(ShapeKind::Polygon) => {
+                        let r = ui.radio_value(&mut u.inscribed, false, tr("Radius of the circumscribed circle (to the corners)"));
+                        probe_w.borrow_mut().push(("shape_circumscribed", r.rect));
+                        let r = ui.radio_value(&mut u.inscribed, true, tr("Radius of the inscribed circle (to the middles of the sides)"));
+                        probe_w.borrow_mut().push(("shape_inscribed", r.rect));
+                    }
+                    Some(ShapeKind::Annulus) => {
+                        ui.weak(tr("The ring between the circles is one region with a hole"));
+                    }
+                    None => {
                         ui.weak(tr("Click a closed region: a positive distance makes its outline larger, a negative one smaller"));
                     }
                     _ => {}
                 }
-                if u.kind != ShapeKind::Offset {
-                    ui.weak(crate::i18n::trf(
-                        "Click in the sketch to place it (now at {}, {})",
-                        &[format!("{:.2}", u.at.x), format!("{:.2}", u.at.y)],
-                    ));
+                if kind.is_some() {
+                    ui.weak(tr("Click in the sketch where it goes (the centre, or the nose of a profile), or press Enter; Esc cancels"));
                 }
                 if let Some(e) = &u.error {
                     ui.colored_label(crate::theme::rgb(255, 120, 120), crate::i18n::tr_joined(e));
                 }
                 ui.horizontal(|ui| {
-                    if u.kind != ShapeKind::Offset {
-                        let r = ui.button(tr("Make the shape"));
+                    if kind.is_some() {
+                        let r = ui.button(tr("Place (Enter)"));
                         probe_w.borrow_mut().push(("shape_apply", r.rect));
                         if r.clicked() {
                             apply = true;
                         }
                     }
-                    if ui.button(tr("Close")).clicked() {
+                    let r = ui.button(tr("Close"));
+                    probe_w.borrow_mut().push(("shape_close", r.rect));
+                    if r.clicked() {
                         cancel = true;
                     }
                 });
@@ -388,10 +734,16 @@ impl App {
         }
         self.shapes = u;
         self.layers_changed = true;
-        if cancel {
-            self.shapes_cancel();
+        let (enter, esc) = keys.get();
+        if cancel || esc {
+            self.shapes_escape();
+        } else if enter && self.shapes.chosen.is_some() {
+            let at = self.shapes.place();
+            self.shapes_apply_at(at);
         } else if apply {
-            self.shapes_apply();
+            // the button is outside the view: the shape goes where it went last
+            let at = self.shapes.at;
+            self.shapes_apply_at(at);
         } else if choose {
             self.file_dialog = Some(self.new_file_dialog(crate::filedialog::Purpose::ProfileFile, ""));
         }
@@ -416,14 +768,17 @@ impl App {
         self.layers_changed = true;
     }
 
-    /// The keys of the tool: Enter makes the shape, Esc leaves the tool.
+    /// The keys of the tool: Enter places the chosen shape (under the pointer), Esc cancels it (then the offset, then the section).
     pub(super) fn shapes_key(&mut self, key: Key) -> bool {
-        if !self.shapes.on {
+        if self.sk.is_none() || !(self.shapes.on || self.shapes.offset_on) {
             return false;
         }
         match key {
-            Key::Enter if self.shapes.kind != ShapeKind::Offset => self.shapes_apply(),
-            Key::Escape => self.shapes_cancel(),
+            Key::Enter if self.shapes.chosen.is_some() => {
+                let at = self.shapes.place();
+                self.shapes_apply_at(at);
+            }
+            Key::Escape => self.shapes_escape(),
             _ => return false,
         }
         true
@@ -432,8 +787,10 @@ impl App {
     pub(super) fn shapes_probe(&self) -> serde_json::Value {
         let s = &self.shapes;
         serde_json::json!({
-            "on": s.on, "kind": format!("{:?}", s.kind), "at": [s.at.x, s.at.y], "error": s.error,
+            "on": s.on, "chosen": s.chosen.map(|k| format!("{k:?}")), "offset": s.offset_on, "at": [s.at.x, s.at.y], "error": s.error,
+            "hover": s.hover.map(|h| [h.x, h.y]),
             "file": s.file.as_ref().map(|f| f.0.to_string_lossy().to_string()),
+            "meaning": naca_meaning(&s.code).unwrap_or_else(|e| e),
         })
     }
 }

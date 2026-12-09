@@ -452,6 +452,18 @@
     "animation": null
   },
   {
+    "id": "offset",
+    "title": "Offset",
+    "shortcut": "",
+    "text": "In a sketch: type the distance and click a closed region. A positive distance makes its outline larger, a negative one smaller; arcs stay arcs, a corner that opens is rounded. The offset goes into the sketch of the outline, so that the two make a ring that can be pulled.",
+    "tips": [
+      "Esc or the button again ends the tool.",
+      "Every offset is a step of Undo."
+    ],
+    "illustration": "offset.svg",
+    "animation": null
+  },
+  {
     "id": "feedback",
     "title": "Report a bug or an idea",
     "shortcut": "",
@@ -596,10 +608,11 @@
     "id": "shapes",
     "title": "Shapes",
     "shortcut": "E",
-    "text": "Draws the curves that are given by a formula or by a table, in a sketch: an ellipse, a superellipse (the exponent 2 is the ellipse, a larger one goes towards a rectangle with round corners), a wing profile of the four-digit series (2412: camber 2 % at 40 % of the chord, thickness 12 %), a profile from your file of coordinates, and the offset of a closed outline. Type the sizes, click in the sketch where the shape goes (the centre, or the nose of a profile) and press Enter. For an offset click the closed region. Each shape is one smooth curve: a body pulled or lofted from it has one face along it.",
+    "text": "Opens the section Shapes in the top bar, in a sketch: an icon for each shape. Nothing is drawn until you choose one. A click on an icon opens the window of that shape with its sizes; then click in the sketch where it goes (the centre, or the nose of a profile) or press Enter, Esc cancels. The shapes: an ellipse, a superellipse, a wing profile of the four-digit or the five-digit series, a profile from your file of coordinates, a regular polygon, a star, a slot, a rectangle with round corners and an annulus. Each is one shape and bounds one region (the annulus: the ring with its hole).",
     "tips": [
       "A wing: draw a profile on two or three planes and loft through them.",
-      "A wall of a section: the outline and its offset inwards make a ring that can be pulled."
+      "The ellipse, the superellipse and the profiles are smooth curves: a body pulled from them has one face along the curve.",
+      "The offset of an outline is the button Offset beside Trim."
     ],
     "illustration": "shapes.svg",
     "animation": null

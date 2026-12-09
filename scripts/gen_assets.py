@@ -142,6 +142,9 @@ icons = {
     "trim": neutral(path("M3 12 H8.5 M15.5 12 H21 M12 3.5 V20.5")) + accent(path("M9.5 12 H14.5", extra=' stroke-dasharray="1.6 2"')),
     # drawn by hand in earlier rounds, kept as the files are (the marker None: the file is not written again)
     "shell": None, "text": None, "xray": None, "section": None,
+    "hole": None, "spline": None, "shapes": None,
+    "shape_ellipse": None, "shape_superellipse": None, "shape_profile": None, "shape_profile_file": None, "shape_polygon": None,
+    "shape_star": None, "shape_slot": None, "shape_rounded_rect": None, "shape_annulus": None, "offset": None,
 }
 
 # --------------------------- help illustrations (before / after) ---------------------------
@@ -265,6 +268,7 @@ help_art = {
     "settings": scene(b0(L[0] - 18, L[1] - 24), b0(R[0] - 18, R[1] - 24) + f'<path d="{gear_path(8, 14, 10.5, R[0] + 20, R[1] - 70)}" stroke="{A}" stroke-width="2" fill="{A}" fill-opacity=".2"/>'),
     "trim": scene(f'<path d="M{L[0]-40} {L[1]-30} H{L[0]+40}" stroke="{N}" stroke-width="3" fill="none"/><path d="M{L[0]-10} {L[1]-56} V{L[1]-4} M{L[0]+14} {L[1]-56} V{L[1]-4}" stroke="{N}" stroke-width="3" fill="none"/>', f'<path d="M{R[0]-40} {R[1]-30} H{R[0]-10} M{R[0]+14} {R[1]-30} H{R[0]+40}" stroke="{N}" stroke-width="3" fill="none"/><path d="M{R[0]-10} {R[1]-56} V{R[1]-4} M{R[0]+14} {R[1]-56} V{R[1]-4}" stroke="{N}" stroke-width="3" fill="none"/><path d="M{R[0]-8} {R[1]-30} H{R[0]+12}" stroke="{A}" stroke-width="4" stroke-dasharray="3 4" fill="none"/>'),
     "shell": None, "text": None, "xray": None, "section": None,
+    "hole": None, "spline": None, "shapes": None, "offset": None,
     "round": scene(rect2d(L[0] - 30, L[1] - 50, 60, 46) + f'<circle cx="{L[0]+30}" cy="{L[1]-50}" r="4" fill="{A}"/>',
                    f'<path d="M{R[0]-30} {R[1]-4} V{R[1]-50} H{R[0]+14} A16 16 0 0 1 {R[0]+30} {R[1]-34} V{R[1]-4} Z" fill="{N}" fill-opacity=".04" stroke="{N}" stroke-width="1.8"/>'
                    f'<path d="M{R[0]+14} {R[1]-50} A16 16 0 0 1 {R[0]+30} {R[1]-34}" stroke="{A}" stroke-width="3" fill="none"/>'),

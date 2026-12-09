@@ -20,6 +20,7 @@ enum Tb {
     Trim,
     Spline,
     Shapes,
+    Offset,
 }
 
 struct Item {
@@ -141,6 +142,20 @@ impl App {
                         Some("Trim works in a sketch: press K to start one")
                     },
                 });
+                // Offset of a closed outline (D170: not a shape of the section Shapes)
+                items.push(Item {
+                    act: Tb::Offset,
+                    id: "offset",
+                    label: "Offset",
+                    key: "",
+                    group: 1,
+                    selected: self.shapes.offset_on,
+                    why: if in_sketch {
+                        None
+                    } else {
+                        Some("Offset works in a sketch: press K to start one")
+                    },
+                });
             }
             if t == SkTool::Line {
                 // the 3D switch of the Line tool: points are not tied to the sketch plane
@@ -241,6 +256,7 @@ impl App {
             Tb::Trim => self.toggle_trim(),
             Tb::Spline => self.toggle_spline(),
             Tb::Shapes => self.toggle_shapes(),
+            Tb::Offset => self.toggle_offset(),
             Tb::Line3d => {
                 self.line3.on = !self.line3.on;
                 if !self.line3.on {
@@ -432,10 +448,25 @@ impl App {
                     self.offset_field(ui, false);
                 }
             }
+            // the section Shapes (D170): beside the buttons when it fits, else on a row of its own under them
+            self.shapes_row = false;
+            if self.shapes.on && self.sk.is_some() {
+                if ui.available_width() >= self.shapes_section_width(ui, ICON_W) {
+                    ui.separator();
+                    self.shapes_section(ui, ICON_W);
+                } else {
+                    self.shapes_row = true;
+                }
+            }
         });
         if let Some(a) = clicked {
             self.toolbar_click(a);
         }
+    }
+
+    /// The row of the section Shapes when it does not fit beside the buttons; in a very narrow window it wraps again.
+    pub(super) fn shapes_row_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| self.shapes_section(ui, ICON_W));
     }
 
     fn flat_face_count(&self) -> usize {

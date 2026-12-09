@@ -113,7 +113,8 @@ Everything listed here works today.
   welded, larger ones get a line; live dashed preview, one step of Undo.
 * Revolve a profile about an axis.
 * Loft between two or more profiles (sketch regions, flat faces or circular edges), ruled or smooth, with rings and holes; a ruled loft
-* Curves by formula in a sketch (`E`): an ellipse, a superellipse, a wing profile of the four-digit series, a profile from your file of coordinates, the offset of an outline; a smooth curve of a sketch gives ONE face on the body made from it.
+* Shapes in a sketch (`E` opens their section in the top bar, one icon each): an ellipse, a superellipse, a wing profile of the four-digit or the five-digit series, a profile from your file of coordinates, a regular polygon, a star, a slot, a rounded rectangle, an annulus; *Offset* beside *Trim* offsets an outline; a smooth curve of a sketch gives ONE face on the body made from it.
+* Shapes in an open sketch are dragged by their outline or, when selected, by their inside or by the handle of the move in their middle; the grips at the quadrants, ends and corners change the size.
 * A skin through sections with guide curves, round ends and a wall (a fuselage, a wing), the offset of a body, a body split by a plane, the sections of a body as sketches (ribs, frames): tools of the agent and of scripts.
 * An elbow between two tubes: a loft of two profiles with *tangent* ends leaves each profile square to its plane and goes on from the walls of the tubes (an exact part of a torus when one arc fits, a smooth path otherwise; profiles with a hole give a hollow elbow).
 * The diameter of a round face is changed in the panel, by a pull or by the agent: the outside or the bore of a tube, a hole, a pin, a round of a corner, also with a chamfer or a round on its end; a change that cannot be made says why and gives the limit.

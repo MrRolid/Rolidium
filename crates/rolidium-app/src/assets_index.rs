@@ -71,6 +71,37 @@ pub static ICONS: &[(&str, &str)] = &[
     ("hole", include_str!("../../../assets/icons/hole.svg")),
     ("spline", include_str!("../../../assets/icons/spline.svg")),
     ("shapes", include_str!("../../../assets/icons/shapes.svg")),
+    (
+        "shape_ellipse",
+        include_str!("../../../assets/icons/shape_ellipse.svg"),
+    ),
+    (
+        "shape_superellipse",
+        include_str!("../../../assets/icons/shape_superellipse.svg"),
+    ),
+    (
+        "shape_profile",
+        include_str!("../../../assets/icons/shape_profile.svg"),
+    ),
+    (
+        "shape_profile_file",
+        include_str!("../../../assets/icons/shape_profile_file.svg"),
+    ),
+    (
+        "shape_polygon",
+        include_str!("../../../assets/icons/shape_polygon.svg"),
+    ),
+    ("shape_star", include_str!("../../../assets/icons/shape_star.svg")),
+    ("shape_slot", include_str!("../../../assets/icons/shape_slot.svg")),
+    (
+        "shape_rounded_rect",
+        include_str!("../../../assets/icons/shape_rounded_rect.svg"),
+    ),
+    (
+        "shape_annulus",
+        include_str!("../../../assets/icons/shape_annulus.svg"),
+    ),
+    ("offset", include_str!("../../../assets/icons/offset.svg")),
     ("xray", include_str!("../../../assets/icons/xray.svg")),
     ("section", include_str!("../../../assets/icons/section.svg")),
 ];
@@ -143,6 +174,7 @@ pub static HELP_ART: &[(&str, &str)] = &[
     ("hole", include_str!("../../../assets/help/hole.svg")),
     ("spline", include_str!("../../../assets/help/spline.svg")),
     ("shapes", include_str!("../../../assets/help/shapes.svg")),
+    ("offset", include_str!("../../../assets/help/offset.svg")),
     ("xray", include_str!("../../../assets/help/xray.svg")),
     ("section", include_str!("../../../assets/help/section.svg")),
     ("round", include_str!("../../../assets/help/round.svg")),

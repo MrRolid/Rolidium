@@ -364,6 +364,8 @@ pub struct App {
     hole: holetool::HoleUi,
     spline: splinetool::SplineUi,
     shapes: shapetool::ShapeUi,
+    /// The section Shapes does not fit beside the buttons of the top bar: it has a row of its own (D170).
+    shapes_row: bool,
     /// How many vertices of curves the last uploaded layers hold (for the self-test: what is drawn must match the document).
     drawn_curve_vertices: usize,
     /// The line vertices of the blue preview of a pattern of sketch shapes that were drawn last (the probe and the tests read it).
@@ -732,6 +734,7 @@ impl App {
             hole: Default::default(),
             spline: Default::default(),
             shapes: Default::default(),
+            shapes_row: false,
             drawn_curve_vertices: 0,
             drawn_sk_preview: 0,
             status: Status {
@@ -4874,11 +4877,11 @@ impl App {
                 return;
             }
         }
-        // the Shapes tool, the same way
-        if self.shapes.on && tool_now != SkTool::None {
+        // the Shapes tool, the same way (the section stays closed until it is opened again)
+        if (self.shapes.on || self.shapes.offset_on) && tool_now != SkTool::None {
             self.shapes_cancel();
         }
-        if self.shapes.on {
+        if self.shapes_placing() {
             let raw = hit.map(|(r, _)| r);
             if self.shapes_input(resp, raw) {
                 return;
@@ -6179,6 +6182,11 @@ impl eframe::App for App {
                 .resizable(false)
                 .exact_size(46.0)
                 .show(ui, |ui| prof!("toolbar", self.top_toolbar(ui)));
+            if self.shapes_row {
+                egui::Panel::top("shapes_row")
+                    .resizable(false)
+                    .show(ui, |ui| self.shapes_row_ui(ui));
+            }
 
             // declared before the side panels, so that they end above it and nothing of them is hidden under it
             let status = egui::Panel::bottom("status").resizable(false).show(ui, |ui| {

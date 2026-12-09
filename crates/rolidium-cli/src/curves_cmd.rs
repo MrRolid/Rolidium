@@ -7,6 +7,7 @@
 //! The four-digit profile is the one of the textbooks on the theory of wing sections: the half thickness
 //! `y_t = 5 t (0.2969 sqrt(x) - 0.1260 x - 0.3516 x^2 + 0.2843 x^3 - 0.1015 x^4)` (the last coefficient -0.1036 closes the trailing edge), the mean line of two parabolas with the
 //! largest camber `m` at `p`, and the thickness laid off square to the mean line; `x` runs from 0 to 1 with the cosine spacing, which puts the points where the nose turns.
+//! The five-digit series (D170) has the same thickness and the cubic mean line of the literature, plain or reflexed, with its tabulated constants (see `Five`).
 
 use super::Runner;
 use crate::spline_cmd::{chain_through, ends_meet, spline_entities};
@@ -51,7 +52,77 @@ pub fn superellipse_points(a: f64, b: f64, e: f64, n: usize) -> (Vec<DVec2>, Vec
     (pts, tan)
 }
 
-/// What a wing profile of the four-digit series is made from.
+/// The mean line of a profile of the five-digit series (LPQXX). The design lift coefficient is 0.15 L, the largest camber lies at 5 P % of the chord; Q 0 is the plain
+/// mean line (a cubic up to `m`, then straight to the trailing edge), Q 1 the reflexed one (the trailing part bends up, for a small moment about the quarter chord).
+/// The constants `m`, `k1` and `k2/k1` are the ones tabulated in the literature on the theory of wing sections for the design lift coefficient 0.3; another one scales
+/// the mean line by cl / 0.3.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Five {
+    /// The design lift coefficient (0.15 L).
+    pub lift: f64,
+    /// Where the largest camber is, as a part of the chord (0.05 P).
+    pub position: f64,
+    /// The reflexed mean line (Q = 1).
+    pub reflex: bool,
+    pub m: f64,
+    pub k1: f64,
+    /// k2 / k1 of the reflexed mean line (0 for the plain one).
+    pub k21: f64,
+}
+
+/// The table of the mean lines: P, m, k1 (plain); P, m, k1, k2/k1 (reflexed).
+const FIVE_PLAIN: [(u32, f64, f64); 5] = [
+    (1, 0.0580, 361.400),
+    (2, 0.1260, 51.640),
+    (3, 0.2025, 15.957),
+    (4, 0.2900, 6.643),
+    (5, 0.3910, 3.230),
+];
+// 0.3180 is the tabulated m of the mean line 241, not an approximation of 1/π
+#[allow(clippy::approx_constant)]
+const FIVE_REFLEX: [(u32, f64, f64, f64); 4] = [
+    (2, 0.1300, 51.990, 0.000764),
+    (3, 0.2170, 15.793, 0.00677),
+    (4, 0.3180, 6.520, 0.0303),
+    (5, 0.4410, 3.191, 0.1355),
+];
+
+/// What a number outside the two series is told.
+pub const NACA_ALLOWED: &str = "four digits MPXX (M the camber 0 to 9 % of the chord, P its place 1 to 9 tenths of the chord, XX the thickness 1 to 40 %, for example 2412) or five digits LPQXX (L 1 to 9: the design lift coefficient 0.15 L, P 1 to 5: the largest camber at 5 P % of the chord, Q 0: a plain mean line or 1: a reflexed one with P 2 to 5, XX the thickness 1 to 40 %, for example 23012 or 23112)";
+
+impl Five {
+    /// The mean line at `x` (0 to 1) and its slope.
+    pub fn mean_line(&self, x: f64) -> (f64, f64) {
+        let (m, k1, r) = (self.m, self.k1, self.k21);
+        let scale = self.lift / 0.3;
+        let (y, dy) = if !self.reflex {
+            if x < m {
+                (
+                    k1 / 6.0 * (x.powi(3) - 3.0 * m * x * x + m * m * (3.0 - m) * x),
+                    k1 / 6.0 * (3.0 * x * x - 6.0 * m * x + m * m * (3.0 - m)),
+                )
+            } else {
+                (k1 * m.powi(3) / 6.0 * (1.0 - x), -k1 * m.powi(3) / 6.0)
+            }
+        } else {
+            let tail = r * (1.0 - m).powi(3);
+            if x < m {
+                (
+                    k1 / 6.0 * ((x - m).powi(3) - tail * x - m.powi(3) * x + m.powi(3)),
+                    k1 / 6.0 * (3.0 * (x - m).powi(2) - tail - m.powi(3)),
+                )
+            } else {
+                (
+                    k1 / 6.0 * (r * (x - m).powi(3) - tail * x - m.powi(3) * x + m.powi(3)),
+                    k1 / 6.0 * (3.0 * r * (x - m).powi(2) - tail - m.powi(3)),
+                )
+            }
+        };
+        (y * scale, dy * scale)
+    }
+}
+
+/// What a wing profile of the four-digit or the five-digit series is made from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Naca4 {
     /// The largest camber as a part of the chord (0.02 for the first digit 2).
@@ -62,20 +133,59 @@ pub struct Naca4 {
     pub thickness: f64,
     /// The trailing edge is closed to a point (the coefficient -0.1036); otherwise it has the small thickness of the classic formula.
     pub closed: bool,
+    /// A profile of the five-digit series: its mean line (`camber` and `position` are then not used).
+    pub five: Option<Five>,
 }
 
 impl Naca4 {
-    /// From the four digits ("2412", "0012").
+    /// From the four digits ("2412", "0012") or the five digits ("23012", "23112").
     pub fn from_code(code: &str) -> Result<Naca4, String> {
         let d: Vec<u32> = code.trim().chars().filter_map(|c| c.to_digit(10)).collect();
-        if d.len() != 4 || code.trim().len() != 4 {
-            return Err(format!("the profile '{code}' is not four digits (for example 2412: camber 2 %, at 40 % of the chord, thickness 12 %)"));
+        let bad = || {
+            format!(
+                "the profile '{}' is not of the series: {NACA_ALLOWED}",
+                code.trim()
+            )
+        };
+        if d.len() != code.trim().len() || !(d.len() == 4 || d.len() == 5) {
+            return Err(bad());
         }
-        let n = Naca4 {
-            camber: d[0] as f64 / 100.0,
-            position: d[1] as f64 / 10.0,
-            thickness: (d[2] * 10 + d[3]) as f64 / 100.0,
-            closed: true,
+        let thickness = (d[d.len() - 2] * 10 + d[d.len() - 1]) as f64 / 100.0;
+        let n = if d.len() == 4 {
+            if d[0] > 0 && d[1] == 0 {
+                return Err(bad());
+            }
+            Naca4 {
+                camber: d[0] as f64 / 100.0,
+                position: d[1] as f64 / 10.0,
+                thickness,
+                closed: true,
+                five: None,
+            }
+        } else {
+            let (l, p, q) = (d[0], d[1], d[2]);
+            let row = match q {
+                0 => FIVE_PLAIN.iter().find(|r| r.0 == p).map(|r| (r.1, r.2, 0.0)),
+                1 => FIVE_REFLEX.iter().find(|r| r.0 == p).map(|r| (r.1, r.2, r.3)),
+                _ => None,
+            };
+            let (Some((m, k1, k21)), true) = (row, l >= 1) else {
+                return Err(bad());
+            };
+            Naca4 {
+                camber: 0.0,
+                position: 0.0,
+                thickness,
+                closed: true,
+                five: Some(Five {
+                    lift: 0.15 * l as f64,
+                    position: 0.05 * p as f64,
+                    reflex: q == 1,
+                    m,
+                    k1,
+                    k21,
+                }),
+            }
         };
         n.check()?;
         Ok(n)
@@ -103,6 +213,9 @@ impl Naca4 {
 
     /// The mean line at `x` and its slope.
     pub fn mean_line(&self, x: f64) -> (f64, f64) {
+        if let Some(f) = &self.five {
+            return f.mean_line(x);
+        }
         let (m, p) = (self.camber, self.position);
         if m == 0.0 {
             return (0.0, 0.0);
@@ -725,7 +838,27 @@ impl Runner {
         Ok(n)
     }
 
-    /// Runs `ellipse`, `superellipse`, `naca`, `profile-file` and `offset`. `Ok(false)`: the word is none of them.
+    /// Adds the pieces as ONE shape that is not a smooth curve (a polygon, a star, a slot, a rounded rectangle, an annulus: D170).
+    fn add_figure(&mut self, pieces: Vec<Entity>) -> Result<usize, String> {
+        let target = self.curve_target()?;
+        let n = pieces.len();
+        let c = self
+            .doc
+            .apply(Command::AddShapes {
+                target,
+                shapes: vec![rolidium_doc::rolidium_sketch::ShapeCopy {
+                    smooth: vec![false; n],
+                    pieces,
+                }],
+            })
+            .map_err(|e| e.to_string())?;
+        if let Some(id) = c.created_sketch {
+            self.sketch = Some(id);
+        }
+        Ok(n)
+    }
+
+    /// Runs `ellipse`, `superellipse`, `naca`, `profile-file`, `offset`, `polygon`, `star`, `slot`, `rounded-rect` and `annulus`. `Ok(false)`: the word is none of them.
     pub(crate) fn run_curves_command(&mut self, w: &[&str]) -> Result<bool, String> {
         let after = |word: &str, count: usize| -> Result<Option<Vec<f64>>, String> {
             let Some(i) = w.iter().position(|t| *t == word) else {
@@ -784,6 +917,7 @@ impl Runner {
                         camber: one("camber")?.unwrap_or(0.0) / 100.0,
                         position: one("camber_position")?.unwrap_or(40.0) / 100.0,
                         closed,
+                        five: None,
                     },
                 };
                 n.closed = closed;
@@ -793,12 +927,99 @@ impl Runner {
                 let es = naca_entities(&n, chord, count, at("at")?, one("angle")?.unwrap_or(0.0))?;
                 let arcs = self.add_smooth(es)?;
                 let te = n.half_thickness(1.0) * 2.0 * chord;
+                if let Some(f) = n.five {
+                    self.say(format!(
+                        "naca: five-digit series, design lift coefficient {:.2}, largest camber at {:.0} % of the chord, {} mean line, thickness {:.4} %, chord {chord} mm, {count} points on each side; the trailing edge {}; the nose at the given place, the chord along x ({arcs} pieces)",
+                        f.lift,
+                        f.position * 100.0,
+                        if f.reflex { "a reflexed" } else { "a plain" },
+                        n.thickness * 100.0,
+                        if closed { "is closed to a point".to_string() } else { format!("is {:.3} mm thick and closed by a line", te) },
+                    ));
+                    return Ok(true);
+                }
                 self.say(format!(
                     "naca: thickness {:.4} %, camber {:.4} % at {:.4} % of the chord, chord {chord} mm, {count} points on each side; the trailing edge {}; the nose at the given place, the chord along x ({arcs} pieces)",
                     n.thickness * 100.0,
                     n.camber * 100.0,
                     if n.camber > 0.0 { n.position * 100.0 } else { 0.0 },
                     if closed { "is closed to a point".to_string() } else { format!("is {:.3} mm thick and closed by a line", te) },
+                ));
+            }
+            "polygon" => {
+                use std::f64::consts::{PI, TAU};
+                let n = one("sides")?.ok_or("'sides' is missing (3 to 64)")?;
+                if n.fract() != 0.0 {
+                    return Err("'sides' must be a whole number (3 to 64)".into());
+                }
+                let n = n as usize;
+                let r = positive("radius")?;
+                let inscribed = w.contains(&"inscribed");
+                let es = crate::figures::polygon_entities(
+                    n,
+                    r,
+                    inscribed,
+                    at("center")?,
+                    one("angle")?.unwrap_or(0.0),
+                )?;
+                let big = if inscribed { r / (PI / n as f64).cos() } else { r };
+                self.add_figure(es)?;
+                self.say(format!(
+                    "polygon: {n} sides of {:.3} mm, the circumscribed circle {:.3} mm in radius, the inscribed {:.3} mm; area {:.3} mm2; one shape, one region",
+                    2.0 * big * (PI / n as f64).sin(),
+                    big,
+                    big * (PI / n as f64).cos(),
+                    n as f64 * big * big * (TAU / n as f64).sin() / 2.0
+                ));
+            }
+            "star" => {
+                let n = one("tips")?.ok_or("'tips' is missing (3 to 64)")?;
+                if n.fract() != 0.0 {
+                    return Err("'tips' must be a whole number (3 to 64)".into());
+                }
+                let n = n as usize;
+                let (ro, ri) = (positive("outer")?, positive("inner")?);
+                let es =
+                    crate::figures::star_entities(n, ro, ri, at("center")?, one("angle")?.unwrap_or(0.0))?;
+                self.add_figure(es)?;
+                self.say(format!(
+                    "star: {n} tips, radii {ro} and {ri} mm; area {:.3} mm2; one shape, one region",
+                    n as f64 * ro * ri * (std::f64::consts::PI / n as f64).sin()
+                ));
+            }
+            "slot" => {
+                let (l, wd) = (positive("length")?, positive("width")?);
+                let es = crate::figures::slot_entities(l, wd, at("center")?, one("angle")?.unwrap_or(0.0))?;
+                self.add_figure(es)?;
+                self.say(format!(
+                    "slot: the centres {l} mm apart, {wd} mm wide, {:.3} mm long overall; area {:.3} mm2; one shape, one region",
+                    l + wd,
+                    l * wd + std::f64::consts::PI * wd * wd / 4.0
+                ));
+            }
+            "rounded-rect" => {
+                let (wd, h) = (positive("width")?, positive("height")?);
+                let r = one("radius")?.ok_or("'radius' is missing (the radius of the corners)")?;
+                let es = crate::figures::rounded_rect_entities(
+                    wd,
+                    h,
+                    r,
+                    at("center")?,
+                    one("angle")?.unwrap_or(0.0),
+                )?;
+                self.add_figure(es)?;
+                self.say(format!(
+                    "rounded-rect: {wd} x {h} mm, corners of {r} mm; area {:.3} mm2; one shape, one region",
+                    wd * h - (4.0 - std::f64::consts::PI) * r * r
+                ));
+            }
+            "annulus" => {
+                let (d, di) = (positive("outer")?, positive("inner")?);
+                let es = crate::figures::annulus_entities(d, di, at("center")?)?;
+                self.add_figure(es)?;
+                self.say(format!(
+                    "annulus: diameters {d} and {di} mm; area of the ring {:.3} mm2; one shape, the ring is one region with a hole (the inside of the inner circle is a region of its own)",
+                    std::f64::consts::PI / 4.0 * (d * d - di * di)
                 ));
             }
             "profile-file" => {
