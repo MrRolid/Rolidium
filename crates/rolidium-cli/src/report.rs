@@ -126,6 +126,10 @@ pub const LOAD_SPAN: &str =
 pub const LOAD_POINT: &str = "force {} at the point ({}, {}, {}) mm, direction ({}, {}, {})";
 pub const LOAD_EDGE: &str =
     "force {} on the edge from ({}, {}, {}) to ({}, {}, {}) mm, direction ({}, {}, {})";
+pub const LOAD_CIRCLE: &str =
+    "force {} on the round edge with the centre ({}, {}, {}) mm and the diameter {} mm, direction ({}, {}, {})";
+pub const LOAD_LOOP: &str =
+    "force {} on the closed edge through ({}, {}, {}) mm, {} mm long, direction ({}, {}, {})";
 pub const LOAD_WIDTH: &str = "{}, spread over a width of {} mm";
 pub const LOAD_MOMENT: &str = "moment {} N·mm on face {}, about the axis ({}, {}, {})";
 pub const SHAPE_UNIFORM: &str = "even";
@@ -259,6 +263,107 @@ fn size_and_direction(v: [f64; 3]) -> (f64, [String; 3]) {
 }
 
 /// The rows of the setup: the material, what is held, the loads, the size of the elements, the printing.
+/// The centre and the diameter of a closed curve that is a circle (its points within 1 % of the radius from the circle, in one plane), else
+/// `None`. The circle is fitted to the points by least squares in their plane (x² + y² = 2ax + 2by + c), right for any spacing of the points.
+pub fn circle_of(curve: &[[f64; 3]]) -> Option<([f64; 3], f64)> {
+    use glam::{DMat3, DVec3};
+    let pts: Vec<DVec3> = curve.iter().map(|p| DVec3::from_array(*p)).collect();
+    let n = pts.len();
+    // a round edge is drawn with many points; a closed edge of a few straight pieces (four corners on a circle) is no circle
+    if n < 13 {
+        return None;
+    }
+    let length: f64 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+    // closed: the last point is the first one
+    if pts[0].distance(pts[n - 1]) > 1e-3 * length.max(1e-9) {
+        return None;
+    }
+    let ring = &pts[..n - 1];
+    // the plane: its normal (Newell) and two axes in it
+    let mut normal = DVec3::ZERO;
+    for (i, a) in ring.iter().enumerate() {
+        normal += a.cross(ring[(i + 1) % ring.len()]);
+    }
+    if normal.length() < 1e-12 {
+        return None;
+    }
+    let nz = normal.normalize();
+    let ux = nz.any_orthonormal_vector();
+    let uy = nz.cross(ux);
+    let o = ring.iter().copied().sum::<DVec3>() / ring.len() as f64;
+    let (mut m, mut rhs) = (DMat3::ZERO, DVec3::ZERO);
+    for p in ring {
+        let (x, y) = ((*p - o).dot(ux), (*p - o).dot(uy));
+        let row = DVec3::new(2.0 * x, 2.0 * y, 1.0);
+        m += DMat3::from_cols(row * row.x, row * row.y, row * row.z);
+        rhs += row * (x * x + y * y);
+    }
+    if m.determinant().abs() < 1e-18 {
+        return None;
+    }
+    let s = m.inverse() * rhs;
+    let r = (s.z + s.x * s.x + s.y * s.y).sqrt();
+    let centre = o + ux * s.x + uy * s.y;
+    let flat = ring.iter().all(|p| (*p - centre).dot(nz).abs() < 0.01 * r);
+    // the points on the circle, and the pieces between them no straighter than those of a polygon of as many corners
+    let round = ring.iter().all(|p| (p.distance(centre) - r).abs() < 0.01 * r)
+        && ring.iter().enumerate().all(|(i, a)| {
+            let b = ring[(i + 1) % ring.len()];
+            let half = (a.distance(b) / (2.0 * r)).clamp(0.0, 1.0).asin();
+            ((*a + b) * 0.5).distance(centre) > 0.99 * r * half.cos() && half < std::f64::consts::PI / 6.0
+        });
+    (r.is_finite() && r > 0.0 && flat && round).then_some((centre.to_array(), 2.0 * r))
+}
+
+/// The text of a force on a curve or at a point: the two ends of an open edge, the centre and the diameter of a round closed edge, a point and the
+/// length of another closed one, or the point.
+pub fn edge_load_text(curve: &[[f64; 3]], force: [f64; 3], width: f64, say: Say) -> String {
+    let (n, d) = size_and_direction(force);
+    let mut args = vec![crate::verdict::force_text(n)];
+    let p3 = |p: [f64; 3]| p.iter().map(|c| one(*c)).collect::<Vec<_>>();
+    let length: f64 = curve
+        .windows(2)
+        .map(|w| {
+            ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2) + (w[1][2] - w[0][2]).powi(2)).sqrt()
+        })
+        .sum();
+    let closed = curve.len() > 2 && {
+        let (a, b) = (curve[0], curve[curve.len() - 1]);
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+            <= 1e-3 * length.max(1e-9)
+    };
+    let pattern = match curve.len() {
+        0 | 1 => {
+            args.extend(p3(curve.first().copied().unwrap_or([0.0; 3])));
+            LOAD_POINT
+        }
+        _ if closed => match circle_of(curve) {
+            Some((c, dia)) => {
+                args.extend(p3(c));
+                args.push(short(dia));
+                LOAD_CIRCLE
+            }
+            None => {
+                args.extend(p3(curve[0]));
+                args.push(short(length));
+                LOAD_LOOP
+            }
+        },
+        _ => {
+            args.extend(p3(curve[0]));
+            args.extend(p3(curve[curve.len() - 1]));
+            LOAD_EDGE
+        }
+    };
+    args.extend(d);
+    let t = say(pattern, &args);
+    if width > 0.0 {
+        say(LOAD_WIDTH, &[t, short(width)])
+    } else {
+        t
+    }
+}
+
 pub fn setup_rows(setup: &Setup, size: f64, automatic: bool, say: Say) -> Vec<(String, String)> {
     let m = &setup.material;
     let mut rows = vec![(
@@ -346,25 +451,7 @@ pub fn setup_rows(setup: &Setup, size: f64, automatic: bool, say: Say) -> Vec<(S
                     ],
                 )
             }
-            Load::ForceNear { curve, force, width } => {
-                let (n, d) = size_and_direction(*force);
-                let mut args = vec![crate::verdict::force_text(n)];
-                let ends: Vec<[f64; 3]> = match curve.len() {
-                    0 => vec![[0.0; 3]],
-                    1 => vec![curve[0]],
-                    _ => vec![curve[0], curve[curve.len() - 1]],
-                };
-                for p in &ends {
-                    args.extend(p.iter().map(|c| one(*c)));
-                }
-                args.extend(d);
-                let t = say(if ends.len() == 1 { LOAD_POINT } else { LOAD_EDGE }, &args);
-                if *width > 0.0 {
-                    say(LOAD_WIDTH, &[t, short(*width)])
-                } else {
-                    t
-                }
-            }
+            Load::ForceNear { curve, force, width } => edge_load_text(curve, *force, *width, say),
             Load::Moment { face, moment } => {
                 let (n, d) = size_and_direction(*moment);
                 say(
@@ -1033,6 +1120,32 @@ impl Layout<'_> {
         }
     }
 
+    /// The height of a paragraph (see `paragraph`).
+    fn paragraph_height(&self, w: f32, text: &str, size: f32) -> f32 {
+        self.wrap(text, size, false, w).len() as f32 * size * 1.32
+    }
+
+    /// The height of a list (see `bullets`).
+    fn bullets_height(&self, items: &[String]) -> f32 {
+        let size = 9.4;
+        items
+            .iter()
+            .map(|it| {
+                self.wrap(it, size, false, PAGE_W - LEFT - RIGHT - 12.0).len() as f32 * size * 1.32 + 2.0
+            })
+            .sum()
+    }
+
+    /// A heading whose section (`body` high) is kept on one page with it: when the two do not fit in the rest of this page they go to the next one together (a section
+    /// longer than a page starts where it is). No page ends with a heading, and no page holds only the last lines of a section.
+    fn heading_with(&mut self, text: &str, body: f32) {
+        const HEAD: f32 = 33.0;
+        if HEAD + body <= PAGE_H - BOTTOM - TOP {
+            self.need(HEAD + body);
+        }
+        self.heading(text);
+    }
+
     fn heading(&mut self, text: &str) {
         self.need(44.0);
         self.gap(10.0);
@@ -1204,12 +1317,10 @@ fn picture_overlay(lay: &mut Layout, o: &Overlay, x: f32, y: f32, w: f32, h: f32
 }
 
 /// The report as the bytes of a PDF file.
-pub fn pdf(r: &Report, say: Say) -> Result<Vec<u8>, String> {
-    use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap};
-    use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
-    let fonts = [FontFace::new(false)?, FontFace::new(true)?];
+/// The pages of the report, the pictures `scale` times their full size (1: the width of the page).
+fn lay_out<'a>(r: &Report, fonts: &'a [FontFace; 2], scale: f32) -> Layout<'a> {
     let mut lay = Layout {
-        fonts: &fonts,
+        fonts,
         pages: Vec::new(),
         y: TOP,
     };
@@ -1248,7 +1359,7 @@ pub fn pdf(r: &Report, say: Say) -> Result<Vec<u8>, String> {
     for (row, chunk) in r.pictures.chunks(3).enumerate() {
         let n = chunk.len() as f32;
         let gap = 10.0;
-        let w = (usable - gap * (n - 1.0)) / n;
+        let w = (usable - gap * (n - 1.0)) / n * scale;
         let size = 7.8;
         let heights: Vec<f32> = chunk
             .iter()
@@ -1262,8 +1373,10 @@ pub fn pdf(r: &Report, say: Say) -> Result<Vec<u8>, String> {
         let cap_h = captions.iter().map(Vec::len).max().unwrap_or(0) as f32 * size * 1.3;
         lay.need(h + cap_h + 8.0);
         let top = lay.y;
+        // (smaller pictures stand in the middle)
+        let off = (usable - (w * n + gap * (n - 1.0))) / 2.0;
         for (k, p) in chunk.iter().enumerate() {
-            let x = LEFT + (w + gap) * k as f32;
+            let x = LEFT + off + (w + gap) * k as f32;
             let ph = heights[k];
             let y = PAGE_H - top - ph;
             lay.page().push(Op::Image {
@@ -1310,13 +1423,22 @@ pub fn pdf(r: &Report, say: Say) -> Result<Vec<u8>, String> {
     lay.pairs(&r.rows, 178.0, 1);
     if !r.notes.is_empty() {
         lay.gap(4.0);
-        lay.need(30.0);
+        // the notes stay together with their title when they fit on a page
+        let h = 15.0 + lay.bullets_height(&r.notes);
+        lay.need(if h <= PAGE_H - TOP - BOTTOM { h } else { 30.0 });
         lay.put(LEFT, &r.notes_title, 10.2, true, BLACK);
         lay.y += 15.0;
         lay.bullets(&r.notes);
     }
-    // the meshes
-    lay.heading(&r.meshes_title);
+    // the meshes (the table and the line about the settling kept together with their heading)
+    {
+        let lead = 9.2 * 1.45;
+        let mut h = lead * (1 + r.meshes.len()) as f32 + 2.0;
+        if !r.settling.is_empty() {
+            h += 4.0 + lay.paragraph_height(usable, &r.settling, 9.2);
+        }
+        lay.heading_with(&r.meshes_title, h);
+    }
     {
         let cols = r.mesh_head.len().max(1);
         let w = usable / cols as f32;
@@ -1350,13 +1472,50 @@ pub fn pdf(r: &Report, say: Say) -> Result<Vec<u8>, String> {
         lay.paragraph(LEFT, usable, &r.settling, 9.2, false, GREY);
     }
     if !r.left_out.is_empty() {
-        lay.heading(&r.left_out_title);
+        let h = lay.bullets_height(&r.left_out);
+        lay.heading_with(&r.left_out_title, h);
         lay.bullets(&r.left_out);
     }
     if !r.gauges.is_empty() {
-        lay.heading(&r.gauges_title);
+        let h = lay.bullets_height(&r.gauges);
+        lay.heading_with(&r.gauges_title, h);
         lay.bullets(&r.gauges);
     }
+    lay
+}
+
+/// The pages of the report. A last page with only a few lines is not made: the pictures get as much smaller as it takes to bring those lines back to
+/// the page before (at most to two thirds of their size).
+fn layout<'a>(r: &Report, fonts: &'a [FontFace; 2]) -> Layout<'a> {
+    let lay = lay_out(r, fonts, 1.0);
+    if r.pictures.is_empty() || lay.pages.len() < 2 || lay.y - TOP >= 0.2 * (PAGE_H - TOP - BOTTOM) {
+        return lay;
+    }
+    // the largest size of the pictures that saves the last page (found by halving)
+    let pages = lay.pages.len();
+    let smallest = lay_out(r, fonts, 0.66);
+    if smallest.pages.len() >= pages {
+        return lay;
+    }
+    let (mut lo, mut hi, mut best) = (0.66f32, 1.0f32, smallest);
+    for _ in 0..10 {
+        let mid = 0.5 * (lo + hi);
+        let t = lay_out(r, fonts, mid);
+        if t.pages.len() < pages {
+            lo = mid;
+            best = t;
+        } else {
+            hi = mid;
+        }
+    }
+    best
+}
+
+pub fn pdf(r: &Report, say: Say) -> Result<Vec<u8>, String> {
+    use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap};
+    use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
+    let fonts = [FontFace::new(false)?, FontFace::new(true)?];
+    let mut lay = layout(r, &fonts);
     // the foot of every page
     let pages = lay.pages.len();
     for (i, page) in lay.pages.iter_mut().enumerate() {
@@ -1627,8 +1786,150 @@ pub fn pdf(r: &Report, say: Say) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(test)]
+mod edge_tests {
+    use super::*;
+
+    #[test]
+    fn a_force_on_a_round_closed_edge_is_told_by_its_centre_and_diameter() {
+        let say: Say = &crate::summary::english;
+        // a circle of diameter 20 about (10, 0, 200) in the plane z = 200, points unevenly spaced, closed
+        let mut curve: Vec<[f64; 3]> = (0..=40)
+            .map(|k| {
+                let t = std::f64::consts::TAU * (k as f64 / 40.0).powf(1.3);
+                [10.0 + 10.0 * t.cos(), 10.0 * t.sin(), 200.0]
+            })
+            .collect();
+        *curve.last_mut().unwrap() = curve[0];
+        let t = edge_load_text(&curve, [0.0, 0.0, -100.0], 0.0, say);
+        assert_eq!(t, "force 100 N on the round edge with the centre (10.0, 0.0, 200.0) mm and the diameter 20 mm, direction (0, 0, -1)", "{t}");
+        assert!(!t.contains("from (10.0, 0.0, 200.0) to (10.0, 0.0, 200.0)"));
+        // a closed edge that is not round: a point of it and its length
+        let square = [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ];
+        let t = edge_load_text(&square, [0.0, 0.0, -100.0], 2.0, say);
+        assert!(
+            t.starts_with("force 100 N on the closed edge through (0.0, 0.0, 0.0) mm, 40 mm long"),
+            "{t}"
+        );
+        assert!(t.ends_with("spread over a width of 2 mm"), "{t}");
+        // an open edge: its two ends, as before
+        let t = edge_load_text(
+            &[[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
+            [0.0, 0.0, -100.0],
+            0.0,
+            say,
+        );
+        assert!(
+            t.contains("on the edge from (0.0, 0.0, 0.0) to (10.0, 0.0, 0.0) mm"),
+            "{t}"
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample(places: usize, height: u32) -> Report {
+        let picture = || Picture {
+            caption: "a picture".into(),
+            width: 400,
+            height,
+            rgba: vec![200; 400 * height as usize * 4],
+            overlay: None,
+            labelled: None,
+        };
+        let rows = |n: usize, what: &str| {
+            (0..n)
+                .map(|k| (format!("{what} {k}"), format!("the value of {what} {k}")))
+                .collect::<Vec<_>>()
+        };
+        Report {
+            title: "Strength analysis".into(),
+            head: rows(4, "head"),
+            disclaimer: "Experimental feature.".into(),
+            // one picture the width of the page (it can give room to a few lines)
+            pictures: vec![picture()],
+            setup_title: "Setup".into(),
+            setup: rows(8, "setup"),
+            result_title: "Result".into(),
+            headline: "The part holds".into(),
+            state_line: "Nothing yields.".into(),
+            tone: Tone::Good,
+            rows: rows(8, "row")
+                .into_iter()
+                .map(|(a, b)| (a, b, Tone::Plain))
+                .collect(),
+            notes_title: "Notes".into(),
+            notes: (0..3)
+                .map(|k| format!("note {k} with some words to fill a line or two of the page of the report"))
+                .collect(),
+            meshes_title: "Meshes".into(),
+            mesh_head: vec!["mesh".into(), "elements".into()],
+            meshes: (0..3).map(|k| vec![k.to_string(), "1000".into()]).collect(),
+            settling: "The last two meshes differ by 1 %.".into(),
+            left_out_title: "Places where the stress is not believed".into(),
+            left_out: (0..places)
+                .map(|k| format!("place-{k} at (1, 2, 3) mm"))
+                .collect(),
+            gauges_title: "Strain gauges".into(),
+            gauges: Vec::new(),
+            footer: "Rolidium".into(),
+        }
+    }
+
+    /// The page of the first text that starts with `start`.
+    fn page_of(lay: &Layout, start: &str) -> Option<usize> {
+        lay.pages.iter().position(|p| {
+            p.iter()
+                .any(|op| matches!(op, Op::Text { text, .. } if text.starts_with(start)))
+        })
+    }
+
+    #[test]
+    fn the_last_section_stays_together_and_no_page_holds_only_a_few_lines() {
+        let fonts = [FontFace::new(false).unwrap(), FontFace::new(true).unwrap()];
+        let mut shrunk = 0;
+        for height in (60..=300).step_by(16) {
+            for places in 0..12 {
+                let r = sample(places, height);
+                let full = lay_out(&r, &fonts, 1.0);
+                let lay = layout(&r, &fonts);
+                assert!(lay.pages.len() <= full.pages.len());
+                if places > 0 {
+                    // the heading of the last section and every place of it on one page
+                    let head = page_of(&lay, "Places where").unwrap();
+                    for k in 0..places {
+                        assert_eq!(
+                            page_of(&lay, &format!("place-{k} ")),
+                            Some(head),
+                            "{places} places: place {k} is not on the page of the heading"
+                        );
+                    }
+                }
+                if full.pages.len() > lay.pages.len() {
+                    shrunk += 1;
+                }
+                // a last page of a few lines is left only when the picture would have to get smaller than two thirds
+                let tiny = lay.pages.len() >= 2 && lay.y - TOP < 0.2 * (PAGE_H - TOP - BOTTOM);
+                if tiny {
+                    assert!(
+                        lay_out(&r, &fonts, 0.66).pages.len() >= lay.pages.len(),
+                        "picture {height}, {places} places: a last page of {:.0} pt",
+                        lay.y - TOP
+                    );
+                }
+            }
+        }
+        assert!(shrunk > 0, "some reports were brought back to one page");
+        let bytes = pdf(&sample(12, 200), &crate::summary::english).unwrap();
+        assert!(bytes.starts_with(b"%PDF"));
+    }
 
     #[test]
     fn dates_and_lists_read_well() {

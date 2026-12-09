@@ -38,12 +38,18 @@ impl PlaneDef {
         }
     }
 
-    /// Plane of a flat face. The sketch origin is the point of the plane nearest to the world origin and the
-    /// axes follow the world axes projected into the plane (X if possible, otherwise Y).
+    /// Plane of a flat face. The sketch origin is the point of the plane nearest to the world origin. The axes are those that the view shows when it faces the sketch from
+    /// outside with the Z axis up: on a face that is not level the x axis points to the right (Z x normal) and y up the slope; on a level face x is the world X (projected), as the
+    /// views from above and from below show it. (Up to 0.5.0-rc.2 the x axis was the world X projected on every face, so on a face looking toward +Y or -X a sketch stood on its head
+    /// when the view faced it: a wing profile had its nose on the right and its camber down.)
     pub fn from_face(point_on_plane: DVec3, outward_normal: DVec3) -> Self {
         let n = outward_normal.normalize();
         let proj = |v: DVec3| v - n * v.dot(n);
-        let mut x = proj(DVec3::X);
+        let mut x = if n.z.abs() < 1.0 - 1e-9 {
+            DVec3::Z.cross(n)
+        } else {
+            proj(DVec3::X)
+        };
         if x.length() < 1e-6 {
             x = proj(DVec3::Y);
         }

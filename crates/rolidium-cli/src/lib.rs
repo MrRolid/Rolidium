@@ -1445,6 +1445,23 @@ impl Runner {
                         }
                     }
                 };
+                // the lengths of the tangents in mm: what the strengths mean for these profiles
+                let tangents = match join {
+                    rolidium_doc::LoftJoin::Tangent { start, end } if profiles.len() == 2 => self
+                        .doc
+                        .loft_preview(&profiles, start, end)
+                        .ok()
+                        .map(|p| {
+                            format!(
+                                "; the join runs on along the axes {} mm and {} mm before it turns (the natural lengths are {} mm and {} mm)",
+                                rolidium_kernel::short_mm(p.lengths[0]),
+                                rolidium_kernel::short_mm(p.lengths[1]),
+                                rolidium_kernel::short_mm(p.natural[0]),
+                                rolidium_kernel::short_mm(p.natural[1])
+                            )
+                        }),
+                    _ => None,
+                };
                 self.doc
                     .apply(Command::Loft {
                         profiles,
@@ -1460,8 +1477,9 @@ impl Runner {
                     .filter_map(|b| b.solid.volume().ok())
                     .sum();
                 self.say(format!(
-                    "loft: total volume {vol:.3} mm3, {} body(ies)",
-                    self.doc.bodies().len()
+                    "loft: total volume {vol:.3} mm3, {} body(ies){}",
+                    self.doc.bodies().len(),
+                    tangents.unwrap_or_default()
                 ));
             }
             "curve" => {

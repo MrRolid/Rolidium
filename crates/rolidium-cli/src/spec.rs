@@ -747,7 +747,10 @@ Fails with an explanation when the swept body would cut through itself (profile 
 and `regions` which region of each (default the first); only those sketches are used up. Without `sketches` every sketch of the document is a profile, in the order they were made. \
 `faces` takes flat faces of bodies as the profiles instead (a body number and a face for each: the ring ends of two tubes). `ends tangent` joins TWO profiles so that the join leaves each of them square to its plane \
 and continues the walls of the body whose face it is: an ELBOW between two tubes (the direct join of the same faces is a skew cone). Two equal profiles whose axes meet at the same distance from both are joined \
-by an exact arc (a part of a torus, one face per wall); any other pair by a smooth path. `start` and `end` are the strengths of the tangents (1 = natural; larger = a longer straight run before the turn). \
+by an exact arc (a part of a torus, one face per wall); any other pair by a smooth path along which the sections do not turn about the path (a rotation minimizing frame) and the points of the two \
+outlines are paired for the least twist; profiles that are the same shape grown or shrunk change size along an S curve, so the join stays tangent at both ends. A tangent join is always smooth (`kind` does not \
+change it). `start` and `end` are the strengths of the tangents: 1 = the natural length, which is worked out from how far apart the profiles are and the angle of their axes (the gentlest bend); 2 = twice as \
+long a straight run along the axis before the turn. The answer says the lengths in mm. A region of a sketch that lies on a face of a body is left along the outward normal of that face. \
 A path that would turn too sharply for the profiles is refused with the radius it has and what the profiles need.",
         &[
             p("kind", Kind::Enum(&["ruled", "smooth"]), "ruled or smooth"),

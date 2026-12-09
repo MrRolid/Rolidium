@@ -332,7 +332,7 @@ impl App {
             "round_size": self.edge_size_text,
             "view_labels": self.probe_view_labels(),
             "sweep": json!({"profile": self.sweep.profile.is_some(), "path": self.sweep.path.is_some(), "preview": self.sweep.preview.len()}),
-            "tool_state": json!({"tool": format!("{:?}", self.tool), "preview_mesh": self.preview_mesh.is_some(), "preview": self.preview.is_some(), "loft": self.loft.profiles.len(), "loft_tangent": self.loft.tangent, "loft_note": self.loft_path_note, "preview_triangles": self.preview.as_ref().map_or(0, |p| p.triangles.len() / 3)}),
+            "tool_state": json!({"tool": format!("{:?}", self.tool), "preview_mesh": self.preview_mesh.is_some(), "preview": self.preview.is_some(), "loft": self.loft.profiles.len(), "loft_tangent": self.loft.tangent, "loft_note": self.loft_path_note, "loft_shown": self.loft.shown, "loft_lengths": [self.loft.start.clone(), self.loft.end.clone()], "loft_working": self.loft.job.is_some(), "preview_triangles": self.preview.as_ref().map_or(0, |p| p.triangles.len() / 3)}),
             "trim": json!({"on": self.trim.on, "preview": self.trim.preview.as_ref().map(|p| p.len())}),
             "colors": self.doc.bodies().iter().map(|b| json!({"id": b.id, "color": b.color, "faces": self.doc.face_colors_of(b.id).len(), "material": b.material.as_ref().map(|m| m.name.clone())})).collect::<Vec<_>>(),
             "sketch_entities": self.doc.sketches().iter().map(|s| s.sketch.entities().iter().map(|(_, e)| format!("{e:?}")).collect::<Vec<_>>()).collect::<Vec<_>>(),

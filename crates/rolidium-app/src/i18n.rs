@@ -807,7 +807,7 @@ pub(crate) mod coverage {
         // an invalid result whose fault the check of the kernel names (the constants of the kernel)
         // the messages of a join of profiles that the kernel puts together from a pattern
         "All profiles must have the same number of holes: profile {} has {}, profile {} has {}",
-        "The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Lower the strength of the tangents, or move the profiles further apart",
+        "The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Make the tangents (the straight runs along the axes) shorter or longer, or move the profiles further apart",
         "Nothing of the body would be left at this diameter",
         "The operation would leave nothing of the body, so it was not applied",
         "The operation produced a body whose surface is not closed (a face is missing or does not meet its neighbour), so it was not applied",

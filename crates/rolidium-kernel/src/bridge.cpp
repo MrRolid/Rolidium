@@ -35,6 +35,9 @@
 #include <string>
 #include <vector>
 #include <BRepAdaptor_CompCurve.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <Law_S.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <BRepLib.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepBuilderAPI_TransitionMode.hxx>
@@ -2583,9 +2586,134 @@ bool face_matches_turned(const Shape& a, const Shape& b, std::array<double, 3> p
     }
 }
 
+// The wires of a flat face, the outer one first, then the holes in the order of the face.
+static std::vector<TopoDS_Wire> face_wires(const TopoDS_Face& f) {
+    std::vector<TopoDS_Wire> v;
+    TopoDS_Wire outer = BRepTools::OuterWire(f);
+    v.push_back(outer);
+    for (TopExp_Explorer ex(f, TopAbs_WIRE); ex.More(); ex.Next()) {
+        TopoDS_Wire w = TopoDS::Wire(ex.Current());
+        if (!w.IsSame(outer)) v.push_back(w);
+    }
+    return v;
+}
+
+// A piece of a wire: the curve, run from u0 to u1 (u1 is below u0 when the wire runs against the curve).
+struct WirePiece {
+    Handle(Geom_Curve) c;
+    double u0, u1;
+};
+
+// The edges of a wire one after the other, each the way the wire runs.
+static std::vector<WirePiece> wire_pieces(const TopoDS_Wire& w) {
+    std::vector<WirePiece> ps;
+    for (BRepTools_WireExplorer ex(w); ex.More(); ex.Next()) {
+        TopoDS_Edge e = ex.Current();
+        if (BRep_Tool::Degenerated(e)) continue;
+        double f, l;
+        TopLoc_Location loc;
+        Handle(Geom_Curve) c = BRep_Tool::Curve(e, loc, f, l);
+        if (c.IsNull()) continue;
+        if (!loc.IsIdentity()) c = Handle(Geom_Curve)::DownCast(c->Transformed(loc.Transformation()));
+        if (e.Orientation() == TopAbs_REVERSED) ps.push_back({c, l, f});
+        else ps.push_back({c, f, l});
+    }
+    return ps;
+}
+
+// The points of the loops of a flat face (the outer one first, then the holes): for each loop the number of its points, then the points (x y z each), from where the wire starts round to
+// where it ends, `per_edge` points along each edge.
+rust::Vec<double> face_loops(const Shape& face, size_t per_edge) {
+    return guarded("face_loops", [&] {
+        TopoDS_Face f = flat_face_of(face);
+        rust::Vec<double> out;
+        const int steps = (int)std::max<size_t>(per_edge, 2);
+        for (const TopoDS_Wire& w : face_wires(f)) {
+            std::vector<gp_Pnt> pts;
+            for (const WirePiece& p : wire_pieces(w)) {
+                for (int i = 0; i < steps; ++i) pts.push_back(p.c->Value(p.u0 + (p.u1 - p.u0) * i / steps));
+            }
+            out.push_back((double)pts.size());
+            for (const gp_Pnt& q : pts) {
+                out.push_back(q.X());
+                out.push_back(q.Y());
+                out.push_back(q.Z());
+            }
+        }
+        return out;
+    });
+}
+
+// The wire `w` made again so that it starts at its point nearest to `p` and runs on towards `q` (a point a little further along the wire): every edge runs the way the wire does, so the wire
+// has no other way to be read. A closed periodic curve (a circle) stays one edge.
+static TopoDS_Wire restart_wire(const TopoDS_Wire& w, const gp_Pnt& p, const gp_Pnt& q) {
+    std::vector<WirePiece> ps = wire_pieces(w);
+    if (ps.empty()) fail("a profile has no edges");
+    size_t k = 0;
+    double u = ps[0].u0, best = 1e300;
+    for (size_t i = 0; i < ps.size(); ++i) {
+        double lo = std::min(ps[i].u0, ps[i].u1), hi = std::max(ps[i].u0, ps[i].u1);
+        GeomAPI_ProjectPointOnCurve pr(p, ps[i].c, lo, hi);
+        double d = 1e300, ui = lo;
+        if (pr.NbPoints() > 0) {
+            d = pr.LowerDistance();
+            ui = pr.LowerDistanceParameter();
+        }
+        for (double e : {lo, hi}) {
+            double de = ps[i].c->Value(e).Distance(p);
+            if (de < d) { d = de; ui = e; }
+        }
+        if (d < best) { best = d; k = i; u = ui; }
+    }
+    // the way the wire runs at the point, against the way it should run
+    gp_Pnt at;
+    gp_Vec d1;
+    ps[k].c->D1(u, at, d1);
+    if (ps[k].u1 < ps[k].u0) d1.Reverse();
+    if (d1.Dot(gp_Vec(at, q)) < 0.0) {
+        std::reverse(ps.begin(), ps.end());
+        for (WirePiece& x : ps) std::swap(x.u0, x.u1);
+        k = ps.size() - 1 - k;
+    }
+    std::vector<WirePiece> run;
+    const double tol = 1e-7;
+    if (ps.size() == 1 && ps[0].c->IsPeriodic() && ps[0].c->Value(ps[0].u0).Distance(ps[0].c->Value(ps[0].u1)) < tol) {
+        double span = ps[0].u1 - ps[0].u0;
+        run.push_back({ps[0].c, u, u + span});
+    } else {
+        const WirePiece& pk = ps[k];
+        bool at_start = pk.c->Value(pk.u0).Distance(pk.c->Value(u)) < tol;
+        bool at_end = pk.c->Value(pk.u1).Distance(pk.c->Value(u)) < tol;
+        size_t first = at_end ? (k + 1) % ps.size() : k;
+        if (at_start || at_end) {
+            for (size_t i = 0; i < ps.size(); ++i) run.push_back(ps[(first + i) % ps.size()]);
+        } else {
+            run.push_back({pk.c, u, pk.u1});
+            for (size_t i = 1; i < ps.size(); ++i) run.push_back(ps[(k + i) % ps.size()]);
+            run.push_back({pk.c, pk.u0, u});
+        }
+    }
+    BRepBuilderAPI_MakeWire mw;
+    for (const WirePiece& x : run) {
+        TopoDS_Edge e;
+        if (x.u0 < x.u1) {
+            e = BRepBuilderAPI_MakeEdge(x.c, x.u0, x.u1).Edge();
+        } else {
+            Handle(Geom_Curve) r = x.c->Reversed();
+            e = BRepBuilderAPI_MakeEdge(r, x.c->ReversedParameter(x.u0), x.c->ReversedParameter(x.u1)).Edge();
+        }
+        mw.Add(e);
+        if (!mw.IsDone()) fail("a profile could not be made again from its start");
+    }
+    return mw.Wire();
+}
+
 // A body from the flat face `a` to the flat face `b` along a path (a Bezier curve of four poles that leaves `a` and arrives at `b` square to them): the outline changes smoothly from the one to the
-// other along the path. The holes of the faces are joined the same way and taken out.
-std::shared_ptr<Shape> loft_along(const Shape& a, const Shape& b, rust::Slice<const double> poles) {
+// other along the path. `marks` pairs the wires: for each pair the wire of `a` and the wire of `b` (their numbers, the outer ones first), then for each of the two the point where it starts and a
+// point a little further along it (14 numbers a pair), so that the two outlines run the same way round the path and start at points that belong together. `aux` (points, x y z each) is a curve
+// beside the path that turns the sections with it (without it the sections turn as the corrected Frenet frame of the path does). The 15th number of a pair says how the two are joined (see `pipe`).
+// The holes are joined the same way and taken out.
+std::shared_ptr<Shape> loft_along(const Shape& a, const Shape& b, rust::Slice<const double> poles, rust::Slice<const double> aux, rust::Slice<const double> marks) {
     return guarded("loft_along", [&] {
         check_cancelled();
         if (poles.size() != 12) fail("the path needs four poles");
@@ -2598,39 +2726,36 @@ std::shared_ptr<Shape> loft_along(const Shape& a, const Shape& b, rust::Slice<co
         TopoDS_Wire spine = BRepBuilderAPI_MakeWire(me.Edge()).Wire();
         TopoDS_Vertex v0, v1;
         TopExp::Vertices(spine, v0, v1);
-        gp_Vec t0(pp(1), pp(2)), t1(pp(3), pp(4));
-        // both outlines run the same way round the path
-        auto turned = [](const TopoDS_Face& f, const TopoDS_Wire& w, const gp_Vec& along) {
-            BRepAdaptor_Surface sf(f);
-            gp_Dir n = sf.Plane().Axis().Direction();
-            if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
-            TopoDS_Wire out = w;
-            if (gp_Vec(n).Dot(along) < 0) out.Reverse();
-            return out;
-        };
-        auto wires = [](const TopoDS_Face& f) {
-            std::vector<TopoDS_Wire> v;
-            TopoDS_Wire outer = BRepTools::OuterWire(f);
-            v.push_back(outer);
-            for (TopExp_Explorer ex(f, TopAbs_WIRE); ex.More(); ex.Next()) {
-                TopoDS_Wire w = TopoDS::Wire(ex.Current());
-                if (!w.IsSame(outer)) v.push_back(w);
-            }
-            return v;
-        };
-        std::vector<TopoDS_Wire> wa = wires(fa), wb = wires(fb);
+        TopoDS_Wire guide;
+        if (aux.size() >= 12) {
+            const int n = (int)(aux.size() / 3);
+            Handle(TColgp_HArray1OfPnt) ap = new TColgp_HArray1OfPnt(1, n);
+            for (int i = 0; i < n; ++i) ap->SetValue(i + 1, gp_Pnt(aux[3 * i], aux[3 * i + 1], aux[3 * i + 2]));
+            GeomAPI_Interpolate gi(ap, Standard_False, 1e-9);
+            gi.Perform();
+            if (!gi.IsDone()) fail("the guide of the sections cannot be built");
+            guide = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(gi.Curve()).Edge()).Wire();
+        }
+        std::vector<TopoDS_Wire> wa = face_wires(fa), wb = face_wires(fb);
         if (wa.size() != wb.size()) fail("all profiles must have the same number of holes");
-        // the holes of the two faces are paired by their places (the nearest middles)
-        auto middle = [](const TopoDS_Wire& w) {
-            GProp_GProps g;
-            BRepGProp::LinearProperties(w, g);
-            return g.CentreOfMass();
-        };
-        auto pipe = [&](const TopoDS_Wire& first, const TopoDS_Wire& last) {
+        if (marks.size() != 15 * wa.size()) fail("every wire of the profiles needs its start");
+        // `scale` 1: the second outline is the first one carried along the path, one section is swept; another number above 0: the second outline is the first one that grows by that much, one
+        // section is swept and grows along an S curve (it starts and ends without growing, so the join stays tangent to the walls at both ends; a guide does not go with a growth, the corrected
+        // Frenet frame turns the section); 0: the two outlines are joined from the one to the other
+        auto pipe = [&](const TopoDS_Wire& first, const TopoDS_Wire& last, double scale) {
             BRepOffsetAPI_MakePipeShell mk(spine);
-            mk.SetMode(Standard_False);
-            mk.Add(turned(fa, first, t0), v0, Standard_False, Standard_False);
-            mk.Add(turned(fb, last, t1), v1, Standard_False, Standard_False);
+            const bool grows = scale > 0.0 && std::fabs(scale - 1.0) > 1e-9;
+            if (guide.IsNull() || grows) mk.SetMode(Standard_False);
+            else mk.SetMode(guide, Standard_False, BRepFill_NoContact);
+            if (grows) {
+                Handle(Law_S) law = new Law_S();
+                law->Set(curve->FirstParameter(), 1.0, curve->LastParameter(), scale);
+                mk.SetLaw(first, law, v0, Standard_False, Standard_True);
+            } else {
+                // each section is laid square to the path where it is (without it the last one comes out tilted by a degree or more)
+                mk.Add(first, v0, Standard_False, Standard_True);
+                if (scale == 0.0) mk.Add(last, v1, Standard_False, Standard_True);
+            }
             {
                 StageTimer st("pipe shell");
                 mk.Build(progress());
@@ -2640,23 +2765,17 @@ std::shared_ptr<Shape> loft_along(const Shape& a, const Shape& b, rust::Slice<co
             if (!mk.MakeSolid()) fail("the joined surface cannot be closed into a solid");
             return mk.Shape();
         };
-        TopoDS_Shape result = pipe(wa[0], wb[0]);
-        // where a profile leaves its face, in the frame of the path: the hole of `b` that belongs to a hole of `a` is the one at the same place relative to the middle of the outline
-        gp_Pnt ca = middle(wa[0]), cb = middle(wb[0]);
-        std::vector<bool> used(wb.size(), false);
-        for (size_t k = 1; k < wa.size(); ++k) {
-            gp_Vec off(ca, middle(wa[k]));
-            size_t best = 0;
-            double bd = 1e300;
-            for (size_t j = 1; j < wb.size(); ++j) {
-                if (used[j]) continue;
-                double dd = std::fabs(gp_Vec(cb, middle(wb[j])).Magnitude() - off.Magnitude());
-                if (dd < bd) { bd = dd; best = j; }
-            }
-            if (best == 0) fail("all profiles must have the same number of holes");
-            used[best] = true;
-            TopoDS_Shape hole = pipe(wa[k], wb[best]);
-            result = cut_cancellable(result, hole, "the inner contours could not be subtracted");
+        auto pnt = [&](size_t i) { return gp_Pnt(marks[i], marks[i + 1], marks[i + 2]); };
+        TopoDS_Shape result;
+        for (size_t k = 0; k < wa.size(); ++k) {
+            size_t m = 15 * k;
+            size_t ia = (size_t)marks[m], ib = (size_t)marks[m + 1];
+            if (ia >= wa.size() || ib >= wb.size()) fail("all profiles must have the same number of holes");
+            TopoDS_Wire first = restart_wire(wa[ia], pnt(m + 2), pnt(m + 5));
+            TopoDS_Wire last = restart_wire(wb[ib], pnt(m + 8), pnt(m + 11));
+            TopoDS_Shape piece = pipe(first, last, marks[m + 14]);
+            if (k == 0) result = piece;
+            else result = cut_cancellable(result, piece, "the inner contours could not be subtracted");
         }
         return wrap(first_solid(result));
     });

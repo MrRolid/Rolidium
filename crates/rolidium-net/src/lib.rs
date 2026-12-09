@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The only network code of Rolidium. Two things use it, both described in `docs/PRIVACY.md`:
 //!
-//! * the question about a new version ([`fetch_latest`]): a GET with the version, the system (name and main number) and the architecture,
+//! * the question about a new version ([`fetch_latest`]): a GET with the version of the program and the system (name and main number),
 //!   nothing else;
 //! * the sending of a diagnostics zip ([`send_report`]), only when the person has asked for it.
 //!
@@ -58,14 +58,14 @@ fn is_test_address(_url: &str) -> bool {
     false
 }
 
-/// What the question about a new version tells about the computer: the name of the system, its main number, the architecture.
+/// What the question about a new version tells about the computer: the name of the system and its main number (since 0.5.0-rc.2 not the
+/// type of processor any more).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemInfo {
     /// `linux` or `windows` (anything else: the name of the system).
     pub os: String,
     /// The name and the main number of the version of the system: `debian 13`, `windows 10`. Nothing more detailed.
     pub osv: String,
-    pub arch: String,
 }
 
 /// The system of this computer.
@@ -73,7 +73,6 @@ pub fn system_info() -> SystemInfo {
     SystemInfo {
         os: std::env::consts::OS.to_string(),
         osv: system_name_and_main_number(),
-        arch: std::env::consts::ARCH.to_string(),
     }
 }
 
@@ -183,15 +182,14 @@ pub fn encode_query_value(v: &str) -> String {
     out
 }
 
-/// The query of the question about a new version: `v=0.2.0&os=linux&osv=debian%2013&arch=x86_64`. The text shown in Settings is made by
-/// the same function that makes the question.
+/// The query of the question about a new version: `v=0.5.0-rc.2&os=linux&osv=debian%2013`, the version of the program and the system, no
+/// identifier of the installation. The text shown in Settings is made by the same function that makes the question.
 pub fn version_query(version: &str, info: &SystemInfo) -> String {
     format!(
-        "v={}&os={}&osv={}&arch={}",
+        "v={}&os={}&osv={}",
         encode_query_value(version),
         encode_query_value(&info.os),
         encode_query_value(&info.osv),
-        encode_query_value(&info.arch)
     )
 }
 
@@ -203,18 +201,20 @@ pub fn user_agent(version: &str) -> String {
 /// What Settings shows: exactly what the question contains.
 pub fn describe_version_request(version: &str, info: &SystemInfo) -> String {
     format!(
-        "GET {}?{}\nUser-Agent: {}\n(no identifier, no cookies, no data about the hardware, no file names)",
+        "GET {}?{}\nUser-Agent: {}\n(the version of the program and the system only: no identifier of the installation, no cookies, no data about the hardware, no file names)",
         urls::VERSION,
         version_query(version, info),
         user_agent(version)
     )
 }
 
-/// The answer of the server: the newest version, and when it was released (optional). Other fields are ignored.
+/// The answer of the server (docs/VERSION-REPLY.md): the newest release, when it was released (optional), and the newest pre-release (a
+/// release candidate, optional; it is offered only to a build that is itself a pre-release or a development build). Other fields are ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Latest {
     pub latest: String,
     pub released: Option<String>,
+    pub prerelease: Option<String>,
 }
 
 /// `1.2.3` (digits and dots, two to four numbers each of at most 6 digits): the parts as numbers.
@@ -254,6 +254,34 @@ fn split_version(v: &str) -> Option<(Vec<u64>, (u64, u64, u64))> {
     Some((parse_version(nums)?, key))
 }
 
+/// A version that [`is_newer`] can order: `1.2.3`, `1.2.3-rc.2`, `1.2.3-dev.7`, `1.2.3-rc.2-dev.7` (at most 40 characters).
+pub fn valid_version(v: &str) -> bool {
+    v.len() <= 40 && split_version(v).is_some()
+}
+
+/// A release candidate or a development build (not a release): `0.5.0-rc.1`, `0.5.0-rc.2-dev.400`, `0.5.1-dev.3`.
+pub fn is_prerelease(v: &str) -> bool {
+    split_version(v).is_some_and(|(_, key)| key != (u64::MAX, 1, 0))
+}
+
+/// The version to offer to the build `current`: of the newest release and (for a build that is itself a pre-release or a development build)
+/// the newest pre-release, the highest one that is newer than `current` and is not `skipped` (the exact text of the version that the person
+/// skipped). A release is never left out for a skipped pre-release, nor the other way round.
+pub fn version_to_offer(reply: &Latest, current: &str, skipped: &str) -> Option<String> {
+    let mut candidates = vec![reply.latest.as_str()];
+    if is_prerelease(current) {
+        candidates.extend(reply.prerelease.as_deref());
+    }
+    candidates
+        .into_iter()
+        .filter(|v| is_newer(v, current) && *v != skipped)
+        .fold(None, |best: Option<&str>, v| match best {
+            Some(b) if !is_newer(v, b) => Some(b),
+            _ => Some(v),
+        })
+        .map(str::to_string)
+}
+
 /// Whether version `latest` is higher than `current` (missing parts count as 0). The order is `0.2.0 < 0.2.1-dev.10 < 0.2.1-dev.11 < 0.2.1
 /// < 0.2.2-dev.5`: a development build is lower than the release with the same number, and each later build of it is higher than the one
 /// before (the number is the count of commits); a release candidate `0.5.0-rc.1` is higher than the builds that led to it and lower than `0.5.0`. The same order as `dpkg --compare-versions`
@@ -268,8 +296,10 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     (a, ka) > (b, kb)
 }
 
-/// Reads the answer strictly: at most [`MAX_VERSION_REPLY`] bytes, a JSON object, `latest` a valid version, `released` (if present) a short
-/// text of digits, letters and `-:. `. Unknown fields are ignored.
+/// Reads the answer strictly: at most [`MAX_VERSION_REPLY`] bytes, a JSON object, `latest` a valid version ([`valid_version`]: a release
+/// candidate too), `released` (if present) a short text of digits, letters and `-:. `, `prerelease` (if present) a valid version. Unknown
+/// fields are ignored. (0.4.1 to 0.5.0-rc.1 read only `latest` and `released`, and `latest` only as numbers: so the server keeps the newest
+/// release in `latest` and puts a release candidate in `prerelease`.)
 pub fn parse_version_reply(bytes: &[u8]) -> Result<Latest, String> {
     if bytes.len() > MAX_VERSION_REPLY {
         return Err(format!("the reply is longer than {MAX_VERSION_REPLY} bytes"));
@@ -281,7 +311,14 @@ pub fn parse_version_reply(bytes: &[u8]) -> Result<Latest, String> {
         .get("latest")
         .and_then(|l| l.as_str())
         .ok_or("the reply has no 'latest'")?;
-    parse_version(latest).ok_or("'latest' is not a version")?;
+    if !valid_version(latest) {
+        return Err("'latest' is not a version".into());
+    }
+    let prerelease = match obj.get("prerelease") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(v)) if valid_version(v) => Some(v.clone()),
+        Some(_) => return Err("'prerelease' is not a version".into()),
+    };
     let released = match obj.get("released") {
         None | Some(serde_json::Value::Null) => None,
         Some(serde_json::Value::String(s))
@@ -294,6 +331,7 @@ pub fn parse_version_reply(bytes: &[u8]) -> Result<Latest, String> {
     Ok(Latest {
         latest: latest.to_string(),
         released,
+        prerelease,
     })
 }
 
@@ -497,15 +535,18 @@ mod tests {
         SystemInfo {
             os: "linux".into(),
             osv: "debian 13".into(),
-            arch: "x86_64".into(),
         }
     }
 
     #[test]
-    fn the_query_has_exactly_the_four_fields() {
+    fn the_query_has_only_the_version_and_the_system() {
         assert_eq!(
             version_query("0.2.0", &info()),
-            "v=0.2.0&os=linux&osv=debian%2013&arch=x86_64"
+            "v=0.2.0&os=linux&osv=debian%2013"
+        );
+        assert_eq!(
+            version_query("0.5.0-rc.2-dev.400", &info()),
+            "v=0.5.0-rc.2-dev.400&os=linux&osv=debian%2013"
         );
         assert_eq!(user_agent("0.2.0"), "Rolidium/0.2.0");
         let shown = describe_version_request("0.2.0", &info());
@@ -579,6 +620,74 @@ mod tests {
             for (j, b) in order.iter().enumerate() {
                 assert_eq!(is_newer(a, b), i > j, "{a} newer than {b}");
             }
+        }
+    }
+
+    #[test]
+    fn a_pre_release_is_offered_only_to_a_pre_release_or_a_development_build() {
+        let both =
+            parse_version_reply(br#"{"latest":"0.4.2","released":"2026-11-20","prerelease":"0.5.0-rc.2"}"#)
+                .unwrap();
+        assert_eq!(both.prerelease.as_deref(), Some("0.5.0-rc.2"));
+        // a release build: only releases
+        assert_eq!(version_to_offer(&both, "0.4.1", ""), Some("0.4.2".into()));
+        assert_eq!(version_to_offer(&both, "0.4.2", ""), None);
+        // a release candidate or a development build: the newer of the two, by the full text
+        assert_eq!(
+            version_to_offer(&both, "0.5.0-rc.1", ""),
+            Some("0.5.0-rc.2".into())
+        );
+        assert_eq!(
+            version_to_offer(&both, "0.5.0-rc.2-dev.400", ""),
+            Some("0.5.0-rc.2".into())
+        );
+        assert_eq!(version_to_offer(&both, "0.5.0-rc.2", ""), None);
+        assert_eq!(
+            version_to_offer(&both, "0.4.2-dev.10", ""),
+            Some("0.5.0-rc.2".into())
+        );
+        // skipping is by the exact text: the skipped pre-release leaves the release on offer where it is newer
+        assert_eq!(
+            version_to_offer(&both, "0.4.2-dev.10", "0.5.0-rc.2"),
+            Some("0.4.2".into())
+        );
+        assert_eq!(version_to_offer(&both, "0.5.0-rc.1", "0.5.0-rc.2"), None);
+        assert_eq!(
+            version_to_offer(&both, "0.5.0-rc.1", "0.5.0"),
+            Some("0.5.0-rc.2".into())
+        );
+        // the release overtakes the candidate
+        let after = parse_version_reply(br#"{"latest":"0.5.0","prerelease":"0.5.0-rc.2"}"#).unwrap();
+        assert_eq!(version_to_offer(&after, "0.5.0-rc.2", ""), Some("0.5.0".into()));
+        assert_eq!(
+            version_to_offer(&after, "0.5.0-rc.1", "0.5.0"),
+            Some("0.5.0-rc.2".into())
+        );
+        // one entry, as before: the newest release, to every build
+        let one = parse_version_reply(br#"{"latest":"0.5.0"}"#).unwrap();
+        assert_eq!(one.prerelease, None);
+        assert_eq!(version_to_offer(&one, "0.4.2", ""), Some("0.5.0".into()));
+        assert_eq!(
+            version_to_offer(&one, "0.5.0-rc.2-dev.400", ""),
+            Some("0.5.0".into())
+        );
+        assert_eq!(version_to_offer(&one, "0.4.2", "0.5.0"), None);
+        assert!(is_prerelease("0.5.0-rc.1") && is_prerelease("0.5.1-dev.3") && !is_prerelease("0.5.0"));
+        // the order with suffixes
+        assert!(
+            is_newer("0.5.0-rc.2", "0.5.0-rc.1")
+                && is_newer("0.5.0", "0.5.0-rc.2")
+                && !is_newer("0.5.0-rc.2", "0.5.0")
+        );
+        for bad in [
+            &br#"{"latest":"0.4.2","prerelease":"rc"}"#[..],
+            br#"{"latest":"0.4.2","prerelease":2}"#,
+        ] {
+            assert!(
+                parse_version_reply(bad).is_err(),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
         }
     }
 

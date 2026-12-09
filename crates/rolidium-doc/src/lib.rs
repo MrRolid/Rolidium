@@ -5032,9 +5032,24 @@ impl Document {
         generate::loft_kind(self.state(), profiles, ruled, mode, LoftJoin::Direct)
     }
 
-    /// The path of a tangent join of two profiles (see `rolidium_kernel::Solid::loft_tangent_path`), for a preview.
-    pub fn loft_path(&self, profiles: &[LoftRef], start: f64, end: f64) -> Result<Vec<DVec3>, DocError> {
-        generate::loft_path(self.state(), profiles, start, end)
+    /// The body that a loft through `profiles` makes (the join itself, before it is merged with anything): what the Loft tool shows before Apply.
+    pub fn loft_solid(
+        st: &State,
+        profiles: &[LoftRef],
+        ruled: bool,
+        join: LoftJoin,
+    ) -> Result<Solid, DocError> {
+        generate::loft(st, profiles, ruled, join).map(|m| m.tool)
+    }
+
+    /// The preview of a tangent join of two profiles (see `rolidium_kernel::Solid::loft_tangent_preview`): the outline carried along the path and the natural lengths of the tangents.
+    pub fn loft_preview(
+        &self,
+        profiles: &[LoftRef],
+        start: f64,
+        end: f64,
+    ) -> Result<rolidium_kernel::TangentPreview, DocError> {
+        generate::loft_preview(self.state(), profiles, start, end)
     }
 
     /// `loft_link` with the way the two ends are joined.

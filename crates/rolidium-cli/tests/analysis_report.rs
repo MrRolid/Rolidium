@@ -197,11 +197,17 @@ fn the_report_of_the_bracket_is_a_pdf_with_the_summary_the_pictures_and_czech_le
             cz("Load at yield and at break", &[]),
             cz("Meshes calculated", &[]),
             cz("Places where the stress is not believed", &[]),
-            cz("page {} of {}", &["1", "2"]),
         ];
         for want in &wants {
             assert!(text.contains(want.as_str()), "the report says '{want}'");
         }
+        // one page, or two (the pictures get smaller rather than leave a last page of a few lines)
+        assert!(
+            ["1", "2"]
+                .iter()
+                .any(|n| text.contains(&cz("page {} of {}", &["1", n]))),
+            "the report says on which page of how many"
+        );
         // the order of the summary
         let order = [
             cz("The part holds", &[]),

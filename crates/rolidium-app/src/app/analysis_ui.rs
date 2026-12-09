@@ -538,6 +538,92 @@ fn parse_with_unit(text: &str, units: &[(&str, f64)], default: f64) -> Option<f6
     t.parse::<f64>().ok().map(|v| v * default)
 }
 
+/// The size of a load in the unit that reads well, and the index of that unit: N below a kilonewton, kN below a meganewton, MN above (a
+/// pressure: Pa, kPa, MPa as [`pressure_text`]).
+fn shown_in_unit(value: f64, pressure: bool) -> (f64, usize) {
+    let a = value.abs();
+    let u = if pressure {
+        if a < 1.0e-3 && a != 0.0 {
+            0
+        } else if a < 1.0 && a != 0.0 {
+            1
+        } else {
+            2
+        }
+    } else if a >= 1.0e6 {
+        2
+    } else if a >= 1.0e3 {
+        1
+    } else {
+        0
+    };
+    let size = if pressure { PRESSURE_MPA[u] } else { FORCE_N[u] };
+    (value / size, u)
+}
+
+/// The fields of a load in its row of the list: the kind, the size, its unit and (not for a pressure) the direction. A new unit keeps the
+/// number (100 N becomes 100 kN). True when the load was changed.
+fn load_row_fields(app: &App, ui: &mut egui::Ui, i: usize, l: &mut LoadSpec) -> bool {
+    let mut changed = false;
+    let (kind, value, pressure) = match l {
+        LoadSpec::Force { newtons, .. } | LoadSpec::Near { newtons, .. } => (tr("Force"), newtons, false),
+        LoadSpec::Span { newtons, .. } => (tr("Force along the span"), newtons, false),
+        LoadSpec::Pressure { mpa, .. } => (tr("Pressure"), mpa, true),
+    };
+    ui.label(kind);
+    let (mut shown, u) = shown_in_unit(*value, pressure);
+    let (units, sizes): (&[&str; 3], &[f64; 3]) = if pressure {
+        (&PRESSURE_UNITS, &PRESSURE_MPA)
+    } else {
+        (&FORCE_UNITS, &FORCE_N)
+    };
+    let speed = (shown.abs() * 0.01).max(0.01);
+    let r = ui.add(
+        egui::DragValue::new(&mut shown)
+            .speed(speed)
+            .max_decimals(4)
+            .update_while_editing(false),
+    );
+    app.probe_widget(&format!("analysis_value_{i}"), r.rect);
+    if r.changed() && shown.is_finite() {
+        *value = shown * sizes[u];
+        changed = true;
+    }
+    let mut k = u;
+    let c = egui::ComboBox::from_id_salt(("load_unit", i))
+        .width(44.0)
+        .selected_text(units[u])
+        .show_ui(ui, |ui| {
+            for (j, name) in units.iter().enumerate() {
+                let r = ui.selectable_value(&mut k, j, *name);
+                app.probe_widget(&format!("analysis_unit_{i}_{name}"), r.rect);
+            }
+        });
+    app.probe_widget(&format!("analysis_unit_{i}"), c.response.rect);
+    if k != u {
+        *value = shown * sizes[k];
+        changed = true;
+    }
+    if let LoadSpec::Force { dir, .. } | LoadSpec::Span { dir, .. } | LoadSpec::Near { dir, .. } = l {
+        let mut d = *dir;
+        let c = egui::ComboBox::from_id_salt(("load_dir", i))
+            .width(64.0)
+            .selected_text(dir_text(dir))
+            .show_ui(ui, |ui| {
+                for (name, v) in DIRECTIONS.iter() {
+                    let r = ui.selectable_value(&mut d, *v, *name);
+                    app.probe_widget(&format!("analysis_dir_{i}_{name}"), r.rect);
+                }
+            });
+        app.probe_widget(&format!("analysis_dir_{i}"), c.response.rect);
+        if d != *dir {
+            *dir = d;
+            changed = true;
+        }
+    }
+    changed
+}
+
 const IMAGE_W: usize = 560;
 const IMAGE_H: usize = 320;
 
@@ -1207,6 +1293,7 @@ impl App {
                 let mut aim = self.analysis.aim;
                 let mut edit = self.analysis.edit_row;
                 let mut mark_again: Option<usize> = None;
+                let mut set: Option<(usize, LoadSpec)> = None;
                 for (i, l) in self.analysis.saved.loads.iter().enumerate() {
                     let lost = match l {
                         LoadSpec::Force { faces, .. }
@@ -1217,10 +1304,7 @@ impl App {
                     ui.horizontal(|ui| {
                         let text = match l {
                             LoadSpec::Force {
-                                faces,
-                                newtons,
-                                dir,
-                                each,
+                                faces, newtons, each, ..
                             } => {
                                 let what = if faces.len() == 1 {
                                     faces[0].label.clone()
@@ -1235,45 +1319,32 @@ impl App {
                                         &[faces.len().to_string(), rolidium_cli::verdict::force_text(*newtons)],
                                     )
                                 };
-                                format!("{} {} {} - {what}", tr("Force"), rolidium_cli::verdict::force_text(*newtons), dir_text(dir))
+                                format!("- {what}")
                             }
                             LoadSpec::Span {
-                                faces,
-                                newtons,
-                                dir,
-                                axis,
-                                shape,
+                                faces, axis, shape, ..
                             } => format!(
-                                "{} {} {} - {} {}, {} {}",
-                                tr("Force along the span"),
-                                rolidium_cli::verdict::force_text(*newtons),
-                                dir_text(dir),
+                                "- {} {}, {} {}",
                                 trn("{} faces", "{} face", faces.len()),
                                 ["X", "Y", "Z"][(*axis).min(2)],
                                 tr("shape"),
                                 tr(shape.word().split_whitespace().next().unwrap_or("uniform"))
                             ),
-                            LoadSpec::Pressure { faces, mpa } => {
+                            LoadSpec::Pressure { faces, .. } => {
                                 let what = if faces.len() == 1 {
                                     faces[0].label.clone()
                                 } else {
                                     trn("{} faces", "{} face", faces.len())
                                 };
-                                format!("{} {} - {what}", tr("Pressure"), pressure_text(*mpa))
+                                format!("- {what}")
                             }
-                            LoadSpec::Near {
-                                newtons,
-                                dir,
-                                width,
-                                label,
-                                ..
-                            } => {
+                            LoadSpec::Near { width, label, .. } => {
                                 let w = if *width > 0.0 {
                                     format!(", {} {width} mm", tr("width"))
                                 } else {
                                     String::new()
                                 };
-                                format!("{} {} {}{w} - {label}", tr("Force"), rolidium_cli::verdict::force_text(*newtons), dir_text(dir))
+                                format!("{w} - {label}")
                             }
                         };
                         if lost {
@@ -1289,6 +1360,11 @@ impl App {
                                 mark_again = Some(i);
                             }
                         } else {
+                            // the size with its unit and the direction are changed in the row itself; the rest of the text says where the load is
+                            let mut m = l.clone();
+                            if load_row_fields(self, ui, i, &mut m) {
+                                set = Some((i, m));
+                            }
                             let r = ui
                                 .selectable_label(edit == Some(i), text)
                                 .on_hover_text(tr("Click to change the size and the direction of this load"));
@@ -1307,13 +1383,20 @@ impl App {
                                 aim = if on { None } else { Some(i) };
                             }
                         }
-                        if ui.small_button("x").clicked() {
+                        let x = ui.small_button("x");
+                        self.probe_widget(&format!("analysis_remove_{i}"), x.rect);
+                        if x.clicked() {
                             remove = Some(i);
                         }
                     });
                 }
                 self.analysis.aim = aim;
                 self.analysis.edit_row = edit;
+                if let Some((i, m)) = set {
+                    // a changed load: the arrows are drawn again, and the result (made for the old load) is out of date
+                    self.analysis.saved.loads[i] = m;
+                    self.layers_changed = true;
+                }
                 if let Some(i) = mark_again {
                     let marked = self.analysis_selected_faces();
                     if marked.is_empty() {
@@ -2135,8 +2218,18 @@ impl App {
                 self.analysis_edit_ui(ui);
                 self.analysis_direction_ui(ui);
                 self.analysis_held_question_ui(ui);
+                // the fields below make a NEW load each time (the loads above are changed in their rows)
+                ui.label(
+                    egui::RichText::new(if self.analysis.saved.loads.is_empty() {
+                        tr("Add a load:")
+                    } else {
+                        tr("Add another load (the loads above are changed in their rows):")
+                    })
+                    .strong(),
+                );
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.analysis.force_newtons).desired_width(84.0));
+                    let f = ui.add(egui::TextEdit::singleline(&mut self.analysis.force_newtons).desired_width(84.0));
+                    self.probe_widget("analysis_new_force", f.rect);
                     egui::ComboBox::from_id_salt("force_unit")
                         .width(48.0)
                         .selected_text(FORCE_UNITS[self.analysis.force_unit.min(2)])
@@ -2447,6 +2540,7 @@ impl App {
         let lines = sum.lines(say);
         let (mut copy, mut export, mut export_field) = (None, None, None);
         let mut recalc: Option<(Rect, bool)> = None;
+        let mut show_walls: Option<(Rect, bool)> = None;
         let note = self.analysis.report_note.clone();
         let frame = egui::Frame::group(ui.style())
             .stroke(Stroke::new(
@@ -2505,6 +2599,13 @@ impl App {
                                 text = text.strong();
                             }
                             ui.add(egui::Label::new(text).wrap());
+                            // the elements through the walls: the layer of the view that shows them on the body
+                            if r.key == "wall" && !stale {
+                                let b = ui.small_button(tr("Show")).on_hover_text(tr(
+                                    "Colours the body by the number of elements that lie through its wall at each place (the layer Mesh through the walls)",
+                                ));
+                                show_walls = Some((b.rect, b.clicked()));
+                            }
                         });
                     });
                 }
@@ -2579,6 +2680,14 @@ impl App {
         let r = frame.response.rect;
         self.analysis.summary_rect = Some([r.min.x, r.min.y, r.max.x, r.max.y]);
         self.analysis.summary_lines = lines;
+        if let Some((rect, clicked)) = show_walls {
+            self.probe_widget("analysis_show_walls_row", rect);
+            if clicked {
+                self.analysis.show_result = true;
+                self.analysis.show_walls = true;
+                self.analysis_set_layer();
+            }
+        }
         if let Some((rect, clicked)) = recalc {
             self.probe_widget("analysis_recalc", rect);
             if clicked {

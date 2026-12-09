@@ -12,19 +12,21 @@ At most once a day, in the background, with a limit of 5 seconds; the start of t
 *What is sent.* One `GET` request:
 
 ```
-GET https://rolidium.com/api/version.json?v=0.2.0&os=linux&osv=debian%2013&arch=x86_64
-User-Agent: Rolidium/0.2.0
+GET https://rolidium.com/api/version.json?v=0.5.0-rc.2&os=linux&osv=debian%2013
+User-Agent: Rolidium/0.5.0-rc.2
 ```
 
-* `v`: the version of the program; `os`: `linux` or `windows`; `osv`: the name and the **main number** of the version of the system (`debian 13`, `windows 10`), nothing more detailed; `arch`: the processor type.
-* Nothing else: no identifier of you or of the computer, no cookies, no data about the hardware, no file names. (Like any web request, it reaches the server with the IP address of your connection, which the
+* `v`: the whole version of the program (`0.5.0-rc.2`, a development build `0.5.0-rc.2-dev.400`); `os`: `linux` or `windows`; `osv`: the name and the **main number** of the version of the system (`debian 13`, `windows 10`), nothing more detailed. (Up to 0.5.0-rc.1 the type of processor, `arch`, was sent too.)
+* Nothing else: no identifier of you, of the installation or of the computer, no cookies, no data about the hardware, no file names. (Like any web request, it reaches the server with the IP address of your connection, which the
   server sees; the program adds nothing to it.) Settings shows the exact text of the question.
 
-*The answer.* A JSON object with `latest` (a version) and optionally `released` (a date). It is limited to 16 kB and read strictly: a damaged or too long answer is only written to the log. If `latest` is higher
-than the running version, a small notice says *Version X is available* with the buttons **Download** and **Skip this version**. *Download* opens the fixed page `https://rolidium.com/download` in your browser; the
+*The answer.* A JSON object with `latest` (the newest release), optionally `released` (a date) and `prerelease` (the newest release candidate); the format is in [VERSION-REPLY.md](VERSION-REPLY.md). It is
+limited to 16 kB and read strictly: a damaged or too long answer is only written to the log. A release build is offered only releases; a release candidate or a development build is offered the newer of the
+release and the release candidate. If that version is higher than the running one (`0.5.0-rc.1 < 0.5.0-rc.2 < 0.5.0`), a small notice says *Version X is available* with the whole text of the version and of the
+running one, and the buttons **Download** and **Skip this version** (it remembers the exact text: a skipped `0.5.0-rc.2` does not hide `0.5.0`). *Download* opens the fixed page `https://rolidium.com/download` in your browser; the
 address is never taken from the answer of the server. The program downloads and starts nothing by itself.
 
-*How to switch it off.* Answer **No** on the card, or switch it off in Settings. `ROLIDIUM_OFFLINE=1` in the environment switches off all network use of the program whatever the settings say.
+*How to switch it off.* Answer **No** on the card, or switch off *Check for a new version once a day* in Settings (the gear at the bottom left; the same place shows the exact text of the question). `ROLIDIUM_OFFLINE=1` in the environment switches off all network use of the program whatever the settings say.
 
 ## 2. Reporting a bug or an idea (with diagnostics, if you wish)
 

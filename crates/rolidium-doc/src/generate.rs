@@ -20,9 +20,9 @@ fn body_of(st: &State, id: BodyId) -> Result<&Body, DocError> {
     st.bodies.iter().find(|b| b.id == id).ok_or(DocError::NoSuchBody)
 }
 
-/// One profile of a loft or a sweep: a region of a sketch (owned), or a face or an edge loop of a body.
+/// One profile of a loft or a sweep: a region of a sketch (owned, with a point inside it), or a face or an edge loop of a body.
 enum Gathered {
-    Region(Profile, PlaneDef),
+    Region(Profile, PlaneDef, Option<DVec3>),
     Face(BodyId, FaceId),
     Edge(BodyId, u32),
 }
@@ -44,7 +44,17 @@ fn gather(
             let reg = regions.get(region).ok_or(DocError::NoSuchRegion)?;
             used.push((sketch, reg.exclusive_entities.clone()));
             *target = target.or(sd.target);
-            Gathered::Region(region_profile(reg), sd.plane)
+            // a point inside the region: the middle of its largest triangle
+            let inside = reg
+                .triangulate(0.2)
+                .into_iter()
+                .map(|t| {
+                    let a = ((t[1] - t[0]).perp_dot(t[2] - t[0])).abs();
+                    (a, (t[0] + t[1] + t[2]) / 3.0)
+                })
+                .max_by(|x, y| x.0.total_cmp(&y.0))
+                .map(|(_, c)| sd.plane.to_3d(c));
+            Gathered::Region(region_profile(reg), sd.plane, inside)
         }
         LoftRef::Face { body, face } => {
             body_of(st, body)?;
@@ -61,7 +71,7 @@ fn gather(
 
 fn input<'a>(st: &'a State, g: &'a Gathered) -> Result<rolidium_kernel::LoftInput<'a>, DocError> {
     Ok(match g {
-        Gathered::Region(pr, pl) => rolidium_kernel::LoftInput::Profile {
+        Gathered::Region(pr, pl, _) => rolidium_kernel::LoftInput::Profile {
             profile: pr,
             origin: pl.origin,
             normal: pl.normal,
@@ -106,7 +116,7 @@ pub(crate) fn loft(
                 ))
                 .into());
             }
-            Solid::loft_tangent(&inputs[0], &inputs[1], start, end).map(|x| x.0)
+            Solid::loft_tangent_out(&inputs[0], &inputs[1], start, end, outward(st, &gathered)).map(|x| x.0)
         }
     };
     let tool = made.map_err(|e| match e {
@@ -121,13 +131,36 @@ pub(crate) fn loft(
     })
 }
 
-/// The path of a tangent join of the two `profiles` (points from the middle of the first one to the middle of the second one), for the preview of the Loft tool.
-pub(crate) fn loft_path(
+/// The way out of each of two profiles that are regions of sketches lying on a face of a body (the sketch of the end of a tube, drawn on the end): the outward normal of that face, so that a
+/// tangent join leaves the body and never goes into it. `None` for a face of a body (the kernel knows its way out) and for a region that lies on no face.
+fn outward(st: &State, gathered: &[Gathered]) -> [Option<DVec3>; 2] {
+    let one = |g: &Gathered| -> Option<DVec3> {
+        let Gathered::Region(_, pl, Some(q)) = g else {
+            return None;
+        };
+        let n = pl.normal.normalize_or_zero();
+        let eps = 0.01;
+        for b in st.bodies.iter().filter(|b| b.visible) {
+            let (below, above) = (
+                b.solid.contains_point(*q - n * eps).ok()?,
+                b.solid.contains_point(*q + n * eps).ok()?,
+            );
+            if below != above {
+                return Some(if below { n } else { -n });
+            }
+        }
+        None
+    };
+    [one(&gathered[0]), one(&gathered[1])]
+}
+
+/// The preview of a tangent join of the two `profiles` (the outline carried along the path, the natural lengths of the tangents), for the Loft tool.
+pub(crate) fn loft_preview(
     st: &State,
     profiles: &[LoftRef],
     start: f64,
     end: f64,
-) -> Result<Vec<DVec3>, DocError> {
+) -> Result<rolidium_kernel::TangentPreview, DocError> {
     if profiles.len() != 2 {
         return Err(KernelError::Invalid("A tangent join is made between two profiles".into()).into());
     }
@@ -138,7 +171,13 @@ pub(crate) fn loft_path(
         .collect::<Result<_, _>>()?;
     let inputs: Vec<rolidium_kernel::LoftInput> =
         gathered.iter().map(|g| input(st, g)).collect::<Result<_, _>>()?;
-    Ok(Solid::loft_tangent_path(&inputs[0], &inputs[1], start, end)?)
+    Ok(Solid::loft_tangent_preview(
+        &inputs[0],
+        &inputs[1],
+        start,
+        end,
+        outward(st, &gathered),
+    )?)
 }
 
 /// A curve (a curve of the document, the shapes of a sketch that continue each other, edges of a body) as a polyline, and whether it is closed.
@@ -216,7 +255,7 @@ pub(crate) fn sweep_path_problem(st: &State, profile: &LoftRef, path: &SweepPath
 
 fn check_path_leaves_plane(st: &State, g: &Gathered, kpath: &rolidium_kernel::Path) -> Result<(), DocError> {
     let plane = match g {
-        Gathered::Region(_, pl) => Some((pl.origin, pl.normal)),
+        Gathered::Region(_, pl, _) => Some((pl.origin, pl.normal)),
         Gathered::Face(b, f) => {
             let i = body_of(st, *b)?.solid.face_info(*f)?;
             (i.kind == rolidium_kernel::FaceKind::Plane).then_some((i.origin, i.normal))

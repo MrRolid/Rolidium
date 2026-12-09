@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::i18n::tr;
-use rolidium_cli::curves_cmd::{file_profile, naca_entities, offset_region, superellipse_entities, Naca4};
+use rolidium_cli::curves_cmd::{file_profile, naca_entities, offset_at, superellipse_entities, Naca4};
 use rolidium_doc::rolidium_sketch::Entity;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -151,31 +151,47 @@ impl App {
         }
     }
 
-    /// The offset of the closed region under `p`.
+    /// The offset of the closed region under `p`: of the sketch that is open, or else of another visible sketch in the same plane (an outline made in an earlier visit of the plane is
+    /// still drawn there, and a click into it means it). The offset goes into the sketch of the outline, so that the two make a ring, and that sketch is the open one from then on.
     fn shapes_offset_at(&mut self, p: DVec2) {
-        let made = (|| -> Result<(Vec<Entity>, bool), String> {
+        let made = (|| -> Result<(SketchId, Vec<Entity>, bool), String> {
             let d = number(&self.shapes.distance, "Distance")?;
-            let id = self
-                .sk
-                .as_ref()
-                .and_then(|s| s.sketch)
-                .ok_or("No closed region there")?;
-            let regions = self
-                .doc
-                .sketch(id)
-                .ok_or("No closed region there")?
-                .sketch
-                .regions();
-            // the smallest region that holds the point
-            let r = regions
-                .iter()
-                .filter(|r| r.contains(p))
-                .min_by(|a, b| a.area().abs().total_cmp(&b.area().abs()))
-                .ok_or("No closed region there")?;
-            offset_region(r, d)
+            let sm = self.sk.as_ref().ok_or("No closed region there")?;
+            let here = sm.plane;
+            let mut order: Vec<SketchId> = sm.sketch.into_iter().collect();
+            order.extend(
+                self.doc
+                    .sketches()
+                    .iter()
+                    .filter(|s| {
+                        // the same plane, whichever way its normal points (a sketch on a face of a body and a sketch on the base plane there)
+                        s.visible
+                            && Some(s.id) != sm.sketch
+                            && s.plane.normal.dot(here.normal).abs() > 1.0 - 1e-9
+                            && (s.plane.origin - here.origin).dot(here.normal).abs() < 1e-6
+                    })
+                    .map(|s| s.id),
+            );
+            let mut last = None;
+            for id in order {
+                let Some(sd) = self.doc.sketch(id) else { continue };
+                let q = sd.plane.to_2d(here.to_3d(p));
+                match offset_at(&sd.sketch, q, d) {
+                    Ok((es, smooth)) => return Ok((id, es, smooth)),
+                    Err(e) if e == "No closed region there" => {}
+                    Err(e) => last = Some(e),
+                }
+            }
+            Err(last.unwrap_or_else(|| "No closed region there".into()))
         })();
         match made {
-            Ok((es, smooth)) => {
+            Ok((id, es, smooth)) => {
+                if let Some(sm) = self.sk.as_mut() {
+                    if sm.sketch != Some(id) {
+                        sm.sketch = Some(id);
+                        sm.plane = self.doc.sketch(id).map_or(sm.plane, |s| s.plane);
+                    }
+                }
                 if self.add_entities_as(es, smooth) {
                     self.shapes.error = None;
                     self.regions_rev = u64::MAX;

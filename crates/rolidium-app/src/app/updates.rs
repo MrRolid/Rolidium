@@ -54,11 +54,12 @@ impl App {
                 self.update.rx = None;
                 match r {
                     Ok(latest) => {
-                        if rolidium_net::is_newer(&latest.latest, env!("ROLIDIUM_VERSION_LABEL"))
-                            && latest.latest != self.settings.skip_version
-                        {
-                            self.update.available = Some(latest.latest);
-                        }
+                        // the release, and for a pre-release or a development build also the newest pre-release; a skipped version by its exact text
+                        self.update.available = rolidium_net::version_to_offer(
+                            &latest,
+                            env!("ROLIDIUM_VERSION_LABEL"),
+                            &self.settings.skip_version,
+                        );
                     }
                     // a network error is not shown to the person
                     Err(e) => log(&format!("version check: {e}")),
@@ -113,7 +114,7 @@ impl App {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_max_width(330.0);
                         ui.label(egui::RichText::new(tr("Check for a new version?")).strong());
-                        ui.label(tr("Once a day Rolidium can ask rolidium.com in the background whether a newer version exists. It sends only the version of the program, the name and main number of your system and the type of processor: no identifier, no cookies, no data about your hardware, no file names. Until you answer, Rolidium does not connect to the network."));
+                        ui.label(tr("Once a day Rolidium can ask rolidium.com in the background whether a newer version exists. It sends only the version of the program and the name and main number of your system: no identifier, no cookies, no data about your hardware, no file names. You can switch it off in Settings at any time. Until you answer, Rolidium does not connect to the network."));
                         ui.horizontal(|ui| {
                             if ui.button(tr("Yes")).clicked() {
                                 answer = Some(true);
@@ -143,7 +144,19 @@ impl App {
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_max_width(310.0);
+                        // the whole text of the version, a release candidate too
                         ui.label(trf("Version {} is available", std::slice::from_ref(&v)));
+                        let mut now = vec![env!("ROLIDIUM_VERSION_LABEL").to_string()];
+                        ui.label(
+                            egui::RichText::new(if rolidium_net::is_prerelease(&v) {
+                                now.insert(0, v.clone());
+                                trf("{} is a version for testing before the release; this is {}", &now)
+                            } else {
+                                trf("This is {}", &now)
+                            })
+                            .weak()
+                            .small(),
+                        );
                         ui.horizontal(|ui| {
                             // the address is the fixed one of the program, never one from the answer of the server
                             if ui.button(tr("Download")).clicked() {

@@ -233,7 +233,7 @@ fn a_path_that_turns_too_sharply_says_so() {
     let b = LoftInput::Face { solid: &t2, face: f2 };
     let e = Solid::loft_tangent(&a, &b, 1.0, 1.0).unwrap_err().to_string();
     assert!(
-        e.contains("turns too sharply") && e.contains("Lower the strength of the tangents"),
+        e.contains("turns too sharply") && e.contains("Make the tangents"),
         "{e}"
     );
     // profiles with a different number of holes say which has how many

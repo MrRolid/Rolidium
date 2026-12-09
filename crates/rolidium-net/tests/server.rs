@@ -84,12 +84,13 @@ fn the_network_code_against_a_local_server() {
     // ---- the question about the version: the exact shape, and a good reply
     let (base, seen) = serve(vec![reply(
         200,
-        r#"{"latest":"0.3.0","released":"2026-12-01","extra":true}"#,
+        r#"{"latest":"0.3.0","released":"2026-12-01","prerelease":"0.4.0-rc.1","extra":true}"#,
     )]);
     std::env::set_var("ROLIDIUM_TEST_BASE", &base);
     let got = fetch_latest("0.2.0").unwrap();
     assert_eq!(got.latest, "0.3.0");
     assert_eq!(got.released.as_deref(), Some("2026-12-01"));
+    assert_eq!(got.prerelease.as_deref(), Some("0.4.0-rc.1"));
     let (head, body) = seen.recv().unwrap();
     assert!(body.is_empty());
     let first = head.lines().next().unwrap();
@@ -98,14 +99,14 @@ fn the_network_code_against_a_local_server() {
         first,
         format!("GET /api/version.json?{} HTTP/1.1", version_query("0.2.0", &info))
     );
-    assert!(first.contains("v=0.2.0&os=") && first.contains("&osv=") && first.contains("&arch="));
-    // the question has exactly the four fields v, os, osv and arch: nothing about the graphics, the processor, the memory, the language or the report
+    assert!(first.contains("v=0.2.0&os=") && first.contains("&osv=") && !first.contains("arch"));
+    // the question has exactly the three fields v, os and osv: no identifier of the installation, nothing about the graphics, the processor, the memory, the language or the report
     let query = first
         .split_once('?')
         .and_then(|(_, q)| q.strip_suffix(" HTTP/1.1"))
         .unwrap();
     let keys: Vec<&str> = query.split('&').map(|kv| kv.split('=').next().unwrap()).collect();
-    assert_eq!(keys, ["v", "os", "osv", "arch"], "{query}");
+    assert_eq!(keys, ["v", "os", "osv"], "{query}");
     assert!(first.split_once('?').unwrap().0.ends_with("/api/version.json"));
     let lower = head.to_ascii_lowercase();
     assert!(lower.contains("user-agent: rolidium/0.2.0\r\n"), "{head}");

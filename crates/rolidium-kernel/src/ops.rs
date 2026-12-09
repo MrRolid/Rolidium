@@ -1839,7 +1839,7 @@ pub enum LoftJoin {
 }
 
 /// The message of a tangent join whose path turns more sharply than the profiles allow.
-pub const LOFT_TOO_SHARP: &str = "The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Lower the strength of the tangents, or move the profiles further apart";
+pub const LOFT_TOO_SHARP: &str = "The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Make the tangents (the straight runs along the axes) shorter or longer, or move the profiles further apart";
 
 /// What a tangent join was made as (for the tests and the notes of the program).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1852,13 +1852,38 @@ pub enum JoinMade {
     Path,
 }
 
+/// What the window shows of a tangent join before it is made: the outline of the first profile carried along the path to the second one (the same sections the join is built through), the
+/// natural lengths of the two tangents (mm) and what the join will be made as.
+#[derive(Debug, Clone)]
+pub struct TangentPreview {
+    /// Outlines along the path, from the first profile to the second one (the same number of points each, the points in step).
+    pub rings: Vec<Vec<DVec3>>,
+    /// How far the path runs on along the axis of each profile before it turns, at the strength 1 (the length of the tangent of the path, mm).
+    pub natural: [f64; 2],
+    /// The same at the strengths given.
+    pub lengths: [f64; 2],
+    pub made: JoinMade,
+}
+
 impl Solid {
     /// Joins two flat profiles so that the join leaves each of them square to its plane. A profile that is a face of a body is left along the outward normal of the face (the join continues the walls
     /// of the body); a profile of a sketch on the side of the other profile. When the two profiles are the same shape and one circular arc is tangent to both their axes (the axes meet, and the profiles
     /// are equally far from where they meet), the result is exact: the profile turned along the arc, a part of a torus with one face per wall. Otherwise the outline changes smoothly from the one to
-    /// the other along a path that is tangent at both ends. Profiles with a hole give a hollow join.
+    /// the other along a path that is tangent at both ends; the sections are carried along the path without turning about it (a rotation minimizing frame) and the points of the two outlines are
+    /// paired so that the join twists least. Profiles with a hole give a hollow join.
     pub fn loft_tangent(a: &LoftInput, b: &LoftInput, start: f64, end: f64) -> Result<(Solid, JoinMade)> {
-        let plan = TangentPlan::new(a, b, start, end)?;
+        Solid::loft_tangent_out(a, b, start, end, [None, None])
+    }
+
+    /// The same, with the way out of a profile given (`out`, for each profile): a region of a sketch that lies on a face of a body is left along the outward normal of that face.
+    pub fn loft_tangent_out(
+        a: &LoftInput,
+        b: &LoftInput,
+        start: f64,
+        end: f64,
+        out: [Option<DVec3>; 2],
+    ) -> Result<(Solid, JoinMade)> {
+        let plan = TangentPlan::new(a, b, start, end, out)?;
         match plan.way {
             TangentWay::Straight => Ok((
                 Solid::loft(&[clone_input(a), clone_input(b)], false)?,
@@ -1884,8 +1909,17 @@ impl Solid {
                         &[crate::short_mm(tightest), crate::short_mm(plan.reach)],
                     )));
                 }
+                let frames = rotation_minimizing(
+                    &bezier_stations(&poles, FRAME_STATIONS),
+                    plan.ca,
+                    plan.start_point,
+                );
+                let marks = plan.marks(&frames)?;
+                // a curve beside the path, a part of the tightest radius away from it along the frame: the sweep turns the sections as the frame does
+                let off = (0.3 * tightest).min(plan.reach.max(1.0));
+                let aux: Vec<f64> = frames.iter().flat_map(|f| (f.p + f.r * off).to_array()).collect();
                 let flat: Vec<f64> = poles.iter().flat_map(|p| p.to_array()).collect();
-                let shape = native::loft_along(&plan.fa, &plan.fb, &flat).map_err(|e| {
+                let shape = native::loft_along(&plan.fa, &plan.fb, &flat, &aux, &marks).map_err(|e| {
                     let m = e.what().to_string();
                     if m.contains("same number of holes") {
                         KernelError::Invalid("All profiles must have the same number of holes".into())
@@ -1898,32 +1932,287 @@ impl Solid {
         }
     }
 
-    /// The path that `loft_tangent` of the same profiles follows, as points from the middle of the first profile to the middle of the second one (for a preview of the join before it is made).
+    /// The path that `loft_tangent` of the same profiles follows, as points from the middle of the first profile to the middle of the second one.
     pub fn loft_tangent_path(a: &LoftInput, b: &LoftInput, start: f64, end: f64) -> Result<Vec<DVec3>> {
-        let plan = TangentPlan::new(a, b, start, end)?;
-        const N: usize = 24;
-        Ok(match plan.way {
-            TangentWay::Straight => vec![plan.ca, plan.cb],
-            TangentWay::Arc {
-                centre, axis, angle, ..
-            } => (0..=N)
-                .map(|i| {
-                    centre
-                        + glam::DQuat::from_axis_angle(axis, angle * i as f64 / N as f64) * (plan.ca - centre)
+        let plan = TangentPlan::new(a, b, start, end, [None, None])?;
+        Ok(plan.stations(PREVIEW_STATIONS).iter().map(|s| s.0).collect())
+    }
+
+    /// The preview of `loft_tangent_out`: the outline of the first profile carried along the path with the pairing of the join (see [`TangentPreview`]). A path that turns too sharply is an error,
+    /// as in the join.
+    pub fn loft_tangent_preview(
+        a: &LoftInput,
+        b: &LoftInput,
+        start: f64,
+        end: f64,
+        out: [Option<DVec3>; 2],
+    ) -> Result<TangentPreview> {
+        let plan = TangentPlan::new(a, b, start, end, out)?;
+        if let TangentWay::Path(poles) = &plan.way {
+            let tightest = bezier_min_radius(poles);
+            if tightest < plan.reach * 1.02 {
+                return Err(KernelError::Invalid(crate::fill_pattern(
+                    LOFT_TOO_SHARP,
+                    &[crate::short_mm(tightest), crate::short_mm(plan.reach)],
+                )));
+            }
+        }
+        let frames = rotation_minimizing(&plan.stations(PREVIEW_STATIONS), plan.ca, plan.start_point);
+        let (la, lb) = plan.outer_pair(&frames, PREVIEW_POINTS)?;
+        // an outline that only grows grows along the S curve of the join (no growth at the ends); other outlines change evenly along the path
+        let grows = {
+            let dot = |p: [f64; 2], q: [f64; 2]| p[0] * q[0] + p[1] * q[1];
+            let den: f64 = la.iter().map(|p| dot(*p, *p)).sum();
+            let g = if den > 0.0 {
+                la.iter().zip(&lb).map(|(p, q)| dot(*p, *q)).sum::<f64>() / den
+            } else {
+                0.0
+            };
+            g > 0.0
+                && la.iter().zip(&lb).all(|(p, q)| {
+                    ((q[0] - p[0] * g).powi(2) + (q[1] - p[1] * g).powi(2)).sqrt()
+                        < 1e-3 * plan.reach.max(1.0)
                 })
-                .collect(),
-            TangentWay::Path(p) => (0..=N)
-                .map(|i| {
-                    let t = i as f64 / N as f64;
-                    let s = 1.0 - t;
-                    p[0] * (s * s * s)
-                        + p[1] * (3.0 * s * s * t)
-                        + p[2] * (3.0 * s * t * t)
-                        + p[3] * (t * t * t)
-                })
-                .collect(),
+        };
+        let last = frames.len() - 1;
+        let rings = frames
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let t = i as f64 / last as f64;
+                let w = if grows { t * t * (3.0 - 2.0 * t) } else { t };
+                la.iter()
+                    .zip(&lb)
+                    .map(|(x, y)| {
+                        f.p + f.r * (x[0] * (1.0 - w) + y[0] * w) + f.s * (x[1] * (1.0 - w) + y[1] * w)
+                    })
+                    .collect()
+            })
+            .collect();
+        Ok(TangentPreview {
+            rings,
+            natural: plan.natural,
+            lengths: [plan.natural[0] * start, plan.natural[1] * end],
+            made: match plan.way {
+                TangentWay::Straight => JoinMade::Straight,
+                TangentWay::Arc { radius, angle, .. } => JoinMade::Arc { radius, angle },
+                TangentWay::Path(_) => JoinMade::Path,
+            },
         })
     }
+}
+
+/// The stations of the frame along the path of a join, and of the preview.
+const FRAME_STATIONS: usize = 96;
+const PREVIEW_STATIONS: usize = 32;
+/// The points of an outline in the preview, and in the pairing of the outlines of a join.
+const PREVIEW_POINTS: usize = 96;
+const PAIR_POINTS: usize = 240;
+
+/// An outline in the plane of a frame: the points (x, y) in order.
+type Outline2 = Vec<[f64; 2]>;
+
+/// A point of a path with the frame carried along it: two directions square to the tangent `t` of the path there (`r`, and `s` = `t` × `r`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Frame {
+    pub p: DVec3,
+    pub r: DVec3,
+    pub s: DVec3,
+}
+
+/// `n` + 1 points of a cubic Bezier curve and its unit tangents there, evenly in the parameter.
+fn bezier_stations(p: &[DVec3; 4], n: usize) -> Vec<(DVec3, DVec3)> {
+    (0..=n)
+        .map(|i| {
+            let t = i as f64 / n as f64;
+            let s = 1.0 - t;
+            let at =
+                p[0] * (s * s * s) + p[1] * (3.0 * s * s * t) + p[2] * (3.0 * s * t * t) + p[3] * (t * t * t);
+            let d =
+                (p[1] - p[0]) * (3.0 * s * s) + (p[2] - p[1]) * (6.0 * s * t) + (p[3] - p[2]) * (3.0 * t * t);
+            (at, d.normalize_or_zero())
+        })
+        .collect()
+}
+
+/// The rotation minimizing frame along the points of a path (the double reflection method of W. Wang, B. Jüttler, D. Zheng and Y. Liu, Computation of rotation minimizing frames, ACM Transactions
+/// on Graphics 27 (2008)): the frame of a point is the one of the point before, reflected in the plane half way between the two points and then in the plane that brings its tangent onto the
+/// tangent of the point. The first frame has `r` towards `towards` from `from` (laid square to the tangent), or any direction square to it.
+pub(crate) fn rotation_minimizing(st: &[(DVec3, DVec3)], from: DVec3, towards: DVec3) -> Vec<Frame> {
+    let mut out = Vec::with_capacity(st.len());
+    let Some(&(p0, t0)) = st.first() else { return out };
+    let d = towards - from;
+    let mut r = d - t0 * d.dot(t0);
+    if r.length() < 1e-9 {
+        r = t0.any_orthonormal_vector();
+    }
+    let mut r = r.normalize();
+    out.push(Frame {
+        p: p0,
+        r,
+        s: t0.cross(r),
+    });
+    for w in st.windows(2) {
+        let ((x0, t0), (x1, t1)) = (w[0], w[1]);
+        let v1 = x1 - x0;
+        let c1 = v1.dot(v1);
+        let (rl, tl) = if c1 > 1e-24 {
+            (r - v1 * (2.0 / c1 * v1.dot(r)), t0 - v1 * (2.0 / c1 * v1.dot(t0)))
+        } else {
+            (r, t0)
+        };
+        let v2 = t1 - tl;
+        let c2 = v2.dot(v2);
+        r = if c2 > 1e-24 {
+            rl - v2 * (2.0 / c2 * v2.dot(rl))
+        } else {
+            rl
+        };
+        // what is left of the rounding: square to the tangent, unit
+        r = (r - t1 * r.dot(t1)).normalize();
+        out.push(Frame {
+            p: x1,
+            r,
+            s: t1.cross(r),
+        });
+    }
+    out
+}
+
+/// `n` points evenly spaced along the closed polyline `pts` by length, starting at its first point.
+fn resample_closed(pts: &[DVec3], n: usize) -> Vec<DVec3> {
+    let mut closed = pts.to_vec();
+    if closed.len() < 2 {
+        return closed;
+    }
+    if (closed[0] - closed[closed.len() - 1]).length() > 1e-9 {
+        closed.push(closed[0]);
+    }
+    let lens: Vec<f64> = closed.windows(2).map(|w| (w[1] - w[0]).length()).collect();
+    let total: f64 = lens.iter().sum();
+    let mut out = Vec::with_capacity(n);
+    let (mut i, mut acc) = (0usize, 0.0);
+    for k in 0..n {
+        let target = total * k as f64 / n as f64;
+        while i + 1 < lens.len() && acc + lens[i] < target {
+            acc += lens[i];
+            i += 1;
+        }
+        let t = if lens[i] > 1e-12 {
+            ((target - acc) / lens[i]).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        out.push(closed[i].lerp(closed[i + 1], t));
+    }
+    out
+}
+
+/// The loops of a profile face (the outer one first), each as `n` points evenly by length from where its wire starts, all running counter-clockwise about `along` (the start stays the first point).
+fn profile_loops(face: &cxx::SharedPtr<native::Shape>, n: usize, along: DVec3) -> Result<Vec<Vec<DVec3>>> {
+    let raw = native::face_loops(face, 32)?;
+    let mut loops = Vec::new();
+    let mut i = 0;
+    while i < raw.len() {
+        let count = raw[i] as usize;
+        let pts: Vec<DVec3> = (0..count)
+            .map(|k| DVec3::new(raw[i + 1 + 3 * k], raw[i + 2 + 3 * k], raw[i + 3 + 3 * k]))
+            .collect();
+        i += 1 + 3 * count;
+        let mut l = resample_closed(&pts, n);
+        let c = l.iter().copied().sum::<DVec3>() / l.len().max(1) as f64;
+        let turn: f64 = (0..l.len())
+            .map(|k| (l[k] - c).cross(l[(k + 1) % l.len()] - c).dot(along))
+            .sum();
+        if turn < 0.0 {
+            l[1..].reverse();
+        }
+        loops.push(l);
+    }
+    if loops.is_empty() {
+        return Err(KernelError::Invalid("a profile has no outline".into()));
+    }
+    Ok(loops)
+}
+
+/// The shift of `b` that pairs its points with those of `a` (both in the plane of their frames, about their middles) so that the outlines twist least: the smallest sum of the squared distances
+/// between the paired points.
+fn best_shift(a: &[[f64; 2]], b: &[[f64; 2]]) -> usize {
+    let n = a.len().min(b.len());
+    let mut best = (f64::MAX, 0);
+    for k in 0..n {
+        let d: f64 = (0..n)
+            .map(|i| {
+                let (p, q) = (a[i], b[(i + k) % n]);
+                (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)
+            })
+            .sum();
+        if d < best.0 {
+            best = (d, k);
+        }
+    }
+    best.1
+}
+
+/// The natural lengths of the two tangents of a path that leaves `ca` along `da` and arrives at `cb` along `eb`: the lengths of the gentlest bend, the cubic curve whose tightest radius is the
+/// largest (so a join whose profiles are of a given size fits whenever any of these curves lets it). The search starts from the curve that is closest to a circular arc: when the axes come near
+/// each other ahead of the profiles each tangent is (4/3)·tan(θ/4)/tan(θ/2) of the distance of its profile from that corner (θ the angle the path turns; the arc itself when the distances are
+/// equal), otherwise both are the chord over 3·cos²(θ/4), the same arc measured by its chord.
+fn natural_tangents(ca: DVec3, da: DVec3, cb: DVec3, eb: DVec3) -> [f64; 2] {
+    let chord = (cb - ca).length();
+    let theta = da.dot(eb).clamp(-1.0, 1.0).acos();
+    let by_chord = chord / (3.0 * (theta / 4.0).cos().powi(2));
+    let mut guess = [by_chord, by_chord];
+    // the closest points of the axis of the first profile (ca + da·s) and of the axis of the second one behind it (cb - eb·t)
+    let (u, v) = (da, -eb);
+    let w0 = ca - cb;
+    let b = u.dot(v);
+    let (d, e) = (u.dot(w0), v.dot(w0));
+    let den = 1.0 - b * b;
+    if den > 1e-6 && theta > 1e-3 && theta < std::f64::consts::PI - 1e-3 {
+        let s = (b * e - d) / den;
+        let t = (e - b * d) / den;
+        if s > 1e-6 * chord && t > 1e-6 * chord {
+            let k = 4.0 / 3.0 * (theta / 4.0).tan() / (theta / 2.0).tan();
+            guess = [k * s, k * t];
+        }
+    }
+    let radius = |h: [f64; 2]| bezier_min_radius_n(&[ca, ca + da * h[0], cb - eb * h[1], cb], 96);
+    // equal distances: the arc is the gentlest bend already
+    if (guess[0] - guess[1]).abs() < 1e-9 * chord {
+        return guess;
+    }
+    let (lo, hi) = (0.05 * chord, 1.2 * chord);
+    let mut best = (radius(guess), guess);
+    let n = 24;
+    for i in 0..=n {
+        for j in 0..=n {
+            let h = [
+                lo + (hi - lo) * i as f64 / n as f64,
+                lo + (hi - lo) * j as f64 / n as f64,
+            ];
+            let r = radius(h);
+            if r > best.0 {
+                best = (r, h);
+            }
+        }
+    }
+    // then finer round the best one
+    let mut step = (hi - lo) / n as f64;
+    for _ in 0..6 {
+        step /= 3.0;
+        let c = best.1;
+        for i in -3..=3 {
+            for j in -3..=3 {
+                let h = [(c[0] + step * i as f64).max(lo), (c[1] + step * j as f64).max(lo)];
+                let r = radius(h);
+                if r > best.0 {
+                    best = (r, h);
+                }
+            }
+        }
+    }
+    best.1
 }
 
 /// How a tangent join of two profiles will be made: worked out once, used to make it and to preview it.
@@ -1932,8 +2221,15 @@ struct TangentPlan {
     fb: cxx::SharedPtr<native::Shape>,
     ca: DVec3,
     cb: DVec3,
+    /// The way out of the first profile and the way into the second one.
+    da: DVec3,
+    eb: DVec3,
     /// How far the outlines reach from their middles.
     reach: f64,
+    /// The start of the outline of the first profile (the first frame points there).
+    start_point: DVec3,
+    /// The natural lengths of the tangents (mm).
+    natural: [f64; 2],
     way: TangentWay,
 }
 
@@ -1949,7 +2245,13 @@ enum TangentWay {
 }
 
 impl TangentPlan {
-    fn new(a: &LoftInput, b: &LoftInput, start: f64, end: f64) -> Result<TangentPlan> {
+    fn new(
+        a: &LoftInput,
+        b: &LoftInput,
+        start: f64,
+        end: f64,
+        out: [Option<DVec3>; 2],
+    ) -> Result<TangentPlan> {
         if !(start.is_finite()
             && end.is_finite()
             && start > 0.01
@@ -1986,19 +2288,21 @@ impl TangentPlan {
                 "The two profiles lie on each other: there is nothing to join".into(),
             ));
         }
-        // the way out of the first profile and the way into the second one: a face of a body is left along its outward normal (the join goes on from the walls of the body), a profile of a sketch on
-        // the side of the other profile
+        // the way out of the first profile and the way into the second one: a face of a body is left along its outward normal (the join goes on from the walls of the body), and so is a region of a
+        // sketch that lies on a face of a body (`out`); any other profile of a sketch on the side of the other profile
         let of_body = |i: &LoftInput| matches!(i, LoftInput::Face { .. });
-        let da = if of_body(a) || na.dot(chord).abs() < 1e-9 * chord.length() {
-            na
-        } else {
-            na * na.dot(chord).signum()
+        let out_of = |n: DVec3, given: Option<DVec3>, body: bool, toward: DVec3| -> DVec3 {
+            if let Some(g) = given.filter(|g| g.length() > 0.5 && g.normalize().cross(n).length() < 1e-6) {
+                n * n.dot(g).signum()
+            } else if body || n.dot(toward).abs() < 1e-9 * toward.length() {
+                n
+            } else {
+                n * n.dot(toward).signum()
+            }
         };
-        let eb = if of_body(b) || nb.dot(chord).abs() < 1e-9 * chord.length() {
-            -nb
-        } else {
-            nb * nb.dot(chord).signum()
-        };
+        let da = out_of(na, out[0], of_body(a), chord);
+        // the way into the second profile is against the way out of it
+        let eb = -out_of(nb, out[1], of_body(b), -chord);
         let scale = chord.length().max(reach_a).max(reach_b);
         let reach = reach_a.max(reach_b);
         let same_size =
@@ -2030,22 +2334,150 @@ impl TangentPlan {
                 }
             }
         }
-        // otherwise a smooth path: a cubic curve that leaves the first profile along `da` and arrives at the second one along `eb`
-        let k = 0.4 * chord.length();
+        // otherwise a smooth path: a cubic curve that leaves the first profile along `da` and arrives at the second one along `eb`, its tangents as long as the strengths say
+        let natural = natural_tangents(ca, da, cb, eb);
         let way = way.unwrap_or(TangentWay::Path([
             ca,
-            ca + da * (k * start),
-            cb - eb * (k * end),
+            ca + da * (natural[0] * start),
+            cb - eb * (natural[1] * end),
             cb,
         ]));
+        let start_point = profile_loops(&fa, 8, da)?[0][0];
         Ok(TangentPlan {
             fa,
             fb,
             ca,
             cb,
+            da,
+            eb,
             reach,
+            start_point,
+            natural,
             way,
         })
+    }
+
+    /// `n` + 1 points of the path with its tangents.
+    fn stations(&self, n: usize) -> Vec<(DVec3, DVec3)> {
+        match &self.way {
+            TangentWay::Straight => (0..=n)
+                .map(|i| (self.ca.lerp(self.cb, i as f64 / n as f64), self.da))
+                .collect(),
+            TangentWay::Arc {
+                centre, axis, angle, ..
+            } => (0..=n)
+                .map(|i| {
+                    let q = glam::DQuat::from_axis_angle(*axis, angle * i as f64 / n as f64);
+                    (*centre + q * (self.ca - *centre), q * self.da)
+                })
+                .collect(),
+            TangentWay::Path(p) => bezier_stations(p, n),
+        }
+    }
+
+    /// The outer outlines of the two profiles as `n` points each, in the planes of the first and the last frame about their middles, paired (the second one shifted) so that the join twists least.
+    fn outer_pair(&self, frames: &[Frame], n: usize) -> Result<(Outline2, Outline2)> {
+        let (f0, f1) = (&frames[0], &frames[frames.len() - 1]);
+        let la = profile_loops(&self.fa, n, self.da)?;
+        let lb = profile_loops(&self.fb, n, self.eb)?;
+        let local = |l: &[DVec3], c: DVec3, f: &Frame| -> Vec<[f64; 2]> {
+            l.iter().map(|q| [(*q - c).dot(f.r), (*q - c).dot(f.s)]).collect()
+        };
+        let (a, b) = (local(&la[0], self.ca, f0), local(&lb[0], self.cb, f1));
+        let k = best_shift(&a, &b);
+        let b = (0..b.len()).map(|i| b[(i + k) % b.len()]).collect();
+        Ok((a, b))
+    }
+
+    /// The pairs of the wires of the two profiles for `loft_along`: for each the numbers of the two wires and where each starts with a point a little further along it, so that paired points
+    /// belong together (the holes are paired by their places in the frames).
+    fn marks(&self, frames: &[Frame]) -> Result<Vec<f64>> {
+        let (f0, f1) = (&frames[0], &frames[frames.len() - 1]);
+        let la = profile_loops(&self.fa, PAIR_POINTS, self.da)?;
+        let lb = profile_loops(&self.fb, PAIR_POINTS, self.eb)?;
+        if la.len() != lb.len() {
+            return Err(KernelError::Invalid(
+                "All profiles must have the same number of holes".into(),
+            ));
+        }
+        let local = |l: &[DVec3], c: DVec3, f: &Frame| -> Vec<[f64; 2]> {
+            l.iter().map(|q| [(*q - c).dot(f.r), (*q - c).dot(f.s)]).collect()
+        };
+        let middle = |l: &[[f64; 2]]| -> [f64; 2] {
+            let n = l.len().max(1) as f64;
+            [
+                l.iter().map(|p| p[0]).sum::<f64>() / n,
+                l.iter().map(|p| p[1]).sum::<f64>() / n,
+            ]
+        };
+        let pa: Vec<Vec<[f64; 2]>> = la.iter().map(|l| local(l, self.ca, f0)).collect();
+        let pb: Vec<Vec<[f64; 2]>> = lb.iter().map(|l| local(l, self.cb, f1)).collect();
+        let mut used = vec![false; lb.len()];
+        used[0] = true;
+        let mut out = Vec::new();
+        for i in 0..la.len() {
+            let j = if i == 0 {
+                0
+            } else {
+                let m = middle(&pa[i]);
+                (1..lb.len())
+                    .filter(|j| !used[*j])
+                    .min_by(|x, y| {
+                        let d = |j: usize| {
+                            let q = middle(&pb[j]);
+                            (q[0] - m[0]).powi(2) + (q[1] - m[1]).powi(2)
+                        };
+                        d(*x).total_cmp(&d(*y))
+                    })
+                    .ok_or_else(|| {
+                        KernelError::Invalid("All profiles must have the same number of holes".into())
+                    })?
+            };
+            used[j] = true;
+            // the holes are paired about their own middles, the outlines about the middles of the faces
+            let (ai, bj) = if i == 0 {
+                (pa[0].clone(), pb[0].clone())
+            } else {
+                let (ma, mb) = (middle(&pa[i]), middle(&pb[j]));
+                (
+                    pa[i].iter().map(|p| [p[0] - ma[0], p[1] - ma[1]]).collect(),
+                    pb[j]
+                        .iter()
+                        .map(|p| [p[0] - mb[0], p[1] - mb[1]])
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let k = best_shift(&ai, &bj);
+            let n = lb[j].len();
+            // the second outline is the first one grown (or the same, 1) about the path: one section is swept; otherwise 0, the two are joined
+            let (fa_, fb_) = (&pa[i], &pb[j]);
+            let dot = |p: [f64; 2], q: [f64; 2]| p[0] * q[0] + p[1] * q[1];
+            let num: f64 = (0..n).map(|m| dot(fa_[m], fb_[(m + k) % n])).sum();
+            let den: f64 = (0..n).map(|m| dot(fa_[m], fa_[m])).sum();
+            let grow = if den > 0.0 { num / den } else { 0.0 };
+            let off = (0..n)
+                .map(|m| {
+                    let (p, q) = (fa_[m], fb_[(m + k) % n]);
+                    ((q[0] - p[0] * grow).powi(2) + (q[1] - p[1] * grow).powi(2)).sqrt()
+                })
+                .fold(0.0, f64::max);
+            let scale = if grow > 0.0 && off < 1e-5 * self.reach.max(1.0) {
+                if (grow - 1.0).abs() < 1e-7 {
+                    1.0
+                } else {
+                    grow
+                }
+            } else {
+                0.0
+            };
+            out.extend([i as f64, j as f64]);
+            out.extend(la[i][0].to_array());
+            out.extend(la[i][1].to_array());
+            out.extend(lb[j][k].to_array());
+            out.extend(lb[j][(k + 1) % n].to_array());
+            out.push(scale);
+        }
+        Ok(out)
     }
 }
 
@@ -2085,9 +2517,13 @@ fn natural(start: f64, end: f64) -> bool {
 
 /// The smallest radius of curvature of a cubic Bezier curve (sampled).
 fn bezier_min_radius(p: &[DVec3; 4]) -> f64 {
+    bezier_min_radius_n(p, 200)
+}
+
+fn bezier_min_radius_n(p: &[DVec3; 4], n: usize) -> f64 {
     let mut least = f64::MAX;
-    for i in 0..=200 {
-        let t = i as f64 / 200.0;
+    for i in 0..=n {
+        let t = i as f64 / n as f64;
         let s = 1.0 - t;
         let d1 =
             (p[1] - p[0]) * (3.0 * s * s) + (p[2] - p[1]) * (6.0 * s * t) + (p[3] - p[2]) * (3.0 * t * t);

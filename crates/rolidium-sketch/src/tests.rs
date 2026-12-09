@@ -230,7 +230,7 @@ fn triangulation_covers_the_area() {
 }
 
 #[test]
-fn plane_axes_follow_world_axes() {
+fn plane_axes_are_those_the_view_shows() {
     use glam::DVec3;
     let top = PlaneDef::from_face(DVec3::new(3.0, 4.0, 20.0), DVec3::Z);
     assert_eq!(top.origin, DVec3::new(0.0, 0.0, 20.0));
@@ -242,6 +242,23 @@ fn plane_axes_follow_world_axes() {
     let right = PlaneDef::from_face(DVec3::new(40.0, 1.0, 5.0), DVec3::X);
     assert_eq!(right.x_dir, DVec3::Y);
     assert_eq!(right.y_dir(), DVec3::Z);
+    // the back and the left face, seen from outside with Z up: x to the right, y up (it was the world X or Y, and the sketch stood on its head there)
+    let back = PlaneDef::from_face(DVec3::new(3.0, 30.0, 5.0), DVec3::Y);
+    assert_eq!(back.x_dir, -DVec3::X);
+    assert_eq!(back.y_dir(), DVec3::Z);
+    let left = PlaneDef::from_face(DVec3::new(-10.0, 3.0, 5.0), -DVec3::X);
+    assert_eq!(left.x_dir, -DVec3::Y);
+    assert_eq!(left.y_dir(), DVec3::Z);
+    // a slope looking up and toward +Y: x to the right seen from there (-X), y up the slope
+    let slope = PlaneDef::from_face(DVec3::ZERO, DVec3::new(0.0, 1.0, 1.0));
+    assert!(
+        (slope.x_dir + DVec3::X).length() < 1e-12 && slope.y_dir().z > 0.7,
+        "{slope:?}"
+    );
+    // the bottom: as the view from below shows it (X to the right, -Y up)
+    let bottom = PlaneDef::from_face(DVec3::ZERO, -DVec3::Z);
+    assert_eq!(bottom.x_dir, DVec3::X);
+    assert_eq!(bottom.y_dir(), -DVec3::Y);
     let p = top.to_3d(v(7.0, 8.0));
     assert!((top.to_2d(p) - v(7.0, 8.0)).length() < 1e-12);
 }

@@ -113,6 +113,8 @@ pub const VALUE_WALL: &str = "{} (the wall is {} mm thick there)";
 pub const VALUE_WALL_FEW: &str =
     "{} (the wall is {} mm thick there): fewer than two, the stress there is not to be trusted";
 pub const LABEL_MATERIAL: &str = "Material";
+pub const VALUE_TWO_SAFETIES: &str =
+    "{} without the places that are left out, {} with them: the stress rises towards those places, the verdict follows the lower one";
 
 pub const VALUE_AT: &str = "{} MPa at ({}, {}, {}) mm";
 pub const VALUE_MOVED_AT: &str = "{} mm at ({}, {}, {}) mm";
@@ -219,8 +221,14 @@ pub fn summary(
     rows.push(Row {
         key: "safety",
         label: Line::plain(LABEL_SAFETY),
-        value: Line::new("{}", &[format!("{:.2}", a.safety)]),
-        tone: safety_tone(a.safety),
+        value: match verdict::both_safeties(a) {
+            Some((without, with)) => Line::new(
+                VALUE_TWO_SAFETIES,
+                &[format!("{without:.2}"), format!("{with:.2}")],
+            ),
+            None => Line::new("{}", &[format!("{:.2}", a.safety)]),
+        },
+        tone: safety_tone(verdict::verdict_safety(a)),
         sentence: None,
     });
     if let Some(across) = a.safety_across_layers {
@@ -238,7 +246,12 @@ pub fn summary(
         label: Line::plain(LABEL_STRESS),
         value: Line::new(
             VALUE_AT,
-            &[stress_text(v.stress), p[0].clone(), p[1].clone(), p[2].clone()],
+            &[
+                stress_text(crate::analyze::believed_stress(a)),
+                p[0].clone(),
+                p[1].clone(),
+                p[2].clone(),
+            ],
         ),
         tone: Tone::Plain,
         sentence: None,

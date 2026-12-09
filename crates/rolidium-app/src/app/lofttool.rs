@@ -12,10 +12,24 @@ pub struct LoftUi {
     /// Set once the user chose Ruled or Smooth; until then 3 or more profiles default to Smooth.
     pub chosen: bool,
     pub mode: LoftMode,
-    /// The two ends are joined so that the join leaves each profile square to its plane (two profiles), with these strengths of the tangents (as typed).
+    /// The two ends are joined so that the join leaves each profile square to its plane (two profiles), with these lengths of the tangents (mm, as typed).
     pub tangent: bool,
     pub start: String,
     pub end: String,
+    /// Which of the two lengths the user typed; the others follow the natural lengths of the profiles chosen.
+    pub typed: [bool; 2],
+    /// The natural lengths of the tangents of the two profiles chosen (mm): how far the path runs on along each axis before it turns, for the gentlest bend.
+    pub natural: Option<[f64; 2]>,
+    /// The body of the loft worked out in the background for the preview, and what it was asked for.
+    pub job: Option<LoftJob>,
+    pub key: String,
+    /// The preview shows the body that Apply makes (its volume, for the probe).
+    pub shown: Option<f64>,
+}
+
+pub struct LoftJob {
+    key: String,
+    rx: std::sync::mpsc::Receiver<Result<(std::sync::Arc<rolidium_mesh::TriMesh>, f64), String>>,
 }
 
 impl Default for LoftUi {
@@ -26,81 +40,47 @@ impl Default for LoftUi {
             chosen: false,
             mode: LoftMode::NewBody,
             tangent: false,
-            start: "1".into(),
-            end: "1".into(),
+            start: String::new(),
+            end: String::new(),
+            typed: [false; 2],
+            natural: None,
+            job: None,
+            key: String::new(),
+            shown: None,
         }
     }
+}
+
+/// A length as typed (a comma is a decimal point), when it is a number above 0.
+fn typed_mm(t: &str) -> Option<f64> {
+    t.replace(',', ".")
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
 }
 
 impl LoftUi {
-    /// The way the ends are joined, as the panel says it (a strength that is not a number counts as 1).
+    /// The way the ends are joined, as the panel says it. The lengths typed are turned into the strengths the document keeps (the length over the natural one); a length that is not a number, or
+    /// the natural length itself as the panel shows it, is the strength 1 (so the exact arc stays the exact arc).
     pub fn join(&self) -> rolidium_doc::LoftJoin {
-        let n = |t: &str| {
-            t.replace(',', ".")
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|v| *v > 0.01 && *v <= 20.0)
-                .unwrap_or(1.0)
-        };
-        if self.tangent && self.profiles.len() == 2 {
-            rolidium_doc::LoftJoin::Tangent {
-                start: n(&self.start),
-                end: n(&self.end),
+        if !(self.tangent && self.profiles.len() == 2) {
+            return rolidium_doc::LoftJoin::Direct;
+        }
+        let factor = |i: usize, t: &str| -> f64 {
+            let (Some(nat), Some(v)) = (self.natural.map(|n| n[i]), typed_mm(t)) else {
+                return 1.0;
+            };
+            if !self.typed[i] || nat <= 0.0 || (v - nat).abs() < 0.05 {
+                return 1.0;
             }
-        } else {
-            rolidium_doc::LoftJoin::Direct
+            v / nat
+        };
+        rolidium_doc::LoftJoin::Tangent {
+            start: factor(0, &self.start),
+            end: factor(1, &self.end),
         }
     }
-}
-
-/// The outlines of a join that follows `path` from the outline `a` to the outline `b` (the same number of points, in step): at every point of the path the outline is the one between the two, carried
-/// along the path without turning about it more than the path does.
-pub fn rings_along(a: &[Vec3], b: &[Vec3], path: &[glam::DVec3]) -> Vec<Vec<Vec3>> {
-    let n = path.len();
-    if n < 2 || a.len() != b.len() || a.is_empty() {
-        return vec![a.to_vec(), b.to_vec()];
-    }
-    let p: Vec<Vec3> = path.iter().map(|q| q.as_vec3()).collect();
-    let tangent = |i: usize| -> Vec3 {
-        let (lo, hi) = (i.saturating_sub(1), (i + 1).min(n - 1));
-        (p[hi] - p[lo]).normalize_or_zero()
-    };
-    let middle = |o: &[Vec3]| o.iter().fold(Vec3::ZERO, |s, q| s + *q) / o.len() as f32;
-    let (ca, cb) = (middle(a), middle(b));
-    // a frame carried along the path: it starts with any direction square to the path and is turned with the path only
-    let t0 = tangent(0);
-    let mut u = if t0.cross(Vec3::Z).length() > 0.1 {
-        t0.cross(Vec3::Z).normalize()
-    } else {
-        t0.cross(Vec3::X).normalize()
-    };
-    let mut frames = Vec::with_capacity(n);
-    let mut prev = t0;
-    for i in 0..n {
-        let t = tangent(i);
-        let q = glam::Quat::from_rotation_arc(prev, t);
-        u = (q * u).normalize_or_zero();
-        u = (u - t * u.dot(t)).normalize_or_zero();
-        frames.push((u, t.cross(u), t));
-        prev = t;
-    }
-    let local = |o: &[Vec3], c: Vec3, f: &(Vec3, Vec3, Vec3)| -> Vec<[f32; 2]> {
-        o.iter().map(|q| [(*q - c).dot(f.0), (*q - c).dot(f.1)]).collect()
-    };
-    let (la, lb) = (local(a, ca, &frames[0]), local(b, cb, &frames[n - 1]));
-    (0..n)
-        .map(|i| {
-            let s = i as f32 / (n - 1) as f32;
-            let f = &frames[i];
-            la.iter()
-                .zip(&lb)
-                .map(|(x, y)| {
-                    p[i] + f.0 * (x[0] * (1.0 - s) + y[0] * s) + f.1 * (x[1] * (1.0 - s) + y[1] * s)
-                })
-                .collect()
-        })
-        .collect()
 }
 
 /// `n` points evenly spaced along the closed polyline `pts` (by length), starting at its first point.
@@ -301,7 +281,8 @@ impl App {
         self.update_loft_preview();
     }
 
-    /// A cheap translucent preview: the profile outlines joined by straight strips.
+    /// The preview: at once the outlines of the profiles carried along the way the join takes (for a tangent join the sections the kernel builds it through, with the same pairing of their points),
+    /// then the body that Apply makes, worked out in the background (the preview is the result).
     pub(super) fn update_loft_preview(&mut self) {
         let outlines: Vec<Vec<Vec3>> = self
             .loft
@@ -312,6 +293,7 @@ impl App {
             .collect();
         if outlines.len() < 2 {
             self.clear_preview();
+            self.drop_loft_solid();
             return;
         }
         let mut aligned: Vec<Vec<Vec3>> = vec![outlines[0].clone()];
@@ -319,19 +301,38 @@ impl App {
             let a = align_loop(aligned.last().unwrap(), o);
             aligned.push(a);
         }
-        // a tangent join: the outline is carried along the path that the join will follow (the strips between the two outlines would show the direct join)
         self.loft_path_note = None;
-        if let rolidium_doc::LoftJoin::Tangent { start, end } = self.loft.join() {
-            match self.doc.loft_path(&self.loft.profiles, start, end) {
-                Ok(path) if path.len() >= 2 => aligned = rings_along(&aligned[0], &aligned[1], &path),
-                Ok(_) => {}
-                Err(e) => self.loft_path_note = Some(e.to_string()),
+        if self.loft.tangent && self.loft.profiles.len() == 2 {
+            // the natural lengths first (the strengths of the panel are counted from them), then the sections of the join as it will be made
+            let natural = self
+                .doc
+                .loft_preview(&self.loft.profiles, 1.0, 1.0)
+                .map(|p| p.natural);
+            if let Ok(n) = natural {
+                self.loft.natural = Some(n);
+                for (i, text) in [&mut self.loft.start, &mut self.loft.end].into_iter().enumerate() {
+                    if !self.loft.typed[i] {
+                        *text = format!("{:.1}", n[i]);
+                    }
+                }
+            }
+            if let rolidium_doc::LoftJoin::Tangent { start, end } = self.loft.join() {
+                match self.doc.loft_preview(&self.loft.profiles, start, end) {
+                    Ok(p) => {
+                        aligned = p
+                            .rings
+                            .iter()
+                            .map(|r| r.iter().map(|q| q.as_vec3()).collect())
+                            .collect()
+                    }
+                    Err(e) => self.loft_path_note = Some(e.to_string()),
+                }
             }
         }
         let mut tris = Vec::new();
         let mut lines = Vec::new();
         for w in aligned.windows(2) {
-            let n = w[0].len();
+            let n = w[0].len().min(w[1].len());
             for i in 0..n {
                 let j = (i + 1) % n;
                 tris.extend([w[0][i], w[0][j], w[1][j], w[0][i], w[1][j], w[1][i]]);
@@ -348,6 +349,93 @@ impl App {
             ..Default::default()
         });
         self.preview_changed = true;
+        if self.loft_path_note.is_some() {
+            self.drop_loft_solid();
+        } else {
+            self.start_loft_solid();
+        }
+    }
+
+    /// Works out in the background the body of the loft as the panel says it now (unless it is being worked out or shown already).
+    fn start_loft_solid(&mut self) {
+        let key = format!(
+            "{:?} {} {:?}",
+            self.loft.profiles,
+            self.loft.ruled,
+            self.loft.join()
+        );
+        if self.loft.key == key {
+            return;
+        }
+        self.loft.key = key.clone();
+        if self.loft.job.is_some() {
+            // the one that runs is let finish; the new one starts when it is done
+            return;
+        }
+        let st = self.doc.state().clone();
+        let (profiles, ruled, join) = (self.loft.profiles.clone(), self.loft.ruled, self.loft.join());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().stack_size(128 << 20).spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                rolidium_doc::Document::loft_solid(&st, &profiles, ruled, join)
+                    .map_err(|e| e.to_string())
+                    .and_then(|s| {
+                        let v = s.volume().map_err(|e| e.to_string())?;
+                        super::shelltool::solid_preview_mesh(&s).map(|m| (m, v))
+                    })
+            }))
+            .unwrap_or_else(|_| Err("The loft could not be calculated".to_string()));
+            let _ = tx.send(r);
+        });
+        self.loft.job = Some(LoftJob { key, rx });
+        self.egui_ctx
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+
+    /// Takes the body of the background work when it is there: it is shown in place of the outlines (a few lines of the way stay), or the reason it could not be made is said in the panel.
+    fn loft_tick(&mut self) {
+        let Some(job) = &self.loft.job else { return };
+        match job.rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.egui_ctx
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.loft.job = None,
+            Ok(r) => {
+                let done = self.loft.job.take().map(|j| j.key).unwrap_or_default();
+                if done != self.loft.key {
+                    // the panel changed meanwhile: work out the new one
+                    self.loft.key.clear();
+                    self.start_loft_solid();
+                    return;
+                }
+                match r {
+                    Ok((mesh, volume)) => {
+                        self.loft.shown = Some(volume);
+                        if let Some(p) = &mut self.preview {
+                            p.triangles.clear();
+                            self.preview_changed = true;
+                        }
+                        self.set_preview(Some(meshops::PreviewMesh { mesh, hides: None }));
+                    }
+                    Err(e) => {
+                        self.loft.shown = None;
+                        if self.loft.tangent {
+                            self.loft_path_note = Some(e);
+                        }
+                        self.set_preview(None);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The body of the preview goes (the profiles changed, the tool ended).
+    fn drop_loft_solid(&mut self) {
+        self.loft.key.clear();
+        if self.loft.shown.take().is_some() || self.preview_mesh.is_some() {
+            self.set_preview(None);
+        }
     }
 
     pub(super) fn apply_loft(&mut self) {
@@ -379,13 +467,17 @@ impl App {
         });
         self.loft.profiles.clear();
         self.clear_preview();
+        self.drop_loft_solid();
         self.layers_changed = true;
         self.set_status("Computing…", false);
     }
 
     pub(super) fn clear_loft(&mut self) {
         self.loft.profiles.clear();
+        self.loft.natural = None;
+        self.loft.typed = [false; 2];
         self.clear_preview();
+        self.drop_loft_solid();
         self.layers_changed = true;
     }
 
@@ -433,8 +525,12 @@ impl App {
     #[allow(deprecated)]
     pub(super) fn loft_panel(&mut self, ctx: &egui::Context, rect: Rect) {
         if self.tool != Tool::Loft {
+            if self.loft.shown.is_some() {
+                self.drop_loft_solid();
+            }
             return;
         }
+        self.loft_tick();
         let mut apply = false;
         let mut clear = false;
         let mut changed = false;
@@ -476,22 +572,32 @@ impl App {
                     };
                     ui.label(format!("{}. {name}", i + 1));
                 }
-                ui.horizontal(|ui| {
-                    if ui
-                        .selectable_value(&mut self.loft.ruled, true, tr("Ruled"))
-                        .clicked()
-                    {
-                        self.loft.chosen = true;
-                        changed = true;
-                    }
-                    if ui
-                        .selectable_value(&mut self.loft.ruled, false, tr("Smooth"))
-                        .clicked()
-                    {
-                        self.loft.chosen = true;
-                        changed = true;
-                    }
+                // a tangent join of two profiles is always smooth (it follows a curved path): Ruled and Smooth say nothing there and are not offered
+                let tangent_join = self.loft.tangent && self.loft.profiles.len() == 2;
+                ui.add_enabled_ui(!tangent_join, |ui| {
+                    ui.horizontal(|ui| {
+                        let r = ui
+                            .selectable_value(&mut self.loft.ruled, true, tr("Ruled"))
+                            .on_hover_text(tr("Straight lines from each profile to the next one"))
+                            .on_disabled_hover_text(tr("A tangent join is always smooth: it follows a curved path from the one profile to the other"));
+                        self.probe_widget("loft_ruled", r.rect);
+                        if r.clicked() {
+                            self.loft.chosen = true;
+                            changed = true;
+                        }
+                        let m = ui
+                            .selectable_value(&mut self.loft.ruled, false, tr("Smooth"))
+                            .on_hover_text(tr("One smooth surface through all the profiles"))
+                            .on_disabled_hover_text(tr("A tangent join is always smooth: it follows a curved path from the one profile to the other"));
+                        if m.clicked() {
+                            self.loft.chosen = true;
+                            changed = true;
+                        }
+                    });
                 });
+                if tangent_join {
+                    ui.label(tr("A tangent join is always smooth: it follows a curved path from the one profile to the other"));
+                }
                 // how the two ends are joined (two profiles): directly, or leaving each profile square to its plane (an elbow between two tubes)
                 if self.loft.profiles.len() == 2 {
                     ui.horizontal(|ui| {
@@ -509,22 +615,42 @@ impl App {
                         }
                     });
                     if self.loft.tangent {
+                        ui.label(tr("Straight run along the axis of each profile before the join turns (the length of its tangent, mm):"));
+                        let hint = tr("How far the join goes on along the axis of the profile before it turns. The value given at first is worked out from how far apart the profiles are and the angle of their axes (the gentlest bend); a longer run makes a tighter turn later, a shorter one a tighter turn sooner");
                         ui.horizontal(|ui| {
-                            ui.label(tr("Strength of the tangents"));
+                            ui.label("1.");
                             let a = ui
-                                .add(egui::TextEdit::singleline(&mut self.loft.start).desired_width(42.0))
-                                .on_hover_text(tr("At the first profile: 1 is the natural amount, a larger number a longer straight run before the turn"));
+                                .add(egui::TextEdit::singleline(&mut self.loft.start).desired_width(52.0))
+                                .on_hover_text(&hint);
+                            ui.label("2.");
                             let b = ui
-                                .add(egui::TextEdit::singleline(&mut self.loft.end).desired_width(42.0))
-                                .on_hover_text(tr("At the second profile: 1 is the natural amount, a larger number a longer straight run before the turn"));
+                                .add(egui::TextEdit::singleline(&mut self.loft.end).desired_width(52.0))
+                                .on_hover_text(&hint);
                             self.probe_widget("loft_start", a.rect);
                             self.probe_widget("loft_end", b.rect);
-                            if a.changed() || b.changed() {
+                            if a.changed() {
+                                self.loft.typed[0] = true;
                                 changed = true;
+                            }
+                            if b.changed() {
+                                self.loft.typed[1] = true;
+                                changed = true;
+                            }
+                            if self.loft.typed[0] || self.loft.typed[1] {
+                                let d = ui
+                                    .small_button(tr("Default"))
+                                    .on_hover_text(tr("The lengths worked out from the profiles again"));
+                                self.probe_widget("loft_default", d.rect);
+                                if d.clicked() {
+                                    self.loft.typed = [false; 2];
+                                    changed = true;
+                                }
                             }
                         });
                         if let Some(note) = &self.loft_path_note {
                             ui.colored_label(crate::theme::rgb(240, 120, 110), tr(note));
+                        } else if self.loft.job.is_some() {
+                            ui.weak(tr("Working out the join…"));
                         }
                     }
                 }

@@ -81,7 +81,8 @@ pub fn short_mm(v: f64) -> String {
 
 pub use ops::{
     BlendCombo, BlendGroup, BlendInput, ConeInfo, CylinderInfo, EdgeSpec, FaceSpec, JoinMade, LoftInput,
-    LoftJoin, Profile, ProfileSegment, SectionCurve, SurfaceSpec, HOLES_DIFFER, LOFT_TOO_SHARP,
+    LoftJoin, Profile, ProfileSegment, SectionCurve, SurfaceSpec, TangentPreview, HOLES_DIFFER,
+    LOFT_TOO_SHARP,
 };
 pub use sweep::{
     estimated_sweep_seconds, polyline_segments, HelixDef, Path, PathSeg, PathSource, SweepOptions,

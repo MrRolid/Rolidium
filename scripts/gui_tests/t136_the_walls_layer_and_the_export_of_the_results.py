@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Rolid spol. s r.o.
 # SPDX-License-Identifier: AGPL-3.0-only
-"""After a calculation the summary has the row "Elements through the thinnest wall". The box "Mesh through the walls" of the result view colours the body by that number (the scale
+"""After a calculation the summary has the row "Elements through the thinnest wall" with a button Show that turns on the layer of the walls. The box "Mesh through the walls" of the result view colours the body by that number (the scale
 says "Elements through the wall", the value under the pointer is a number of elements) and goes back to the stress. "Export results (CSV, VTK)" writes the whole field: a grid
 file and, with a name that ends with .csv, a row for every node."""
 # MODELFILE: tests/window/bracket-bottom-held.rolidium
@@ -50,6 +50,14 @@ check(hv is None or 0.0 <= hv <= 4.0, f"the value under the pointer is a number 
 click(*screen(probe(), "analysis_show_walls"))
 p = settle(1.0)
 check(not p["analysis"]["show_walls"], "and off again: the stress is back")
+# the button Show of the row of the summary turns the same layer on
+click(*screen(probe(), "analysis_show_walls_row"))
+p = settle(1.5)
+check(p["analysis"]["show_walls"] and p["analysis"]["view_active"], "the button Show of the row of the walls turns the layer on")
+shot("02b-the-walls-from-the-summary")
+click(*screen(probe(), "analysis_show_walls"))
+p = settle(1.0)
+check(not p["analysis"]["show_walls"], "and the box turns it off")
 
 # the export of the field
 for name, kind in (("pole.vtk", "vtk"), ("pole.csv", "csv")):

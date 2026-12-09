@@ -1311,6 +1311,13 @@ fn report_text(
             t,
             "Note: the largest stress that can be believed lies at the edge of the place that is left out (about half a wall thickness from the end of a support or a sharp edge): the stress rises towards that place, so the number grows a little with the width that is left out; read it as a guide"
         );
+        if let Some((without, with)) = crate::verdict::both_safeties(a) {
+            let _ = writeln!(
+                t,
+                "Safety with the places that are left out {with:.2} (stress {:.2} MPa), without them {without:.2}: the verdict follows the lower one",
+                a.max_von_mises
+            );
+        }
     }
     let _ = writeln!(
         t,

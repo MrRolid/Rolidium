@@ -1113,9 +1113,12 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
             return match rolidium_render::encode_png(&rgba, w, h) {
                 Ok(png) => ToolOutput {
                     text: format!(
-                        "The map of the stress of the last analysis: von Mises up to {:.1} MPa, smallest safety {:.2}",
+                        "The map of the stress of the last analysis: von Mises up to {:.1} MPa, smallest safety {}",
                         crate::analyze::believed_stress(&a),
-                        a.safety
+                        match crate::verdict::both_safeties(&a) {
+                            Some((without, with)) => format!("{with:.2} with the places that are left out, {without:.2} without them (the stress rises towards them)"),
+                            None => format!("{:.2}", a.safety),
+                        }
                     ),
                     image: Some(png),
                     is_error: false,

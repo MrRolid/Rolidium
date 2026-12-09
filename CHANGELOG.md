@@ -23,6 +23,13 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 
 (The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
 
+### Fixes from trying dev.400 (D164 to D167)
+- **Tangent loft join:** the section is carried along the path with the least turning and the outlines are paired for the least twist, so two tubes square to each other no longer give a twisted, pinched join; equal profiles keep their area, a scaled profile grows along an S curve, the tangent leaves each profile outward from its body. The fields are the straight runs along the axes in mm, filled with the lengths worked out from the profiles (*Default* gives them back); Ruled/Smooth is off for a tangent join; the preview is the body that Apply makes.
+- **Shapes, Offset:** a click into an outline of another sketch in the same plane makes its offset (it said "No closed region there"); a circle can be offset.
+- **A sketch on a face looking toward +Y or -X** has its x axis to the right and its y axis up as the view shows the face (a wing profile stood on its head there; the profile itself was right).
+- **New version:** releases and release candidates (`prerelease` in the answer, offered to candidates and development builds only), the whole version in the notice, *Skip this version* by the exact text, the question without the processor type; docs/VERSION-REPLY.md.
+- **Analysis:** where the stress rises toward a place that is left out, the summary tells both safeties and the verdict follows the lower one; a load is changed in its row of the list (size, unit, direction); *Show* next to the row of the walls; the report tells a force on a round edge by its centre and diameter; no PDF page with only a few lines.
+
 ### Thin walls and the field of a result (D163)
 - **The summary counts the elements through the thinnest wall** and warns below two; the layer *Mesh through the walls* of the result view shows where the mesh is too coarse through the thickness.
 - **Export results (CSV, VTK):** the whole field (every node with its place, movement and stress; the grid of the elements) from the panel, from `rolidium analyze --export` and from the tool `analyze` (`export`).

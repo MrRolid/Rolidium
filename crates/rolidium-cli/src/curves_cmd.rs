@@ -323,6 +323,21 @@ pub fn file_profile(text: &str, chord: f64, at: DVec2, angle: f64) -> Result<Fil
 }
 
 /// The offset of the outline of a region by `d` (positive outwards) as entities, and whether they are the pieces of a smooth curve.
+/// The offset of the closed region of `sketch` under the point `p` (the click of the Shapes tool): the smallest region that holds the point.
+pub fn offset_at(
+    sketch: &rolidium_doc::rolidium_sketch::Sketch,
+    p: DVec2,
+    d: f64,
+) -> Result<(Vec<Entity>, bool), String> {
+    let regions = sketch.regions();
+    let r = regions
+        .iter()
+        .filter(|r| r.contains(p))
+        .min_by(|a, b| a.area().abs().total_cmp(&b.area().abs()))
+        .ok_or("No closed region there")?;
+    offset_region(r, d)
+}
+
 pub fn offset_region(
     region: &rolidium_doc::rolidium_sketch::Region,
     d: f64,
@@ -589,7 +604,10 @@ pub fn offset_chain(segs: &[Segment], closed: bool, e: f64) -> Result<Vec<Segmen
             out.push(f);
         }
     }
-    if out.len() < if closed { 2 } else { 1 } {
+    // a closed outline of one piece is a whole circle (its offset is a circle too)
+    let whole =
+        |s: &Segment| matches!(s, Segment::Arc { sweep, .. } if sweep.abs() > std::f64::consts::TAU - 1e-9);
+    if out.is_empty() || (closed && out.len() == 1 && !whole(&out[0])) {
         return Err("the distance is too large: nothing is left of the curve".into());
     }
     Ok(out)
@@ -624,6 +642,13 @@ fn seg_holds(s: &Segment, q: DVec2) -> bool {
 fn seg_entity(s: &Segment) -> Entity {
     match *s {
         Segment::Line { a, b } => Entity::Line { a, b },
+        // a whole circle is a circle of the sketch
+        Segment::Arc {
+            center,
+            radius,
+            sweep,
+            ..
+        } if sweep.abs() > std::f64::consts::TAU - 1e-9 => Entity::Circle { center, radius },
         Segment::Arc {
             center,
             radius,

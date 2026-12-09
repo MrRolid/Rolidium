@@ -79,8 +79,28 @@ pub fn times_text(x: f64) -> String {
 }
 
 /// The verdict of a result. `settled` is what the check of the settling found (`Some(true)` settled, `Some(false)` not settled, `None` not checked).
+/// The two safeties, (without the places that are left out, with them), when the stress that is believed is read next to a place that is left
+/// out and the stress of the part itself rises towards it (`believed_at_zone_edge`) and the places left out give a lower safety. There the
+/// stress that is believed is too low (a plate bent at its support: 276 MPa believed, 375 MPa by hand, 365 MPa with the place); until it is read
+/// better, both are told and the verdict follows the lower one. `None` otherwise.
+pub fn both_safeties(a: &Analysis) -> Option<(f64, f64)> {
+    (a.believed_at_zone_edge && a.peak_is_singular && a.safety_with_singular < a.safety)
+        .then_some((a.safety, a.safety_with_singular))
+}
+
+/// The safety the verdict follows: the lower one of [`both_safeties`], or the safety.
+pub fn verdict_safety(a: &Analysis) -> f64 {
+    both_safeties(a).map_or(a.safety, |(_, with)| with)
+}
+
 pub fn verdict(a: &Analysis, setup: &Setup, settled: Option<bool>) -> Verdict {
-    let stress = crate::analyze::believed_stress(a).max(1e-12);
+    // the stress the verdict is made on: the one that is believed, or with the places left out where the stress rises towards them
+    let stress = if both_safeties(a).is_some() {
+        a.max_von_mises
+    } else {
+        crate::analyze::believed_stress(a)
+    }
+    .max(1e-12);
     let m = &setup.material;
     let yield_at = m.yield_strength / stress;
     let break_at = m.ultimate / stress;

@@ -1006,7 +1006,11 @@ impl App {
                 Some(h) => {
                     self.body_sel != Some(h) && !(self.tool == Tool::Shell && self.shell.body == Some(h))
                 }
-                None => !self.simplify_result_for(self.body_sel),
+                // (the body of a loft that the Loft tool shows belongs to no selected body)
+                None => {
+                    !self.simplify_result_for(self.body_sel)
+                        && !(self.tool == Tool::Loft && self.loft.shown.is_some())
+                }
             };
             // (a preview that is kept while the command of its tool runs belongs to no tool any more, and is not stale)
             if stale && !self.hold_preview {
