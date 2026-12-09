@@ -999,14 +999,14 @@ static TopoDS_Shape measurable(const TopoDS_Shape& s, bool& by_triangles) {
         GProp_GProps trif;
         BRepGProp::VolumeProperties(fine, trif, Standard_False, Standard_False, Standard_True);
         const double tf = trif.Mass();
-        const double near = 0.002 * std::abs(tf);
-        if (std::abs(a - tf) <= near) return s;
+        const double within = 0.002 * std::abs(tf);
+        if (std::abs(a - tf) <= within) return s;
         if (has_curve_wall(s)) try {
             TopoDS_Shape pieces = polynomial_pieces(s);
             if (!pieces.IsNull()) {
                 GProp_GProps cutv;
                 BRepGProp::VolumeProperties(pieces, cutv);
-                if (std::abs(cutv.Mass() - tf) <= near) return pieces;
+                if (std::abs(cutv.Mass() - tf) <= within) return pieces;
             }
         } catch (const Standard_Failure&) {
         }
