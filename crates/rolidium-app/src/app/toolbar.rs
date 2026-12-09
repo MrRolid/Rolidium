@@ -373,13 +373,10 @@ impl App {
             items.len(),
             gap,
         );
-        // the section Shapes (D170) stands beside the buttons when it fits beside them as they are now (with or without their names), else on a row of its own
+        // the section Shapes (D170) stands beside the buttons when it fits in the room they leave as they are drawn (with or without their names), else on a row of
+        // its own; the room is measured where the section would start
         let section = self.shapes.on && self.sk.is_some();
-        let inline = section && shown == items.len() && {
-            let used = if full { total_full } else { total_icons };
-            used + gap + 8.0 + self.shapes_section_width(ui, ICON_W) <= avail
-        };
-        self.shapes_row = section && !inline;
+        self.shapes_row = false;
         let mut clicked: Option<Tb> = None;
         ui.horizontal_centered(|ui| {
             let mut last_group = 0u8;
@@ -456,9 +453,15 @@ impl App {
                 }
             }
             // the section Shapes (D170): beside the buttons when it fits, else on a row of its own under them
-            if inline {
-                ui.separator();
-                self.shapes_section(ui, ICON_W);
+            if section {
+                if shown == items.len()
+                    && ui.available_width() >= self.shapes_section_width(ui, ICON_W) + gap + 8.0
+                {
+                    ui.separator();
+                    self.shapes_section(ui, ICON_W);
+                } else {
+                    self.shapes_row = true;
+                }
             }
         });
         if let Some(a) = clicked {

@@ -165,6 +165,20 @@ fn slot_rounded_rectangle_and_annulus() {
     );
     assert!(close(v, want, 1e-6), "annulus: volume {v} against {want}");
 
+    // the pulled ring takes both circles with it: the inner one borders the ring alone (no disc comes back as a region)
+    let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
+    ok(&mut s, "start_sketch", json!({"on": "xy"}));
+    ok(&mut s, "sketch_annulus", json!({"outer": d, "inner": di}));
+    ok(&mut s, "pull_region", json!({"region": 0, "distance": 1.0, "mode": "new"}));
+    let left: Vec<_> = s
+        .runner
+        .doc
+        .sketches()
+        .iter()
+        .flat_map(|k| k.sketch.entities().iter().map(|(_, e)| format!("{e:?}")))
+        .collect();
+    assert!(left.is_empty(), "the circles of the pulled ring stay: {left:?}");
+
     // two circles drawn one by one are not an annulus: the disc inside stays a region of its own
     let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
     ok(&mut s, "start_sketch", json!({"on": "xy"}));
