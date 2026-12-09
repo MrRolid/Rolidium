@@ -10,18 +10,23 @@ use rolidium_kernel::SectionCurve;
 /// The colour of the cut through the bodies.
 pub const CUT_COLOR: [f32; 4] = [1.0, 0.25, 0.85, 1.0];
 
+/// The plane and the bodies a cut was worked out for: the bits of the plane, the stamps of the meshes, how many bodies and hidden ones.
+type CutKey = ([u64; 6], u64, usize);
+
 /// What the plane cuts.
 #[derive(Default)]
 pub struct PlaneSection {
     /// The plane and the bodies (the stamps of their meshes, how many are hidden) it was worked out for.
-    key: Option<([u64; 6], u64, usize)>,
+    key: Option<CutKey>,
     /// The cut through the triangles of the bodies (pairs of points), for the view.
     pub segments: Vec<Vec3>,
     /// The corners of the surface of the plane.
     pub quad: Option<[Vec3; 4]>,
     /// The exact cut as shapes of the sketch (for the snaps), and for which key.
     pub exact: Vec<Entity>,
-    exact_key: Option<([u64; 6], u64, usize)>,
+    exact_key: Option<CutKey>,
+    /// The exact cut being worked out on its thread, for which key.
+    job: Option<(CutKey, std::sync::mpsc::Receiver<Vec<Entity>>)>,
 }
 
 fn plane_key(p: &PlaneDef) -> [u64; 6] {
@@ -35,6 +40,8 @@ fn plane_key(p: &PlaneDef) -> [u64; 6] {
     ]
 }
 
+const EPS: f32 = 1e-3;
+
 /// The cut of the triangles of a mesh by the plane `n . x = d`: pairs of points.
 fn slice_mesh(m: &rolidium_kernel::Mesh, n: Vec3, d: f32, out: &mut Vec<Vec3>) {
     for tri in m.indices.as_chunks::<3>().0 {
@@ -43,11 +50,29 @@ fn slice_mesh(m: &rolidium_kernel::Mesh, n: Vec3, d: f32, out: &mut Vec<Vec3>) {
             m.positions[tri[1] as usize],
             m.positions[tri[2] as usize],
         ];
+        // a corner within a thousandth of a millimetre of the plane lies on it: a face in the plane (a sketch on a face) is not a cut, whichever way the
+        // rounding of single precision goes
+        let side = p.map(|q| {
+            let v = n.dot(q) - d;
+            if v > EPS {
+                1
+            } else if v < -EPS {
+                -1
+            } else {
+                0
+            }
+        });
         let s = p.map(|q| n.dot(q) - d);
         let mut pts: Vec<Vec3> = Vec::with_capacity(2);
         for k in 0..3 {
+            // the plane through a corner, between the other two
+            if side[k] == 0 && side[(k + 1) % 3] * side[(k + 2) % 3] < 0 {
+                pts.push(p[k]);
+            }
+        }
+        for k in 0..3 {
             let (a, b) = (k, (k + 1) % 3);
-            if (s[a] > 0.0) != (s[b] > 0.0) {
+            if side[a] * side[b] < 0 {
                 let t = s[a] / (s[a] - s[b]);
                 pts.push(p[a] + (p[b] - p[a]) * t);
             }
@@ -109,33 +134,63 @@ impl App {
             self.plane_section.quad = quad;
             self.layers_changed = true;
         }
-        if !moving && self.plane_section.exact_key != Some(key) && self.idle() {
-            let mut exact = Vec::new();
-            if !self.plane_section.segments.is_empty() {
-                // at most 40 bodies are cut exactly (a large assembly keeps the snaps of the triangles only)
-                let mut cut = 0;
-                for b in self.doc.bodies().iter().filter(|b| b.visible) {
-                    if cut >= 40 {
-                        break;
+        // the result of the exact cut, when its thread is done (it is used when the plane and the bodies are still the same)
+        if let Some((k, rx)) = &self.plane_section.job {
+            match rx.try_recv() {
+                Ok(exact) => {
+                    if *k == key {
+                        self.plane_section.exact = exact;
+                        self.plane_section.exact_key = Some(key);
                     }
-                    // only the bodies the plane cuts (their boxes)
+                    self.plane_section.job = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.plane_section.job = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if !moving
+            && self.plane_section.exact_key != Some(key)
+            && self.plane_section.job.as_ref().is_none_or(|(k, _)| *k != key)
+        {
+            if self.plane_section.segments.is_empty() {
+                self.plane_section.exact.clear();
+                self.plane_section.exact_key = Some(key);
+                self.plane_section.job = None;
+                return;
+            }
+            // the bodies whose boxes the plane crosses, at most 40 (a large assembly keeps the snaps of the triangles only); the kernel cuts them on a thread of
+            // its own, as a large freeform body takes most of a second
+            let n = plane.normal.normalize();
+            let solids: Vec<rolidium_kernel::Solid> = self
+                .doc
+                .bodies()
+                .iter()
+                .filter(|b| b.visible)
+                .filter(|b| {
                     let Ok((lo, hi)) = b.solid.bounding_box() else {
-                        continue;
+                        return false;
                     };
-                    let n = plane.normal.normalize();
-                    let corners = (0..8).map(|k| {
-                        DVec3::new(
-                            if k & 1 == 0 { lo.x } else { hi.x },
-                            if k & 2 == 0 { lo.y } else { hi.y },
-                            if k & 4 == 0 { lo.z } else { hi.z },
-                        )
-                    });
-                    let s: Vec<f64> = corners.map(|c| (c - plane.origin).dot(n)).collect();
-                    if s.iter().all(|x| *x > 1e-9) || s.iter().all(|x| *x < -1e-9) {
-                        continue;
-                    }
-                    cut += 1;
-                    let Ok(curves) = b.solid.section(plane.origin, n, 0.01) else {
+                    let s: Vec<f64> = (0..8)
+                        .map(|k| {
+                            let c = DVec3::new(
+                                if k & 1 == 0 { lo.x } else { hi.x },
+                                if k & 2 == 0 { lo.y } else { hi.y },
+                                if k & 4 == 0 { lo.z } else { hi.z },
+                            );
+                            (c - plane.origin).dot(n)
+                        })
+                        .collect();
+                    !(s.iter().all(|x| *x > 1e-9) || s.iter().all(|x| *x < -1e-9))
+                })
+                .take(40)
+                .map(|b| b.solid.clone())
+                .collect();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ctx = self.egui_ctx.clone();
+            std::thread::spawn(move || {
+                let mut exact = Vec::new();
+                for solid in solids {
+                    let Ok(curves) = solid.section(plane.origin, n, 0.01) else {
                         continue;
                     };
                     for c in curves {
@@ -157,9 +212,10 @@ impl App {
                         }
                     }
                 }
-            }
-            self.plane_section.exact = exact;
-            self.plane_section.exact_key = Some(key);
+                let _ = tx.send(exact);
+                ctx.request_repaint();
+            });
+            self.plane_section.job = Some((key, rx));
         }
     }
 

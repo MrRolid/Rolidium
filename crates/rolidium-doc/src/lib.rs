@@ -2353,14 +2353,12 @@ impl Job {
                     return Err(SketchError::NoSuchEntity.into());
                 }
                 let moved = sk.sketch.transform(entities, *delta, *angle, *pivot)?;
-                let mut c = self.done(
-                    st,
-                    if *angle != 0.0 {
-                        "Turn shapes"
-                    } else {
-                        "Move shapes"
-                    },
-                );
+                let label = if *angle != 0.0 {
+                    "Turn shapes"
+                } else {
+                    "Move shapes"
+                };
+                let mut c = self.done(st, label);
                 c.created_entities = moved;
                 Ok(c)
             }

@@ -507,7 +507,7 @@
     "tips": [
       "The Offset field next to this button shows the current distance and can be typed into.",
       "It is not available while a shape is being drawn: finish or cancel the shape first.",
-      "In a sketch the arrow of the plane is always there: drag it to move the plane, the distance is shown next to it and may be negative (below the base). The plane is drawn as a light surface, and where it passes through a body the cut is drawn in a strong colour; the drawing snaps to the points and edges of that cut."
+      "In a sketch seen at a slant the arrow of the plane is there (not while a drawing tool is on): drag it to move the plane, the distance is shown next to it and may be negative (below the base). Where the plane passes through bodies it is drawn as a light surface a little larger than the cut, and the cut is drawn in a strong colour; the drawing snaps to the points and edges of that cut."
     ],
     "illustration": "sketch_plane.svg",
     "animation": null

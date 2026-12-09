@@ -165,6 +165,7 @@ impl App {
                     "name": s.name,
                     "shapes": s.sketch.shape_count(),
                     "pieces": s.sketch.entities().len(),
+                    "normal": [round3(s.plane.normal.x), round3(s.plane.normal.y), round3(s.plane.normal.z)],
                     "middles": s.sketch.shapes().iter().map(|ids| {
                         let m = rolidium_cli::shapes_cmd::middle_of(&s.sketch, ids);
                         [round3(m.x), round3(m.y)]

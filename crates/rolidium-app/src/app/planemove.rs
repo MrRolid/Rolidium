@@ -191,7 +191,7 @@ impl App {
         }
     }
 
-    /// The arrow is there to be dragged whenever a sketch is open and no shape is being drawn with a drawing tool (D169).
+    /// The arrow can be there whenever a sketch is open and no drawing tool is on (D169).
     pub(super) fn plane_arrow_ready(&self) -> bool {
         self.plane_move.is_none()
             && !self.helpers_hidden()
@@ -204,6 +204,15 @@ impl App {
             && self.shape_drag.is_none()
     }
 
+    /// The arrow that a sketch shows when it can be dragged: ready, and long enough on the screen (an arrow that points at the eye, the view square to
+    /// the plane, is neither drawn nor taken: the button Move sketch plane turns the view).
+    fn plane_arrow_shown(&self, rect: Rect) -> Option<(Pos2, Pos2)> {
+        if !self.plane_arrow_ready() {
+            return None;
+        }
+        self.plane_arrow(rect).filter(|(a, b)| (*b - *a).length() >= 24.0)
+    }
+
     /// A drag that starts on the arrow of the plane moves the plane (the view stays as it is). `true`: it started.
     pub(super) fn plane_arrow_begin(
         &mut self,
@@ -211,12 +220,12 @@ impl App {
         pointer: Option<Pos2>,
         rect: Rect,
     ) -> bool {
-        if !self.plane_arrow_ready() || !resp.drag_started_by(PointerButton::Primary) {
+        if !resp.drag_started_by(PointerButton::Primary) {
             return false;
         }
         let (Some(press), Some((a, b))) = (
             resp.ctx.input(|i| i.pointer.press_origin()),
-            self.plane_arrow(rect),
+            self.plane_arrow_shown(rect),
         ) else {
             return false;
         };
@@ -239,15 +248,11 @@ impl App {
 
     /// The arrow, its distance label and the hint, drawn over the viewport.
     pub(super) fn plane_move_paint(&self, ui: &egui::Ui, rect: Rect) {
-        if self.plane_move.is_none() && self.plane_arrow_ready() {
-            // the arrow that is always there in a sketch, quieter, with the distance of the plane from its base
-            let Some((a, b)) = self.plane_arrow(rect) else {
+        if self.plane_move.is_none() {
+            // the arrow of a sketch that is not square to the view, quieter, with the distance of the plane from its base
+            let Some((a, b)) = self.plane_arrow_shown(rect) else {
                 return;
             };
-            // an arrow that points at the eye (the view square to the plane) cannot be dragged: the button Move sketch plane turns the view
-            if (b - a).length() < 24.0 {
-                return;
-            }
             let painter = ui.painter().with_clip_rect(rect);
             let col = crate::theme::rgb(255, 200, 80).gamma_multiply(0.8);
             painter.line_segment([a, b], Stroke::new(3.0, col));
