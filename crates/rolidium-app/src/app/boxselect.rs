@@ -303,14 +303,24 @@ impl App {
         } else {
             self.clear_selection();
         }
-        for h in &hit {
+        // a shape of several pieces is taken whole, and only when all its pieces are taken (in the window mode) or any of them (crossing)
+        let whole: Vec<(SketchId, EntityId)> = hit
+            .iter()
+            .flat_map(|(s, e)| {
+                let shape = self.doc.sketch(*s).map_or(vec![*e], |k| k.sketch.shape_of(*e));
+                let all_in = shape.iter().all(|p| hit.contains(&(*s, *p)));
+                let take = all_in || !window;
+                shape.into_iter().filter(move |_| take).map(move |p| (*s, p))
+            })
+            .collect();
+        for h in &whole {
             if !keep.contains(h) {
                 keep.push(*h);
             }
         }
         self.entity_sel = keep.last().copied();
         self.entity_multi = keep;
-        let n = self.entity_multi.len();
+        let n = self.selected_shape_count();
         self.set_status(
             if hit.is_empty() {
                 tr("Nothing in the rectangle")

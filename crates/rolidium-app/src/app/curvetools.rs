@@ -1287,7 +1287,11 @@ impl App {
                         "{} ({} shapes)",
                         &[
                             self.doc.sketch(*sketch).map_or("?".into(), |s| s.name.clone()),
-                            entities.len().to_string(),
+                            // a shape of several pieces counts once (D168)
+                            self.doc
+                                .sketch(*sketch)
+                                .map_or(entities.len(), |s| s.sketch.copy_shapes(entities).len())
+                                .to_string(),
                         ],
                     ),
                     Some(SweepPath::Edges { edges, .. }) => trf("{} edges", &[edges.len().to_string()]),

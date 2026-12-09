@@ -157,6 +157,8 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `sketch_naca` | A wing profile of the four-digit series by the formulas of the literature: `code` (2412) or `thickness`, `camber`, `camber_position` in %, the chord, the number of points, a trailing edge that is a point or has the thickness of the classic formula |
 | `sketch_profile_file` | A profile from your file of coordinates (rows of x y; one run from the trailing edge over the nose and back, or two blocks), scaled to the chord |
 | `sketch_offset` | The offset of the outline of a region (positive outwards) or of the open curve drawn last: arcs stay arcs, lines lines, a corner that opens is rounded |
+| `move_shapes` | Moves and turns shapes of a sketch (`shapes`: their numbers in `shape_list` of `describe`, default all): `dx`, `dy`, `angle` about `pivot` (default the middle of the shapes); with `copy` the moved copies are added and the shapes stay. A shape of several pieces moves whole; bodies already made from the sketch do not change; one step of Undo |
+| `copy_sketch` | A copy of a whole sketch: on its own plane (with `dx`, `dy`, `angle`), or with `here` on the current plane (after `sketch xz 10`, for example); the copy is the current sketch; one step of Undo |
 | `offset_body` | A body larger or smaller by the same distance all round (a new body, or `replace`) |
 | `split_body` | A body split by a plane (an axis and a place, or a point and a normal) into two bodies |
 | `section_sketch` | The section of a body with a plane as a sketch, also a row of them (`count` and `step`, or `positions`): the ribs of a wing, the frames of a fuselage |
@@ -340,3 +342,6 @@ The server carries one call out at a time, in the order the calls came. The read
 
 `analyze` with `export: "name.csv"` or `"name.vtk"` (under the root directory) also writes the whole field of the result: a row for every node (place, movement, the six components of the stress, von Mises), or an unstructured grid of the quadratic tetrahedra with the same at the nodes and the estimate of the error at the elements. The answer ends with `FIELD: path (nodes, elements, size)`. The summary has the row *Elements through the thinnest wall*: below two the stress in that wall is not to be trusted, and smaller elements (`size`) are the cure.
 
+## Shapes as one, moved, turned and copied (D168)
+
+A smooth curve (an ellipse, a superellipse, a wing profile, a profile from a file) and the outline of `sketch_offset` are ONE shape of the sketch, though the sketch keeps them as arcs and lines: `describe` counts `shapes` so (not the pieces) and lists them in `shape_list` with their kind, middle and number of pieces; `move_shapes` and `delete` take them whole. The numbers that `move_shapes` takes are the numbers `shape` of `shape_list` (from 1). Documents made before open with the same geometry: the runs of smooth arcs that continue each other become the shapes again.

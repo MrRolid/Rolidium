@@ -438,10 +438,26 @@ pub enum Command {
         target: SketchTarget,
         entities: Vec<Entity>,
     },
-    /// The pieces (arcs) of one smooth curve drawn at once: a body made from its region takes them as one curve, so its wall is one face (D160).
+    /// The pieces (arcs) of one smooth curve drawn at once: a body made from its region takes them as one curve, so its wall is one face (D160). They are ONE
+    /// shape of the sketch (D168).
     AddSmooth {
         target: SketchTarget,
         entities: Vec<Entity>,
+    },
+    /// Shapes put into a sketch at once (a paste, a duplicate, a copy of a whole sketch, an offset outline): each keeps its smooth pieces and is one shape
+    /// (D168). One step of Undo; the new pieces are in `Computed::created_entities`.
+    AddShapes {
+        target: SketchTarget,
+        shapes: Vec<rolidium_sketch::ShapeCopy>,
+    },
+    /// Moves and turns shapes of a sketch (whole shapes: a piece takes its shape along): every point `p` goes to `pivot + R(angle) (p - pivot) + delta`
+    /// (sketch coordinates, radians). The regions of the sketch are found again; bodies already made from the sketch stay as they are. One step of Undo.
+    TransformEntities {
+        sketch: SketchId,
+        entities: Vec<rolidium_sketch::EntityId>,
+        delta: rolidium_sketch::DVec2,
+        angle: f64,
+        pivot: rolidium_sketch::DVec2,
     },
     /// Pull a closed region of a sketch. `region` is the index in `Sketch::regions()`.
     PullRegion {
@@ -826,6 +842,8 @@ pub struct Computed {
     pub label: String,
     pub created_sketch: Option<SketchId>,
     pub created_curve: Option<CurveId>,
+    /// The pieces of sketch shapes that the command put in or moved (a paste, a move of shapes: they are selected after it).
+    pub created_entities: Vec<rolidium_sketch::EntityId>,
     /// Body that was created or changed by the command, if any.
     pub touched_body: Option<BodyId>,
     /// A remark for the user about how the command was carried out (shown in the status bar).
@@ -1547,6 +1565,7 @@ impl Job {
             label: label.into(),
             created_sketch: None,
             created_curve: None,
+            created_entities: Vec::new(),
             touched_body: None,
             notice: None,
             base_revision: self.base_revision,
@@ -2223,19 +2242,36 @@ impl Job {
                 st.curves.retain(|c| !removed.contains(&c.id));
                 Ok(self.done(st, "Join ends"))
             }
-            Command::AddEntity { .. } | Command::AddEntities { .. } | Command::AddSmooth { .. } => {
-                let smooth = matches!(self.command, Command::AddSmooth { .. });
-                let (target, list): (&SketchTarget, Vec<Entity>) = match &self.command {
-                    Command::AddEntity { target, entity } => (target, vec![*entity]),
-                    Command::AddEntities { target, entities } | Command::AddSmooth { target, entities } => {
-                        (target, entities.clone())
+            Command::AddEntity { .. }
+            | Command::AddEntities { .. }
+            | Command::AddSmooth { .. }
+            | Command::AddShapes { .. } => {
+                use rolidium_sketch::ShapeCopy;
+                let single = |e: &Entity| ShapeCopy {
+                    pieces: vec![*e],
+                    smooth: vec![false],
+                };
+                // every shape with its pieces: a smooth curve is one shape (D168)
+                let (target, shapes): (&SketchTarget, Vec<ShapeCopy>) = match &self.command {
+                    Command::AddEntity { target, entity } => (target, vec![single(entity)]),
+                    Command::AddEntities { target, entities } => {
+                        (target, entities.iter().map(single).collect())
                     }
+                    Command::AddSmooth { target, entities } => (
+                        target,
+                        vec![ShapeCopy {
+                            pieces: entities.clone(),
+                            smooth: vec![true; entities.len()],
+                        }],
+                    ),
+                    Command::AddShapes { target, shapes } => (target, shapes.clone()),
                     _ => unreachable!(),
                 };
-                if list.is_empty() {
+                let paste = matches!(self.command, Command::AddShapes { .. });
+                if shapes.iter().all(|s| s.pieces.is_empty()) {
                     return Err(KernelError::Invalid("Nothing to draw".into()).into());
                 }
-                for e in &list {
+                for e in shapes.iter().flat_map(|s| s.pieces.iter()) {
                     e.validate()?;
                 }
                 let mut created = None;
@@ -2292,15 +2328,40 @@ impl Job {
                     .iter_mut()
                     .find(|s| s.id == id)
                     .ok_or(DocError::NoSuchSketch)?;
-                for e in list {
-                    if smooth {
-                        sk.sketch.add_smooth(e)?;
-                    } else {
-                        sk.sketch.add(e)?;
-                    }
-                }
-                let mut c = self.done(st, "Draw");
+                let made = sk.sketch.paste_shapes(&shapes)?;
+                let mut c = self.done(st, if paste { "Add shapes" } else { "Draw" });
                 c.created_sketch = created;
+                c.created_entities = made;
+                Ok(c)
+            }
+            Command::TransformEntities {
+                sketch,
+                entities,
+                delta,
+                angle,
+                pivot,
+            } => {
+                if !(delta.is_finite() && angle.is_finite() && pivot.is_finite()) {
+                    return Err(SketchError::NotFinite.into());
+                }
+                let sk = st
+                    .sketches
+                    .iter_mut()
+                    .find(|s| s.id == *sketch)
+                    .ok_or(DocError::NoSuchSketch)?;
+                if entities.is_empty() || entities.iter().any(|e| sk.sketch.entity(*e).is_none()) {
+                    return Err(SketchError::NoSuchEntity.into());
+                }
+                let moved = sk.sketch.transform(entities, *delta, *angle, *pivot)?;
+                let mut c = self.done(
+                    st,
+                    if *angle != 0.0 {
+                        "Turn shapes"
+                    } else {
+                        "Move shapes"
+                    },
+                );
+                c.created_entities = moved;
                 Ok(c)
             }
             Command::PullRegion {
@@ -3173,7 +3234,8 @@ impl Job {
                 {
                     return Err(SketchError::NoSuchEntity.into());
                 }
-                st.sketches[idx].sketch.remove(entities);
+                let whole = st.sketches[idx].sketch.whole_shapes(entities);
+                st.sketches[idx].sketch.remove(&whole);
                 if st.sketches[idx].sketch.is_empty() {
                     st.sketches.remove(idx);
                 }
@@ -3187,10 +3249,8 @@ impl Job {
                     .ok_or(DocError::NoSuchSketch)?;
                 let t = rolidium_sketch::trim::trim_at(&st.sketches[idx].sketch, *entity, *at)
                     .ok_or_else(|| KernelError::Invalid("There is nothing to trim here".into()))?;
-                st.sketches[idx].sketch.remove(&[t.remove]);
-                for e in t.add {
-                    st.sketches[idx].sketch.add(e)?;
-                }
+                // the pieces that stay are pieces of the same shape (D168)
+                st.sketches[idx].sketch.replace_with(t.remove, t.add)?;
                 if st.sketches[idx].sketch.is_empty() {
                     st.sketches.remove(idx);
                 }
@@ -3205,7 +3265,9 @@ impl Job {
                 if st.sketches[idx].sketch.entity(*entity).is_none() {
                     return Err(SketchError::NoSuchEntity.into());
                 }
-                st.sketches[idx].sketch.remove(&[*entity]);
+                // a piece of a shape takes the whole shape along (D168)
+                let whole = st.sketches[idx].sketch.whole_shapes(&[*entity]);
+                st.sketches[idx].sketch.remove(&whole);
                 if st.sketches[idx].sketch.is_empty() {
                     st.sketches.remove(idx);
                 }

@@ -237,6 +237,10 @@ impl App {
         let rev = self.doc.revision();
         if let Some((s, id)) = self.entity_sel {
             let sk = self.doc.sketch(s)?;
+            // a piece of a shape of several pieces has no sizes of its own to edit (D168): the shape is moved and turned whole
+            if sk.sketch.is_grouped(id) {
+                return None;
+            }
             let e = *sk.sketch.entity(id)?;
             let anchor = match e {
                 Entity::Circle { center, .. } | Entity::Arc { center, .. } => center,
@@ -481,6 +485,8 @@ impl App {
         } else {
             self.clear_selection();
             self.entity_sel = Some((s, e));
+            // a piece of a shape of several pieces takes the whole shape (D168)
+            self.whole_shapes_selected();
         }
     }
 

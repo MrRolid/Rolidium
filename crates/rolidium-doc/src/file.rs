@@ -977,6 +977,8 @@ pub fn save_to_bytes(
             } else {
                 j.insert("smooth".into(), json!(smooth));
             }
+            // the shapes of several pieces (D168), by the places of their pieces; always written, so that a file of this version is never grouped again by guess
+            j.insert("groups".into(), json!(s.sketch.group_places()));
             // shapes of a newer program that this one cannot show, written back as they were
             if let Some(Value::Array(u)) = j.remove("entities_unknown") {
                 if let Some(Value::Array(list)) = j.get_mut("entities") {
@@ -1390,6 +1392,23 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
                 .filter_map(|k| places.get(k as usize).copied().flatten())
                 .collect();
             sketch.set_smooth_places(&marked);
+        }
+        match j.get("groups").and_then(Value::as_array) {
+            Some(list) => {
+                let groups: Vec<Vec<usize>> = list
+                    .iter()
+                    .filter_map(Value::as_array)
+                    .map(|g| {
+                        g.iter()
+                            .filter_map(Value::as_u64)
+                            .filter_map(|k| places.get(k as usize).copied().flatten())
+                            .collect()
+                    })
+                    .collect();
+                sketch.set_group_places(&groups);
+            }
+            // a file of a version before the groups: the runs of smooth pieces drawn by one tool are one shape (nothing of the geometry changes)
+            None => sketch.group_smooth_runs(),
         }
         let doc = SketchDoc {
             id,

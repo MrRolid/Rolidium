@@ -278,7 +278,7 @@ impl App {
     }
 
     /// The shape and the handle under the pointer: a centre, a middle, an end or a corner within 9 points, else a rim or a side within 7.
-    fn shape_handle_at(&self, p: Pos2, rect: Rect) -> Option<(SketchId, EntityId, ShapeHandle)> {
+    pub(super) fn shape_handle_at(&self, p: Pos2, rect: Rect) -> Option<(SketchId, EntityId, ShapeHandle)> {
         let mut best: Option<(u8, f32, SketchId, EntityId, ShapeHandle)> = None;
         let mut consider = |prio: u8, d: f32, s: SketchId, e: EntityId, h: ShapeHandle| {
             if best.as_ref().is_none_or(|b| (prio, d) < (b.0, b.1)) {
@@ -337,6 +337,21 @@ impl App {
 
     /// A drag that starts on a handle of a shape of a sketch takes the shape along (Select tool, also in the sketch mode with no drawing tool).
     pub(super) fn shape_drag_input(&mut self, resp: &egui::Response, pointer: Option<Pos2>, rect: Rect) {
+        // whole shapes (a shape of several pieces, several selected shapes, a rectangle by its middle) move as one (D168)
+        if self.shapes_move.is_some() {
+            return self.shapes_move_drag(resp, pointer, rect);
+        }
+        if self.shape_drag.is_none()
+            && self.hole_drag.is_none()
+            && resp.drag_started_by(PointerButton::Primary)
+            && self.idle()
+        {
+            if let Some(press) = resp.ctx.input(|i| i.pointer.press_origin()).or(pointer) {
+                if self.shapes_move_begin(resp, press, rect) {
+                    return;
+                }
+            }
+        }
         if self.shape_drag.is_none()
             && self.hole_drag.is_none()
             && resp.drag_started_by(PointerButton::Primary)

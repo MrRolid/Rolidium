@@ -292,6 +292,18 @@ pub struct Sketch {
     /// The arcs that are pieces of one smooth curve (a spline, an ellipse, a wing profile: D160). The sketch works with them as with any arcs; a body made from the region takes a run
     /// of such arcs that continue each other as ONE curve, so its wall is one face.
     smooth: Vec<EntityId>,
+    /// The shapes made of several pieces (an ellipse, a superellipse, a wing profile, a profile from a file, a spline, an offset outline: D168). Each group is ONE
+    /// shape: it is selected, moved, copied, deleted and counted as a whole; inside, the pieces are lines and arcs as any others (the regions, the trim and the
+    /// bodies work with them as before). A group has at least two pieces.
+    groups: Vec<Vec<EntityId>>,
+}
+
+/// A shape of a sketch as it is copied: its pieces, which of them are pieces of a smooth curve, and whether they are one shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapeCopy {
+    pub pieces: Vec<Entity>,
+    /// Per piece: a piece of a smooth curve.
+    pub smooth: Vec<bool>,
 }
 
 impl Sketch {
@@ -300,6 +312,7 @@ impl Sketch {
             entities: Vec::new(),
             next_id: 1,
             smooth: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
@@ -372,6 +385,310 @@ impl Sketch {
     pub fn remove(&mut self, ids: &[EntityId]) {
         self.entities.retain(|(i, _)| !ids.contains(i));
         self.smooth.retain(|i| !ids.contains(i));
+        for g in self.groups.iter_mut() {
+            g.retain(|i| !ids.contains(i));
+        }
+        self.groups.retain(|g| g.len() >= 2);
+    }
+
+    /// Makes the shapes `ids` ONE shape (a group; fewer than two pieces stay as they are). A piece that was in another group leaves it.
+    pub fn group(&mut self, ids: &[EntityId]) {
+        let ids: Vec<EntityId> = ids
+            .iter()
+            .copied()
+            .filter(|i| self.entity(*i).is_some())
+            .collect();
+        if ids.len() < 2 {
+            return;
+        }
+        for g in self.groups.iter_mut() {
+            g.retain(|i| !ids.contains(i));
+        }
+        self.groups.retain(|g| g.len() >= 2);
+        self.groups.push(ids);
+    }
+
+    /// The pieces of the shape that `id` is a piece of: its group, or `id` alone (empty when there is no such entity).
+    pub fn shape_of(&self, id: EntityId) -> Vec<EntityId> {
+        if self.entity(id).is_none() {
+            return Vec::new();
+        }
+        match self.groups.iter().find(|g| g.contains(&id)) {
+            Some(g) => self.in_order(g),
+            None => vec![id],
+        }
+    }
+
+    /// The given pieces in the order of the list of the sketch.
+    fn in_order(&self, ids: &[EntityId]) -> Vec<EntityId> {
+        self.entities
+            .iter()
+            .map(|(i, _)| *i)
+            .filter(|i| ids.contains(i))
+            .collect()
+    }
+
+    /// The pieces of all the shapes that any of `ids` belongs to (each once, in the order of the list).
+    pub fn whole_shapes(&self, ids: &[EntityId]) -> Vec<EntityId> {
+        let mut all: Vec<EntityId> = Vec::new();
+        for id in ids {
+            for p in self.shape_of(*id) {
+                if !all.contains(&p) {
+                    all.push(p);
+                }
+            }
+        }
+        self.in_order(&all)
+    }
+
+    /// The shapes of the sketch, each as the list of its pieces, in the order in which their first pieces are drawn.
+    pub fn shapes(&self) -> Vec<Vec<EntityId>> {
+        let mut out: Vec<Vec<EntityId>> = Vec::new();
+        for (id, _) in &self.entities {
+            if out.iter().any(|s| s.contains(id)) {
+                continue;
+            }
+            out.push(self.shape_of(*id));
+        }
+        out
+    }
+
+    /// How many shapes the sketch has (a shape of several pieces counts once).
+    pub fn shape_count(&self) -> usize {
+        self.entities.len() - self.groups.iter().map(|g| g.len() - 1).sum::<usize>()
+    }
+
+    /// The piece is a part of a shape of several pieces.
+    pub fn is_grouped(&self, id: EntityId) -> bool {
+        self.groups.iter().any(|g| g.contains(&id))
+    }
+
+    /// The groups by the places of their pieces in the list of the entities (for the file).
+    pub fn group_places(&self) -> Vec<Vec<usize>> {
+        self.groups
+            .iter()
+            .map(|g| {
+                self.entities
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (id, _))| g.contains(id))
+                    .map(|(k, _)| k)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Sets the groups from the places of their pieces in the list (when a file is read).
+    pub fn set_group_places(&mut self, groups: &[Vec<usize>]) {
+        self.groups.clear();
+        for g in groups {
+            let ids: Vec<EntityId> = g
+                .iter()
+                .filter_map(|k| self.entities.get(*k))
+                .map(|(id, _)| *id)
+                .collect();
+            self.group(&ids);
+        }
+    }
+
+    /// For a file written before the groups (D168): the pieces of smooth curves that were drawn one after the other and continue each other end to end are one
+    /// shape, as they were drawn by one tool (an ellipse, a wing profile, a spline). Only the grouping is set; no piece changes. A run ends where it closes or
+    /// where the next piece does not start at the end of the one before.
+    pub fn group_smooth_runs(&mut self) {
+        let mut runs: Vec<Vec<EntityId>> = Vec::new();
+        let mut run: Vec<EntityId> = Vec::new();
+        let (mut first, mut last): (Option<DVec2>, Option<DVec2>) = (None, None);
+        let ends = |e: &Entity| match *e {
+            Entity::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => {
+                let s = Segment::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                };
+                Some((s.start_point(), s.end_point(), radius))
+            }
+            _ => None,
+        };
+        for (id, e) in &self.entities {
+            let piece = if self.smooth.contains(id) { ends(e) } else { None };
+            match piece {
+                Some((a, b, r)) => {
+                    let tol = 1e-6 * r.max(1.0) + 1e-7;
+                    let continues = last.is_some_and(|l| l.distance(a) <= tol);
+                    if !continues && !run.is_empty() {
+                        runs.push(std::mem::take(&mut run));
+                    }
+                    if run.is_empty() {
+                        first = Some(a);
+                    }
+                    run.push(*id);
+                    last = Some(b);
+                    // a closed run ends here
+                    if run.len() > 1 && first.is_some_and(|f| f.distance(b) <= tol) {
+                        runs.push(std::mem::take(&mut run));
+                        last = None;
+                    }
+                }
+                None => {
+                    if !run.is_empty() {
+                        runs.push(std::mem::take(&mut run));
+                    }
+                    last = None;
+                }
+            }
+        }
+        if !run.is_empty() {
+            runs.push(run);
+        }
+        for r in runs.into_iter().filter(|r| r.len() >= 2) {
+            self.group(&r);
+        }
+    }
+
+    /// Replaces the piece `id` by `pieces` (a trim): the new pieces take its place in a group.
+    pub fn replace_with(&mut self, id: EntityId, pieces: Vec<Entity>) -> Result<Vec<EntityId>, SketchError> {
+        for e in &pieces {
+            e.validate()?;
+        }
+        // the other pieces of its group (the group may dissolve when the piece leaves it: it is put together again)
+        let rest: Option<Vec<EntityId>> = self
+            .groups
+            .iter()
+            .find(|g| g.contains(&id))
+            .map(|g| g.iter().copied().filter(|i| *i != id).collect());
+        self.remove(&[id]);
+        let mut ids = Vec::new();
+        for e in pieces {
+            ids.push(self.add(e)?);
+        }
+        if let Some(mut all) = rest {
+            all.extend(&ids);
+            self.group(&all);
+        }
+        Ok(ids)
+    }
+
+    /// The shapes `ids` as they are copied (whole shapes: a piece takes its whole group).
+    pub fn copy_shapes(&self, ids: &[EntityId]) -> Vec<ShapeCopy> {
+        let mut out = Vec::new();
+        let mut done: Vec<EntityId> = Vec::new();
+        for (id, _) in &self.entities {
+            if done.contains(id) || !self.shape_of(*id).iter().any(|p| ids.contains(p)) {
+                continue;
+            }
+            let shape = self.shape_of(*id);
+            done.extend(&shape);
+            out.push(ShapeCopy {
+                pieces: shape.iter().filter_map(|p| self.entity(*p).copied()).collect(),
+                smooth: shape.iter().map(|p| self.smooth.contains(p)).collect(),
+            });
+        }
+        out
+    }
+
+    /// Adds copied shapes (each with its smooth pieces and as one shape); returns the new pieces.
+    pub fn paste_shapes(&mut self, shapes: &[ShapeCopy]) -> Result<Vec<EntityId>, SketchError> {
+        for s in shapes {
+            for e in &s.pieces {
+                e.validate()?;
+            }
+        }
+        let mut all = Vec::new();
+        for s in shapes {
+            let mut ids = Vec::new();
+            for (k, e) in s.pieces.iter().enumerate() {
+                let id = if s.smooth.get(k).copied().unwrap_or(false) {
+                    self.add_smooth(*e)?
+                } else {
+                    self.add(*e)?
+                };
+                ids.push(id);
+            }
+            self.group(&ids);
+            all.extend(ids);
+        }
+        Ok(all)
+    }
+
+    /// Moves and turns the shapes `ids` (whole shapes) in place: each point `p` goes to `pivot + R(angle) (p - pivot) + delta`. The pieces keep their ids, the
+    /// marks of smooth pieces and their groups; a rectangle turned by an angle that is not a multiple of 90 degrees becomes its four sides (one shape). Returns
+    /// the pieces of the moved shapes as they are now.
+    pub fn transform(
+        &mut self,
+        ids: &[EntityId],
+        delta: DVec2,
+        angle: f64,
+        pivot: DVec2,
+    ) -> Result<Vec<EntityId>, SketchError> {
+        let ids = self.whole_shapes(ids);
+        if ids.is_empty() {
+            return Err(SketchError::NoSuchEntity);
+        }
+        let (sn, cs) = angle.sin_cos();
+        let map = |p: DVec2| {
+            let d = p - pivot;
+            pivot + DVec2::new(d.x * cs - d.y * sn, d.x * sn + d.y * cs) + delta
+        };
+        let quarter = (angle / std::f64::consts::FRAC_PI_2).round();
+        let square = (angle - quarter * std::f64::consts::FRAC_PI_2).abs() < 1e-12;
+        let mut new_list = Vec::new();
+        let mut out = Vec::new();
+        for id in &ids {
+            let e = *self.entity(*id).ok_or(SketchError::NoSuchEntity)?;
+            let moved: Vec<Entity> = match e {
+                Entity::Line { a, b } => vec![Entity::Line { a: map(a), b: map(b) }],
+                Entity::Axis { a, b } => vec![Entity::Axis { a: map(a), b: map(b) }],
+                Entity::Rect { a, b } if square => vec![Entity::Rect { a: map(a), b: map(b) }],
+                Entity::Rect { a, b } => {
+                    let c = Entity::rect_corners(a, b).map(map);
+                    (0..4)
+                        .map(|k| Entity::Line {
+                            a: c[k],
+                            b: c[(k + 1) % 4],
+                        })
+                        .collect()
+                }
+                Entity::Circle { center, radius } => vec![Entity::Circle {
+                    center: map(center),
+                    radius,
+                }],
+                Entity::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => vec![Entity::Arc {
+                    center: map(center),
+                    radius,
+                    start: start + angle,
+                    sweep,
+                }],
+            };
+            for m in &moved {
+                m.validate()?;
+            }
+            new_list.push((*id, moved));
+        }
+        for (id, moved) in new_list {
+            if moved.len() == 1 {
+                self.replace(id, moved[0])?;
+                out.push(id);
+            } else {
+                out.extend(self.replace_with(id, moved.clone())?);
+                let pieces = &out[out.len() - moved.len()..];
+                if !self.is_grouped(pieces[0]) {
+                    let p = pieces.to_vec();
+                    self.group(&p);
+                }
+            }
+        }
+        Ok(self.in_order(&out))
     }
 
     /// Closed regions formed by the curves (open chains are ignored).

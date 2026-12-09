@@ -274,10 +274,13 @@ impl App {
                             Some(sm) => &mut sm.offset_text,
                             None => &mut scratch,
                         };
-                        let r = ui.add(egui::TextEdit::singleline(text).desired_width(46.0));
+                        let r = ui.add(egui::TextEdit::singleline(text).desired_width(52.0));
                         if r.changed() || r.lost_focus() {
                             dirty = true;
                         }
+                        // while the field has the keyboard the arrow of the plane is in the view, with the live distance (D169)
+                        self.offset_focused = r.has_focus();
+                        self.probe_widget("sketch_offset", r.rect);
                     }
                     if dirty {
                         if let Some(sm) = &mut self.sk {
@@ -390,6 +393,7 @@ impl App {
                         item.key,
                     )
                 };
+                self.probe_widget(&format!("tb_{}", item.id), r.rect);
                 if r.clicked() {
                     clicked = Some(item.act);
                 }

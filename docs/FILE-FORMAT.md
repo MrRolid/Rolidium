@@ -63,9 +63,13 @@ geometry itself is never affected.
     { "type": "circle", "center": [x,y], "radius": r },
     { "type": "axis",   "a": [x,y], "b": [x,y] },      // an auxiliary axis (added after 0.2.1): the line through a and b, no region, no profile
     { "type": "arc", "center": [x,y], "radius": r, "start": a0, "sweep": da }   // radians, sweep > 0 counter-clockwise
-  ]
+  ],
+  "smooth": [3, 4, 5],                  // optional: the places in `entities` of the pieces of smooth curves (one face of a body, D160)
+  "groups": [[3, 4, 5], [6, 7]]         // the places in `entities` of the pieces that are one shape (an ellipse, a profile, an offset outline, D168)
 }
 ```
+
+A file without `groups` (made before D168) gets them when it is opened: every run of smooth arcs that continue each other end to end is one shape. The geometry is not changed.
 
 ## Unknown content
 

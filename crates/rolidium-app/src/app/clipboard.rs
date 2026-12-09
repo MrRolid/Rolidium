@@ -11,12 +11,23 @@ use rolidium_doc::BodyCopy;
 /// clipboard of the program).
 pub(super) const CLIP_TEXT: &str = "Rolidium: ";
 
-/// What Ctrl+C took.
+/// What Ctrl+C took: bodies, or shapes of a sketch (one clipboard for both: Ctrl+V puts in what was copied last, D168).
 #[derive(Clone)]
 pub(super) struct Clip {
     pub copies: Vec<BodyCopy>,
     /// The bodies were a whole group: its name (the copies form a group of their own).
     pub group: Option<String>,
+    pub shapes: Option<ShapeClip>,
+}
+
+/// Shapes of a sketch in the clipboard, with the plane they came from.
+#[derive(Clone)]
+pub(super) struct ShapeClip {
+    pub shapes: Vec<rolidium_doc::rolidium_sketch::ShapeCopy>,
+    pub plane: PlaneDef,
+    pub body: Option<BodyId>,
+    /// A whole sketch was copied: its name.
+    pub sketch_name: Option<String>,
 }
 
 impl App {
@@ -39,11 +50,16 @@ impl App {
         (!copies.is_empty()).then(|| Clip {
             copies,
             group: self.whole_group(ids),
+            shapes: None,
         })
     }
 
     /// Ctrl+C: the marked bodies go into the clipboard of the program.
     pub(super) fn copy_marked(&mut self, ctx: &egui::Context) {
+        // selected shapes of a sketch (or a sketch chosen in the tree) go first
+        if self.copy_shapes_marked(ctx) {
+            return;
+        }
         let ids = self.marked_bodies();
         let Some(clip) = self.clip_of(&ids) else {
             self.set_status("Select the bodies to copy first", true);
@@ -69,16 +85,22 @@ impl App {
     pub(super) fn paste_clip(&mut self) {
         let Some(clip) = self.clip.clone() else {
             self.set_status(
-                "There is no copied body to paste (Ctrl+C on a marked body first)",
+                "There is nothing copied to paste (Ctrl+C on marked bodies or shapes first)",
                 true,
             );
             return;
         };
+        if let Some(sc) = clip.shapes {
+            return self.paste_shape_clip(sc);
+        }
         self.add_copies(clip);
     }
 
     /// Ctrl+D, "Duplicate": copies of the marked bodies (or of `only`) in one step.
     pub(super) fn duplicate(&mut self, only: Option<BodyId>) {
+        if only.is_none() && self.duplicate_shapes() {
+            return;
+        }
         let marked = self.marked_bodies();
         let ids = match only {
             // the body under the menu, with the others that are marked when it is one of them

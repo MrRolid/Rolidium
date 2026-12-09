@@ -14,6 +14,14 @@ pub struct PlaneMove {
     pub typed: String,
     /// "Up to": the next click names the target.
     pub waiting_target: bool,
+    /// Started by a drag of the arrow that a sketch always shows (D169): the view does not turn.
+    pub quiet: bool,
+}
+
+impl PlaneMove {
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
 }
 
 const ARROW_PX: f32 = 110.0;
@@ -26,6 +34,7 @@ impl App {
             drag: None,
             typed: String::new(),
             waiting_target: false,
+            quiet: false,
         });
         // the view turns smoothly into the isometric one, so that the arrow and the shift of the plane can be seen
         // (a click or a drag interrupts the turn, as everywhere)
@@ -49,7 +58,7 @@ impl App {
 
     /// After the move (confirmed or cancelled) the view turns back square to the sketch plane.
     fn turn_back_to_plane(&mut self) {
-        if !self.settings.auto_turn_view {
+        if !self.settings.auto_turn_view || self.plane_move.as_ref().is_some_and(|p| p.quiet) {
             return;
         }
         if let Some(sm) = &self.sk {
@@ -60,7 +69,9 @@ impl App {
 
     pub(super) fn cancel_plane_move(&mut self) {
         if let Some(pm) = self.plane_move.take() {
-            self.turn_back_to_plane();
+            if !pm.quiet {
+                self.turn_back_to_plane();
+            }
             if let Some(sm) = &mut self.sk {
                 sm.set_offset(pm.start);
                 sm.offset_text = fmt_num(pm.start);
@@ -71,7 +82,9 @@ impl App {
 
     pub(super) fn finish_plane_move(&mut self) {
         let Some(pm) = self.plane_move.take() else { return };
-        self.turn_back_to_plane();
+        if !pm.quiet {
+            self.turn_back_to_plane();
+        }
         let typed = parse_num(&pm.typed);
         if let Some(sm) = &mut self.sk {
             if let Some(v) = typed {
@@ -178,12 +191,90 @@ impl App {
         }
     }
 
+    /// The arrow is there to be dragged whenever a sketch is open and no shape is being drawn with a drawing tool (D169).
+    pub(super) fn plane_arrow_ready(&self) -> bool {
+        self.plane_move.is_none()
+            && !self.helpers_hidden()
+            && self
+                .sk
+                .as_ref()
+                .is_some_and(|sm| sm.drawing.is_none() && (sm.tool == SkTool::None || self.offset_focused))
+            && !self.shapes.on
+            && self.shapes_move.is_none()
+            && self.shape_drag.is_none()
+    }
+
+    /// A drag that starts on the arrow of the plane moves the plane (the view stays as it is). `true`: it started.
+    pub(super) fn plane_arrow_begin(
+        &mut self,
+        resp: &egui::Response,
+        pointer: Option<Pos2>,
+        rect: Rect,
+    ) -> bool {
+        if !self.plane_arrow_ready() || !resp.drag_started_by(PointerButton::Primary) {
+            return false;
+        }
+        let (Some(press), Some((a, b))) = (
+            resp.ctx.input(|i| i.pointer.press_origin()),
+            self.plane_arrow(rect),
+        ) else {
+            return false;
+        };
+        let ab = b - a;
+        let t = ((press - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+        if (press - (a + ab * t)).length() > 12.0 || t < 0.15 {
+            return false;
+        }
+        let start = self.sk.as_ref().map_or(0.0, |s| s.offset);
+        self.plane_move = Some(PlaneMove {
+            start,
+            drag: None,
+            typed: String::new(),
+            waiting_target: false,
+            quiet: true,
+        });
+        self.plane_move_input(resp, pointer, rect);
+        true
+    }
+
     /// The arrow, its distance label and the hint, drawn over the viewport.
     pub(super) fn plane_move_paint(&self, ui: &egui::Ui, rect: Rect) {
+        if self.plane_move.is_none() && self.plane_arrow_ready() {
+            // the arrow that is always there in a sketch, quieter, with the distance of the plane from its base
+            let Some((a, b)) = self.plane_arrow(rect) else {
+                return;
+            };
+            // an arrow that points at the eye (the view square to the plane) cannot be dragged: the button Move sketch plane turns the view
+            if (b - a).length() < 24.0 {
+                return;
+            }
+            let painter = ui.painter().with_clip_rect(rect);
+            let col = crate::theme::rgb(255, 200, 80).gamma_multiply(0.8);
+            painter.line_segment([a, b], Stroke::new(3.0, col));
+            let dir = (b - a).normalized();
+            let n = Vec2::new(-dir.y, dir.x);
+            painter.add(egui::Shape::convex_polygon(
+                vec![b + dir * 11.0, b - dir * 3.0 + n * 7.0, b - dir * 3.0 - n * 7.0],
+                col,
+                Stroke::NONE,
+            ));
+            self.probe_widget("plane_arrow", Rect::from_two_pos(a, b).expand(4.0));
+            let off = self.sk.as_ref().map_or(0.0, |s| s.offset);
+            crate::viewlabel::text(
+                &painter,
+                b + Vec2::new(14.0, -10.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!("{} mm", fmt_signed(off)),
+                egui::FontId::proportional(14.0),
+                col,
+            );
+            return;
+        }
         let Some(pm) = &self.plane_move else { return };
         let Some((a, b)) = self.plane_arrow(rect) else {
             return;
         };
+        self.probe_widget("plane_arrow", Rect::from_two_pos(a, b).expand(4.0));
         let painter = ui.painter().with_clip_rect(rect);
         let col = crate::theme::rgb(255, 200, 80);
         painter.line_segment([a, b], Stroke::new(4.0, col));

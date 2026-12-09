@@ -6,7 +6,8 @@
 {
   "latest": "0.4.2",
   "released": "2026-11-20",
-  "prerelease": "0.5.0-rc.2"
+  "prerelease": "0.5.0-rc.2",
+  "prerelease_released": "2026-12-08"
 }
 ```
 
@@ -15,6 +16,7 @@
 | `latest` | yes | The newest **release**: numbers and dots only (`0.4.2`, two to four numbers). |
 | `released` | no | The date of that release: at most 32 characters of digits, letters and `-:. `. |
 | `prerelease` | no | The newest **release candidate** (`0.5.0-rc.2`). Leave it out, or set it to `null`, when there is none or when it is older than `latest`. |
+| `prerelease_released` | no | The date of that release candidate, in the form of `released`. The server sends it; the program does not need it and does not read it (as every other field, it is ignored). |
 
 Every other field is ignored. A version is ordered as `0.5.0-dev.n < 0.5.0-rc.1-dev.n < 0.5.0-rc.1 < 0.5.0-rc.2-dev.n < 0.5.0-rc.2 < 0.5.0`.
 

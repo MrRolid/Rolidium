@@ -1185,6 +1185,39 @@ The curve is made of circular arcs that meet with the same tangent at every poin
         "sketch xy\nellipse rx 30 ry 12\noffset distance -2",
     ),
     c(
+        "move-shapes",
+        "move_shapes",
+        "Move and turn shapes of a sketch, or put in moved and turned copies of them (`copy`). A shape of several pieces (an ellipse, a superellipse, a wing profile, a profile from a file, a spline, an offset outline) is ONE shape; `shapes` are the numbers of the shapes as `shapes` of a sketch in describe_model lists them (without: all the shapes). \
+Every point goes to pivot + turn(angle) (point - pivot) + (dx, dy), in the coordinates of the sketch; `pivot` is the middle of the box round the chosen shapes unless given. The regions of the sketch are found again; bodies already made from the sketch stay as they are. One step of Undo.",
+        &[
+            p("sketch", Kind::Int, "The number of the sketch (describe_model); without: the current sketch").opt().word("sketch").range(1.0, 100000.0),
+            p("shapes", Kind::Nums, "The numbers of the shapes in the sketch (without: all)").opt().word("shapes").items(1, 10000),
+            p("dx", Kind::Num, "Move along the x axis of the sketch").unit("mm").opt().word("dx").range(COORD.0, COORD.1),
+            p("dy", Kind::Num, "Move along the y axis of the sketch").unit("mm").opt().word("dy").range(COORD.0, COORD.1),
+            p("angle", Kind::Num, "Turn about the pivot, counter-clockwise").unit("deg").opt().word("angle").range(-3600.0, 3600.0),
+            p("pivot", Kind::Nums, "The point the shapes turn about, x y (sketch coordinates)").opt().word("pivot").items(2, 2),
+            p("copy", Kind::Flag, "Put in copies (the shapes stay where they are)").opt().word("copy"),
+        ],
+        true,
+        "sketch xy\nellipse rx 30 ry 12\nrect 50 -5 70 5\nmove-shapes shapes 1 dx 10 dy 5 angle 30\nmove-shapes shapes 2 dx 0 dy 30 copy",
+    ),
+    c(
+        "copy-sketch",
+        "copy_sketch",
+        "Copy a whole sketch (all its shapes, each shape of several pieces as one) into a new sketch: on its own plane, or with `here` on the plane chosen by the last start_sketch (a base plane or a flat face). \
+`dx`, `dy`, `angle` and `pivot` move and turn the copy in the coordinates of the sketch. The copy is the current sketch afterwards. One step of Undo.",
+        &[
+            p("sketch", Kind::Int, "The number of the sketch to copy (describe_model); without: the current sketch").opt().word("sketch").range(1.0, 100000.0),
+            p("here", Kind::Flag, "Onto the plane of the last start_sketch instead of the plane of the sketch").opt().word("here"),
+            p("dx", Kind::Num, "Move along the x axis of the sketch").unit("mm").opt().word("dx").range(COORD.0, COORD.1),
+            p("dy", Kind::Num, "Move along the y axis of the sketch").unit("mm").opt().word("dy").range(COORD.0, COORD.1),
+            p("angle", Kind::Num, "Turn about the pivot, counter-clockwise").unit("deg").opt().word("angle").range(-3600.0, 3600.0),
+            p("pivot", Kind::Nums, "The point the copy turns about, x y (sketch coordinates)").opt().word("pivot").items(2, 2),
+        ],
+        true,
+        "sketch xy\nellipse rx 30 ry 12\nsketch xy 20\ncopy-sketch sketch 1 here dx 5",
+    ),
+    c(
         "offset-body",
         "offset_body",
         "The offset of a body: a new body that is larger (positive `distance`) or smaller (negative) by the same distance all round, every face moved along its normal. Edges that open are rounded (the true offset); with `sharp` the moved faces meet in an edge again. The body itself stays unless `replace` is given. Uses: the allowance for machining, a mould round a part, the clearance of a part that has to fit into another (cut the offset out of the other body with combine_bodies).",

@@ -679,6 +679,10 @@ pub(crate) mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
+        // the fields of the move of shapes (D168): their names are passed to a helper
+        "Turn about X",
+        "Turn about Y",
+        "A field does not hold a number",
         // the export of the field of a result: the titles of its file dialog and what its writer says
         "There is no result to export", "Export results", "Results (*.vtk, *.csv)", "This result has no field to export (only its numbers were kept): calculate again", "The field of a result is written as .csv (a row for every node) or as .vtk (an unstructured grid): give the name such an end",
         // the Shapes tool of the sketch: the labels of its kinds and fields, the titles of its file dialog

@@ -27,6 +27,7 @@ use std::time::Instant;
 
 mod analysis_ui;
 mod analysis_view;
+mod axislabels;
 mod bench;
 mod bodydims;
 mod boxselect;
@@ -60,8 +61,10 @@ mod pickcache;
 mod planeat;
 mod planemove;
 mod planepick;
+mod planesection;
 mod probe;
 mod properties;
+mod pullarrow;
 mod quicksketch;
 mod record;
 mod remesh;
@@ -70,8 +73,10 @@ mod revolve;
 mod roundpull;
 mod selftest;
 mod shapedrag;
+mod shapemove;
 mod shapetool;
 mod shelltool;
+mod sketchcopy;
 mod snap;
 mod sources;
 mod splinetool;
@@ -429,6 +434,12 @@ pub struct App {
     sync_pick: Option<u32>,
     /// A shape of a sketch that is being dragged.
     shape_drag: Option<shapedrag::ShapeDrag>,
+    /// A drag of whole shapes (a shape of several pieces, several selected shapes: D168).
+    shapes_move: Option<shapemove::ShapesMove>,
+    /// The fields of the tool Move in a sketch (M).
+    sk_move: shapemove::SketchMoveUi,
+    /// What the menu of a sketch in the tree asked for (copy, duplicate, paste), done after the tree is drawn.
+    sketch_clip_req: Option<(sketchcopy::SketchClipAct, SketchId)>,
     /// A hole that was moved and is to be selected again when the move is done.
     reselect: Option<edgeedit::HoleTarget>,
     /// Where the button went down in the sketch mode, and whether that placed the first point of a shape.
@@ -501,6 +512,10 @@ pub struct App {
     select_holes: Option<(BodyId, f64)>,
     sel_order: Vec<rolidium_doc::LoftRef>,
     plane_move: Option<planemove::PlaneMove>,
+    /// The sketch plane in the view: its surface and its cut through the bodies (D169).
+    plane_section: planesection::PlaneSection,
+    /// The field Offset of the sketch plane has the keyboard (the arrow of the plane is shown).
+    offset_focused: bool,
     /// The tool Sketch plane (key N).
     plane_at: Option<planeat::PlaneAt>,
     docks: dock::Docks,
@@ -770,6 +785,9 @@ impl App {
             click_total: 0,
             sync_pick: None,
             shape_drag: None,
+            shapes_move: None,
+            sk_move: Default::default(),
+            sketch_clip_req: None,
             reselect: None,
             sk_press: None,
             sk_press_right: None,
@@ -822,6 +840,8 @@ impl App {
             select_holes: None,
             sel_order: Vec::new(),
             plane_move: None,
+            plane_section: Default::default(),
+            offset_focused: false,
             plane_at: None,
             docks: Default::default(),
             loft: Default::default(),
@@ -1795,13 +1815,17 @@ impl App {
         for (b, e) in &self.edge_sel {
             sel_lines.extend(obj_lines(self, Obj::Edge(*b, *e)));
         }
-        if let Some((s, e)) = self.entity_sel {
-            sel_lines.extend(obj_lines(self, Obj::Entity(s, e)));
-        }
-        for (s, e) in &self.entity_multi {
-            if Some((*s, *e)) != self.entity_sel {
-                sel_lines.extend(obj_lines(self, Obj::Entity(*s, *e)));
+        // the selected shapes, each whole (all the pieces of an ellipse light up: D168)
+        let mut lit: Vec<(SketchId, EntityId)> = Vec::new();
+        for (s, e) in self.entity_sel.iter().chain(self.entity_multi.iter()) {
+            for p in self.doc.sketch(*s).map_or(vec![*e], |k| k.sketch.shape_of(*e)) {
+                if !lit.contains(&(*s, p)) {
+                    lit.push((*s, p));
+                }
             }
+        }
+        for (s, e) in lit {
+            sel_lines.extend(obj_lines(self, Obj::Entity(s, e)));
         }
         // Edges that would be rounded or chamfered too because they continue a selected one tangentially.
         let mut extra: Vec<Vec3> = Vec::new();
@@ -1859,6 +1883,8 @@ impl App {
         layers.extend(self.text_layers());
         layers.extend(self.hole_drag_layers());
         layers.extend(self.shape_drag_layers());
+        layers.extend(self.shapes_move_layers());
+        layers.extend(self.plane_section_layers());
         layers.extend(self.loft_layers());
         layers.extend(self.curve_layers());
         layers.extend(self.analysis_layers());
@@ -2773,13 +2799,16 @@ impl App {
                 all.push(x);
             }
         }
-        if let Some(i) = all.iter().position(|x| *x == (s, e)) {
-            all.remove(i);
+        // the whole shape goes in or out (a piece of an ellipse is the ellipse: D168)
+        let shape = self.doc.sketch(s).map_or(vec![e], |k| k.sketch.shape_of(e));
+        if all.contains(&(s, e)) {
+            all.retain(|(ks, ke)| !(*ks == s && shape.contains(ke)));
         } else {
-            all.push((s, e));
+            all.extend(shape.iter().map(|p| (s, *p)));
         }
         self.entity_sel = all.last().copied();
         self.entity_multi = all;
+        self.whole_shapes_selected();
     }
 
     fn leave_sketch(&mut self) {
@@ -2978,6 +3007,30 @@ impl App {
         for (a, b) in &sm.outline {
             seg(*a, *b, &mut v);
         }
+        // the cut of the plane through the bodies (D169)
+        for e in &self.plane_section.exact {
+            match *e {
+                Entity::Line { a, b } => seg(a, b, &mut v),
+                Entity::Circle { center, radius } => v.push(crate::snapcurves::Curve::Arc {
+                    c: center,
+                    r: radius,
+                    start: 0.0,
+                    sweep: std::f64::consts::TAU,
+                }),
+                Entity::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => v.push(crate::snapcurves::Curve::Arc {
+                    c: center,
+                    r: radius,
+                    start,
+                    sweep,
+                }),
+                _ => {}
+            }
+        }
         v
     }
 
@@ -2996,6 +3049,10 @@ impl App {
                     }
                 }
             }
+        }
+        // the ends, middles and centres of the cut of the plane through the bodies (D169)
+        for e in &self.plane_section.exact {
+            v.extend(e.snap_points());
         }
         v
     }
@@ -3209,6 +3266,16 @@ impl App {
         if modifiers.command {
             return;
         }
+        // the arrow keys move the selected shapes of a sketch by a step of the grid (also outside the sketch mode, D168)
+        if self.sk.is_none()
+            && matches!(
+                key,
+                Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
+            )
+            && self.shapes_arrow_key(key, rect)
+        {
+            return;
+        }
         if self.tool == Tool::Pattern && self.link_ui.pick == Some(linktool::LinkPick::Point) {
             match key {
                 Key::Enter if self.confirm_second_typed() => return,
@@ -3223,6 +3290,10 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        if self.shapes_move.is_some() && key == Key::Escape {
+            self.shapes_move_cancel();
+            return;
         }
         if self.shape_drag.is_some() {
             match key {
@@ -3315,6 +3386,11 @@ impl App {
                 Key::W => self.toggle_spline(),
                 // E: the shapes by a formula (ellipse, superellipse, wing profile, offset); E is Measure outside a sketch
                 Key::E => self.toggle_shapes(),
+                // M: the selected shapes moved and turned by numbers (D168)
+                Key::M => self.toggle_sketch_move(),
+                Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown => {
+                    self.shapes_arrow_key(key, rect);
+                }
                 Key::L => self.sk.as_mut().unwrap().set_tool(SkTool::Line),
                 Key::R => self.sk.as_mut().unwrap().set_tool(SkTool::Rect),
                 Key::C => self.sk.as_mut().unwrap().set_tool(SkTool::Circle),
@@ -3450,6 +3526,10 @@ impl App {
             }
             Key::S => self.tool = Tool::Select,
             Key::P => self.tool = Tool::Pull,
+            // M on selected shapes of a sketch (and no marked body): the fields of their move (D168); else the tool Move of bodies
+            Key::M if self.selected_shapes().is_some() && self.marked_bodies().is_empty() => {
+                self.toggle_sketch_move()
+            }
             Key::M => self.tool = Tool::Move,
             Key::I => self.tool = Tool::Combine,
             Key::T => self.activate_link_tool(linktool::LinkMode::Linear),
@@ -3614,6 +3694,11 @@ impl App {
                         "Deleted (Ctrl+Z brings it back)",
                     ));
                 }
+                let shape = self
+                    .doc
+                    .sketch(sketch)
+                    .map_or(vec![entity], |k| k.sketch.shape_of(entity));
+                self.shape_menu_items(ui, sketch, shape);
             }
             CtxTarget::Region(sketch, region) => {
                 if ui.button(tr("Delete")).clicked() {
@@ -3628,6 +3713,8 @@ impl App {
                         "Deleted (Ctrl+Z brings it back)",
                     ));
                 }
+                let shapes = self.region_shapes(sketch, region);
+                self.shape_menu_items(ui, sketch, shapes);
             }
             CtxTarget::Body(body) => {
                 if ui.button(tr("Delete body")).clicked() {
@@ -4262,6 +4349,7 @@ impl App {
             self.hover_id = ID_NONE;
         }
 
+        self.plane_section_update();
         let grid = self.sk.as_ref().map(|sm| GridPlane {
             origin: sm.plane.origin.as_vec3(),
             u: sm.plane.x_dir.as_vec3(),
@@ -4436,10 +4524,12 @@ impl App {
         if self.helpers_hidden() {
             return;
         }
+        self.paint_axis_labels(ui, rect);
         self.paint_sketch_overlay(ui, rect);
         self.box_select_paint(ui);
         self.hole_drag_paint(ui, rect);
         self.shape_drag_paint(ui, rect);
+        self.shapes_move_paint(ui, rect);
         self.second_paint(ui, rect);
         if matches!(self.tool, Tool::Pattern | Tool::Mirror) {
             self.link_cursor_paint(ui, rect);
@@ -4450,6 +4540,7 @@ impl App {
         self.spline_paint(ui, rect);
         self.shapes_paint(ui, rect);
         self.plane_move_paint(ui, rect);
+        self.pull_arrow_paint(ui, rect);
         self.plane_at_paint(ui, rect);
         self.paint_curve_ends(ui, rect);
         self.move_paint(ui, rect);
@@ -4501,6 +4592,8 @@ impl App {
                     app.clear_selection();
                     app.body_sel = Some(b);
                 }
+                // Ctrl or Shift adds a shape of a sketch to the selected ones, or takes it out (D168)
+                (Some(Obj::Entity(s, e)), _, _) if add => app.toggle_entity(s, e),
                 (Some(Obj::Entity(s, e)), _, _) => app.pick_entity(s, e),
                 (Some(Obj::Curve(c)), _, _) => {
                     app.clear_selection();
@@ -4593,6 +4686,10 @@ impl App {
         ) && self.hover_body.take().is_some()
         {
             self.layers_changed = true;
+        }
+        // the arrow of a selected flat face or region: a drag on it pulls (D169)
+        if self.pull_arrow_begin(resp, rect) {
+            return;
         }
         match self.tool {
             Tool::Combine => self.combine_input(resp),
@@ -4749,6 +4846,10 @@ impl App {
         }
         if self.plane_move.is_some() {
             self.plane_move_input(resp, pointer, rect);
+            return;
+        }
+        // the arrow of the plane that a sketch always shows (D169)
+        if self.plane_arrow_begin(resp, pointer, rect) {
             return;
         }
         if self.line3_active() {
@@ -6433,7 +6534,7 @@ impl eframe::App for App {
                                                     "{}  ({} shapes, {} regions, {})",
                                                     &[
                                                         s.name.clone(),
-                                                        s.sketch.entities().len().to_string(),
+                                                        s.sketch.shape_count().to_string(),
                                                         n.to_string(),
                                                         on,
                                                     ],
@@ -6447,6 +6548,7 @@ impl eframe::App for App {
                                                 };
                                                 let r =
                                                     ui.selectable_label(self.sketch_sel == Some(s.id), text);
+                                                self.probe_widget(&format!("tree_sketch_{}", s.id), r.rect);
                                                 if r.clicked() {
                                                     clicked = Some(s.id);
                                                 }
@@ -6457,6 +6559,20 @@ impl eframe::App for App {
                                                             "Deleted (Ctrl+Z brings it back)",
                                                         ));
                                                         ui.close();
+                                                    }
+                                                    // copies of the whole sketch (D168): on its plane, or pasted onto another one
+                                                    for (label, act, probe) in [
+                                                        ("Copy", sketchcopy::SketchClipAct::Copy, "tree_sketch_copy"),
+                                                        ("Duplicate", sketchcopy::SketchClipAct::Duplicate, "tree_sketch_duplicate"),
+                                                        ("Paste", sketchcopy::SketchClipAct::Paste, "tree_sketch_paste"),
+                                                    ] {
+                                                        let enabled = act != sketchcopy::SketchClipAct::Paste || self.clip.is_some();
+                                                        let r = ui.add_enabled(enabled, egui::Button::new(tr(label)));
+                                                        self.probe_widget(probe, r.rect);
+                                                        if r.clicked() {
+                                                            self.sketch_clip_req = Some((act, s.id));
+                                                            ui.close();
+                                                        }
                                                     }
                                                     if ui
                                                         .button(tr(if s.visible { "Hide" } else { "Show" }))
@@ -6563,6 +6679,10 @@ impl eframe::App for App {
                                 }
                                 if let Some((cmd, text)) = tree_cmd {
                                     self.run_doc_command(cmd, text);
+                                }
+                                if let Some((act, s)) = self.sketch_clip_req.take() {
+                                    let ctx = ui.ctx().clone();
+                                    self.sketch_clip_act(&ctx, act, s);
                                 }
                                 ui.separator();
                                 ui.label(egui::RichText::new(tr("Selection")).strong());
@@ -6749,6 +6869,7 @@ impl eframe::App for App {
         self.hole_panel(&ctx, vr);
         self.spline_panel(&ctx, vr);
         self.shapes_panel(&ctx, vr);
+        self.sketch_move_panel(&ctx, vr);
         prof!("busy_overlay", self.busy_overlay(&ctx, vr));
         self.crash_offer_window(&ctx);
         self.live_overlay(&ctx, vr);

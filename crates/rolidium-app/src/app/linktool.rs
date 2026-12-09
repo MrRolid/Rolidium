@@ -3094,7 +3094,16 @@ impl App {
         let mut close = false;
         let title = if mirror { tr("Mirror") } else { tr("Pattern") };
         let have = all || !chosen.is_empty();
-        let n_chosen = chosen.len();
+        // a shape of several pieces counts once (D168)
+        let n_chosen = match self
+            .sk
+            .as_ref()
+            .and_then(|m| m.sketch)
+            .and_then(|id| self.doc.sketch(id))
+        {
+            Some(sk) => sk.sketch.copy_shapes(&chosen).len(),
+            None => chosen.len(),
+        };
         let probe_w: std::cell::RefCell<Vec<(&'static str, Rect)>> = std::cell::RefCell::new(Vec::new());
         docks.panel(
             ctx,

@@ -192,7 +192,25 @@ impl App {
                         sm.plane = self.doc.sketch(id).map_or(sm.plane, |s| s.plane);
                     }
                 }
-                if self.add_entities_as(es, smooth) {
+                // the offset outline is one shape (D168)
+                let shapes = vec![rolidium_doc::rolidium_sketch::ShapeCopy {
+                    smooth: vec![smooth; es.len()],
+                    pieces: es,
+                }];
+                let ok = match self.doc.apply(Command::AddShapes {
+                    target: SketchTarget::Existing(id),
+                    shapes,
+                }) {
+                    Ok(_) => {
+                        self.layers_changed = true;
+                        true
+                    }
+                    Err(e) => {
+                        self.shapes.error = Some(e.to_string());
+                        false
+                    }
+                };
+                if ok {
                     self.shapes.error = None;
                     self.regions_rev = u64::MAX;
                     self.set_status("The offset is made", false);
@@ -286,7 +304,9 @@ impl App {
                 });
                 let field = |ui: &mut egui::Ui, label: &str, text: &mut String, unit: &str, name: &'static str| {
                     ui.label(tr(label));
-                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(64.0));
+                    // the four digits of a wing profile (and a sign and decimals of the sizes) fit with room to spare
+                    let width = if name == "shape_code" { 110.0 } else { 72.0 };
+                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(width).clip_text(false));
                     probe_w.borrow_mut().push((name, r.rect));
                     ui.label(unit);
                     ui.end_row();

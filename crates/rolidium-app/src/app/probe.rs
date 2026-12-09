@@ -163,7 +163,12 @@ impl App {
                 json!({
                     "id": s.id,
                     "name": s.name,
-                    "shapes": s.sketch.entities().len(),
+                    "shapes": s.sketch.shape_count(),
+                    "pieces": s.sketch.entities().len(),
+                    "middles": s.sketch.shapes().iter().map(|ids| {
+                        let m = rolidium_cli::shapes_cmd::middle_of(&s.sketch, ids);
+                        [round3(m.x), round3(m.y)]
+                    }).collect::<Vec<_>>(),
                     "axes": s.sketch.entities().iter().filter(|(_, e)| e.is_axis()).count(),
                     "regions": s.sketch.regions().len(),
                 })
@@ -200,6 +205,9 @@ impl App {
             "hole": self.hole_probe(),
             "spline": self.spline_probe(),
             "shape_tool": self.shapes_probe(),
+            "shapes_move": self.shapes_move_probe(),
+            "clip": self.clip.as_ref().map(|c| json!({"bodies": c.copies.len(), "shapes": c.shapes.as_ref().map(|s| s.shapes.len()), "sketch": c.shapes.as_ref().and_then(|s| s.sketch_name.clone())})),
+            "plane_section": self.plane_section_probe(),
             "hover_obj": self.hover_obj.map(|o| format!("{o:?}")),
             "link_pick": format!("{:?}", self.link_ui.pick),
             "multi_hint": self.multi_hint(),

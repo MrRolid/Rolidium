@@ -321,12 +321,40 @@ pub fn describe(
                 "number": i + 1,
                 "name": s.name,
                 "current": current,
-                "shapes": s.sketch.entities().len(),
+                "shapes": s.sketch.shape_count(),
             });
             if short && !current {
                 o["regions"] = json!(regions.len());
                 return o;
             }
+            // the shapes by their numbers (move_shapes takes them); a shape of several pieces is one (D168)
+            o["shape_list"] = Value::Array(
+                s.sketch
+                    .shapes()
+                    .iter()
+                    .enumerate()
+                    .map(|(k, ids)| {
+                        let kind = match ids[..] {
+                            [one] => match s.sketch.entity(one) {
+                                Some(rolidium_doc::rolidium_sketch::Entity::Line { .. }) => "line",
+                                Some(rolidium_doc::rolidium_sketch::Entity::Rect { .. }) => "rectangle",
+                                Some(rolidium_doc::rolidium_sketch::Entity::Circle { .. }) => "circle",
+                                Some(rolidium_doc::rolidium_sketch::Entity::Arc { .. }) => "arc",
+                                Some(rolidium_doc::rolidium_sketch::Entity::Axis { .. }) => "axis",
+                                None => "?",
+                            },
+                            _ if ids.iter().any(|i| s.sketch.is_smooth(*i)) => "curve",
+                            _ => "outline",
+                        };
+                        let c = crate::shapes_cmd::middle_of(&s.sketch, ids);
+                        let mut o = json!({"shape": k + 1, "kind": kind, "middle": [round(c.x), round(c.y)]});
+                        if ids.len() > 1 {
+                            o["pieces"] = json!(ids.len());
+                        }
+                        o
+                    })
+                    .collect(),
+            );
             o["plane"] = json!({"origin": r3(s.plane.origin), "normal": r3(s.plane.normal), "x_dir": r3(s.plane.x_dir)});
             o["regions"] = Value::Array(
                 regions

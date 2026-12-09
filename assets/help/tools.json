@@ -6,7 +6,9 @@
     "text": "Click a face, an edge, a sketch shape or a sketch region to select it. Ctrl+click adds to the selection. The object under the cursor is highlighted.",
     "tips": [
       "Click empty space to clear the selection.",
-      "A small panel appears next to the selection: sizes of holes, pins, rounds and sketch shapes, and Move by for flat faces."
+      "A small panel appears next to the selection: sizes of holes, pins, rounds and sketch shapes, and Move by for flat faces.",
+      "A shape of several pieces (an ellipse, a wing profile, an offset outline) is selected, moved, copied and deleted as one shape. Drag a selected shape to move it (several selected shapes move together); it snaps to the grid and to the points of other shapes. The arrow keys move the selection by one grid step; M opens dX, dY and an angle about a point.",
+      "Ctrl+C, Ctrl+V and Ctrl+D copy, paste and duplicate the selected shapes; the pasted shapes are selected and can be dragged at once. A sketch chosen in the tree is copied whole and pasted onto a marked flat face or onto the plane of another sketch. The clipboard is one for bodies and shapes: the last thing copied is pasted."
     ],
     "illustration": "select.svg",
     "animation": null
@@ -19,7 +21,8 @@
     "tips": [
       "The distance snaps to other faces and vertices (also of other bodies) and otherwise to the grid. Hold Shift while dragging to turn snapping off.",
       "U (Up to) pulls the selected face to a face, edge, vertex or point you click.",
-      "The panel's Mode forces Add or Cut whichever way you pull."
+      "The panel's Mode forces Add or Cut whichever way you pull.",
+      "A selected flat face or sketch region shows an arrow from its middle in the direction of the pull: drag the arrow to pull."
     ],
     "illustration": "pull.svg",
     "animation": null
@@ -503,7 +506,8 @@
     "text": "Shows an arrow on the sketch plane. Drag it to move the plane (steps of the grid; Shift: free), or type a distance and press Enter, or press U and click a vertex or a face to bring the plane there. If the sketch already has shapes, a new sketch is started on the moved plane and the old one stays.",
     "tips": [
       "The Offset field next to this button shows the current distance and can be typed into.",
-      "It is not available while a shape is being drawn: finish or cancel the shape first."
+      "It is not available while a shape is being drawn: finish or cancel the shape first.",
+      "In a sketch the arrow of the plane is always there: drag it to move the plane, the distance is shown next to it and may be negative (below the base). The plane is drawn as a light surface, and where it passes through a body the cut is drawn in a strong colour; the drawing snaps to the points and edges of that cut."
     ],
     "illustration": "sketch_plane.svg",
     "animation": null

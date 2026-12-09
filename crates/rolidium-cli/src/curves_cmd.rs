@@ -873,12 +873,14 @@ impl Runner {
                 }
                 let n = entities.len();
                 let target = SketchTarget::Existing(id);
-                let cmd = if smooth {
-                    Command::AddSmooth { target, entities }
-                } else {
-                    Command::AddEntities { target, entities }
-                };
-                self.doc.apply(cmd).map_err(|e| e.to_string())?;
+                // the offset outline is one shape (D168)
+                let shapes = vec![rolidium_doc::rolidium_sketch::ShapeCopy {
+                    smooth: vec![smooth; entities.len()],
+                    pieces: entities,
+                }];
+                self.doc
+                    .apply(Command::AddShapes { target, shapes })
+                    .map_err(|e| e.to_string())?;
                 let len: f64 = out.iter().map(Segment::length).sum();
                 self.say(format!(
                     "offset: {} by {d} mm, {n} pieces, length {:.3} mm",

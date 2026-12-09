@@ -26,6 +26,8 @@ release and the release candidate. If that version is higher than the running on
 running one, and the buttons **Download** and **Skip this version** (it remembers the exact text: a skipped `0.5.0-rc.2` does not hide `0.5.0`). *Download* opens the fixed page `https://rolidium.com/download` in your browser; the
 address is never taken from the answer of the server. The program downloads and starts nothing by itself.
 
+*What the server keeps.* For each question the server records the time, the IP address the request came from, the country reported for it, the version of the program and the system. The rows with addresses are deleted after 90 days. Only totals without addresses remain: how many questions and how many different addresses there were per day, week and month, and by version, system and country. The purpose is to count active installations and to see roughly where the program is used.
+
 *How to switch it off.* Answer **No** on the card, or switch off *Check for a new version once a day* in Settings (the gear at the bottom left; the same place shows the exact text of the question). `ROLIDIUM_OFFLINE=1` in the environment switches off all network use of the program whatever the settings say.
 
 ## 2. Reporting a bug or an idea (with diagnostics, if you wish)

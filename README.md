@@ -275,6 +275,9 @@ the network, and `ROLIDIUM_OFFLINE=1` switches all of it off. Details: [docs/PRI
 | `T` `B` `Ctrl+G` | Pattern, Mirror, group the marked bodies |
 | `Ctrl+C` `Ctrl+V` | Copy the marked bodies and paste them (also into another document that is opened afterwards); the copies are marked and the Move tool is on |
 | `Ctrl+D` | Duplicate the marked bodies in one step (also *Duplicate* in the menu of a body) |
+| `Ctrl+C` `Ctrl+V` `Ctrl+D` (shapes) | Copy, paste and duplicate the selected shapes of a sketch (also a whole sketch chosen in the tree); the pasted shapes are selected and can be dragged at once |
+| Arrow keys (shapes) | Move the selected shapes by one grid step |
+| `M` (shapes) | Move and turn the selected shapes by numbers: dX, dY and an angle about a point |
 | `H` | Helix |
 | `E` | Measure |
 | `F` | Fill (a closed loop of edges or lines becomes a region) |

@@ -70,6 +70,7 @@ pub mod phases;
 pub mod picture_text;
 pub mod regions;
 pub mod report;
+pub mod shapes_cmd;
 pub mod skin_cmd;
 pub mod soft;
 pub mod spec;
@@ -2774,6 +2775,9 @@ Try a deviation of 0.02 to 0.1 mm, or check the body (describe_model shows valid
             }
             "ellipse" | "superellipse" | "naca" | "profile-file" | "offset" => {
                 self.run_curves_command(&w)?;
+            }
+            "move-shapes" | "copy-sketch" => {
+                self.run_shapes_command(&w)?;
             }
             other => return Err(format!("unknown command '{other}'")),
         }
