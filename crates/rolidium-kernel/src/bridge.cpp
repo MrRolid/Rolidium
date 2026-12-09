@@ -920,10 +920,33 @@ OpResult scale_shape(const Shape& sh, std::array<double, 3> centre, std::array<d
     });
 }
 
-// A wall that was pulled or turned from one curve through many points (the smooth curve of a sketch, D160): the integral of the volume takes a fixed number of points along
-// such a wall, whatever the number of the pieces of its curve, which is too few (the prism of an ellipse of the half axes 30 and 12 came out 1.6 % too small, with any number
-// of points on the curve). A body with such a wall is measured piece by piece.
-static bool has_freeform_border(const TopoDS_Shape& s) {
+// The integral of the volume of the kernel is not right for every body with freeform faces. It takes a fixed number of points along a wall pulled or turned from one curve
+// through many points, whatever the number of the pieces of the curve (the prism of an ellipse of the half axes 30 and 12 came out 1.6 % too small, with any number of points
+// on the curve), and it was far off for the offset of such a prism and for what a cut or a merge with it gave (a rib of 5 749 mm3 grown by 0.1 mm all round was measured as
+// 5 778 instead of about 6 200, the part it shares with a skin as a negative volume). The body cut into pieces that are polynomials (one piece of a curve between two of its
+// knots, one patch of a surface) is integrated right piece by piece in the first case, but not in every case either.
+// So a body with a freeform face is measured three ways: the plain integral, and the volume of triangles on a copy of the body (a thousandth of its size: not exact, never far
+// off). Where the two agree within half a percent the plain integral is taken. Where they do not, finer triangles (a four-thousandth of the size) decide: the plain integral if
+// it agrees with them within two thousandths, else the integral over the pieces if that does, else the finer triangles themselves.
+static bool has_freeform_face(const TopoDS_Shape& s) {
+    for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next()) {
+        BRepAdaptor_Surface f(TopoDS::Face(ex.Current()), Standard_False);
+        switch (f.GetType()) {
+            case GeomAbs_Plane:
+            case GeomAbs_Cylinder:
+            case GeomAbs_Cone:
+            case GeomAbs_Sphere:
+            case GeomAbs_Torus:
+                break;
+            default:
+                return true;
+        }
+    }
+    return false;
+}
+
+// A wall pulled or turned from one cubic curve through many points: the case in which the integral over polynomial pieces is the right one.
+static bool has_curve_wall(const TopoDS_Shape& s) {
     for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next()) {
         BRepAdaptor_Surface f(TopoDS::Face(ex.Current()), Standard_False);
         const GeomAbs_SurfaceType t = f.GetType();
@@ -934,59 +957,71 @@ static bool has_freeform_border(const TopoDS_Shape& s) {
     return false;
 }
 
-// The volume of a shape from triangles on a copy of it (fine ones: a ten-thousandth of its size): not exact, but never far off. It says which of two integrals to believe.
-static double triangle_volume(const TopoDS_Shape& s) {
+// A copy of the shape with triangles on it (`part` of its size is the largest distance of a triangle from the surface).
+static TopoDS_Shape with_triangles(const TopoDS_Shape& s, double part) {
     BRepBuilderAPI_Copy copy(s, Standard_True, Standard_False);
     TopoDS_Shape c = copy.Shape();
     Bnd_Box box;
     BRepBndLib::Add(c, box);
     const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
-    BRepMesh_IncrementalMesh mesh(c, std::max(size * 1e-4, 1e-4), Standard_False, 0.05, Standard_True);
-    GProp_GProps g;
-    BRepGProp::VolumeProperties(c, g, Standard_False, Standard_False, Standard_True);
-    return g.Mass();
+    BRepMesh_IncrementalMesh mesh(c, std::max(size * part, 1e-5), Standard_False, 0.1, Standard_True);
+    return c;
 }
 
-// The shape to measure: the body itself, or (see above) the body cut into pieces that are polynomials (one piece of a curve between two of its knots, one patch of a surface),
-// on which the integrals are right piece by piece. Neither is right for every body: the plain integral is wrong for a wall pulled from one curve through many points, and the
-// pieces came out wrong for a skin merged with its ribs (a tenth of the ribs was counted) and for one body of the machine of the examples (0.05 %). Where the two differ, the
-// one that agrees with the volume of fine triangles is taken.
-static TopoDS_Shape measurable(const TopoDS_Shape& s) {
-    if (!has_freeform_border(s)) return s;
-    TopoDS_Shape pieces;
+static TopoDS_Shape polynomial_pieces(const TopoDS_Shape& s) {
+    // (on a copy: the tool repairs what it cuts, and the body itself must stay as it is)
+    BRepBuilderAPI_Copy copy(s, Standard_True, Standard_False);
+    ShapeUpgrade_ShapeConvertToBezier cut(copy.Shape());
+    cut.Set2dConversion(Standard_True);
+    cut.Set3dConversion(Standard_True);
+    cut.SetSurfaceConversion(Standard_True);
+    cut.SetExtrusionMode(Standard_True);
+    cut.SetRevolutionMode(Standard_True);
+    cut.SetBSplineMode(Standard_True);
+    cut.SetPlaneMode(Standard_False);
+    if (!cut.Perform()) return TopoDS_Shape();
+    return cut.Result();
+}
+
+// The shape to measure (see above) and whether it is to be measured by its triangles.
+static TopoDS_Shape measurable(const TopoDS_Shape& s, bool& by_triangles) {
+    by_triangles = false;
+    if (!has_freeform_face(s)) return s;
     try {
-        // (on a copy: the tool repairs what it cuts, and the body itself must stay as it is)
-        BRepBuilderAPI_Copy copy(s, Standard_True, Standard_False);
-        ShapeUpgrade_ShapeConvertToBezier cut(copy.Shape());
-        cut.Set2dConversion(Standard_True);
-        cut.Set3dConversion(Standard_True);
-        cut.SetSurfaceConversion(Standard_True);
-        cut.SetExtrusionMode(Standard_True);
-        cut.SetRevolutionMode(Standard_True);
-        cut.SetBSplineMode(Standard_True);
-        cut.SetPlaneMode(Standard_False);
-        if (!cut.Perform()) return s;
-        pieces = cut.Result();
+        GProp_GProps plain, tri;
+        BRepGProp::VolumeProperties(s, plain);
+        TopoDS_Shape coarse = with_triangles(s, 1e-3);
+        BRepGProp::VolumeProperties(coarse, tri, Standard_False, Standard_False, Standard_True);
+        const double a = plain.Mass(), t = tri.Mass();
+        if (std::abs(a - t) <= 0.005 * std::abs(t)) return s;
+        // they differ: the coarse triangles may be the ones that are off (a small round part), so finer ones decide
+        TopoDS_Shape fine = with_triangles(s, 2.5e-4);
+        GProp_GProps trif;
+        BRepGProp::VolumeProperties(fine, trif, Standard_False, Standard_False, Standard_True);
+        const double tf = trif.Mass();
+        const double near = 0.002 * std::abs(tf);
+        if (std::abs(a - tf) <= near) return s;
+        if (has_curve_wall(s)) try {
+            TopoDS_Shape pieces = polynomial_pieces(s);
+            if (!pieces.IsNull()) {
+                GProp_GProps cutv;
+                BRepGProp::VolumeProperties(pieces, cutv);
+                if (std::abs(cutv.Mass() - tf) <= near) return pieces;
+            }
+        } catch (const Standard_Failure&) {
+        }
+        by_triangles = true;
+        return fine;
     } catch (const Standard_Failure&) {
         return s;
     }
-    if (pieces.IsNull()) return s;
-    GProp_GProps plain, cutv;
-    BRepGProp::VolumeProperties(s, plain);
-    BRepGProp::VolumeProperties(pieces, cutv);
-    const double a = plain.Mass(), b = cutv.Mass();
-    if (std::abs(a - b) <= 1e-6 * std::max(std::abs(a), std::abs(b))) return pieces;
-    double t = a;
-    try {
-        t = triangle_volume(s);
-    } catch (const Standard_Failure&) {
-        return s;
-    }
-    return std::abs(b - t) < std::abs(a - t) ? pieces : s;
 }
 
 static void volume_props(const TopoDS_Shape& s, GProp_GProps& v) {
-    BRepGProp::VolumeProperties(measurable(s), v);
+    bool tri = false;
+    TopoDS_Shape m = measurable(s, tri);
+    if (tri) BRepGProp::VolumeProperties(m, v, Standard_False, Standard_False, Standard_True);
+    else BRepGProp::VolumeProperties(m, v);
 }
 
 /// A solid from flat faces given as loops of points (the first loop of a face is its outline, the others are holes). The faces are made of shared edges (an edge
@@ -3133,9 +3168,15 @@ Props props(const Shape& sh) {
     return guarded("props", [&] {
         Props p{};
         GProp_GProps v, s;
-        TopoDS_Shape whole = measurable(sh.s);
-        BRepGProp::VolumeProperties(whole, v);
-        BRepGProp::SurfaceProperties(whole, s);
+        bool tri = false;
+        TopoDS_Shape whole = measurable(sh.s, tri);
+        if (tri) {
+            BRepGProp::VolumeProperties(whole, v, Standard_False, Standard_False, Standard_True);
+            BRepGProp::SurfaceProperties(whole, s, Standard_False, Standard_True);
+        } else {
+            BRepGProp::VolumeProperties(whole, v);
+            BRepGProp::SurfaceProperties(whole, s);
+        }
         p.volume = v.Mass();
         p.area = s.Mass();
         gp_Pnt c = v.CentreOfMass();

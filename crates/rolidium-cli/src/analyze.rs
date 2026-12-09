@@ -946,6 +946,8 @@ pub struct ResultSurface {
     pub values: Vec<f32>,
     /// The top of the scale (MPa).
     pub top: f64,
+    /// The values are the numbers of elements through the wall, not the stress (`wall_surface`).
+    pub walls: bool,
     /// The scale of the movement that makes the largest one a twentieth of the size of the part, so that it is seen (the movements of a stiff part are a hundredth of a millimetre).
     pub natural_scale: f32,
 }
@@ -1012,8 +1014,14 @@ impl ResultSurface {
                     d.positions.push([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
                     d.movements.push([mov[0] as f32, mov[1] as f32, mov[2] as f32]);
                     d.normals.push(face);
-                    d.colors.push(colormap((v / top).min(1.0)));
-                    values.push(*v as f32);
+                    if self.walls {
+                        // the layer of the walls is about the surface: the cut is grey
+                        d.colors.push([0.5, 0.5, 0.5]);
+                        values.push(4.0);
+                    } else {
+                        d.colors.push(colormap((v / top).min(1.0)));
+                        values.push(*v as f32);
+                    }
                 }
                 for tri in order {
                     let (i0, i1, i2) = (base + tri[0] as u32, base + tri[1] as u32, base + tri[2] as u32);
@@ -1038,6 +1046,7 @@ impl ResultSurface {
             draw: d,
             values,
             top: self.top,
+            walls: self.walls,
             natural_scale: self.natural_scale,
         }
     }
@@ -1059,6 +1068,49 @@ pub fn natural_scale(a: &Analysis) -> f32 {
     } else {
         1.0
     }
+}
+
+/// The surface of the result coloured by the number of elements through the wall (D163): red where fewer than two lie through it, green from four on. The values are the
+/// numbers (up to 4), the top of the scale is 4. `None` when the walls of the result were not measured.
+pub fn wall_surface(a: &Analysis) -> Option<ResultSurface> {
+    if a.wall_through.len() != a.mesh.boundary.len() || a.mesh.boundary.is_empty() {
+        return None;
+    }
+    let mut base = result_surface(a);
+    // the vertices of the surface are made triangle by triangle in the order of the boundary: every vertex takes the smallest number of the triangles that use its node
+    let mut low: std::collections::HashMap<u32, f32> = std::collections::HashMap::new();
+    for (b, t) in a.mesh.boundary.iter().zip(&a.wall_through) {
+        for n in b.nodes {
+            let e = low.entry(n).or_insert(f32::MAX);
+            *e = e.min(*t);
+        }
+    }
+    // the same walk as `result_surface`, to know the node of every vertex
+    let mut key: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+    let mut node_of: Vec<u32> = Vec::new();
+    for b in &a.mesh.boundary {
+        let [c0, c1, c2, m01, m12, m20] = b.nodes;
+        for t in [[c0, m01, m20], [m01, c1, m12], [m20, m12, c2], [m01, m12, m20]] {
+            for n in t {
+                key.entry((n, b.face)).or_insert_with(|| {
+                    node_of.push(n);
+                    (node_of.len() - 1) as u32
+                });
+            }
+        }
+    }
+    if node_of.len() != base.values.len() {
+        return None;
+    }
+    for (i, n) in node_of.iter().enumerate() {
+        let v = low.get(n).copied().unwrap_or(4.0).min(4.0);
+        base.values[i] = v;
+        // few elements are red (the top of the colours), four and more are the bottom
+        base.draw.colors[i] = colormap(f64::from(1.0 - v / 4.0));
+    }
+    base.top = 4.0;
+    base.walls = true;
+    Some(base)
 }
 
 pub fn result_surface(a: &Analysis) -> ResultSurface {
@@ -1125,6 +1177,7 @@ pub fn result_surface(a: &Analysis) -> ResultSurface {
         draw: d,
         values,
         top,
+        walls: false,
         natural_scale: natural_scale(a),
     }
 }
@@ -2283,6 +2336,11 @@ pub fn request_analysis_cancel() {
     CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Takes a cancel back that came too late for the calculation it was meant for (the next one must not be stopped by it).
+pub fn clear_analysis_cancel() {
+    CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// A copy of the analysis of the last `analyze` (the finest mesh), for `render_view` with `result` (it stays: the window takes its own with `take_last_result`).
 pub fn last_analysis() -> Option<Analysis> {
     LAST_RESULT.lock().ok().and_then(|g| {
@@ -2376,6 +2434,17 @@ fn analyze_tail(
             },
             seconds: started.elapsed().as_secs_f64(),
         });
+    }
+    // the whole field of the result as a file (CSV or an unstructured grid), when it was asked for
+    if let Some(path) = args.get("export_file").and_then(|v| v.as_str()) {
+        if let Some(l) = settled.levels.last() {
+            text.push_str(&crate::field_export::write(
+                &l.1,
+                Path::new(path),
+                &format!("Rolidium {}: {body_name}", crate::report::program_version()),
+            )?);
+            text.push('\n');
+        }
     }
     // the report as a file (a PDF or Markdown), when it was asked for
     if let Some(path) = args.get("report_file").and_then(|v| v.as_str()) {
@@ -2713,6 +2782,8 @@ USAGE:
     rolidium analyze <model.rolidium> <setup.txt>
     rolidium analyze <setup.txt> --report <file.pdf>   also write the report of the result (a PDF on A4 pages; a name with .md: Markdown
                                                with its pictures next to it), in the language of the program
+    rolidium analyze <setup.txt> --export <file.vtk>   also write the whole field of the result: .csv (a row for every node: place,
+                                               movement, stress) or .vtk (an unstructured grid of the elements with the same)
     rolidium analyze --materials               the table of the materials
     rolidium analyze --example                 a setup file to start from (a beam)
 
@@ -2795,6 +2866,19 @@ pub fn entry(args: Vec<String>) -> i32 {
                 }
                 None => None,
             };
+            // `--export <file.csv|file.vtk>`: the whole field of the result as a file
+            let export = match args.iter().position(|a| a == "--export") {
+                Some(i) if i + 1 < args.len() => {
+                    let p = PathBuf::from(args.remove(i + 1));
+                    args.remove(i);
+                    Some(p)
+                }
+                Some(_) => {
+                    eprintln!("--export needs the name of the file (.csv: a row for every node; .vtk: an unstructured grid)");
+                    return 2;
+                }
+                None => None,
+            };
             let Some(first) = args.first().cloned() else {
                 println!("{HELP}");
                 return 2;
@@ -2831,7 +2915,23 @@ pub fn entry(args: Vec<String>) -> i32 {
                     }
                 };
             }
-            match run_setup_report(&text, model.as_deref(), &base, &mut runner, report.as_deref()) {
+            match run_setup_report(&text, model.as_deref(), &base, &mut runner, report.as_deref()).and_then(
+                |(mut t, a)| {
+                    if let Some(p) = &export {
+                        t.push_str(&crate::field_export::write(
+                            &a,
+                            p,
+                            &format!(
+                                "Rolidium {}: {}",
+                                crate::report::program_version(),
+                                setup_path.display()
+                            ),
+                        )?);
+                        t.push('\n');
+                    }
+                    Ok((t, a))
+                },
+            ) {
                 Ok((t, _)) => {
                     print!("{t}");
                     0

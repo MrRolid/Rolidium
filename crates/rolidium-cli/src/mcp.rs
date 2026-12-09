@@ -1023,6 +1023,20 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                 }
             }
         }
+        if let Some(p) = obj.get("export").and_then(Value::as_str).map(str::to_string) {
+            match self.resolve_path(&p, &crate::field_export::EXTENSIONS) {
+                Ok(full) => {
+                    obj.insert("export_file".into(), Value::String(full));
+                }
+                Err(e) => {
+                    return ToolOutput {
+                        text: format!("export: {e}"),
+                        image: None,
+                        is_error: true,
+                    }
+                }
+            }
+        }
         if let Some(f) = self.runner.file.as_ref().and_then(|f| f.file_name()) {
             obj.insert(
                 "document_file".into(),
@@ -1664,6 +1678,7 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                                 since: std::time::Instant::now(),
                                 job: None,
                                 live_cancel: self.live.as_ref().map(|l| l.canceller()),
+                                cancel_asked: false,
                             });
                             break Some(w);
                         }
@@ -1687,6 +1702,17 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                             .collect()
                     };
                     l.note_queue(&names);
+                }
+                // a cancel that came when the call before was just done was meant for that call (one that came for this call in the moment since it was taken from the
+                // queue is asked again)
+                rolidium_kernel::reset_cancel();
+                crate::analyze::clear_analysis_cancel();
+                {
+                    let (lock, _) = &*shared;
+                    let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if q.running.as_ref().is_some_and(|r| r.cancel_asked) {
+                        q.cancel_running();
+                    }
                 }
                 let answer = self.handle(&w.line);
                 let job = {
@@ -1749,6 +1775,8 @@ struct Running {
     job: Option<u64>,
     /// In the live mode: the way to tell the window to stop the call.
     live_cancel: Option<crate::live::Canceller>,
+    /// The client asked to stop this call.
+    cancel_asked: bool,
 }
 
 /// What the loop of `serve` shares between its threads.
@@ -1780,6 +1808,9 @@ impl Queue {
     }
 
     fn cancel_running(&mut self) {
+        if let Some(r) = self.running.as_mut() {
+            r.cancel_asked = true;
+        }
         rolidium_kernel::request_cancel();
         crate::analyze::request_analysis_cancel();
         if let Some(c) = self.running.as_ref().and_then(|r| r.live_cancel.as_ref()) {

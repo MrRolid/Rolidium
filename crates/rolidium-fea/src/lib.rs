@@ -18,6 +18,7 @@ pub mod quality;
 pub mod singular;
 pub mod solve;
 pub mod surface;
+pub mod walls;
 
 pub use analysis::{
     analyze, gauge_results, Analysis, Gauge, GaugeResult, Load, PrintSetup, Setup, SpanShape, Stats, Support,

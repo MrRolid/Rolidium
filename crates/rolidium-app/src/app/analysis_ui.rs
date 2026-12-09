@@ -393,6 +393,8 @@ pub struct AnalysisUi {
     pub(super) show_result: bool,
     pub(super) swing: bool,
     pub(super) show_marks: bool,
+    /// The view shows the number of elements through the walls instead of the stress.
+    pub(super) show_walls: bool,
     /// The summary of the result was not shown yet since it arrived: the panel scrolls to it once.
     pub(super) summary_scroll: bool,
     /// The lines of the summary as they are shown (for "Copy summary" and for the tests of the window).
@@ -455,6 +457,7 @@ impl Default for AnalysisUi {
             show_result: true,
             swing: false,
             show_marks: true,
+            show_walls: false,
             summary_scroll: false,
             summary_lines: Vec::new(),
             summary_rect: None,
@@ -1959,6 +1962,7 @@ impl App {
             })).collect::<Vec<_>>(),
             "hover_value": a.hover_value,
             "show_marks": a.show_marks,
+            "show_walls": a.show_walls,
             "singular": result.map_or(0, |(_, an, _)| an.singular.len()),
             "safety_across": result.and_then(|(_, an, _)| an.safety_across_layers),
             "aim": a.aim,
@@ -2441,7 +2445,7 @@ impl App {
             }
         };
         let lines = sum.lines(say);
-        let (mut copy, mut export) = (None, None);
+        let (mut copy, mut export, mut export_field) = (None, None, None);
         let mut recalc: Option<(Rect, bool)> = None;
         let note = self.analysis.report_note.clone();
         let frame = egui::Frame::group(ui.style())
@@ -2540,6 +2544,11 @@ impl App {
                         .on_disabled_hover_text(tr(STALE_NO_REPORT))
                         .on_hover_text(tr("Writes the report of this result as a PDF on A4 pages (a name that ends with .md gives Markdown): the pictures, the setup, this summary, the meshes and the places that are left out"));
                     export = Some((e.rect, e.clicked()));
+                    let f = ui
+                        .add_enabled(!stale, egui::Button::new(tr("Export results (CSV, VTK)")))
+                        .on_disabled_hover_text(tr(STALE_NO_REPORT))
+                        .on_hover_text(tr("Writes the whole field of this result as a file: .csv has a row for every node (its place, its movement, the stress), .vtk an unstructured grid of the elements with the same, for a program that draws fields"));
+                    export_field = Some((f.rect, f.clicked()));
                 });
                 if !rolidium_cli::report::language_fits(say) {
                     ui.add(
@@ -2582,6 +2591,21 @@ impl App {
                 self.set_status("The summary is in the clipboard", false);
             }
         }
+        if let Some((rect, clicked)) = export_field {
+            self.probe_widget("analysis_export_field", rect);
+            if clicked {
+                let name = match &self.file_path {
+                    Some(p) => format!(
+                        "{}-results.vtk",
+                        p.file_stem()
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    ),
+                    None => "results.vtk".to_string(),
+                };
+                self.file_dialog = Some(self.new_file_dialog(crate::filedialog::Purpose::ExportField, &name));
+            }
+        }
         if let Some((rect, clicked)) = export {
             self.probe_widget("analysis_export_report", rect);
             if clicked {
@@ -2598,6 +2622,79 @@ impl App {
                     Some(self.new_file_dialog(crate::filedialog::Purpose::ExportReport, &name));
             }
         }
+    }
+
+    /// Writes the whole field of the result that is shown to `path` (CSV or an unstructured grid, by the end of the name).
+    pub(super) fn analysis_export_field(&mut self, path: std::path::PathBuf) {
+        let stale = self.analysis_stale();
+        let result = (|| -> Result<String, String> {
+            if stale {
+                return Err(STALE_NO_REPORT.to_string());
+            }
+            let s = self
+                .analysis
+                .shown
+                .as_ref()
+                .ok_or("There is no result to export")?;
+            let (_, a, _) = s.settled.levels.last().ok_or("There is no result to export")?;
+            rolidium_cli::field_export::write(
+                a,
+                &path,
+                &format!(
+                    "Rolidium {}: {}",
+                    rolidium_cli::report::program_version(),
+                    s.body_name
+                ),
+            )
+        })();
+        match result {
+            Ok(line) => {
+                crate::logging::log(&format!("analysis: {line}"));
+                self.set_status(
+                    trf("The results are written: {}", &[path.display().to_string()]),
+                    false,
+                );
+            }
+            Err(e) => self.set_status(crate::i18n::tr_joined(&e), true),
+        }
+    }
+
+    /// Shows the stress on the body, or the number of elements through its walls (`show_walls`).
+    pub(super) fn analysis_set_layer(&mut self) {
+        let walls = self.analysis.show_walls;
+        let made = self
+            .analysis
+            .shown
+            .as_ref()
+            .and_then(|s| s.settled.levels.last())
+            .and_then(|(_, a, _)| {
+                if walls {
+                    rolidium_cli::analyze::wall_surface(a)
+                } else {
+                    Some(rolidium_cli::analyze::result_surface(a))
+                }
+            })
+            .map(std::sync::Arc::new);
+        match made {
+            Some(base) => {
+                self.analysis.next_serial += 1;
+                let serial = self.analysis.next_serial;
+                if let Some(v) = self.analysis.view.as_mut() {
+                    v.surface = base.clone();
+                    v.base = base;
+                    v.cap_plane = None;
+                    v.serial = serial;
+                }
+            }
+            None => {
+                self.analysis.show_walls = false;
+                self.set_status(
+                    "The walls of this result were not measured: calculate again",
+                    true,
+                );
+            }
+        }
+        self.layers_changed = true;
     }
 
     /// Writes the report of the result that is shown to `path` (a PDF, or Markdown when the name ends with `.md`), in the language of the program.

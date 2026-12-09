@@ -71,6 +71,7 @@ want = [
     cs["Accuracy of the calculation"] + ": ",
     cs["Yield at {} times the load given ({}), break at {} times ({})"].split("{}")[0],
     cs["Material"] + ": aluminium 6061-T6",
+    cs["Elements through the thinnest wall"] + ": ",
 ]
 for i, w in enumerate(want):
     check(lines[i].startswith(w), f"line {i + 1} of the summary starts with '{w}': {lines[i][:70]}")
@@ -78,7 +79,7 @@ for i, w in enumerate(want):
 check(cs["not settled (the number still changes as the mesh gets finer): the last two meshes differ by {} % in the stress and {} % in the movement"].split("{}")[0] in lines[4], f"the accuracy has its estimate, and the stress that still rises is not settled: {lines[4]}")
 check("(7.4, -13.4, 5.3)" in lines[2] or "(7." in lines[2], f"the stress has its place: {lines[2]}")
 notes_at = lines.index(cs["NOTES"] + ":")
-check(notes_at == 7 and lines[notes_at + 1].startswith("- "), "the notes follow the rows")
+check(notes_at == 8 and lines[notes_at + 1].startswith("- "), "the notes follow the rows")
 warning = cs["Experimental feature. The result is a rough guide and does not replace the judgment of an expert. Do not use it to design things whose failure could endanger health, life or property."]
 check(lines[-1] == warning and sum(1 for l in lines if l == warning) == 1, "the warning is there once, at the end")
 

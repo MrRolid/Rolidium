@@ -23,6 +23,16 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 
 (The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
 
+### Thin walls and the field of a result (D163)
+- **The summary counts the elements through the thinnest wall** and warns below two; the layer *Mesh through the walls* of the result view shows where the mesh is too coarse through the thickness.
+- **Export results (CSV, VTK):** the whole field (every node with its place, movement and stress; the grid of the elements) from the panel, from `rolidium analyze --export` and from the tool `analyze` (`export`).
+- The test `analysis_walls_export.rs`.
+
+### Parts that only touch (D162)
+- **The volume of a body with freeform faces is checked against its triangles:** the integral of the kernel was up to 7 % off for a lofted skin and wrong for what a cut or a merge with such bodies gave, so merges that had worked were refused.
+- **A merge with `tolerance` joins parts that touch a freeform face tangentially** (ribs inside the skin of a wing): when the plain merge gives no solid, the tool is made larger by the tolerance so that it reaches into the target. A skin and three ribs: one body in about 100 s instead of a refusal after 10 to 20 minutes.
+- The test `mcp_skin_merge.rs`.
+
 ### Documents
 - README and SIMULATION.md say what kind of calculation the strength analysis is (general three-dimensional elasticity on solid elements) and what it does not have (shell and beam elements, contact, plasticity, large deformations, dynamics; a printed part is a full part of one uniform material).
 - **Design notes** in `docs/design/` (no code yet): shell and beam elements for thin-walled structures, parts joined for the analysis at the level of the mesh, measuring an imported mesh and drawing simple parts again, the places of high stress as bodies for a slicer. The roadmap is put in that order.

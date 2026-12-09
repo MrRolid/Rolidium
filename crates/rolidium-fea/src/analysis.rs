@@ -242,6 +242,13 @@ pub struct Analysis {
     pub applied: V3,
     pub stats: Stats,
     pub warnings: Vec<String>,
+    /// The thinnest wall of the body (mm) and the number of elements that lie through the wall where that number is smallest (`walls::WallMap`; 0 when it was not measured).
+    pub wall_thinnest: f64,
+    pub wall_fewest: f64,
+    /// The share of the surface with fewer than two elements through the wall.
+    pub wall_coarse_share: f64,
+    /// For every triangle of the surface of the mesh (`mesh.boundary`): the number of elements through the wall behind it.
+    pub wall_through: Vec<f32>,
 }
 
 impl Analysis {
@@ -256,6 +263,7 @@ impl Analysis {
         self.von_mises = Vec::new();
         self.element_error = Vec::new();
         self.refine_hint = Vec::new();
+        self.wall_through = Vec::new();
     }
 }
 
@@ -1343,7 +1351,16 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             walls[0]
         ));
     }
+    // the number of elements through the wall, place by place (the row of the summary and the layer of the view)
+    let wall = crate::walls::wall_map(surface, &mesh);
+    if std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
+        eprintln!("wall map: {:.2} s", t_walls.elapsed().as_secs_f64());
+    }
     Ok(Analysis {
+        wall_thinnest: wall.thinnest,
+        wall_fewest: wall.fewest,
+        wall_coarse_share: wall.coarse_share,
+        wall_through: wall.through,
         stats: Stats {
             nodes: n_nodes,
             elements: mesh.tets.len(),

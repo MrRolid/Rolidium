@@ -60,6 +60,7 @@ pub use scene_cmd::parse_color;
 pub mod bodytools_cmd;
 pub mod check_cmd;
 pub mod curves_cmd;
+pub mod field_export;
 pub mod hole_cmd;
 pub mod loft_cmd;
 pub mod mcp;

@@ -108,6 +108,10 @@ pub const LABEL_STRESS: &str = "Largest stress that is believed";
 pub const LABEL_MOVEMENT: &str = "Largest movement";
 pub const LABEL_ACCURACY: &str = "Accuracy of the calculation";
 pub const LABEL_LOAD: &str = "Load at yield and at break";
+pub const LABEL_WALL: &str = "Elements through the thinnest wall";
+pub const VALUE_WALL: &str = "{} (the wall is {} mm thick there)";
+pub const VALUE_WALL_FEW: &str =
+    "{} (the wall is {} mm thick there): fewer than two, the stress there is not to be trusted";
 pub const LABEL_MATERIAL: &str = "Material";
 
 pub const VALUE_AT: &str = "{} MPa at ({}, {}, {}) mm";
@@ -297,6 +301,28 @@ pub fn summary(
         tone: Tone::Plain,
         sentence: None,
     });
+    // (after the rows that every result has had: their order is what people and tests know)
+    if a.wall_fewest > 0.0 {
+        // a wall that is as thick as the whole body is no wall: the number is told up to ten
+        let few = a.wall_fewest < 2.0;
+        rows.push(Row {
+            key: "wall",
+            label: Line::plain(LABEL_WALL),
+            value: Line::new(
+                if few { VALUE_WALL_FEW } else { VALUE_WALL },
+                &[
+                    if a.wall_fewest >= 10.0 {
+                        "10+".to_string()
+                    } else {
+                        format!("{:.1}", a.wall_fewest)
+                    },
+                    format!("{:.2}", a.wall_thinnest),
+                ],
+            ),
+            tone: if few { Tone::Warn } else { Tone::Plain },
+            sentence: None,
+        });
+    }
 
     let mut notes = Vec::new();
     if !a.singular.is_empty() {

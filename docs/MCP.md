@@ -335,3 +335,7 @@ The server carries one call out at a time, in the order the calls came. The read
 * **Ribs and frames**: `section_sketch` with `count` and `step` gives a sketch at every place; `sketch_offset` with a negative distance draws the inner outline; `pull_region` makes the rib.
 * `offset_body` for an allowance or a clearance all round, `split_body` to cut a body in two.
 
+## The field of a result as a file (D163)
+
+`analyze` with `export: "name.csv"` or `"name.vtk"` (under the root directory) also writes the whole field of the result: a row for every node (place, movement, the six components of the stress, von Mises), or an unstructured grid of the quadratic tetrahedra with the same at the nodes and the estimate of the error at the elements. The answer ends with `FIELD: path (nodes, elements, size)`. The summary has the row *Elements through the thinnest wall*: below two the stress in that wall is not to be trusted, and smaller elements (`size`) are the cure.
+

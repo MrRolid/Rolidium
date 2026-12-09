@@ -555,6 +555,7 @@ impl App {
             markers,
         });
         self.analysis.show_result = true;
+        self.analysis.show_walls = false;
         self.layers_changed = true;
     }
 
@@ -811,6 +812,13 @@ impl App {
                         if r4.changed() {
                             self.layers_changed = true;
                         }
+                        let r5 = ui
+                            .checkbox(&mut self.analysis.show_walls, tr("Mesh through the walls"))
+                            .on_hover_text(tr("Colours the body by the number of elements that lie through its wall at each place: red where there are fewer than two (bending is too stiff there and the stress is not to be trusted), green from four on"));
+                        self.probe_widget("analysis_show_walls", r5.rect);
+                        if r5.changed() {
+                            self.analysis_set_layer();
+                        }
                     });
                     if stale {
                         ui.colored_label(
@@ -859,11 +867,22 @@ impl App {
         );
         let font = egui::FontId::proportional(13.0);
         let ink = crate::theme::rgb(235, 235, 235);
-        for (t, text) in [
-            (1.0, format!("{top:.1}{}", if singular { "+" } else { "" })),
-            (0.5, format!("{:.1}", top * 0.5)),
-            (0.0, "0".to_string()),
-        ] {
+        let walls = v.surface.walls;
+        let ticks = if walls {
+            // the layer of the walls: red (the top of the colours) is no element through the wall, the bottom four and more
+            [
+                (1.0, "0".to_string()),
+                (0.5, "2".to_string()),
+                (0.0, "4+".to_string()),
+            ]
+        } else {
+            [
+                (1.0, format!("{top:.1}{}", if singular { "+" } else { "" })),
+                (0.5, format!("{:.1}", top * 0.5)),
+                (0.0, "0".to_string()),
+            ]
+        };
+        for (t, text) in ticks {
             crate::viewlabel::text(
                 &painter,
                 Pos2::new(bar.max.x + 6.0, bar.max.y - bar.height() * t),
@@ -875,9 +894,22 @@ impl App {
         }
         crate::viewlabel::text(
             &painter,
-            Pos2::new(bar.min.x, bar.min.y - 10.0),
-            egui::Align2::LEFT_BOTTOM,
-            tr("von Mises, MPa"),
+            // (the longer title of the layer of the walls ends at the edge of the view instead of starting at the bar)
+            if walls {
+                Pos2::new(rect.max.x - 10.0, bar.min.y - 10.0)
+            } else {
+                Pos2::new(bar.min.x, bar.min.y - 10.0)
+            },
+            if walls {
+                egui::Align2::RIGHT_BOTTOM
+            } else {
+                egui::Align2::LEFT_BOTTOM
+            },
+            if walls {
+                tr("Elements through the wall")
+            } else {
+                tr("von Mises, MPa")
+            },
             font.clone(),
             ink,
         );
@@ -1036,7 +1068,18 @@ impl App {
                     &painter,
                     p + Vec2::new(16.0, -16.0),
                     egui::Align2::LEFT_BOTTOM,
-                    format!("{val:.1} MPa"),
+                    if walls {
+                        trf(
+                            "{} elements through the wall",
+                            &[if val >= 4.0 {
+                                "4+".to_string()
+                            } else {
+                                format!("{val:.1}")
+                            }],
+                        )
+                    } else {
+                        format!("{val:.1} MPa")
+                    },
                     egui::FontId::proportional(15.0),
                     crate::theme::rgb(255, 255, 255),
                 );

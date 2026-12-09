@@ -19,6 +19,8 @@ pub enum Purpose {
     ExportReport,
     /// The coordinates of a profile for the Shapes tool of the sketch.
     ProfileFile,
+    /// The whole field of a result of the analysis: CSV, or an unstructured grid.
+    ExportField,
 }
 
 impl Purpose {
@@ -31,12 +33,13 @@ impl Purpose {
             Purpose::ExportStep => "Export STEP",
             Purpose::ExportReport => "Export report",
             Purpose::ProfileFile => "Profile coordinates",
+            Purpose::ExportField => "Export results",
         }
     }
     pub fn saving(self) -> bool {
         matches!(
             self,
-            Purpose::SaveAs | Purpose::ExportStep | Purpose::ExportReport
+            Purpose::SaveAs | Purpose::ExportStep | Purpose::ExportReport | Purpose::ExportField
         )
     }
     /// File name extensions that are listed; the first one is added when saving.
@@ -47,6 +50,7 @@ impl Purpose {
             Purpose::ImportStl => &["stl", "3mf"],
             Purpose::ExportReport => &["pdf", "md"],
             Purpose::ProfileFile => &["dat", "txt", "csv"],
+            Purpose::ExportField => &["vtk", "csv"],
         }
     }
     pub fn type_label(self) -> &'static str {
@@ -56,11 +60,15 @@ impl Purpose {
             Purpose::ImportStl => "STL and 3MF files (*.stl, *.3mf)",
             Purpose::ExportReport => "Reports (*.pdf, *.md)",
             Purpose::ProfileFile => "Coordinates (*.dat, *.txt, *.csv)",
+            Purpose::ExportField => "Results (*.vtk, *.csv)",
         }
     }
     /// Documents are remembered separately from exported and imported exchange files.
     pub fn is_export(self) -> bool {
-        matches!(self, Purpose::ExportStep | Purpose::ExportReport)
+        matches!(
+            self,
+            Purpose::ExportStep | Purpose::ExportReport | Purpose::ExportField
+        )
     }
 }
 

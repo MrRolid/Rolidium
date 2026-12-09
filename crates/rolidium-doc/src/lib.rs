@@ -2859,7 +2859,7 @@ impl Job {
                     let (tool_id, tool) = (&tool_id_v, &tool_v);
                     let step_t0 = std::time::Instant::now();
                     let before = cur.volume()?;
-                    let tool_volume = tool.volume()?;
+                    let mut tool_volume = tool.volume()?;
                     // "do not touch" is said only when the bodies really are apart
                     let apart = || cur.is_apart(tool);
                     let name_of = |id: BodyId| {
@@ -2884,7 +2884,64 @@ impl Job {
                         }
                         text
                     };
-                    let r = match cur.boolean_checked(tool, bop) {
+                    // A merge with a tolerance of bodies that only touch along freeform faces (a rib in a skin: the side of the rib lies on the inside of the skin, tangent to
+                    // it, with a gap here and an overlap there of some hundredths) has no clean line where the faces cross, and the calculation of the merge may give no
+                    // closed solid whatever its own tolerance. Then the tool is made larger all round by the tolerance (its offset), so that it reaches INTO the target, and
+                    // the two are merged as bodies that overlap. The joined body is right within the tolerance that was asked for (D162).
+                    let mut grown = false;
+                    let first = cur.boolean_checked(tool, bop);
+                    let first = match first {
+                        Err(
+                            KernelError::SplitResult
+                            | KernelError::InvalidResult
+                            | KernelError::InvalidBecause(_)
+                            | KernelError::Native(_),
+                        ) if bop == BooleanOp::Fuse && *tolerance > 0.0 => {
+                            let made = tool.offset(*tolerance, false).ok().and_then(|g| {
+                                let vg = g.volume().ok()?;
+                                // what the two share, worked out on its own: the merged body has the two volumes less that
+                                let shared: f64 = cur
+                                    .boolean_pieces(&g, BooleanOp::Common)
+                                    .ok()?
+                                    .iter()
+                                    .filter_map(|p| p.volume().ok())
+                                    .sum();
+                                if shared <= 1e-9 {
+                                    // the grown tool still does not reach the target: the bodies are further apart than the tolerance
+                                    return None;
+                                }
+                                let want = before + vg - shared;
+                                let log = std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some();
+                                // the target with the tool, then the tool with the target (the calculation is not the same both ways on freeform faces)
+                                for swap in [false, true] {
+                                    let r = if swap { g.boolean(&cur, BooleanOp::Fuse) } else { cur.boolean(&g, BooleanOp::Fuse) };
+                                    let got = r.as_ref().ok().and_then(|r| r.solid.volume().ok());
+                                    if log {
+                                        eprintln!("merge with the tool grown by {tolerance} mm (swap {swap}): want {want:.3}, got {got:?}");
+                                    }
+                                    if let (Ok(r), Some(after)) = (r, got) {
+                                        // the merged body has gained what the tool adds, within a tenth of it (a body that lost the tool has gained nothing; the
+                                        // volumes of freeform bodies are measured to about a thousandth)
+                                        let gain = vg - shared;
+                                        if (after - want).abs() <= 0.1 * gain && after > before + 0.5 * gain {
+                                            return Some((r, vg));
+                                        }
+                                    }
+                                }
+                                None
+                            });
+                            match made {
+                                Some((r, vg)) => {
+                                    grown = true;
+                                    tool_volume = vg;
+                                    Ok(r)
+                                }
+                                None => first,
+                            }
+                        }
+                        other => other,
+                    };
+                    let r = match first {
                         Ok(r) => r,
                         Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::InvalidBecause(_) | KernelError::Native(_))
                             if bop != BooleanOp::Cut && apart() && !queue.is_empty() && put_off < tool_solids.len() =>
@@ -2916,7 +2973,11 @@ impl Job {
                         }
                         Err(e) => return Err(e.into()),
                     };
-                    let step_fuzzy = rolidium_kernel::last_fuzzy_used();
+                    let step_fuzzy = if grown {
+                        *tolerance
+                    } else {
+                        rolidium_kernel::last_fuzzy_used()
+                    };
                     if step_fuzzy > 1e-4 {
                         MERGE_GAPS.with(|g| {
                             g.borrow_mut().push((

@@ -5,16 +5,15 @@ reasons are in [DECISIONS.md](DECISIONS.md).
 
 ## The order after the night step of 0.5.0-rc.2 (2026-12-09)
 
-Done in that step: the crash inside the analysis and its log (D154), the diameter of a round face, copies and the elbow (D155 to D157), big documents of freeform bodies (D158), the queue of the live MCP (D159), curves and skins (D160, D161). What follows, in this order:
+Done in that step: the crash inside the analysis and its log (D154), the diameter of a round face, copies and the elbow (D155 to D157), big documents of freeform bodies (D158), the queue of the live MCP (D159), curves and skins (D160, D161), the merge of parts that only touch and the volume of freeform bodies (D162), the elements through the wall and the export of the field (D163). What follows, in this order:
 
 1. **Shell and beam elements** for thin-walled structures ([design](design/shells-and-beams.md)): first in line, before the natural frequencies and the buckling of D132, which are wanted most for exactly those structures.
-2. **Parts joined for the analysis at the level of the mesh** ([design](design/bonded-parts.md)): the way for assemblies that the kernel cannot merge. The merge of a skin with the ribs that touch it from inside is still refused (it fails in about 20 s now, not in 10 to 20 minutes, since the walls are single faces); a merge with a tolerance that makes the tool overlap the target was tried and gave a body without the rib, so it was not kept.
+2. **Parts joined for the analysis at the level of the mesh** ([design](design/bonded-parts.md)): the way for assemblies that the kernel cannot merge. The merge of a skin with the ribs that touch it from inside works with a tolerance since D162 (the tool is grown by the tolerance), at about half a minute for a rib and with ribs that are thicker by the tolerance; an assembly of several materials, or of many parts, needs the join of the meshes.
 3. **Holds and loads that are missing:** a support on an edge, a body force and the own weight, a load in a section inside the body, a moment in the panel; the unit "kg (weight)". They unlock the ignored cases of level L2 (T-02, B-04 case 7, B-06, B-07, B-08) and belong with the revision 1.1 of RLD-VER-001.
 4. **The accuracy in a round and at a support:** the element size by the curvature (at most a third of the radius), the choice of the smoothing of the stress, an estimate of the error that covers the real error, the stress at the edge of a support by extrapolation, and the fixed table of reference cases in every report.
-5. **Thin walls and the export of results:** the number of elements through the thinnest wall in the summary, a layer that shows where the mesh is coarse through the thickness, the whole field as CSV and as an unstructured grid file.
-6. **Threads in the meshing** and local refinement instead of a new mesh in every round.
-7. **Natural frequencies and linear buckling**, then the rest of D132.
-8. **Measuring an imported mesh** and drawing simple parts again ([design](design/mesh-measurement.md)); **the places of high stress as bodies for a slicer** ([design](design/high-stress-export.md)).
+5. **Threads in the meshing** and local refinement instead of a new mesh in every round.
+6. **Natural frequencies and linear buckling**, then the rest of D132.
+7. **Measuring an imported mesh** and drawing simple parts again ([design](design/mesh-measurement.md)); **the places of high stress as bodies for a slicer** ([design](design/high-stress-export.md)).
 
 Still open from the night step: the shell of a long fuselage of the old kind (hundreds of faces) takes more than ten minutes in the offset of the kernel; the guides of a skin are a tool of the agent and of scripts only, not of the Loft tool of the window; a wall of a skin is measured in the plane of a section, not square to the skin.
 
