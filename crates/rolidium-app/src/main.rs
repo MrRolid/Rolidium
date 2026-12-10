@@ -150,11 +150,14 @@ fn main() -> eframe::Result {
     // the strength analysis says in the log what it starts before it starts it (the line is on the disk before the mesh generator runs)
     rolidium_fea::set_log(logging::log_sync);
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let selftest = args
-        .iter()
-        .position(|a| a == "--selftest")
-        .and_then(|i| args.get(i + 1))
-        .cloned();
+    // `--selftest` without its folder would open an empty window that waits for a user forever (a run under a virtual display hung for hours): say so and stop
+    let selftest = match option_value(&args, "--selftest") {
+        Ok(v) => v,
+        Err(()) => {
+            eprintln!("--selftest needs a folder for the screenshots: rolidium --selftest /tmp/selftest");
+            std::process::exit(2);
+        }
+    };
     // options that take a value: the value is not a document name
     let valued = ["--selftest", "--backend", "--diagnose", "--window-size"];
     let bench_viewport = args.iter().any(|a| a == "--bench-viewport");
@@ -398,4 +401,39 @@ fn main() -> eframe::Result {
     };
     winconsole::message_box(&startup::window_title(), &text);
     std::process::exit(1);
+}
+
+/// The value of an option that takes one (`--selftest <dir>`): `None` when the option is not given, an error when it is given without a value (the last argument, or another
+/// option after it).
+fn option_value(args: &[String], name: &str) -> Result<Option<String>, ()> {
+    let Some(i) = args.iter().position(|a| a == name) else {
+        return Ok(None);
+    };
+    match args.get(i + 1) {
+        Some(v) if !v.starts_with("--") => Ok(Some(v.clone())),
+        _ => Err(()),
+    }
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::option_value;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn selftest_without_its_folder_is_an_error_not_an_empty_window() {
+        assert_eq!(option_value(&args(&["--selftest"]), "--selftest"), Err(()));
+        assert_eq!(
+            option_value(&args(&["--selftest", "--demo"]), "--selftest"),
+            Err(())
+        );
+        assert_eq!(
+            option_value(&args(&["--selftest", "/tmp/shots"]), "--selftest"),
+            Ok(Some("/tmp/shots".to_string()))
+        );
+        assert_eq!(option_value(&args(&["model.rolidium"]), "--selftest"), Ok(None));
+    }
 }
