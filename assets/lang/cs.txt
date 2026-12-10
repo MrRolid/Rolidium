@@ -641,7 +641,13 @@ too large for the neighbouring faces, or the edges meet in a way that cannot be 
 
 # ---- Joining new volumes, edges at a joint of bodies ----
 There is nothing to add here: the new volume lies entirely inside the body => Není co přidat: nový objem leží celý uvnitř tělesa
-The new volume touches a body only along an edge or at a point, so it stays a separate body. Pull it down into the hole, or so that it shares a face with the body: then it joins => Nový objem se tělesa dotýká jen hranou nebo bodem, takže zůstává samostatným tělesem. Táhněte ho dolů do díry, nebo tak, aby sdílel plochu s tělesem: pak se spojí
+The new volume shares a face with the body, but the two could not be made into one solid, so it stays a separate body => Nový objem sdílí s tělesem plochu, ale nepodařilo se z nich udělat jedno těleso, takže zůstává samostatným tělesem
+The new volume lies on a face of the body with a gap of {} mm and the two could not be made into one solid, so it stays a separate body => Nový objem leží na ploše tělesa s mezerou {} mm a nepodařilo se z nich udělat jedno těleso, takže zůstává samostatným tělesem
+The new volume touches the body only along an edge, so it stays a separate body. Pull it so that it shares a face with the body: then it joins => Nový objem se tělesa dotýká jen hranou, takže zůstává samostatným tělesem. Vytáhněte ho tak, aby s tělesem sdílel plochu: pak se sloučí
+The new volume touches the body only at a point, so it stays a separate body. Pull it so that it shares a face with the body: then it joins => Nový objem se tělesa dotýká jen v bodě, takže zůstává samostatným tělesem. Vytáhněte ho tak, aby s tělesem sdílel plochu: pak se sloučí
+The new volume does not touch the body (it is {} mm away), so it stays a separate body => Nový objem se tělesa nedotýká (je od něj {} mm), takže zůstává samostatným tělesem
+Joined with a tolerance of {} mm: the faces did not lie exactly on each other => Sloučeno s tolerancí {} mm: plochy neležely přesně na sobě
+The merge gave a solid of {} mm3, which is not the two bodies together ({} and {} mm3), so it was not applied => Sloučení dalo těleso o objemu {} mm3, což neodpovídá oběma tělesům dohromady ({} a {} mm3), proto nebylo provedeno
 These edges lie where two separate bodies meet. The bodies are not joined, so a round or chamfer would not add material across the joint. Combine the bodies first. => Tyto hrany leží tam, kde se stýkají dvě samostatná tělesa. Tělesa nejsou spojená, takže zaoblení ani zkosení nepřidá materiál přes styk. Nejdřív tělesa spoj nástrojem Kombinovat.
 
 # ---- First steps guide ----

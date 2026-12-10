@@ -109,7 +109,7 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `sketch_circle` | Draw a circle in the current sketch (a closed region) |
 | `sketch_arc` | Draw a circular arc in the current sketch through three points: start, a point on the arc, end |
 | `list_regions` | List the closed regions of the current sketch: a label, area in mm2, the centre, the size and the holes. The label stays with its region when others are used (D90) |
-| `pull_region` | Extrude a closed region (by its label from `list_regions`) of the current sketch along the normal of its plane by a distance (mm) |
+| `pull_region` | Extrude a closed region (by its label from `list_regions`) of the current sketch along the normal of its plane by a distance (mm). Add joins the bodies the new volume shares a face with or overlaps; when it cannot, the answer says what they share (a face, only an edge, only a point, nothing). A region of a sketch on a body pulled with `add` or `new` by a negative distance goes along the body when it lies beside it (a rib along a tube), otherwise it grows out of the face |
 | `pull_face` | Push or pull a flat face of a body along its normal by a distance (mm): positive grows the body outwards, negative cuts into it |
 | `round_edges` | Round (fillet) edges with a radius in mm |
 | `fill_loop` | Fill: make a region of the closed flat loop of edges an edge belongs to (the edge of a hole, the inner circle of a pipe); pull the region with `pull_region` to close the hole or make a plug |

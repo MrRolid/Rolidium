@@ -88,6 +88,23 @@ fn input<'a>(st: &'a State, g: &'a Gathered) -> Result<rolidium_kernel::LoftInpu
     })
 }
 
+/// The bodies the profiles lie on (a face or an edge loop of a body, a region of a sketch drawn on a body), in the order of the profiles, each once.
+pub(crate) fn profile_bodies(st: &State, profiles: &[LoftRef]) -> Vec<BodyId> {
+    let mut out = Vec::new();
+    for p in profiles {
+        let b = match *p {
+            LoftRef::Face { body, .. } | LoftRef::EdgeLoop { body, .. } => Some(body),
+            LoftRef::Region { sketch, .. } => {
+                st.sketches.iter().find(|s| s.id == sketch).and_then(|s| s.target)
+            }
+        };
+        if let Some(b) = b.filter(|b| !out.contains(b) && st.bodies.iter().any(|x| x.id == *b)) {
+            out.push(b);
+        }
+    }
+    out
+}
+
 /// The solid of a loft through `profiles`.
 pub(crate) fn loft(
     st: &State,

@@ -29,6 +29,7 @@ pub use rolidium_sketch;
 pub mod display;
 pub mod file;
 mod generate;
+pub mod join;
 mod links;
 pub mod meshbool;
 pub mod meshes;
@@ -110,6 +111,51 @@ impl PullMode {
             PullMode::Cut => -distance.abs(),
         }
     }
+
+    /// The signed distance a region of a sketch drawn on a body is pulled by (D172). Auto keeps the sign and Cut goes into the body, as [`PullMode::apply`]; Add and New go out
+    /// of the body, except when the region pulled the way it was asked runs beside the body (`beside`: its inside, a little way in from the plane, is not in the body): a tip
+    /// outside the end of a tube pulled down along the tube is a rib beside it, not a boss on the end.
+    pub fn apply_region(self, distance: f64, beside: impl FnOnce() -> bool) -> f64 {
+        if matches!(self, PullMode::Add | PullMode::New) && distance < 0.0 && beside() {
+            distance
+        } else {
+            self.apply(distance)
+        }
+    }
+}
+
+/// Whether a region of a sketch drawn on a body, pulled into the body (against the normal of the sketch), runs beside it (D172): more than 1 % of its area lies, a little way in
+/// from the plane, outside the body. The middles of its largest triangles are tried.
+pub fn region_runs_beside(st: &State, sd: &SketchDoc, reg: &Region) -> bool {
+    let Some(body) = sd.target.and_then(|t| st.bodies.iter().find(|b| b.id == t)) else {
+        return false;
+    };
+    let mut tris: Vec<(f64, rolidium_sketch::DVec2)> = reg
+        .triangulate(0.5)
+        .into_iter()
+        .map(|t| {
+            (
+                ((t[1] - t[0]).perp_dot(t[2] - t[0])).abs() / 2.0,
+                (t[0] + t[1] + t[2]) / 3.0,
+            )
+        })
+        .collect();
+    let total: f64 = tris.iter().map(|t| t.0).sum();
+    if total <= 0.0 {
+        return false;
+    }
+    tris.sort_by(|a, b| b.0.total_cmp(&a.0));
+    tris.truncate(64);
+    let depth = 0.01;
+    let outside: f64 = tris
+        .iter()
+        .filter(|(_, c)| {
+            body.solid
+                .point_is_outside(sd.plane.to_3d(*c) - sd.plane.normal * depth)
+        })
+        .map(|t| t.0)
+        .sum();
+    outside > 0.01 * total
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1252,58 +1298,68 @@ fn log_tool(body: BodyId, tool: &Solid, op: BooleanOp) {
     }
 }
 
-/// Fuses or cuts `tool` with body `bid`; a fuse that does not touch the body makes a new body. Without a
-/// target body the tool becomes a new body. Returns the body that changed or appeared and its history.
+/// Fuses or cuts `tool` with body `bid`; a fuse goes through [`join::add_to_bodies`] (with `also`: further bodies the volume joins into one, the bodies of the other
+/// profiles of a loft), and one that shares no face with the body makes a new body with a notice that says what they share. Without a target body the tool becomes a new body.
+/// Returns the body that changed or appeared, its history and the notice.
 fn apply_tool(
     st: &mut State,
     bid: Option<BodyId>,
     tool: Solid,
     op: BooleanOp,
     next_id: u64,
-) -> Result<(BodyId, Option<History>), DocError> {
-    let new_body = |st: &mut State, solid: Solid| {
+) -> Result<(BodyId, Option<History>, Option<String>), DocError> {
+    apply_tool_with(st, bid, &[], tool, op, next_id)
+}
+
+fn apply_tool_with(
+    st: &mut State,
+    bid: Option<BodyId>,
+    also: &[BodyId],
+    tool: Solid,
+    op: BooleanOp,
+    next_id: u64,
+) -> Result<(BodyId, Option<History>, Option<String>), DocError> {
+    let Some(bid) = bid else {
         st.body_counter += 1;
-        let name = auto_name(st, &solid, "Body");
+        let name = auto_name(st, &tool, "Body");
         st.bodies.push(Body {
             id: next_id,
             name,
-            solid,
+            solid: tool,
             color: [0.72, 0.76, 0.82],
             visible: true,
             features: Vec::new(),
             material: None,
         });
-        (next_id, None)
+        return Ok((next_id, None, None));
     };
-    let Some(bid) = bid else {
-        return Ok(new_body(st, tool));
-    };
+    if op == BooleanOp::Fuse {
+        let mut targets = vec![bid];
+        targets.extend(also.iter().copied().filter(|b| *b != bid));
+        let a = join::add_to_bodies(st, &targets, tool, "Body", next_id)?;
+        return Ok((a.body, a.history, a.notice));
+    }
     let bpos = st
         .bodies
         .iter()
         .position(|b| b.id == bid)
         .ok_or(DocError::TargetGone)?;
     let before = st.bodies[bpos].solid.volume()?;
-    match st.bodies[bpos].solid.boolean(&tool, op) {
-        Err(KernelError::SplitResult) if op == BooleanOp::Fuse => Ok(new_body(st, tool)),
-        Err(e) => Err(e.into()),
-        Ok(r) => {
-            let after = r.solid.volume()?;
-            if (after - before).abs() < 1e-9 {
-                return Err(KernelError::Invalid(if op == BooleanOp::Cut {
-                    "There is nothing to remove here: the shape does not overlap the body".into()
-                } else {
-                    "the operation did not change the solid as expected".into()
-                })
-                .into());
-            }
-            let b = &mut st.bodies[bpos];
-            remap_features(&mut b.features, &r.history);
-            b.solid = r.solid;
-            log_tool(bid, &tool, op);
-            Ok((bid, Some(r.history)))
-        }
+    let r = st.bodies[bpos].solid.boolean(&tool, op)?;
+    let after = r.solid.volume()?;
+    if (after - before).abs() < 1e-9 {
+        return Err(KernelError::Invalid(if op == BooleanOp::Cut {
+            "There is nothing to remove here: the shape does not overlap the body".into()
+        } else {
+            "the operation did not change the solid as expected".into()
+        })
+        .into());
     }
+    let b = &mut st.bodies[bpos];
+    remap_features(&mut b.features, &r.history);
+    b.solid = r.solid;
+    log_tool(bid, &tool, op);
+    Ok((bid, Some(r.history), None))
 }
 
 pub fn region_profile(r: &Region) -> Profile {
@@ -2390,7 +2446,7 @@ impl Job {
                 let fill = st.sketches[idx].fill;
                 // a filled region keeps the sign of the distance (outwards adds a plug, inwards fills the hole); no cutting
                 let distance = &(if target.is_some() && !fill {
-                    mode.apply(*distance)
+                    mode.apply_region(*distance, || region_runs_beside(&st, &st.sketches[idx], reg))
                 } else {
                     *distance
                 });
@@ -2478,59 +2534,16 @@ impl Job {
                                 })
                                 .collect()
                         };
-                        let mut acc = tool.clone();
-                        let mut joined: Vec<usize> = Vec::new();
-                        let mut first_history = None;
-                        for &i in &touching {
-                            match st.bodies[i].solid.boolean(&acc, BooleanOp::Fuse) {
-                                Ok(r) => {
-                                    if joined.is_empty() {
-                                        first_history = Some(r.history.clone());
-                                    }
-                                    acc = r.solid;
-                                    joined.push(i);
-                                }
-                                // touching along an edge or at a point only: one solid cannot be made of that
-                                Err(KernelError::SplitResult) => {}
-                                Err(e) => return Err(e.into()),
-                            }
-                        }
-                        if let Some(&first) = joined.first() {
-                            let before = st.bodies[first].solid.volume()?;
-                            if joined.len() == 1 && (acc.volume()? - before).abs() < 1e-9 {
-                                return Err(KernelError::Invalid(
-                                    "There is nothing to add here: the new volume lies entirely inside the body".into(),
-                                )
-                                .into());
-                            }
-                            let bid = st.bodies[first].id;
-                            if let (Some(h), true) = (&first_history, joined.len() == 1) {
-                                remap_features(&mut st.bodies[first].features, h);
-                            } else {
-                                // joined several bodies: the rounds and chamfers of them cannot be followed any more
-                                st.bodies[first].features.clear();
-                            }
-                            if joined.len() == 1 {
-                                log_tool(bid, &tool, BooleanOp::Fuse);
-                            }
-                            st.bodies[first].solid = acc;
-                            for &i in joined[1..].iter().rev() {
-                                st.bodies.remove(i);
-                            }
-                            c = (bid, if joined.len() == 1 { first_history } else { None });
-                        } else if let Some((mid, n)) = if touching.is_empty() {
-                            self.pull_on_meshes(&mut st, &tool, false, None)?
-                        } else {
-                            None
-                        } {
+                        if !touching.is_empty() {
+                            // the one place where Add joins (D172): every body the volume shares a face with or overlaps becomes one with it
+                            let ids: Vec<BodyId> = touching.iter().map(|i| st.bodies[*i].id).collect();
+                            let a = join::add_to_bodies(&mut st, &ids, tool, "Extrusion", self.next_id)?;
+                            notice = a.notice;
+                            c = (a.body, a.history);
+                        } else if let Some((mid, n)) = self.pull_on_meshes(&mut st, &tool, false, None)? {
                             notice = meshbool::filled_text(n);
                             c = (mid, None);
                         } else {
-                            if !touching.is_empty() {
-                                notice = Some(
-                                    "The new volume touches a body only along an edge or at a point, so it stays a separate body. Pull it down into the hole, or so that it shares a face with the body: then it joins".to_string(),
-                                );
-                            }
                             let id = self.next_id;
                             st.body_counter += 1;
                             let auto = auto_name(&st, &tool, "Extrusion");
@@ -2586,57 +2599,37 @@ impl Job {
                             .position(|b| b.id == bid)
                             .ok_or(DocError::TargetGone)?;
                         let before = st.bodies[bpos].solid.volume()?;
-                        let op = if *distance > 0.0 || fill {
+                        // Add adds also where it goes in along the body (a rib beside a tube, D172)
+                        let op = if *distance > 0.0 || fill || *mode == PullMode::Add {
                             BooleanOp::Fuse
                         } else {
                             BooleanOp::Cut
                         };
-                        match st.bodies[bpos].solid.boolean(&tool, op) {
-                            // Fusing can only fall apart into two solids when the prism does not
-                            // touch the body at all: that is a new, separate body.
-                            Err(KernelError::SplitResult) if op == BooleanOp::Fuse => {
-                                notice = Some(
-                                    "The new volume touches a body only along an edge or at a point, so it stays a separate body. Pull it down into the hole, or so that it shares a face with the body: then it joins".to_string(),
-                                );
-                                let id = self.next_id;
-                                st.body_counter += 1;
-                                let auto = auto_name(&st, &tool, "Extrusion");
-                                st.bodies.push(Body {
-                                    id,
-                                    name: auto,
-                                    solid: tool,
-                                    color: [0.72, 0.76, 0.82],
-                                    visible: true,
-                                    features: Vec::new(),
-                                    material: None,
-                                });
-                                c = (id, None);
+                        if op == BooleanOp::Fuse {
+                            // the one place where Add joins (D172)
+                            let a = join::add_to_bodies(&mut st, &[bid], tool, "Extrusion", self.next_id)?;
+                            notice = a.notice;
+                            c = (a.body, a.history);
+                        } else {
+                            let r = st.bodies[bpos].solid.boolean(&tool, op)?;
+                            let after = r.solid.volume()?;
+                            if (after - before).abs() < 1e-9 {
+                                return Err(KernelError::Invalid(
+                                    "There is nothing to remove here: the region does not overlap the body"
+                                        .into(),
+                                )
+                                .into());
                             }
-                            Err(e) => return Err(e.into()),
-                            Ok(r) => {
-                                let after = r.solid.volume()?;
-                                let ok = if op == BooleanOp::Fuse {
-                                    after >= before - 1e-6
-                                } else {
-                                    after <= before + 1e-6
-                                };
-                                if op == BooleanOp::Cut && (after - before).abs() < 1e-9 {
-                                    return Err(KernelError::Invalid(
-                                        "There is nothing to remove here: the region does not overlap the body".into(),
-                                    )
-                                    .into());
-                                }
-                                if !ok || (after - before).abs() < 1e-9 {
-                                    return Err(KernelError::Invalid(
-                                        "the pull did not change the solid as expected".into(),
-                                    )
-                                    .into());
-                                }
-                                let b = &mut st.bodies[bpos];
-                                remap_features(&mut b.features, &r.history);
-                                b.solid = r.solid;
-                                c = (bid, Some(r.history));
+                            if after > before + 1e-6 {
+                                return Err(KernelError::Invalid(
+                                    "the pull did not change the solid as expected".into(),
+                                )
+                                .into());
                             }
+                            let b = &mut st.bodies[bpos];
+                            remap_features(&mut b.features, &r.history);
+                            b.solid = r.solid;
+                            c = (bid, Some(r.history));
                         }
                     }
                 }
@@ -3673,6 +3666,7 @@ impl Job {
                 let mut out = self.done(st, "Revolve");
                 out.touched_body = Some(touched.0);
                 out.history = touched.1.map(|h| (touched.0, h));
+                out.notice = touched.2;
                 Ok(out)
             }
             Command::RevolveFace {
@@ -3726,6 +3720,7 @@ impl Job {
                 let mut out = self.done(st, "Revolve");
                 out.touched_body = Some(touched.0);
                 out.history = touched.1.map(|h| (touched.0, h));
+                out.notice = touched.2;
                 Ok(out)
             }
             Command::Loft {
@@ -3745,7 +3740,9 @@ impl Job {
                                 "There is no body to add to: the profiles are not on a body".into(),
                             )
                         })?;
-                        apply_tool(&mut st, Some(t), tool, BooleanOp::Fuse, self.next_id)?
+                        // the bodies of the other profiles join too (the loft between the ends of two tubes makes one tube of them, D172)
+                        let also = generate::profile_bodies(&st, profiles);
+                        apply_tool_with(&mut st, Some(t), &also, tool, BooleanOp::Fuse, self.next_id)?
                     }
                     LoftMode::Cut => {
                         let ids: Vec<BodyId> =
@@ -3777,6 +3774,7 @@ impl Job {
                 let mut out = self.done(st, "Loft");
                 out.touched_body = Some(touched.0);
                 out.history = touched.1.map(|h| (touched.0, h));
+                out.notice = touched.2;
                 Ok(out)
             }
             Command::AddCurve { .. } | Command::AddCurveOnFace { .. } => {
@@ -3913,7 +3911,10 @@ impl Job {
                 let mut out = self.done(st, "Sweep");
                 out.touched_body = Some(touched.0);
                 out.history = touched.1.map(|h| (touched.0, h));
-                out.notice = notice;
+                out.notice = match (notice, touched.2) {
+                    (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+                    (a, b) => a.or(b),
+                };
                 Ok(out)
             }
             Command::AddSolids { .. } | Command::AddNamedSolids { .. } => {
@@ -5202,6 +5203,29 @@ impl Document {
         end: f64,
     ) -> Result<rolidium_kernel::TangentPreview, DocError> {
         generate::loft_preview(self.state(), profiles, start, end)
+    }
+
+    /// The signed distance a region of a sketch is pulled by in `mode` (see [`PullMode::apply_region`]): what the pull and its preview use.
+    pub fn region_pull_distance(
+        &self,
+        sketch: SketchId,
+        region: usize,
+        distance: f64,
+        mode: PullMode,
+    ) -> f64 {
+        let st = self.state();
+        let Some(sd) = st.sketches.iter().find(|s| s.id == sketch) else {
+            return distance;
+        };
+        if sd.target.is_none() || sd.fill {
+            return distance;
+        }
+        mode.apply_region(distance, || {
+            sd.sketch
+                .regions()
+                .get(region)
+                .is_some_and(|r| region_runs_beside(st, sd, r))
+        })
     }
 
     /// `loft_link` with the way the two ends are joined.

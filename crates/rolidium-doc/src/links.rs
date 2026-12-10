@@ -579,11 +579,23 @@ fn calculate_generated(st: &State, link: &Link) -> Result<Outcome, DocError> {
                 .base
                 .clone()
                 .ok_or_else(|| bad("The link lost the body it works on"))?;
-            let r = base.boolean_checked(&made.tool, if cut { BooleanOp::Cut } else { BooleanOp::Fuse })?;
+            let mut warnings = warnings;
+            let solid = if cut {
+                base.boolean_checked(&made.tool, BooleanOp::Cut)?.solid
+            } else {
+                // the one way Add joins (D172)
+                match base.join(&made.tool)? {
+                    rolidium_kernel::Joined::One { result, tolerance } => {
+                        warnings.extend(tolerance.map(crate::join::tolerance_text));
+                        result.solid
+                    }
+                    rolidium_kernel::Joined::Separate(c) => return Err(bad(crate::join::separate_text(c))),
+                }
+            };
             Ok(Outcome {
                 colors: Vec::new(),
                 copies: Vec::new(),
-                target: Some(r.solid),
+                target: Some(solid),
                 warnings,
             })
         }
@@ -915,6 +927,37 @@ fn apply(st: &mut State, link: &mut Link, out: Outcome, next: &mut u64) {
     link.results = ids;
 }
 
+/// A loft or a sweep that adds to a body: the other bodies its profiles lie on that the result shares a face with or overlaps are joined to it too (the loft between the ends
+/// of two tubes makes one tube, D172). Such a body is gone from the document; the link keeps its solid among the things added by hand, so that a recalculation joins it again.
+fn take_profile_bodies(st: &mut State, link: &mut Link) -> Result<(), DocError> {
+    let (true, PatternMode::Add(t)) = (link.kind.generates(), link.kind.mode()) else {
+        return Ok(());
+    };
+    for o in link.sources.clone() {
+        let (Some(tp), Some(op)) = (
+            st.bodies.iter().position(|b| b.id == t),
+            st.bodies.iter().position(|b| b.id == o),
+        ) else {
+            continue;
+        };
+        if !boxes_meet(&st.bodies[tp].solid, &st.bodies[op].solid) {
+            continue;
+        }
+        let other = st.bodies[op].solid.clone();
+        if let rolidium_kernel::Joined::One { result, tolerance } = st.bodies[tp].solid.join(&other)? {
+            st.bodies[tp].solid = result.solid;
+            st.bodies[tp].features.clear();
+            st.bodies.retain(|b| b.id != o);
+            remove_from_groups(st, o);
+            st.face_colors.retain(|(b, _, _)| *b != o);
+            link.after.push((other, true));
+            link.sources.retain(|s| *s != o);
+            link.warnings.extend(tolerance.map(crate::join::tolerance_text));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn remove_from_groups(st: &mut State, body: BodyId) {
     for g in st.groups.iter_mut() {
         g.bodies.retain(|b| *b != body);
@@ -1016,6 +1059,7 @@ pub(crate) fn create_with(
     };
     let out = calculate(st, &link)?;
     apply(st, &mut link, out, next);
+    take_profile_bodies(st, &mut link)?;
     link.anchors = face_anchors(&st.bodies, &link.kind);
     link.stamp = stamp_of(st, &link);
     // the sketches a loft or a sweep was made from are its sources: they are hidden, the link keeps them (Delete link shows them again)

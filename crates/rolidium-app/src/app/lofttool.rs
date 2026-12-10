@@ -660,7 +660,8 @@ impl App {
                         (LoftMode::Add, "Add"),
                         (LoftMode::Cut, "Cut"),
                     ] {
-                        ui.selectable_value(&mut self.loft.mode, m, tr(n));
+                        let r = ui.selectable_value(&mut self.loft.mode, m, tr(n));
+                        self.probe_widget(&format!("loft_mode_{}", n.to_lowercase().replace(' ', "_")), r.rect);
                     }
                 });
                 ui.horizontal(|ui| {

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Rolid spol. s r.o.
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The case of the report (D171): a star of six tips on the end of a tube (60 mm outside, 40 mm bore). Trim cuts the star against the outline of the tube in the plane of
+"""The case of the report (D171, D172): a star of six tips on the end of a tube (60 mm outside, 40 mm bore). Trim cuts the star against the outline of the tube in the plane of
 the sketch (the edges of the end face): each click removes the piece of a side of a tip inside the outer outline. The star falls apart into its six tips, the outline that cut
-stays in the sketch as a copy (one circle) and is not trimmed; the six tips outside are six regions. One of them pulled down along the tube by 37 mm is a rib along the
-tube, with the volume of the tip times 37 (pulled as a body of its own: a body that touches the tube by the whole of a round face is not joined to it by Add yet)."""
+stays in the sketch as a copy (one circle) and is not trimmed; the six tips outside are six regions. One of them pulled down along the tube by 37 mm with Add is a rib of the
+tube: one body, with the volume of the tube and of the tip times 37, from the bottom of the tube to its end (the rib shares the round face of the tube; D172: Add goes the way
+it is pulled when the region lies beside the body)."""
 # FIXTURE: cylinder 30 37 name Tube; hole points 0 0 37 diameter 40 through
 # POINTS: top=25,0,37;c=0,0,37;t0=25.425,10.479,37;t1=21.788,16.779,37;t2=3.637,27.258,37;t3=-3.637,27.258,37;t4=-21.788,16.779,37;t5=-25.425,10.479,37;t6=-25.425,-10.479,37;t7=-21.788,-16.779,37;t8=-3.637,-27.258,37;t9=3.637,-27.258,37;t10=21.788,-16.779,37;t11=25.425,-10.479,37;r0=38,0,37;on_outline=0,30,37
 from guitest import *
@@ -98,14 +99,16 @@ settle(0.3)
 click(*screen(probe(), "r0"))
 p = settle(0.6)
 check(len(p["extra"]["regions_selected"]) == 1, f"the tip is selected: {p['extra']['regions_selected']}")
-click(*screen(p, "pull_mode_new_body"))
+click(*screen(p, "pull_mode_add"))
 settle(0.3)
 field("panel_field_0", "-37")
 key("Return")
 want = v0 + tip_area() * 37.0
-p = wait_for(lambda q: not q["busy"] and len(q["bodies"]) == 2, "the rib is made", 30)
-rib = want - v0
-check(close(p["bodies"][0]["volume"], v0, 0.5) and close(p["bodies"][1]["volume"], rib, 0.5), f"a rib of {rib:.1f} mm3 beside the tube: {[b['volume'] for b in p['bodies']]}")
+p = wait_for(lambda q: not q["busy"] and sum(x["volume"] for x in q["bodies"]) > v0 + 1.0, "the rib is made", 30)
+b = p["bodies"][0]
+check(len(p["bodies"]) == 1 and close(b["volume"], want, 1e-4 * want), f"one body of the tube and the rib, {want:.1f} mm3: {[x['volume'] for x in p['bodies']]} (status '{p['status']}')")
+check(abs(b["bbox"][2]) < 1e-3 and abs(b["bbox"][5] - 37.0) < 1e-3, f"the rib runs down along the tube, not above its end: {b['bbox']}")
+check("edge" not in p["status"] and "separate" not in p["status"], f"no word of a separate body: {p['status']}")
 s = p["sketches"][0] if p["sketches"] else {}
 check(s.get("outline") == 1 and s.get("regions") == 5, f"the outline stays in the sketch for the other tips (five regions left): {s}")
 shot("04-a-rib")

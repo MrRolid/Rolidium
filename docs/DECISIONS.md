@@ -1437,3 +1437,32 @@ at once, but that thread went on for 100 s and more, measuring a body nobody wan
 first change: 60 s of waiting and then one thread, 100 s in three runs of three). A calculation of `run_cancellable` is now marked as abandoned when its caller stops
 waiting, and the fine mesh of a measurement looks at that mark and stops (it stopped after 1.5 s); the step 124 takes 28 s again.
 
+## D172. Add joins a new volume to what it shares a face with; one place for it (0.5.0-rc.2)
+
+The report: a tip of a star on the end of a tube, trimmed against the outline of the tube and pulled with Add 100 mm along the tube, stayed a body of its own with the message
+"touches only along an edge or at a point", and a merge with a tolerance gave about 2.3 mm3 more. The cause was the direction, not the merge. Add (and New body) turned the
+distance of a region of a sketch drawn on a body outwards (`PullMode::apply` takes the absolute value), so the tip was pulled up, away from the tube: it stood on the end and
+touched the tube only along the arc of its outer circle, which the message then said rightly. The geometry was exact: the outline of the end face is kept in the sketch as two
+true circles, the tip is bounded by true arcs of the outer one, and the round face of the rib is a cylinder on the axis of the tube with its radius (to 4e-13 mm, the arc being
+made through three points). The tip pulled the other way joins the tube exactly, with the volume of the two. The 2.3 mm3 came from the merge with a tolerance: it grows the tool
+by the tolerance when the exact merge fails (0.001 mm times about 2280 mm2 of the surface of the rib of the window test: 2.28 mm3; 3.0 mm3 for the rib of the report).
+
+A region of a sketch on a body pulled with Add or New body by a negative distance now keeps the sign when the region runs beside the body: more than 1 % of its area lies,
+0.01 mm in from the plane, outside the body (the middles of its largest triangles are tried). Otherwise it goes out of the face as before (a circle on a face is a boss).
+Add then fuses whichever way it goes. The preview asks the document the same question.
+
+Every tool with the mode Add joins through `Solid::join` in the kernel, which `join::add_to_bodies` in the document uses: the exact merge, accepted when its volume is the sum
+less what the bodies share (to 0.01 %; when they overlap, the common part is found on its own and must agree, so a merge that lost a part is refused). When it gives no single
+solid, `Solid::contact_with` measures what they share: points inside every face and every edge of each body (a grid that is not symmetric) measured against the faces of the
+other; a face counts when at least two of its points lie within 0.001 mm, and its gap is the largest of their distances. Only for faces that lie on each other with a gap below
+0.001 mm is the merge tried again with a tolerance just above the gap (1.5 and 4 times the gap, at least 1e-6 mm, below 0.001 mm), and taken only when its volume is the
+sum to 0.01 %. Otherwise the volume stays a body of its own and the status line says what they share: a face (with the gap), only an edge, only a point, or nothing with the
+distance. Through it go: Pull of a region (with and without a body under the sketch, and so several regions at once), Revolve of a region and of a face, Loft and Sweep as
+commands (the MCP) and as links (the window). Not through it: the pull of a face of a body (the kernel builds and fuses the prism of the face itself), Combine (which asks for
+a tolerance and may use larger ones) and the things added by hand that a link does again.
+
+A loft with Add between the ends of two tubes joins the bodies of the other profiles too when it shares a face with them (`generate::profile_bodies`); as a link, their
+solids are kept among the things added by hand, so a recalculation joins them again. The report that the direct loft of two coaxial tubes failed with "the operation would
+split the body" could not be made to happen: tubes as cylinders with a hole along z and along x, turned about their axis, turned over, copied, pulled from an annulus, regions
+of annuli, every pair of ends, ruled and smooth, by the document, the MCP and in the window with gaps of 5 and 20 mm, all gave a body; Add joined only the first tube.
+

@@ -446,6 +446,89 @@ impl Solid {
         finish(native::boolean_op(self.raw(), other.raw(), code, true)?)
     }
 
+    /// What this solid and `other` share where they touch, measured (D172): a face lying on a face (with the largest gap between them), only an edge, only a point, or nothing (with
+    /// their distance).
+    pub fn contact_with(&self, other: &Solid) -> Result<Contact> {
+        let v = native::contact_of(self.raw(), other.raw(), JOIN_GAP)?;
+        let (dist, face_gap, edge_gap) = (v[0], v[1], v[2]);
+        Ok(if face_gap >= 0.0 {
+            Contact::Face { gap: face_gap }
+        } else if dist > 1e-6 {
+            Contact::Apart { gap: dist }
+        } else if (0.0..=1e-5).contains(&edge_gap) {
+            Contact::Edge
+        } else {
+            Contact::Point
+        })
+    }
+
+    /// Adds `tool` to this solid into one solid: the one way all the tools with the mode Add join a new volume to a body (D172).
+    ///
+    /// The exact merge first; its volume must be that of the two less what they share (to 0.01 %: a merge that lost a part is refused). When it gives no single solid, what the two
+    /// share is measured: only when a face of the one lies on a face of the other with a gap below [`JOIN_GAP`] (0.001 mm) is the merge tried again with a tolerance just above
+    /// that gap, and its result is taken only when its volume is the sum of the two to 0.01 % (nothing grows to fill the gap). Otherwise `Joined::Separate` says what they
+    /// share, for the caller to keep the tool as a body of its own and to say so truthfully.
+    pub fn join(&self, tool: &Solid) -> Result<Joined> {
+        crate::note_fuzzy_used(0.0);
+        let (va, vb) = (self.volume()?, tool.volume()?);
+        let rel = 1e-4 * (va + vb).max(1e-9);
+        let first = self.boolean(tool, BooleanOp::Fuse);
+        let mut wrong = None;
+        match first {
+            Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
+            Ok(r) => {
+                let vr = r.solid.volume()?;
+                let mut ok = vr <= va + vb + rel && vr >= va.max(vb) - rel;
+                if ok && vr < va + vb - rel {
+                    // they overlap: the volume they share, found on its own, must agree with what the merge implies
+                    if let Ok(c) = self.boolean(tool, BooleanOp::Common) {
+                        let vc = c.solid.volume()?;
+                        ok = (vr - (va + vb - vc)).abs() <= rel;
+                    }
+                }
+                if ok {
+                    return Ok(Joined::One {
+                        result: r,
+                        tolerance: None,
+                    });
+                }
+                wrong = Some(vr);
+            }
+            Err(KernelError::SplitResult) => {}
+            Err(e) => return Err(e),
+        }
+        let contact = self.contact_with(tool)?;
+        if let Contact::Face { gap } = contact {
+            if gap < JOIN_GAP {
+                let mut tries = vec![(gap * 1.5).max(1e-6), (gap * 4.0).max(1e-5)];
+                tries.retain(|f| *f < JOIN_GAP);
+                tries.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+                for f in tries {
+                    crate::set_fuzzy_value(f);
+                    let r = self.boolean(tool, BooleanOp::Fuse);
+                    crate::set_fuzzy_value(0.0);
+                    match r {
+                        Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
+                        Ok(r) if r.solid.volume().is_ok_and(|vr| (vr - (va + vb)).abs() <= rel) => {
+                            crate::note_fuzzy_used(f);
+                            return Ok(Joined::One {
+                                result: r,
+                                tolerance: Some(f),
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if let Some(vr) = wrong {
+            return Err(KernelError::Invalid(format!(
+                "The merge gave a solid of {vr:.3} mm3, which is not the two bodies together ({va:.3} and {vb:.3} mm3), so it was not applied"
+            )));
+        }
+        Ok(Joined::Separate(contact))
+    }
+
     /// A boolean whose result is checked against an independent calculation of the same thing. OCCT sometimes gives a wrong
     /// answer without any error for bodies that meet in awkward ways (a swept spring wound on a cylinder: the merge lost the
     /// spring while the cut and the common part were right). The volume of the common part follows from the three
@@ -2733,4 +2816,31 @@ pub fn op_volume_ok(op: BooleanOp, target: f64, tool: f64, result: f64, tol: f64
         BooleanOp::Cut => result > 0.0 && result <= target + tol,
         BooleanOp::Common => result > 0.0 && result <= target.min(tool) + tol,
     }
+}
+
+/// The largest gap between faces that a merge closes with a tolerance (mm): faces further apart are not taken as lying on each other (D172).
+pub const JOIN_GAP: f64 = 1e-3;
+
+/// What two solids share where they touch (see [`Solid::contact_with`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Contact {
+    /// A face of the one lies on a face of the other; `gap` is the largest distance between them (0 when they lie exactly on each other).
+    Face { gap: f64 },
+    /// They touch only along an edge.
+    Edge,
+    /// They touch only at a point.
+    Point,
+    /// They do not touch; `gap` is their distance.
+    Apart { gap: f64 },
+}
+
+/// The result of [`Solid::join`].
+pub enum Joined {
+    /// One solid; `tolerance` is the tolerance the merge needed (`None`: the exact merge).
+    One {
+        result: OpResult,
+        tolerance: Option<f64>,
+    },
+    /// The merge gives no single solid: what the two share.
+    Separate(Contact),
 }

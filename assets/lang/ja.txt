@@ -641,7 +641,13 @@ too large for the neighbouring faces, or the edges meet in a way that cannot be 
 
 # ---- Joining new volumes, edges at a joint of bodies ----
 There is nothing to add here: the new volume lies entirely inside the body => 追加するものがありません。新しい体積は完全にボディの内側にあります
-The new volume touches a body only along an edge or at a point, so it stays a separate body. Pull it down into the hole, or so that it shares a face with the body: then it joins => 新しい体積はボディと辺または点でしか接していないため、独立したボディのままです。穴の中へ下向きに引くか、ボディと面を共有するように引くと結合されます
+The new volume shares a face with the body, but the two could not be made into one solid, so it stays a separate body => 新しい形状はボディと面を共有していますが、1つのソリッドにまとめられなかったため、別のボディのままです
+The new volume lies on a face of the body with a gap of {} mm and the two could not be made into one solid, so it stays a separate body => 新しい形状はボディの面に {} mm の隙間で接していて、1つのソリッドにまとめられなかったため、別のボディのままです
+The new volume touches the body only along an edge, so it stays a separate body. Pull it so that it shares a face with the body: then it joins => 新しい形状はボディに辺でしか接していないため、別のボディのままです。ボディと面を共有するように押し出すと結合されます
+The new volume touches the body only at a point, so it stays a separate body. Pull it so that it shares a face with the body: then it joins => 新しい形状はボディに1点でしか接していないため、別のボディのままです。ボディと面を共有するように押し出すと結合されます
+The new volume does not touch the body (it is {} mm away), so it stays a separate body => 新しい形状はボディに接していません（{} mm 離れています）。別のボディのままです
+Joined with a tolerance of {} mm: the faces did not lie exactly on each other => {} mm の許容差で結合しました：面が正確には重なっていませんでした
+The merge gave a solid of {} mm3, which is not the two bodies together ({} and {} mm3), so it was not applied => 結合結果のソリッドは {} mm3 で、2つのボディの合計（{} と {} mm3）と一致しないため、適用されませんでした
 These edges lie where two separate bodies meet. The bodies are not joined, so a round or chamfer would not add material across the joint. Combine the bodies first. => これらの辺は二つの別々のボディが接する場所にあります。ボディは結合されていないため、丸めや面取りでは継ぎ目をまたいで材料が追加されません。先にボディを結合してください。
 
 # ---- First steps guide ----

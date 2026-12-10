@@ -309,6 +309,9 @@ type ChainKey = (u64, BodyId, Vec<u32>, bool);
 /// The question and the answer (the edges that are treated too).
 type ChainAnswer = (ChainKey, Vec<u32>);
 
+/// The way a region was last found to go when pulled in: sketch, region, revision of the document, mode, and -1 or 1 (see `effective_distance`).
+type RegionWay = (SketchId, usize, u64, PullMode, f64);
+
 pub struct App {
     doc: Document,
     worker: Worker,
@@ -614,6 +617,8 @@ pub struct App {
     /// The boxes of the edges of every mesh on the screen for the view they were made for.
     edge_screen: std::cell::RefCell<std::collections::HashMap<u64, EdgeScreen>>,
     probe_bodies: std::cell::RefCell<Option<(u64, Vec<serde_json::Value>)>>,
+    /// The last region asked whether it runs beside its body when pulled in (sketch, region, revision of the document, mode, the distance it is pulled by for -1).
+    region_way: std::cell::Cell<Option<RegionWay>>,
     chain_pending: std::cell::RefCell<std::collections::HashSet<ChainKey>>,
     chain_inbox: Arc<std::sync::Mutex<Vec<ChainAnswer>>>,
     /// Whether the selected edges lie where another body touches (revision, body, edges) -> yes/no.
@@ -922,6 +927,7 @@ impl App {
             tool_view_saved: None,
             edge_screen: Default::default(),
             probe_bodies: Default::default(),
+            region_way: Default::default(),
             chain_pending: Default::default(),
             chain_inbox: Default::default(),
             fill_entities: Vec::new(),
@@ -2237,11 +2243,22 @@ impl App {
                     self.pull_mode.apply(d as f64) as f32
                 }
             }
-            PullKind::Region { sketch, .. } => {
-                if self.doc.sketch(sketch).is_some_and(|s| s.target.is_some()) {
-                    self.pull_mode.apply(d as f64) as f32
+            PullKind::Region { sketch, idx } => {
+                // the way the pull goes is the way the document pulls (D172): a region beside the body goes along it in Add, the answer kept while the document stays
+                let rev = self.doc.revision();
+                let mode = self.pull_mode;
+                let sign = match self.region_way.get() {
+                    Some((s, i, r, m, v)) if s == sketch && i == idx && r == rev && m == mode => v,
+                    _ => {
+                        let v = self.doc.region_pull_distance(sketch, idx, -1.0, mode);
+                        self.region_way.set(Some((sketch, idx, rev, mode, v)));
+                        v
+                    }
+                };
+                if d < 0.0 {
+                    (-(sign as f32)) * d
                 } else {
-                    d
+                    self.doc.region_pull_distance(sketch, idx, d as f64, mode) as f32
                 }
             }
             PullKind::Edges { .. } => d,

@@ -56,6 +56,7 @@
 #include <gp_Pnt2d.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
 #include <Geom2d_Curve.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
@@ -3225,6 +3226,97 @@ double solid_distance(const Shape& a, const Shape& b) {
         if (eb.More() && BRepClass3d_SolidClassifier(a.s, BRep_Tool::Pnt(TopoDS::Vertex(eb.Current())), 1e-6).State() == TopAbs_IN) return 0.0;
         if (ea.More() && BRepClass3d_SolidClassifier(b.s, BRep_Tool::Pnt(TopoDS::Vertex(ea.Current())), 1e-6).State() == TopAbs_IN) return 0.0;
         return v;
+    });
+}
+
+// What two solids share where they touch (D172), measured: [the distance of the solids, the gap of the faces that lie on each other (the largest distance from the other solid of the points
+// of a face that lie within `within` of it; -1 when no face of the one lies on a face of the other), the same for the edges (-1 when no edge lies on the other)]. The points are taken inside every
+// face (a grid that is not symmetric, so that it does not fall on a line of the face where an edge of the other could lie) and inside every edge, of both solids, and measured against the
+// faces of the other one; a face counts when at least two of its points lie within `within`.
+rust::Vec<double> contact_of(const Shape& a, const Shape& b, double within) {
+    return guarded("contact_of", [&] {
+        rust::Vec<double> out;
+        BRepExtrema_DistShapeShape whole(a.s, b.s);
+        whole.Perform(progress());
+        check_cancelled();
+        if (!whole.IsDone()) fail("the distance of the bodies cannot be found");
+        double dist = whole.Value();
+        out.push_back(dist);
+        double face_gap = -1.0, edge_gap = -1.0;
+        if (dist <= within) {
+            auto faces_of = [](const TopoDS_Shape& s) {
+                BRep_Builder bb;
+                TopoDS_Compound c;
+                bb.MakeCompound(c);
+                for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next()) bb.Add(c, ex.Current());
+                return c;
+            };
+            Bnd_Box ba, bbx;
+            BRepBndLib::Add(a.s, ba);
+            BRepBndLib::Add(b.s, bbx);
+            ba.Enlarge(within);
+            bbx.Enlarge(within);
+            auto measure = [&](const TopoDS_Shape& from, const TopoDS_Shape& other, const Bnd_Box& other_box) {
+                TopoDS_Compound target = faces_of(other);
+                auto dist_to = [&](const gp_Pnt& p) {
+                    if (other_box.IsOut(p)) return 1e30;
+                    BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(p).Vertex(), target);
+                    return d.IsDone() ? d.Value() : 1e30;
+                };
+                const int n = 5;
+                int budget = 4000;
+                for (TopExp_Explorer ex(from, TopAbs_FACE); ex.More() && budget > 0; ex.Next()) {
+                    check_cancelled();
+                    TopoDS_Face f = TopoDS::Face(ex.Current());
+                    Bnd_Box fb;
+                    BRepBndLib::Add(f, fb);
+                    if (fb.IsOut(other_box)) continue;
+                    double u0, u1, v0, v1;
+                    BRepTools::UVBounds(f, u0, u1, v0, v1);
+                    BRepAdaptor_Surface surf(f);
+                    BRepTopAdaptor_FClass2d cls(f, 1e-9);
+                    int hits = 0;
+                    double worst = 0.0;
+                    for (int i = 0; i < n; ++i) {
+                        for (int j = 0; j < n; ++j) {
+                            double su = (i + 0.37 + 0.11 * j) / (n + 0.2), sv = (j + 0.61 - 0.07 * i) / (n + 0.2);
+                            gp_Pnt2d uv(u0 + (u1 - u0) * su, v0 + (v1 - v0) * sv);
+                            if (cls.Perform(uv) != TopAbs_IN) continue;
+                            --budget;
+                            double d = dist_to(surf.Value(uv.X(), uv.Y()));
+                            if (d <= within) {
+                                ++hits;
+                                worst = std::max(worst, d);
+                            }
+                        }
+                    }
+                    if (hits >= 2 && (face_gap < 0 || worst < face_gap)) face_gap = worst;
+                }
+                for (TopExp_Explorer ex(from, TopAbs_EDGE); ex.More() && budget > 0; ex.Next()) {
+                    check_cancelled();
+                    TopoDS_Edge e = TopoDS::Edge(ex.Current());
+                    if (BRep_Tool::Degenerated(e)) continue;
+                    BRepAdaptor_Curve c(e);
+                    int hits = 0;
+                    double worst = 0.0;
+                    for (int i = 1; i < 8; ++i) {
+                        --budget;
+                        double t = c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * (i + 0.29) / 8.6;
+                        double d = dist_to(c.Value(t));
+                        if (d <= within) {
+                            ++hits;
+                            worst = std::max(worst, d);
+                        }
+                    }
+                    if (hits >= 2 && (edge_gap < 0 || worst < edge_gap)) edge_gap = worst;
+                }
+            };
+            measure(b.s, a.s, ba);
+            measure(a.s, b.s, bbx);
+        }
+        out.push_back(face_gap);
+        out.push_back(edge_gap);
+        return out;
     });
 }
 

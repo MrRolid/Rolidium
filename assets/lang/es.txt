@@ -641,7 +641,13 @@ too large for the neighbouring faces, or the edges meet in a way that cannot be 
 
 # ---- Joining new volumes, edges at a joint of bodies ----
 There is nothing to add here: the new volume lies entirely inside the body => No hay nada que añadir: el nuevo volumen queda por completo dentro del cuerpo
-The new volume touches a body only along an edge or at a point, so it stays a separate body. Pull it down into the hole, or so that it shares a face with the body: then it joins => El nuevo volumen solo toca el cuerpo por un borde o en un punto, así que sigue siendo un cuerpo aparte. Tire de él hacia abajo, dentro del agujero, o de modo que comparta una cara con el cuerpo: entonces se une
+The new volume shares a face with the body, but the two could not be made into one solid, so it stays a separate body => El nuevo volumen comparte una cara con el cuerpo, pero no se pudieron unir en un solo sólido, así que queda como cuerpo aparte
+The new volume lies on a face of the body with a gap of {} mm and the two could not be made into one solid, so it stays a separate body => El nuevo volumen está sobre una cara del cuerpo con una separación de {} mm y no se pudieron unir en un solo sólido, así que queda como cuerpo aparte
+The new volume touches the body only along an edge, so it stays a separate body. Pull it so that it shares a face with the body: then it joins => El nuevo volumen solo toca el cuerpo a lo largo de una arista, así que queda como cuerpo aparte. Estírelo de modo que comparta una cara con el cuerpo: entonces se une
+The new volume touches the body only at a point, so it stays a separate body. Pull it so that it shares a face with the body: then it joins => El nuevo volumen solo toca el cuerpo en un punto, así que queda como cuerpo aparte. Estírelo de modo que comparta una cara con el cuerpo: entonces se une
+The new volume does not touch the body (it is {} mm away), so it stays a separate body => El nuevo volumen no toca el cuerpo (está a {} mm), así que queda como cuerpo aparte
+Joined with a tolerance of {} mm: the faces did not lie exactly on each other => Unido con una tolerancia de {} mm: las caras no estaban exactamente una sobre otra
+The merge gave a solid of {} mm3, which is not the two bodies together ({} and {} mm3), so it was not applied => La unión dio un sólido de {} mm3, que no corresponde a los dos cuerpos juntos ({} y {} mm3), así que no se aplicó
 These edges lie where two separate bodies meet. The bodies are not joined, so a round or chamfer would not add material across the joint. Combine the bodies first. => Estos bordes están donde se tocan dos cuerpos separados. Los cuerpos no están unidos, así que un redondeo o chaflán no añadiría material a través de la junta. Combina primero los cuerpos.
 
 # ---- First steps guide ----
