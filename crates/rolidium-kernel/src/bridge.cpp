@@ -404,17 +404,38 @@ static bool run_parallel() { return g_threads.load() != 1; }
 static thread_local bool t_mesh_serial = false;
 // The pool of threads of Open CASCADE serves one parallel run at a time (D171). A parallel run takes the threads of the pool that are free when it starts and keeps to
 // them: the fine mesh that measures the volume of a freeform body, started while a mesh for the window had the pool, ran on one thread to its end, about ten times as
-// long (the sweep along a helix of 40 turns of the selftest took 170 s instead of 28 in two runs of five). A check, a boolean operation, an offset and the mesh of a
+// long (the sweep along a helix of 40 turns of the selftest took 170 s instead of 28 in two runs of five; what had the pool there was the measurement of a heavy sweep
+// that an earlier step cancelled, see `t_abandoned`). A check, a boolean operation, an offset and the mesh of a
 // measurement wait for the pool; a mesh for the view waits a moment and otherwise runs on its own thread. Whoever holds the pool waits for nobody, so the waits end.
 static std::recursive_timed_mutex g_pool;
+// who holds the pool (for ROLIDIUM_TRACE_NATIVE: a long wait names it)
+static std::atomic<const char*> g_pool_holder{""};
+static bool pool_trace() {
+    static const bool on = std::getenv("ROLIDIUM_TRACE_NATIVE") != nullptr;
+    return on;
+}
+static void pool_waited(const char* who, std::chrono::steady_clock::time_point t0, bool got) {
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (pool_trace() && ms > 200)
+        std::fprintf(stderr, "pool: %s waited %.0f ms for the pool (%s), held by %s\n", who, ms, got ? "got it" : "gave up", g_pool_holder.load());
+}
 struct PoolUse {
     std::unique_lock<std::recursive_timed_mutex> lock;
-    PoolUse() : lock(g_pool) {}
+    PoolUse(const char* who = __builtin_FUNCTION()) : lock(g_pool, std::defer_lock) {
+        auto t0 = std::chrono::steady_clock::now();
+        lock.lock();
+        pool_waited(who, t0, true);
+        g_pool_holder.store(who);
+    }
 };
 // The pool for a mesh: true when it may run in parallel (the pool was free within `wait_ms`); the lock is kept by `held` while the mesh runs.
-static bool pool_for_mesh(std::unique_lock<std::recursive_timed_mutex>& held, int wait_ms) {
+static bool pool_for_mesh(std::unique_lock<std::recursive_timed_mutex>& held, int wait_ms, const char* who) {
     held = std::unique_lock<std::recursive_timed_mutex>(g_pool, std::defer_lock);
-    return held.try_lock_for(std::chrono::milliseconds(wait_ms));
+    auto t0 = std::chrono::steady_clock::now();
+    const bool got = held.try_lock_for(std::chrono::milliseconds(wait_ms));
+    pool_waited(who, t0, got);
+    if (got) g_pool_holder.store(who);
+    return got;
 }
 // A fuzzy value (mm) for the boolean operations of the calling thread: faces that lie on each other within it are taken as one (0: none). The other way of a boolean operation that failed because faces coincide.
 static thread_local double t_fuzzy = 0.0;
@@ -462,6 +483,24 @@ static void check_cancelled() {
     if (g_cancel.load() || g_hit.load()) fail("cancelled");
 }
 
+// The thread of a calculation of `run_cancellable` (below): set when the caller stopped waiting for it (a cancel). The fine mesh of a measurement in it looks at it
+// and stops, so that a measurement nobody waits for does not run on for minutes holding the pool of threads (D171: the measurement of the heavy sweep that the selftest
+// cancels ran on for 100 s and the measurement of the next sweep got no threads).
+static thread_local const std::atomic<bool>* t_abandoned = nullptr;
+class AbandonIndicator : public Message_ProgressIndicator {
+public:
+    const std::atomic<bool>* flag = nullptr;
+    bool UserBreak() override { return flag != nullptr && flag->load(); }
+    void Show(const Message_ProgressScope&, const bool) override {}
+};
+// thrown past the handlers of Open CASCADE errors (a measurement that catches those must not go on with the exact integral)
+struct Abandoned : std::runtime_error {
+    Abandoned() : std::runtime_error("cancelled") {}
+};
+static void check_abandoned() {
+    if (t_abandoned != nullptr && t_abandoned->load()) throw Abandoned();
+}
+
 // A calculation of Open CASCADE that cannot be stopped (the integral of the volume of a body of thousands of faces takes seconds and has no progress indicator) runs on a
 // thread of its own while this call waits for it and looks at the cancel flag: a cancelled call returns at once and the thread finishes by itself, its answer is thrown
 // away. Only for calculations that read the shape and write nothing that is shared.
@@ -474,12 +513,14 @@ R run_cancellable(const char* name, F f) {
         bool failed = false;
         std::string err;
         R val{};
+        std::atomic<bool> abandoned{false};
     };
     auto st = std::make_shared<St>();
     std::thread([st, f, name]() mutable {
         R v{};
         bool failed = false;
         std::string err;
+        t_abandoned = &st->abandoned;
         try {
             v = guarded_free(name, [&] { return f(); });
         } catch (const std::exception& e) {
@@ -498,7 +539,10 @@ R run_cancellable(const char* name, F f) {
     }).detach();
     std::unique_lock<std::mutex> lk(st->m);
     while (!st->cv.wait_for(lk, std::chrono::milliseconds(15), [&] { return st->done; })) {
-        if (g_cancel.load()) fail("cancelled");
+        if (g_cancel.load()) {
+            st->abandoned.store(true);
+            fail("cancelled");
+        }
     }
     if (st->failed) fail(st->err);
     return st->val;
@@ -984,8 +1028,18 @@ static TopoDS_Shape with_triangles(const TopoDS_Shape& s, double part) {
     const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
     std::unique_lock<std::recursive_timed_mutex> pool;
     // a measurement: it waits for the pool (a mesh for the view takes seconds at most); on one thread it would take ten times as long
-    const bool parallel = pool_for_mesh(pool, 60000);
-    BRepMesh_IncrementalMesh mesh(c, std::max(size * part, 1e-5), Standard_False, 0.1, parallel ? Standard_True : Standard_False);
+    check_abandoned();
+    const bool parallel = pool_for_mesh(pool, 60000, "measuring mesh");
+    IMeshTools_Parameters mp;
+    mp.Deflection = std::max(size * part, 1e-5);
+    mp.Angle = 0.1;
+    mp.Relative = Standard_False;
+    mp.InParallel = parallel ? Standard_True : Standard_False;
+    // a measurement nobody waits for any more stops
+    Handle(AbandonIndicator) ind = new AbandonIndicator();
+    ind->flag = t_abandoned;
+    BRepMesh_IncrementalMesh mesh(c, mp, ind->Start());
+    check_abandoned();
     return c;
 }
 
@@ -2866,7 +2920,7 @@ MeshData mesh_shape_regions(const Shape& sh, double linear, double angular, doub
         // the shortest element (0: the default of the mesher)
         if (min_size > 0.0) mp.MinSize = min_size;
         std::unique_lock<std::recursive_timed_mutex> pool;
-        mp.InParallel = run_parallel() && !t_mesh_serial && pool_for_mesh(pool, 50);
+        mp.InParallel = run_parallel() && !t_mesh_serial && pool_for_mesh(pool, 50, "view mesh");
         StageTimer st("mesh");
         if (!partial) {
             BRepMesh_IncrementalMesh im(sh.s, mp, ind->Start());
