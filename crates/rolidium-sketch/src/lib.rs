@@ -104,6 +104,109 @@ impl Entity {
     }
 
     /// An auxiliary axis (no region, no profile, no path).
+    /// The two ends of a line, an axis or an arc (none for a circle and a rectangle: they are closed).
+    pub fn end_points(&self) -> Vec<DVec2> {
+        match *self {
+            Entity::Line { a, b } | Entity::Axis { a, b } => vec![a, b],
+            Entity::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => {
+                let at = |t: f64| center + DVec2::new(t.cos(), t.sin()) * radius;
+                vec![at(start), at(start + sweep)]
+            }
+            Entity::Circle { .. } | Entity::Rect { .. } => Vec::new(),
+        }
+    }
+
+    /// The same curve within `tol` (a line or an arc in either direction).
+    pub fn same_as(&self, other: &Entity, tol: f64) -> bool {
+        let near = |a: DVec2, b: DVec2| a.distance(b) <= tol;
+        match (*self, *other) {
+            (Entity::Line { a, b }, Entity::Line { a: c, b: d }) => {
+                (near(a, c) && near(b, d)) || (near(a, d) && near(b, c))
+            }
+            (Entity::Circle { center, radius }, Entity::Circle { center: c, radius: r }) => {
+                near(center, c) && (radius - r).abs() <= tol
+            }
+            (Entity::Rect { a, b }, Entity::Rect { a: c, b: d }) => {
+                near(a.min(b), c.min(d)) && near(a.max(b), c.max(d))
+            }
+            (
+                Entity::Arc { center, radius, .. },
+                Entity::Arc {
+                    center: c, radius: r, ..
+                },
+            ) => {
+                let (e1, e2) = (self.end_points(), other.end_points());
+                near(center, c)
+                    && (radius - r).abs() <= tol
+                    && ((near(e1[0], e2[0]) && near(e1[1], e2[1]))
+                        || (near(e1[0], e2[1]) && near(e1[1], e2[0])))
+            }
+            _ => false,
+        }
+    }
+
+    /// The entity carried from the plane `from` to the plane `to` (the same points in space; the two planes lie in one plane, with either normal). A turned
+    /// rectangle becomes its four sides; a frame seen from the other side mirrors the arcs (D171).
+    pub fn between_planes(&self, from: &PlaneDef, to: &PlaneDef) -> Vec<Entity> {
+        let map = |p: DVec2| to.to_2d(from.to_3d(p));
+        let o = map(DVec2::ZERO);
+        let ex = map(DVec2::X) - o;
+        let ey = map(DVec2::Y) - o;
+        let mirrored = ex.perp_dot(ey) < 0.0;
+        let theta = ex.y.atan2(ex.x);
+        match *self {
+            Entity::Line { a, b } => vec![Entity::Line { a: map(a), b: map(b) }],
+            Entity::Axis { a, b } => vec![Entity::Axis { a: map(a), b: map(b) }],
+            Entity::Circle { center, radius } => vec![Entity::Circle {
+                center: map(center),
+                radius,
+            }],
+            Entity::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => {
+                // a mirror sends the angle t to theta - t: the arc from start over sweep runs back, so it starts where it ended
+                let start = if mirrored {
+                    theta - start - sweep
+                } else {
+                    start + theta
+                };
+                vec![Entity::Arc {
+                    center: map(center),
+                    radius,
+                    start,
+                    sweep,
+                }]
+            }
+            Entity::Rect { a, b } => {
+                let c = Entity::rect_corners(a, b).map(map);
+                let square = |v: DVec2| {
+                    v.x.abs() < 1e-9 * v.length().max(1.0) || v.y.abs() < 1e-9 * v.length().max(1.0)
+                };
+                if square(c[1] - c[0]) && square(c[2] - c[1]) {
+                    vec![Entity::Rect {
+                        a: c[0].min(c[2]),
+                        b: c[0].max(c[2]),
+                    }]
+                } else {
+                    (0..4)
+                        .map(|i| Entity::Line {
+                            a: c[i],
+                            b: c[(i + 1) % 4],
+                        })
+                        .collect()
+                }
+            }
+        }
+    }
+
     pub fn is_axis(&self) -> bool {
         matches!(self, Entity::Axis { .. })
     }
@@ -296,6 +399,10 @@ pub struct Sketch {
     /// shape: it is selected, moved, copied, deleted and counted as a whole; inside, the pieces are lines and arcs as any others (the regions, the trim and the
     /// bodies work with them as before). A group has at least two pieces.
     groups: Vec<Vec<EntityId>>,
+    /// The pieces of the outline of a body in the plane of the sketch that a trim cut against (D171): the sketch keeps them as a frozen copy so that the trimmed
+    /// shapes and the outline close regions (the ribs of a star on the end of a tube). They bound regions and cut other shapes, a trim never takes them, and a region
+    /// that only they bound is not a region of the sketch (the face of the body itself).
+    boundary: Vec<EntityId>,
 }
 
 /// A shape of a sketch as it is copied: its pieces, which of them are pieces of a smooth curve, and whether they are one shape.
@@ -306,6 +413,22 @@ pub struct ShapeCopy {
     pub smooth: Vec<bool>,
 }
 
+impl ShapeCopy {
+    /// The shape carried from the plane `from` to the plane `to` (see `Entity::between_planes`).
+    pub fn between_planes(&self, from: &PlaneDef, to: &PlaneDef) -> ShapeCopy {
+        let mut pieces = Vec::new();
+        let mut smooth = Vec::new();
+        for (k, e) in self.pieces.iter().enumerate() {
+            let s = self.smooth.get(k).copied().unwrap_or(false);
+            for m in e.between_planes(from, to) {
+                smooth.push(s && matches!(m, Entity::Arc { .. }));
+                pieces.push(m);
+            }
+        }
+        ShapeCopy { pieces, smooth }
+    }
+}
+
 impl Sketch {
     pub fn new() -> Self {
         Sketch {
@@ -313,7 +436,47 @@ impl Sketch {
             next_id: 1,
             smooth: Vec::new(),
             groups: Vec::new(),
+            boundary: Vec::new(),
         }
+    }
+
+    /// Adds a piece of the outline of a body (see `boundary`); the same curve that is already there is not added again. Returns its id.
+    pub fn add_boundary(&mut self, e: Entity) -> Result<EntityId, SketchError> {
+        if let Some(id) = self
+            .boundary
+            .iter()
+            .copied()
+            .find(|id| self.entity(*id).is_some_and(|b| b.same_as(&e, 1e-7)))
+        {
+            return Ok(id);
+        }
+        let id = self.add(e)?;
+        self.boundary.push(id);
+        Ok(id)
+    }
+
+    /// The entity is a piece of the outline of a body (see `boundary`).
+    pub fn is_boundary(&self, id: EntityId) -> bool {
+        self.boundary.contains(&id)
+    }
+
+    /// The places in the list of the entities of the pieces of outlines (for the file).
+    pub fn boundary_places(&self) -> Vec<usize> {
+        self.entities
+            .iter()
+            .enumerate()
+            .filter(|(_, (id, _))| self.boundary.contains(id))
+            .map(|(k, _)| k)
+            .collect()
+    }
+
+    /// Marks the entities at these places of the list as pieces of outlines (when a file is read).
+    pub fn set_boundary_places(&mut self, places: &[usize]) {
+        self.boundary = places
+            .iter()
+            .filter_map(|k| self.entities.get(*k))
+            .map(|(id, _)| *id)
+            .collect();
     }
 
     /// Adds a piece of a smooth curve (see `smooth`).
@@ -385,6 +548,7 @@ impl Sketch {
     pub fn remove(&mut self, ids: &[EntityId]) {
         self.entities.retain(|(i, _)| !ids.contains(i));
         self.smooth.retain(|i| !ids.contains(i));
+        self.boundary.retain(|i| !ids.contains(i));
         for g in self.groups.iter_mut() {
             g.retain(|i| !ids.contains(i));
         }
@@ -574,6 +738,83 @@ impl Sketch {
         Ok(ids)
     }
 
+    /// The piece `id` is trimmed into `pieces` (D171): the pieces of a smooth curve stay smooth, and what is left of its shape falls apart into the runs of pieces that
+    /// still meet end to end: each run is one shape (a star whose tips were cut off at their bases gives one shape per tip). Returns the new pieces.
+    pub fn replace_trimmed(
+        &mut self,
+        id: EntityId,
+        pieces: Vec<Entity>,
+    ) -> Result<Vec<EntityId>, SketchError> {
+        for e in &pieces {
+            e.validate()?;
+        }
+        let smooth = self.is_smooth(id);
+        let rest: Option<Vec<EntityId>> = self
+            .groups
+            .iter()
+            .find(|g| g.contains(&id))
+            .map(|g| g.iter().copied().filter(|i| *i != id).collect());
+        self.remove(&[id]);
+        let mut ids = Vec::new();
+        for e in pieces {
+            ids.push(if smooth { self.add_smooth(e)? } else { self.add(e)? });
+        }
+        if let Some(mut all) = rest {
+            all.extend(&ids);
+            // out of the group first, then one group for each run that holds together
+            for g in self.groups.iter_mut() {
+                g.retain(|i| !all.contains(i));
+            }
+            self.groups.retain(|g| g.len() >= 2);
+            for run in self.runs_of(&all) {
+                self.group(&run);
+            }
+        }
+        Ok(ids)
+    }
+
+    /// The pieces `ids` split into the sets that hang together: two pieces belong together when an end of one lies on an end of the other.
+    fn runs_of(&self, ids: &[EntityId]) -> Vec<Vec<EntityId>> {
+        let ends: Vec<Vec<DVec2>> = ids
+            .iter()
+            .map(|id| self.entity(*id).map_or(Vec::new(), |e| e.end_points()))
+            .collect();
+        let scale = ends
+            .iter()
+            .flatten()
+            .fold(1.0_f64, |m, p| m.max(p.x.abs()).max(p.y.abs()));
+        let tol = 1e-7 * scale;
+        let mut set: Vec<usize> = (0..ids.len()).collect();
+        fn find(set: &mut [usize], i: usize) -> usize {
+            let mut r = i;
+            while set[r] != r {
+                r = set[r];
+            }
+            set[i] = r;
+            r
+        }
+        for i in 0..ids.len() {
+            for j in i + 1..ids.len() {
+                if ends[i]
+                    .iter()
+                    .any(|p| ends[j].iter().any(|q| p.distance(*q) <= tol))
+                {
+                    let (a, b) = (find(&mut set, i), find(&mut set, j));
+                    set[a] = b;
+                }
+            }
+        }
+        let mut runs: Vec<(usize, Vec<EntityId>)> = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
+            let r = find(&mut set, i);
+            match runs.iter_mut().find(|(k, _)| *k == r) {
+                Some((_, v)) => v.push(*id),
+                None => runs.push((r, vec![*id])),
+            }
+        }
+        runs.into_iter().map(|(_, v)| v).collect()
+    }
+
     /// The shapes `ids` as they are copied (whole shapes: a piece takes its whole group).
     pub fn copy_shapes(&self, ids: &[EntityId]) -> Vec<ShapeCopy> {
         let mut out = Vec::new();
@@ -695,6 +936,13 @@ impl Sketch {
     pub fn regions(&self) -> Vec<Region> {
         let mut regions = regions::find_regions(&self.entities);
         self.drop_annulus_discs(&mut regions);
+        if !self.boundary.is_empty() {
+            // the face of the body itself (bounded only by its outline) is not a region of the sketch, and the outline stays when a region next to it is used
+            regions.retain(|r| r.border_entities.iter().any(|id| !self.boundary.contains(id)));
+            for r in regions.iter_mut() {
+                r.exclusive_entities.retain(|id| !self.boundary.contains(id));
+            }
+        }
         if !self.smooth.is_empty() {
             for r in regions.iter_mut() {
                 r.smooth = r

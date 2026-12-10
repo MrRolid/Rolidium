@@ -172,6 +172,7 @@ impl App {
                     }).collect::<Vec<_>>(),
                     "axes": s.sketch.entities().iter().filter(|(_, e)| e.is_axis()).count(),
                     "regions": s.sketch.regions().len(),
+                    "outline": s.sketch.entities().iter().filter(|(i, _)| s.sketch.is_boundary(*i)).count(),
                 })
             })
             .collect();
@@ -249,6 +250,7 @@ impl App {
             "hole_drag": self.hole_drag.is_some(),
             "meshes": self.probe_meshes(),
             "panel": self.panel_fields(),
+            "panel_title": self.panel_title(),
             "combine": self.probe_combine(),
             "pick": json!({"ms": round3(self.pick_stats.get().0 as f64), "bvh": self.pick_stats.get().1, "count": self.pick_stats.get().2}),
             "triangles_shown": self.meshes.iter().map(|m| m.mesh.triangle_count()).sum::<usize>(),
@@ -319,6 +321,8 @@ impl App {
             "body_dims_editing": self.body_dims.editing,
             "body_dims_bodies": self.dims_bodies_for_probe(),
             "quick_tool": self.quick_tool.map(|t| format!("{t:?}")),
+            "toolbar_lit": self.toolbar_lit(),
+            "export_name": self.export.open.then(|| self.export.name.clone()),
             "plane_pick": self.plane_pick,
             "plane_hover": self.plane_hover.map(|h| json!({"face": h.face, "normal": [round3(h.normal.x), round3(h.normal.y), round3(h.normal.z)], "point": [round3(h.point.x), round3(h.point.y), round3(h.point.z)]})),
             "sketch_quick": self.sk.as_ref().map(|s| s.quick),

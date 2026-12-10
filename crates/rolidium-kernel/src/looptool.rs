@@ -253,7 +253,7 @@ impl Solid {
     }
 
     /// Middle point of an edge, and for a circle its centre and axis (zeros otherwise).
-    pub(crate) fn edge_geometry(&self, edge: EdgeId) -> Result<(DVec3, DVec3, DVec3)> {
+    pub fn edge_geometry(&self, edge: EdgeId) -> Result<(DVec3, DVec3, DVec3)> {
         let v = crate::nat::edge_geom(&self.shape, edge.0)?;
         if v.len() < 9 {
             return Err(KernelError::Invalid("edge geometry is not available".into()));

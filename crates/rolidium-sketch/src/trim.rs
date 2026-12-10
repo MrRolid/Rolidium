@@ -178,6 +178,7 @@ pub fn pick(sk: &Sketch, at: DVec2, tol: f64) -> Option<EntityId> {
 pub fn pick_near(sk: &Sketch, at: DVec2, tol: f64) -> Option<(EntityId, f64)> {
     sk.entities()
         .iter()
+        .filter(|(id, _)| !sk.is_boundary(*id))
         .filter_map(|(id, e)| {
             let d = curve_of(e)
                 .iter()
@@ -220,17 +221,30 @@ fn piece(c: &Curve, lo: f64, hi: f64) -> Option<Entity> {
 
 /// What a click at `at` on the shape `id` removes. A rectangle is first taken apart into its sides, the nearest one to the click is trimmed.
 pub fn trim_at(sk: &Sketch, id: EntityId, at: DVec2) -> Option<Trim> {
+    trim_at_with(sk, id, at, &[]).map(|(t, _)| t)
+}
+
+/// The same with more curves that cut (the outline of the bodies in the plane of the sketch, shapes of other sketches of the plane: D171); they are not trimmed. Also
+/// gives which of `extra` made the cuts at the two ends of the removed piece (they close the regions of what is left, see `Sketch::add_boundary`).
+pub fn trim_at_with(sk: &Sketch, id: EntityId, at: DVec2, extra: &[Entity]) -> Option<(Trim, Vec<usize>)> {
     let entity = *sk.entity(id)?;
-    if entity.is_axis() {
+    if entity.is_axis() || sk.is_boundary(id) {
         return None;
     }
-    // the other shapes (the sides of a rectangle each count), and for a rectangle its own sides too
+    // the other shapes (the sides of a rectangle each count), and for a rectangle its own sides too; each with the index of the extra curve it comes from
     let mut others: Vec<Curve> = sk
         .entities()
         .iter()
         .filter(|(i, _)| *i != id)
         .flat_map(|(_, e)| curve_of(e))
         .collect();
+    let mut source: Vec<Option<usize>> = vec![None; others.len()];
+    for (k, e) in extra.iter().enumerate() {
+        for c in curve_of(e) {
+            others.push(c);
+            source.push(Some(k));
+        }
+    }
     let mut keep: Vec<Entity> = Vec::new();
     let target: Curve = match entity {
         Entity::Rect { .. } => {
@@ -241,6 +255,7 @@ pub fn trim_at(sk: &Sketch, id: EntityId, at: DVec2) -> Option<Trim> {
                     continue;
                 }
                 others.push(*s);
+                source.push(None);
                 if let Curve::Seg(a, b) = s {
                     keep.push(Entity::Line { a: *a, b: *b });
                 }
@@ -253,25 +268,37 @@ pub fn trim_at(sk: &Sketch, id: EntityId, at: DVec2) -> Option<Trim> {
     // the cuts: where the other shapes cross this one or touch it (the end of a line or of an arc on it, a tangent), and not at its own ends. A whole circle has no ends: a cut
     // at its start angle is a cut like any other.
     let full_circle = matches!(target, Curve::Arc(_, _, _, s) if s >= TAU - 1e-9);
-    let mut pts: Vec<DVec2> = others.iter().flat_map(|o| meet(&target, o)).collect();
-    for o in &others {
+    let mut pts: Vec<(DVec2, Option<usize>)> = Vec::new();
+    for (o, src) in others.iter().zip(&source) {
+        pts.extend(meet(&target, o).into_iter().map(|p| (p, *src)));
         for q in ends_of(o) {
             if dist_to(&target, q) <= TOUCH {
-                pts.push(q);
+                pts.push((q, *src));
             }
         }
     }
-    let mut cuts: Vec<f64> = pts
+    let mut tagged: Vec<(f64, Option<usize>)> = pts
         .iter()
-        .map(|p| param(&target, *p))
-        .map(|t| if full_circle && t >= total - EPS { 0.0 } else { t })
-        .filter(|t| full_circle || (*t > EPS * total.max(1.0) && *t < total - EPS * total.max(1.0)))
+        .map(|(p, src)| (param(&target, *p), *src))
+        .map(|(t, src)| (if full_circle && t >= total - EPS { 0.0 } else { t }, src))
+        .filter(|(t, _)| full_circle || (*t > EPS * total.max(1.0) && *t < total - EPS * total.max(1.0)))
         .collect();
-    cuts.sort_by(|a, b| a.total_cmp(b));
+    tagged.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // the extra curves that cut at the parameter t
+    let tagged_at = |t: f64| -> Vec<usize> {
+        let t = t.rem_euclid(if full_circle { TAU } else { f64::MAX });
+        tagged
+            .iter()
+            .filter(|(c, _)| (c - t).abs() < 1e-7 || (full_circle && (c - t).abs() > TAU - 1e-7))
+            .filter_map(|(_, s)| *s)
+            .collect()
+    };
+    let mut cuts: Vec<f64> = tagged.iter().map(|(t, _)| *t).collect();
     cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
     let tc = param(&target, at);
     let mut add = keep;
     let removed;
+    let mut bounds: Option<(f64, f64)> = None;
     if full_circle {
         // a circle with fewer than two cuts has no piece to take out: the whole circle goes
         if cuts.len() < 2 {
@@ -286,6 +313,7 @@ pub fn trim_at(sk: &Sketch, id: EntityId, at: DVec2) -> Option<Trim> {
                 .find(|c| *c < tc)
                 .unwrap_or(*cuts.last()? - TAU);
             let (lo, hi) = (before, after);
+            bounds = Some((lo, hi));
             removed = sample(&target, lo, hi);
             // what stays: the arc from `hi` round to `lo` (a full turn later)
             if let Curve::Arc(ce, r, st, _) = target {
@@ -304,15 +332,26 @@ pub fn trim_at(sk: &Sketch, id: EntityId, at: DVec2) -> Option<Trim> {
         let lo = cuts.iter().rev().copied().find(|c| *c < tc).unwrap_or(0.0);
         let hi = cuts.iter().copied().find(|c| *c > tc).unwrap_or(total);
         let whole = lo <= EPS && hi >= total - EPS;
+        bounds = Some((lo, hi));
         removed = sample(&target, lo, hi);
         if !whole {
             add.extend(piece(&target, 0.0, lo));
             add.extend(piece(&target, hi, total));
         }
     }
-    Some(Trim {
-        remove: id,
-        add,
-        removed,
-    })
+    let mut used: Vec<usize> = bounds.map_or(Vec::new(), |(lo, hi)| {
+        let mut u = tagged_at(lo);
+        u.extend(tagged_at(hi));
+        u
+    });
+    used.sort_unstable();
+    used.dedup();
+    Some((
+        Trim {
+            remove: id,
+            add,
+            removed,
+        },
+        used,
+    ))
 }

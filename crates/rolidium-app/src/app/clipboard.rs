@@ -161,3 +161,43 @@ impl App {
         );
     }
 }
+
+/// Ctrl+Insert copies and Shift+Insert pastes wherever Ctrl+C and Ctrl+V do (bodies, shapes of a sketch, text fields). The window library makes the copy and
+/// paste events of these keys only on Windows; elsewhere the keys become those events here, before anything reads the input.
+pub(super) fn insert_keys(raw: &mut egui::RawInput) {
+    if cfg!(target_os = "windows") {
+        return;
+    }
+    for e in raw.events.iter_mut() {
+        let egui::Event::Key {
+            key: egui::Key::Insert,
+            pressed: true,
+            modifiers,
+            ..
+        } = e
+        else {
+            continue;
+        };
+        if modifiers.ctrl && !modifiers.shift && !modifiers.alt {
+            *e = egui::Event::Copy;
+        } else if modifiers.shift && !modifiers.ctrl && !modifiers.alt {
+            if let Some(text) = clipboard_text() {
+                *e = egui::Event::Paste(text);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn clipboard_text() -> Option<String> {
+    arboard::Clipboard::new()
+        .ok()?
+        .get_text()
+        .ok()
+        .filter(|t| !t.is_empty())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn clipboard_text() -> Option<String> {
+    None
+}

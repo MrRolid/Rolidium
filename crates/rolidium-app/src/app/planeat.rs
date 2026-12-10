@@ -130,6 +130,7 @@ impl App {
         self.cancel_pull();
         self.plane_move = None;
         self.plane_pick = false;
+        self.quick_tool = None;
         self.plane_at = Some(PlaneAt::default());
         self.set_status(
             "Sketch plane: point at the end of a curve, a vertex, the centre of a round edge or a point of an edge; the wheel changes the plane, a click chooses it",
@@ -553,14 +554,28 @@ impl App {
         self.cancel_pull();
         self.plane_pick = false;
         self.selection.clear();
-        let mut sm = SketchMode::new(plane, None, None);
-        sm.anchor =
+        let anchor =
             anchor.and_then(|(curve, end, kind)| kind.map(|plane| SketchAnchor { curve, end, plane }));
+        // a visible sketch already lies in the plane: the drawing continues in it (D171); a sketch on the end of a curve is always a new one
+        let existing = if anchor.is_none() {
+            self.sketch_to_continue(&plane, None)
+        } else {
+            None
+        };
+        let (plane, body) = existing
+            .and_then(|id| self.doc.sketch(id))
+            .map_or((plane, None), |s| (s.plane, s.target));
+        let mut sm = SketchMode::new(plane, body, existing);
+        sm.anchor = anchor;
+        self.quick_tool = None;
         self.shapes_cancel();
         self.sk = Some(sm);
         self.turn_to_sketch();
         self.layers_changed = true;
         self.set_status("Sketch on the chosen plane", false);
+        if let Some(id) = existing {
+            self.join_plane_sketches(id);
+        }
     }
 
     /// The panel of the free plane: the angles to XY, XZ and YZ (typed numbers are taken with Enter), the step of the turning, the buttons.

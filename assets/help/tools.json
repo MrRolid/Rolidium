@@ -8,7 +8,8 @@
       "Click empty space to clear the selection.",
       "A small panel appears next to the selection: sizes of holes, pins, rounds and sketch shapes, and Move by for flat faces.",
       "A shape of several pieces (an ellipse, a wing profile, an offset outline) is selected, moved, copied and deleted as one shape. Drag a selected shape to move it (several selected shapes move together); it snaps to the grid and to the points of other shapes. The arrow keys move the selection by one grid step; M opens dX, dY and an angle about a point.",
-      "Ctrl+C, Ctrl+V and Ctrl+D copy, paste and duplicate the selected shapes; the pasted shapes are selected and can be dragged at once. A sketch chosen in the tree is copied whole and pasted onto a marked flat face or onto the plane of another sketch. The clipboard is one for bodies and shapes: the last thing copied is pasted."
+      "Ctrl+C, Ctrl+V and Ctrl+D copy, paste and duplicate the selected shapes; the pasted shapes are selected and can be dragged at once. A sketch chosen in the tree is copied whole and pasted onto a marked flat face or onto the plane of another sketch. The clipboard is one for bodies and shapes: the last thing copied is pasted.",
+      "Ctrl+Insert copies and Shift+Insert pastes wherever Ctrl+C and Ctrl+V do: bodies, sketch shapes and text fields."
     ],
     "illustration": "select.svg",
     "animation": null
@@ -22,7 +23,8 @@
       "The distance snaps to other faces and vertices (also of other bodies) and otherwise to the grid. Hold Shift while dragging to turn snapping off.",
       "U (Up to) pulls the selected face to a face, edge, vertex or point you click.",
       "The panel's Mode forces Add or Cut whichever way you pull.",
-      "A selected flat face or sketch region shows an arrow from its middle in the direction of the pull: drag the arrow to pull."
+      "A selected flat face or sketch region shows an arrow from its middle in the direction of the pull: drag the arrow to pull.",
+      "Several flat faces or sketch regions chosen with Ctrl are pulled together by the same distance, each along its own normal: the panel shows how many there are, Add and Cut work as for one, and one Undo takes all of them back."
     ],
     "illustration": "pull.svg",
     "animation": null
@@ -36,7 +38,8 @@
       "Closed shapes get a light fill: that is what Pull can extrude.",
       "Snapping markers show what the cursor is attached to, also points of 3D features: hover a vertex, an edge midpoint or a circle centre of a body and the point is projected into the sketch plane (a thin line shows where it comes from).",
       "Dotted guides show alignment with other points, extensions of lines and edges, and crossings; a placed point can be typed as two distances from a reference (Tab).",
-      "K without a selected face asks for the plane: XY, XZ or YZ."
+      "K without a selected face asks for the plane: XY, XZ or YZ.",
+      "One plane has one sketch: a sketch started on a plane or a face where a visible sketch lies continues in it, and opening a sketch joins the other visible sketches of its plane into it (the status line says so, one Undo takes it back). A sketch on the end of a curve and a sketch that a body is made from stay apart."
     ],
     "illustration": "sketch.svg",
     "animation": null
@@ -446,7 +449,9 @@
     "text": "In a sketch: click a line, an arc, a circle or a side of a rectangle and the piece of it between the nearest crossings (or the places where other shapes touch it) is removed. Drag over several shapes to remove every piece you pass over; the preview shows in red what would disappear. A shape with no crossing goes whole, a rectangle falls apart into its sides first.",
     "tips": [
       "Z or Esc ends the tool; choosing a drawing tool ends it too.",
-      "Every trim is a step of Undo."
+      "Every trim is a step of Undo.",
+      "The shapes of all sketches of the plane cut, and so does the outline of the bodies in it (the edges of the face the sketch lies on and the cut of the bodies by the plane). The outline itself is not trimmed: what cut stays in the sketch as a copy of the outline as it was then, and closes the regions of what is left (the tips of a star on the end of a tube become ribs).",
+      "A star, a polygon, an ellipse, a slot or another shape of several pieces is trimmed piece by piece; what is left of it falls apart into the parts that still hold together, each of them one shape."
     ],
     "illustration": "trim.svg",
     "animation": null

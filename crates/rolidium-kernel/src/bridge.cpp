@@ -402,6 +402,20 @@ static std::atomic<int> g_threads{0};
 static bool run_parallel() { return g_threads.load() != 1; }
 // The mesher runs on one thread for the calling thread while this is set (a mesh that came out with holes is made again so: the parallel mesher of the kernel can leave a hole between faces on some machines).
 static thread_local bool t_mesh_serial = false;
+// The pool of threads of Open CASCADE serves one parallel run at a time (D171). A parallel run takes the threads of the pool that are free when it starts and keeps to
+// them: the fine mesh that measures the volume of a freeform body, started while a mesh for the window had the pool, ran on one thread to its end, about ten times as
+// long (the sweep along a helix of 40 turns of the selftest took 170 s instead of 28 in two runs of five). A check, a boolean operation, an offset and the mesh of a
+// measurement wait for the pool; a mesh for the view waits a moment and otherwise runs on its own thread. Whoever holds the pool waits for nobody, so the waits end.
+static std::recursive_timed_mutex g_pool;
+struct PoolUse {
+    std::unique_lock<std::recursive_timed_mutex> lock;
+    PoolUse() : lock(g_pool) {}
+};
+// The pool for a mesh: true when it may run in parallel (the pool was free within `wait_ms`); the lock is kept by `held` while the mesh runs.
+static bool pool_for_mesh(std::unique_lock<std::recursive_timed_mutex>& held, int wait_ms) {
+    held = std::unique_lock<std::recursive_timed_mutex>(g_pool, std::defer_lock);
+    return held.try_lock_for(std::chrono::milliseconds(wait_ms));
+}
 // A fuzzy value (mm) for the boolean operations of the calling thread: faces that lie on each other within it are taken as one (0: none). The other way of a boolean operation that failed because faces coincide.
 static thread_local double t_fuzzy = 0.0;
 // How the boolean operations of the calling thread treat faces that coincide: 0 off, 1 shift (the faces of the arguments lie on each other, the arguments only touch or are shifted), 2 full (every coinciding face is the same face).
@@ -500,6 +514,7 @@ static TopoDS_Shape cut_cancellable(const TopoDS_Shape& a, const TopoDS_Shape& b
     cut.SetArguments(args);
     cut.SetTools(tools);
     cut.SetRunParallel(run_parallel());
+    PoolUse pool;
     {
         StageTimer st("boolean cut");
         cut.Build(progress());
@@ -967,7 +982,10 @@ static TopoDS_Shape with_triangles(const TopoDS_Shape& s, double part) {
     Bnd_Box box;
     BRepBndLib::Add(c, box);
     const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
-    BRepMesh_IncrementalMesh mesh(c, std::max(size * part, 1e-5), Standard_False, 0.1, Standard_True);
+    std::unique_lock<std::recursive_timed_mutex> pool;
+    // a measurement: it waits for the pool (a mesh for the view takes seconds at most); on one thread it would take ten times as long
+    const bool parallel = pool_for_mesh(pool, 60000);
+    BRepMesh_IncrementalMesh mesh(c, std::max(size * part, 1e-5), Standard_False, 0.1, parallel ? Standard_True : Standard_False);
     return c;
 }
 
@@ -1534,6 +1552,7 @@ std::shared_ptr<Shape> limit_tolerance(const Shape& sh, double limit) {
         TopoDS_Shape c = cp.Shape();
         ShapeFix_ShapeTolerance fix;
         fix.LimitTolerance(c, 1e-7, limit);
+        PoolUse pool;
         BRepCheck_Analyzer an(c, /*GeomControls=*/false, /*isParallel=*/true);
         if (!an.IsValid()) fail("the shape is not valid with small tolerances");
         return wrap(c);
@@ -1696,6 +1715,7 @@ rust::Vec<double> edge_ends(const Shape& sh, uint32_t index) {
 bool has_self_intersections(const Shape& sh) {
     try {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
+        PoolUse pool;
         BOPAlgo_ArgumentAnalyzer an;
         an.SetShape1(sh.s);
         an.SetRunParallel(run_parallel());
@@ -1776,6 +1796,7 @@ OpResult boolean_op(const Shape& a, const Shape& b, uint32_t op, bool unify) {
         alg->SetArguments(args);
         alg->SetTools(tools);
         alg->SetRunParallel(run_parallel());
+        PoolUse pool;
         if (t_fuzzy > 0.0) alg->SetFuzzyValue(t_fuzzy);
         if (t_glue == 1) alg->SetGlue(BOPAlgo_GlueShift);
         else if (t_glue == 2) alg->SetGlue(BOPAlgo_GlueFull);
@@ -1982,6 +2003,7 @@ OpResult defeature_faces(const Shape& sh, rust::Slice<const uint32_t> faces) {
 // While it lives, the algorithms of the kernel that are started inside another algorithm (the meetings of the moved faces inside an offset) may use several threads: the offset has
 // no switch of its own for them, and on one thread the shell of a body of 153 freeform faces spent ten minutes there.
 struct InnerParallel {
+    PoolUse pool;
     bool before;
     InnerParallel() : before(BOPAlgo_Options::GetParallelMode()) { BOPAlgo_Options::SetParallelMode(run_parallel()); }
     ~InnerParallel() { BOPAlgo_Options::SetParallelMode(before); }
@@ -2028,6 +2050,7 @@ OpResult shell_solid(const Shape& sh, rust::Slice<const uint32_t> faces, double 
                 BRepBuilderAPI_MakeSolid ms(so, TopoDS::Shell(cav));
                 if (!ms.IsDone()) return false;
                 TopoDS_Solid hollow = ms.Solid();
+                PoolUse pool;
                 BRepCheck_Analyzer an(hollow, /*GeomControls=*/false, /*isParallel=*/true);
                 GProp_GProps whole, full;
                 volume_props(hollow, whole);
@@ -2842,7 +2865,8 @@ MeshData mesh_shape_regions(const Shape& sh, double linear, double angular, doub
         mp.Relative = false;
         // the shortest element (0: the default of the mesher)
         if (min_size > 0.0) mp.MinSize = min_size;
-        mp.InParallel = run_parallel() && !t_mesh_serial;
+        std::unique_lock<std::recursive_timed_mutex> pool;
+        mp.InParallel = run_parallel() && !t_mesh_serial && pool_for_mesh(pool, 50);
         StageTimer st("mesh");
         if (!partial) {
             BRepMesh_IncrementalMesh im(sh.s, mp, ind->Start());
@@ -3012,6 +3036,7 @@ int32_t check_reason(const Shape& sh) {
         int solids = 0;
         for (TopExp_Explorer ex(sh.s, TopAbs_SOLID); ex.More(); ex.Next()) solids++;
         if (solids == 0) return 1;
+        PoolUse pool;
         BRepCheck_Analyzer an(sh.s, /*GeomControls=*/false, /*isParallel=*/true);
         if (an.IsValid()) return 0;
         bool open = false, cuts = false, turned = false;
@@ -3056,6 +3081,7 @@ bool check_shape(const Shape& sh) {
     try {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
         StageTimer st("validity check");
+        PoolUse pool;
         BRepCheck_Analyzer an(sh.s, /*GeomControls=*/false, /*isParallel=*/true);
         const bool ok = an.IsValid();
         if (!ok && std::getenv("ROLIDIUM_DEBUG_CONVERT")) {

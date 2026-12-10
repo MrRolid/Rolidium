@@ -71,6 +71,7 @@ mod remesh;
 mod replay;
 mod revolve;
 mod roundpull;
+mod samesketch;
 mod selftest;
 mod shapedrag;
 mod shapemove;
@@ -2085,6 +2086,28 @@ impl App {
 
     /// The faces (flat ones) and sketch regions that are selected together with `kind`, when `kind` is one of them and there are several: they are pulled all at once.
     fn pull_group_of(&self, kind: PullKind) -> Vec<PullItem> {
+        let items = self.pull_selected_items();
+        let me = match kind {
+            PullKind::Face { body, face } => PullItem::Face {
+                body,
+                face: FaceId(face),
+            },
+            PullKind::Region { sketch, idx } => PullItem::Region { sketch, region: idx },
+            PullKind::Edges { .. } => return Vec::new(),
+        };
+        if items.len() > 1 && items.contains(&me) {
+            // the one the person grabbed first
+            let mut items = items;
+            items.retain(|i| *i != me);
+            items.insert(0, me);
+            items
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The faces that can be pulled (flat ones and round ones) and the sketch regions that are selected now.
+    pub(super) fn pull_selected_items(&self) -> Vec<PullItem> {
         let mut items: Vec<PullItem> = Vec::new();
         for &(b, f) in &self.selection {
             let planar = self
@@ -2109,22 +2132,7 @@ impl App {
                 .into_iter()
                 .map(|(sketch, region)| PullItem::Region { sketch, region }),
         );
-        let me = match kind {
-            PullKind::Face { body, face } => PullItem::Face {
-                body,
-                face: FaceId(face),
-            },
-            PullKind::Region { sketch, idx } => PullItem::Region { sketch, region: idx },
-            PullKind::Edges { .. } => return Vec::new(),
-        };
-        if items.len() > 1 && items.contains(&me) {
-            // the one the person grabbed first
-            items.retain(|i| *i != me);
-            items.insert(0, me);
-            items
-        } else {
-            Vec::new()
-        }
+        items
     }
 
     /// The preview of a pull of several things: the previews of each, in one.
@@ -2556,7 +2564,18 @@ impl App {
         }
         self.export.stats = None;
         self.export.stats_requested = None;
+        // the name of the document ("tube.rolidium" gives "tube.stl"), "model" for a document that was never saved
+        let offer = self.export_name(if self.export.three_mf { "3mf" } else { "stl" });
+        if self.export.name == self.export.offered || self.export.name.trim().is_empty() {
+            self.export.name = offer.clone();
+        }
+        self.export.offered = offer;
         self.export.open = true;
+    }
+
+    /// The name offered for an export: the name of the document with the extension `ext`, or "model" for a document that has no file yet.
+    pub(super) fn export_name(&self, ext: &str) -> String {
+        export_file_name(self.file_path.as_deref(), ext)
     }
 
     /// The meshes (STL) that are shown: they are exported as they are.
@@ -2715,12 +2734,14 @@ impl App {
         if on_mesh {
             body = None;
         }
-        let existing = self
-            .doc
-            .sketches()
-            .iter()
-            .find(|s| s.target == body && s.plane.same_plane(&plane))
-            .map(|s| s.id);
+        // a visible sketch already lies in the plane: the drawing continues in it, in its own frame (D171)
+        let existing = self.sketch_to_continue(&plane, body).or_else(|| {
+            self.doc
+                .sketches()
+                .iter()
+                .find(|s| s.target == body && s.plane.same_plane(&plane))
+                .map(|s| s.id)
+        });
         let tangent = self.tangent_plane.take();
         if let Some((b, point, normal)) = tangent {
             // tangent to the curved face, with the origin at the clicked point
@@ -2728,6 +2749,23 @@ impl App {
             body = Some(b);
         }
         let existing = if tangent.is_some() { None } else { existing };
+        // the outline and the snaps found in the frame of the face are carried to the frame of the sketch that is continued
+        let face_plane = plane;
+        if let Some(s) = existing.and_then(|id| self.doc.sketch(id)) {
+            if !s.plane.same_plane(&plane)
+                || s.plane.x_dir.distance(plane.x_dir) > 1e-9
+                || s.plane.origin.distance(plane.origin) > 1e-9
+            {
+                let to = s.plane;
+                let map = |p: DVec2| to.to_2d(face_plane.to_3d(p));
+                outline = outline.iter().map(|(a, b)| (map(*a), map(*b))).collect();
+                corners = corners.iter().map(|p| map(*p)).collect();
+                plane = to;
+            }
+            if body.is_none() {
+                body = s.target;
+            }
+        }
         let prev_sel = self.selection.clone();
         let mut sm = SketchMode::new(plane, body, existing);
         if let Some((_, point, _)) = tangent {
@@ -2778,6 +2816,9 @@ impl App {
             },
             false,
         );
+        if let Some(id) = existing {
+            self.join_plane_sketches(id);
+        }
     }
 
     /// The Select tool inside a sketch: no drawing tool, a click or a rectangle chooses shapes of the sketch.
@@ -2816,6 +2857,7 @@ impl App {
     }
 
     fn leave_sketch(&mut self) {
+        self.quick_tool = None;
         self.spline_cancel();
         self.shapes_cancel();
         self.trim.on = false;
@@ -3396,11 +3438,11 @@ impl App {
                 Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown => {
                     self.shapes_arrow_key(key, rect);
                 }
-                Key::L => self.sk.as_mut().unwrap().set_tool(SkTool::Line),
-                Key::R => self.sk.as_mut().unwrap().set_tool(SkTool::Rect),
-                Key::C => self.sk.as_mut().unwrap().set_tool(SkTool::Circle),
-                Key::A => self.sk.as_mut().unwrap().set_tool(SkTool::Arc),
-                Key::X => self.sk.as_mut().unwrap().set_tool(SkTool::Axis),
+                Key::L => self.choose_draw_tool(SkTool::Line),
+                Key::R => self.choose_draw_tool(SkTool::Rect),
+                Key::C => self.choose_draw_tool(SkTool::Circle),
+                Key::A => self.choose_draw_tool(SkTool::Arc),
+                Key::X => self.choose_draw_tool(SkTool::Axis),
                 Key::Z if !modifiers.command => self.toggle_trim(),
                 Key::V => self.view_normal_to_sketch(),
                 Key::N => self.begin_plane_at(),
@@ -6052,6 +6094,7 @@ impl eframe::App for App {
     /// Tab belongs to the dimension fields in sketch mode, not to keyboard navigation of the buttons, so it is
     /// taken out of the input before egui sees it.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        clipboard::insert_keys(raw);
         let second = self.tool == Tool::Pattern && self.link_ui.pick == Some(linktool::LinkPick::Point);
         if (self.sk.is_none() && self.hole_drag.is_none() && self.shape_drag.is_none() && !second)
             || ctx.memory(|m| m.focused()).is_some()
@@ -7431,4 +7474,37 @@ fn combine_gap_in(msg: &str) -> Option<f64> {
         .next()?
         .parse()
         .ok()
+}
+
+/// The name offered for an export: the name of the document with the extension of the format ("tube.rolidium" gives "tube.stl"), "model" for a document never saved.
+fn export_file_name(doc: Option<&std::path::Path>, ext: &str) -> String {
+    let stem = doc
+        .and_then(|p| p.file_stem())
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "model".into());
+    format!("{stem}.{ext}")
+}
+
+#[cfg(test)]
+mod export_name_tests {
+    use super::export_file_name;
+    use std::path::Path;
+
+    #[test]
+    fn the_export_takes_the_name_of_the_document() {
+        assert_eq!(
+            export_file_name(Some(Path::new("/d/trubka.rolidium")), "stl"),
+            "trubka.stl"
+        );
+        assert_eq!(
+            export_file_name(Some(Path::new("dir/a b.v2.rolidium")), "step"),
+            "a b.v2.step"
+        );
+        assert_eq!(
+            export_file_name(Some(Path::new("trubka.rolidium")), "3mf"),
+            "trubka.3mf"
+        );
+        assert_eq!(export_file_name(None, "stl"), "model.stl");
+    }
 }

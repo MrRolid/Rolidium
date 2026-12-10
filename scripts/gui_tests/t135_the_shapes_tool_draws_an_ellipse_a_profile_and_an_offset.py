@@ -55,7 +55,11 @@ p = settle(0.8)
 check(p["shape_tool"]["error"] is None and len(p["extra"]["sketch_entities"][0]) == 2 * n_ellipse, f"the offset has as many pieces as the ellipse: {len(p['extra']['sketch_entities'][0])} ({p['shape_tool']})")
 shot("02-the-ellipse-and-its-offset")
 
-# a wing profile
+# a wing profile: Offset closed the section Shapes (one tool is on, D171), E opens it again
+check("tb_shape_profile" not in p["widgets"] and p["shape_tool"]["offset"], f"Offset is the one tool on, the section Shapes is closed: {p['shape_tool']}")
+key("e")
+p = settle(0.5)
+check(p["shape_tool"]["on"] and not p["shape_tool"]["offset"], f"E opens the section again and ends the offset: {p['shape_tool']}")
 click(*screen(p, "tb_shape_profile"))
 settle(0.3)
 field("shape_code", "4412")

@@ -380,7 +380,8 @@ impl App {
             self.set_status("Nothing to export", true);
             return;
         }
-        self.file_dialog = Some(self.new_file_dialog(Purpose::ExportStep, "model.step"));
+        let name = self.export_name("step");
+        self.file_dialog = Some(self.new_file_dialog(Purpose::ExportStep, &name));
     }
 
     /// The imported solids arrived: add them as bodies.

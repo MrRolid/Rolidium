@@ -626,3 +626,160 @@ mod trim_tests {
         assert_eq!(pick(&sk, DVec2::new(50.0, 50.0), 0.5), None);
     }
 }
+
+/// The points of a piece in space, sampled.
+fn points_3d(e: &Entity, p: &PlaneDef) -> Vec<glam::DVec3> {
+    e.polylines().into_iter().flatten().map(|q| p.to_3d(q)).collect()
+}
+
+#[test]
+fn shapes_carried_between_planes_keep_their_points_in_space() {
+    let from = PlaneDef {
+        origin: glam::DVec3::new(0.0, 0.0, 46.0),
+        normal: glam::DVec3::Z,
+        x_dir: glam::DVec3::X,
+    };
+    // the same plane seen from the other side, turned and moved within it
+    let (s, c) = 0.7f64.sin_cos();
+    let to = PlaneDef {
+        origin: glam::DVec3::new(5.0, -3.0, 46.0),
+        normal: -glam::DVec3::Z,
+        x_dir: glam::DVec3::new(c, s, 0.0),
+    };
+    let shapes = [
+        Entity::Line {
+            a: v(1.0, 2.0),
+            b: v(7.0, -3.0),
+        },
+        circle(4.0, 5.0, 3.0),
+        Entity::Arc {
+            center: v(-2.0, 1.0),
+            radius: 4.0,
+            start: 0.3,
+            sweep: 2.0,
+        },
+        Entity::Arc {
+            center: v(3.0, 3.0),
+            radius: 2.0,
+            start: 1.0,
+            sweep: -1.5,
+        },
+        rect(0.0, 0.0, 10.0, 6.0),
+    ];
+    for e in &shapes {
+        let moved = e.between_planes(&from, &to);
+        let want = points_3d(e, &from);
+        let got: Vec<glam::DVec3> = moved.iter().flat_map(|m| points_3d(m, &to)).collect();
+        // every point of the original lies on the carried pieces and the other way round
+        for (a, b) in [(&want, &got), (&got, &want)] {
+            for p in a.iter() {
+                let d = b.iter().map(|q| q.distance(*p)).fold(f64::MAX, f64::min);
+                assert!(d < 0.05, "{e:?} -> {moved:?}: a point is {d} away");
+            }
+        }
+        // the ends of a line and of an arc are carried exactly
+        let ends: Vec<glam::DVec3> = e.end_points().iter().map(|q| from.to_3d(*q)).collect();
+        let ends2: Vec<glam::DVec3> = moved
+            .iter()
+            .flat_map(|m| m.end_points())
+            .map(|q| to.to_3d(q))
+            .collect();
+        for p in &ends {
+            assert!(ends2.iter().any(|q| q.distance(*p) < 1e-9), "{e:?}: an end moved");
+        }
+    }
+    // a rectangle turned by an angle that is not square becomes its four sides
+    assert_eq!(rect(0.0, 0.0, 10.0, 6.0).between_planes(&from, &to).len(), 4);
+    // seen from the other side without a turn it stays a rectangle
+    let back = PlaneDef {
+        origin: from.origin,
+        normal: -glam::DVec3::Z,
+        x_dir: glam::DVec3::X,
+    };
+    assert!(matches!(
+        rect(0.0, 0.0, 10.0, 6.0).between_planes(&from, &back)[..],
+        [Entity::Rect { .. }]
+    ));
+}
+
+#[test]
+fn a_trimmed_shape_falls_apart_into_the_runs_that_hold_together() {
+    // a square of four lines as one shape; the bottom side is trimmed in its middle (a line crosses it): the rest is one run
+    let mut sk = Sketch::new();
+    let pts = [v(0.0, 0.0), v(10.0, 0.0), v(10.0, 10.0), v(0.0, 10.0)];
+    let ids: Vec<EntityId> = (0..4)
+        .map(|i| {
+            sk.add(Entity::Line {
+                a: pts[i],
+                b: pts[(i + 1) % 4],
+            })
+            .unwrap()
+        })
+        .collect();
+    sk.group(&ids);
+    sk.add(Entity::Line {
+        a: v(5.0, -5.0),
+        b: v(5.0, 5.0),
+    })
+    .unwrap();
+    let t = trim::trim_at(&sk, ids[0], v(2.0, 0.0)).unwrap();
+    sk.replace_trimmed(t.remove, t.add).unwrap();
+    // the right half of the bottom side and the three other sides hang together: one shape
+    assert_eq!(sk.shape_of(ids[1]).len(), 4, "{:?}", sk.entities());
+    // a second trim on the top side cuts the shape into two runs that do not meet
+    sk.add(Entity::Line {
+        a: v(5.0, 5.0),
+        b: v(5.0, 15.0),
+    })
+    .unwrap();
+    let t = trim::trim_at(&sk, ids[2], v(8.0, 10.0)).unwrap();
+    sk.replace_trimmed(t.remove, t.add).unwrap();
+    let a = sk.shape_of(ids[1]);
+    let b = sk.shape_of(ids[3]);
+    // left of the cuts: the right side with the right half of the bottom, and the left side with the left half of the top
+    assert!(
+        !a.contains(&ids[3]) && a.len() == 2 && b.len() == 2,
+        "{a:?} {b:?} {:?}",
+        sk.entities()
+    );
+}
+
+#[test]
+fn the_outline_of_a_body_cuts_closes_regions_and_is_not_a_region() {
+    // a tip of a star (two lines) crossing a circle that stands for the outline of a body
+    let mut sk = Sketch::new();
+    let l1 = sk
+        .add(Entity::Line {
+            a: v(-3.0, 5.0),
+            b: v(0.0, 15.0),
+        })
+        .unwrap();
+    let l2 = sk
+        .add(Entity::Line {
+            a: v(0.0, 15.0),
+            b: v(3.0, 5.0),
+        })
+        .unwrap();
+    let outline = circle(0.0, 0.0, 10.0);
+    // the part of the first line inside the circle goes; the circle made the cut
+    let (t, used) = trim::trim_at_with(&sk, l1, v(-2.5, 6.6), &[outline]).unwrap();
+    assert_eq!(used, vec![0]);
+    sk.replace_trimmed(t.remove, t.add).unwrap();
+    let (t, used) = trim::trim_at_with(&sk, l2, v(2.5, 6.6), &[outline]).unwrap();
+    assert_eq!(used, vec![0]);
+    sk.replace_trimmed(t.remove, t.add).unwrap();
+    assert!(sk.regions().is_empty(), "an open tip makes no region");
+    let b = sk.add_boundary(outline).unwrap();
+    assert_eq!(
+        sk.add_boundary(outline).unwrap(),
+        b,
+        "the same outline is kept once"
+    );
+    // the tip and the arc of the outline close one region; the disc of the outline alone is not one
+    let regions = sk.regions();
+    assert_eq!(regions.len(), 1, "{regions:?}");
+    assert!(!regions[0].exclusive_entities.contains(&b));
+    // a trim never takes the outline
+    assert!(trim::pick(&sk, v(10.0, 0.0), 0.5).is_none());
+    assert!(trim::trim_at(&sk, b, v(10.0, 0.0)).is_none());
+}

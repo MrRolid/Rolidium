@@ -39,11 +39,14 @@ impl App {
                 sk.plane.normal.normalize().as_vec3(),
             ));
         }
-        if let [(b, f)] = self.selection[..] {
+        // one flat face, or several (the arrow stands on the last one chosen and the drag pulls all of them together: D171)
+        let flat = |&(b, f): &(BodyId, u32)| {
+            self.entry(b)
+                .and_then(|m| m.faces.get(f as usize))
+                .is_some_and(|m| m.kind == FaceKind::Plane)
+        };
+        if let Some(&(b, f)) = self.selection.last().filter(|_| self.selection.iter().all(flat)) {
             let meta = *self.entry(b)?.faces.get(f as usize)?;
-            if meta.kind != FaceKind::Plane {
-                return None;
-            }
             return Some((
                 PullKind::Face { body: b, face: f },
                 meta.centroid,

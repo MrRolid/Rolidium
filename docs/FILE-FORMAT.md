@@ -65,7 +65,8 @@ geometry itself is never affected.
     { "type": "arc", "center": [x,y], "radius": r, "start": a0, "sweep": da }   // radians, sweep > 0 counter-clockwise
   ],
   "smooth": [3, 4, 5],                  // optional: the places in `entities` of the pieces of smooth curves (one face of a body, D160)
-  "groups": [[3, 4, 5], [6, 7]]         // the places in `entities` of the pieces that are one shape (an ellipse, a profile, an offset outline, D168)
+  "groups": [[3, 4, 5], [6, 7]],        // the places in `entities` of the pieces that are one shape (an ellipse, a profile, an offset outline, D168)
+  "boundary": [8]                       // optional: the places in `entities` of the pieces of the outline of a body that a trim cut against (a frozen copy: they close regions, are never trimmed, D171)
 }
 ```
 

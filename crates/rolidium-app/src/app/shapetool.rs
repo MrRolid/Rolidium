@@ -325,6 +325,9 @@ impl App {
         let on = !self.shapes.offset_on;
         self.shapes.chosen = None;
         self.shapes.offset_on = on;
+        if on {
+            self.shapes.on = false;
+        }
         self.shapes.error = None;
         if on {
             self.trim.on = false;
@@ -340,15 +343,26 @@ impl App {
         self.layers_changed = true;
     }
 
-    /// Trim or Spline was turned on: no shape waits and the offset ends (the section stays open).
-    pub(super) fn shapes_disarm(&mut self) {
-        if self.shapes.chosen.is_some() || self.shapes.offset_on {
-            self.shapes.chosen = None;
-            self.shapes.offset_on = false;
-            self.shapes.hover = None;
-            self.shapes.error = None;
-            self.layers_changed = true;
+    /// A drawing tool of the sketch (line, rectangle, circle, arc, axis) is chosen: it is the one tool that is on, so the section Shapes, the offset, the
+    /// spline, Trim and a pick of the plane left from the 3D view end (the button of each lights only while it is on).
+    pub(super) fn choose_draw_tool(&mut self, t: SkTool) {
+        self.quick_tool = None;
+        self.shapes_cancel();
+        self.spline_cancel();
+        self.trim.on = false;
+        self.trim.down = false;
+        self.trim.preview = None;
+        if let Some(sm) = &mut self.sk {
+            sm.set_tool(t);
         }
+        // a message that asked for a tool is answered
+        if self.status.text == tr("Choose a tool first: L line, R rectangle, C circle") {
+            self.status = Status {
+                text: String::new(),
+                error: false,
+            };
+        }
+        self.layers_changed = true;
     }
 
     /// A shape waits to be placed, or the tool Offset is on: the pointer of the sketch is for it.

@@ -93,6 +93,7 @@ impl App {
         let mut sm = SketchMode::new(s.plane, s.target, Some(id));
         sm.focus = s.plane.origin.as_vec3();
         self.shapes_cancel();
+        self.quick_tool = None;
         self.sk = Some(sm);
         self.turn_to_sketch();
         self.layers_changed = true;
@@ -100,6 +101,7 @@ impl App {
             "Editing a source of a loft or a sweep: the body follows every change",
             false,
         );
+        self.join_plane_sketches(id);
     }
 
     /// In the Selection panel: where the selected body (or the body of the selected face) comes from, with a button for each source.

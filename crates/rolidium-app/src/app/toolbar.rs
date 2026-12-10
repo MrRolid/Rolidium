@@ -97,7 +97,7 @@ impl App {
                 label,
                 key,
                 group: 1,
-                selected: tool == Some(t) || self.quick_tool == Some(t),
+                selected: tool == Some(t) || (self.sk.is_none() && self.quick_tool == Some(t)),
                 // from the 3D view too: the face to draw on is chosen first
                 why: None,
             });
@@ -242,8 +242,8 @@ impl App {
                 }
             }
             Tb::Draw(t) => {
-                if let Some(sm) = &mut self.sk {
-                    sm.set_tool(t);
+                if self.sk.is_some() {
+                    self.choose_draw_tool(t);
                 } else {
                     self.begin_quick_sketch(t);
                 }
@@ -329,6 +329,15 @@ impl App {
                 ));
             }
         }
+    }
+
+    /// The ids of the buttons of the top bar that light (for the probe of the window tests: one tool at a time).
+    pub(super) fn toolbar_lit(&self) -> Vec<&'static str> {
+        self.toolbar_items()
+            .iter()
+            .filter(|i| i.selected)
+            .map(|i| i.id)
+            .collect()
     }
 
     pub(super) fn top_toolbar(&mut self, ui: &mut egui::Ui) {

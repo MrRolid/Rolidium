@@ -160,6 +160,7 @@ fn trim_divides_a_circle_at_the_end_of_a_side_and_at_the_crossing_of_another() {
         sketch: sk,
         entity: rect,
         at: DVec2::new(35.0, 30.0),
+        cutters: Vec::new(),
     })
     .unwrap();
     let circle = ids(&d)
@@ -176,6 +177,7 @@ fn trim_divides_a_circle_at_the_end_of_a_side_and_at_the_crossing_of_another() {
             40.0 - 10.0 * std::f64::consts::FRAC_1_SQRT_2,
             30.0 - 10.0 * std::f64::consts::FRAC_1_SQRT_2,
         ),
+        cutters: Vec::new(),
     })
     .unwrap();
     let now = ids(&d);

@@ -335,20 +335,30 @@ impl App {
                 .and_then(|k| self.project(k.plane.to_3d(q).as_vec3(), rect))
                 .map_or(f32::MAX, |p| p.distance(press))
         };
-        let grip = self.shape_handle_at_ex(press, rect, true).map(|(s, e, h)| {
-            let d = self
-                .doc
-                .sketch(s)
-                .and_then(|k| k.sketch.entity(e))
-                .map_or(f32::MAX, |en| {
-                    super::shapedrag::grip_points(en)
-                        .into_iter()
-                        .filter(|(g, _)| *g == h)
-                        .map(|(_, q)| screen_of(s, q))
-                        .fold(f32::MAX, f32::min)
-                });
-            (s, e, h, d)
-        });
+        // the grips of the size work only on a selected shape, where they are drawn; a press on a shape that is not selected selects it and moves it
+        let selected = self.selected_shapes();
+        let in_selection = |s: SketchId, e: EntityId| {
+            selected
+                .as_ref()
+                .is_some_and(|(ss, ids)| *ss == s && ids.contains(&e))
+        };
+        let grip = self
+            .shape_handle_at_ex(press, rect, true)
+            .filter(|(s, e, _)| in_selection(*s, *e))
+            .map(|(s, e, h)| {
+                let d = self
+                    .doc
+                    .sketch(s)
+                    .and_then(|k| k.sketch.entity(e))
+                    .map_or(f32::MAX, |en| {
+                        super::shapedrag::grip_points(en)
+                            .into_iter()
+                            .filter(|(g, _)| *g == h)
+                            .map(|(_, q)| screen_of(s, q))
+                            .fold(f32::MAX, f32::min)
+                    });
+                (s, e, h, d)
+            });
         let centre = self
             .shape_handle_at(press, rect)
             .filter(|(_, _, h)| matches!(h, ShapeHandle::Centre | ShapeHandle::Mid))
@@ -364,16 +374,8 @@ impl App {
                 };
                 Some((s, e, screen_of(s, q)))
             });
-        // the outline of a selected shape comes before a grip or a centre of a shape that is not selected (a quadrant of a small circle on the end of a selected ellipse)
-        let selected = self.selected_shapes();
-        let in_selection = |s: SketchId, e: EntityId| {
-            selected
-                .as_ref()
-                .is_some_and(|(ss, ids)| *ss == s && ids.contains(&e))
-        };
-        let other = grip.as_ref().is_some_and(|g| !in_selection(g.0, g.1))
-            || centre.as_ref().is_some_and(|c| !in_selection(c.0, c.1));
-        if other {
+        // the outline of a selected shape comes before the centre of a shape that is not selected (a small circle on the end of a selected ellipse)
+        if centre.as_ref().is_some_and(|c| !in_selection(c.0, c.1)) {
             if let (Some((ss, ids)), Some((s, e))) =
                 (&selected, self.outline_at_among(press, rect, selected.as_ref()))
             {

@@ -64,6 +64,12 @@ enum Target {
         idx: usize,
         opposite: Option<f64>,
     },
+    /// Several flat faces and sketch regions selected together (Ctrl): pulled at once by one distance, each along its own normal (D171).
+    Many {
+        items: Vec<PullItem>,
+        faces: usize,
+        regions: usize,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -155,6 +161,7 @@ impl Target {
                 }
                 v
             }
+            Target::Many { .. } => vec![(Row::MoveBy, tr("Move by"))],
         }
     }
 
@@ -175,13 +182,18 @@ impl Target {
                 _ => tr("Face"),
             },
             Target::Region { .. } => tr("Sketch region"),
+            Target::Many { faces, regions, .. } => match (faces, regions) {
+                (_, 0) => trf("Faces ({})", &[faces.to_string()]),
+                (0, _) => trf("Sketch regions ({})", &[regions.to_string()]),
+                _ => trf("Faces and regions ({})", &[(faces + regions).to_string()]),
+            },
         }
     }
 
     fn has_pull_controls(&self) -> bool {
         match self {
             Target::Face { planar, .. } => *planar,
-            Target::Region { .. } => true,
+            Target::Region { .. } | Target::Many { .. } => true,
             _ => false,
         }
     }
@@ -256,6 +268,53 @@ impl App {
                 },
                 sk.plane.to_3d(anchor).as_vec3(),
             ));
+        }
+        // several flat faces and sketch regions selected together (Ctrl): one panel for all of them (D171)
+        {
+            let items = self.pull_selected_items();
+            let flat = self.selection.iter().all(|&(b, f)| {
+                self.entry(b)
+                    .and_then(|m| m.faces.get(f as usize))
+                    .is_some_and(|m| m.kind == FaceKind::Plane)
+            });
+            if items.len() > 1 && flat {
+                let faces = items
+                    .iter()
+                    .filter(|i| matches!(i, PullItem::Face { .. }))
+                    .count();
+                let mut at = Vec::new();
+                for i in &items {
+                    match *i {
+                        PullItem::Face { body, face } => {
+                            if let Some(m) = self.entry(body).and_then(|m| m.faces.get(face.0 as usize)) {
+                                at.push(m.centroid);
+                            }
+                        }
+                        PullItem::Region { sketch, region } => {
+                            if let Some(g) = self
+                                .regions
+                                .iter()
+                                .find(|r| r.id == sketch)
+                                .and_then(|r| r.geoms.get(region))
+                            {
+                                at.push(g.centroid);
+                            }
+                        }
+                    }
+                }
+                let anchor = at.iter().copied().sum::<Vec3>() / (at.len().max(1) as f32);
+                let key = format!("m:{items:?}:{rev}");
+                let regions = items.len() - faces;
+                return Some((
+                    key,
+                    Target::Many {
+                        items,
+                        faces,
+                        regions,
+                    },
+                    anchor,
+                ));
+            }
         }
         if let [(b, f)] = self.selection[..] {
             let entry = self.entry(b)?;
@@ -365,6 +424,11 @@ impl App {
 
     /// Labels of the rows the panel shows for the current selection (used by the self-test).
     /// The rows of the panel next to the selection with the text in their fields (for the scripted tests).
+    /// The title of the panel of the selection (for the window tests).
+    pub(super) fn panel_title(&self) -> Option<String> {
+        self.dim_target().map(|(_, t, _)| t.title())
+    }
+
     pub(super) fn panel_fields(&self) -> Vec<(String, String)> {
         let Some((key, target, _)) = self.dim_target() else {
             return Vec::new();
@@ -614,7 +678,7 @@ impl App {
         if first {
             self.dim.key = key.clone();
             self.dim.focus = match &target {
-                Target::Edges { .. } | Target::Region { .. } => false,
+                Target::Edges { .. } | Target::Region { .. } | Target::Many { .. } => false,
                 Target::Face { hole, blend, .. } => {
                     (hole.is_some() || blend.is_some()) && self.tool != Tool::Pull
                 }
@@ -681,7 +745,7 @@ impl App {
         let mut chamfer = self.edge_chamfer;
         let mut mode = self.pull_mode;
         // New body: the pull of a sketch region, and a flat face of a body (what the pull adds is a body of its own)
-        let is_region = matches!(target, Target::Region { .. });
+        let is_region = matches!(target, Target::Region { .. } | Target::Many { .. });
         let mut edge_text = None;
         let show_angle = (is_edges && chamfer)
             || matches!(
@@ -826,7 +890,8 @@ impl App {
                     ui.label(tr("Mode"));
                     let modes = pull_modes(is_region);
                     for (m, name) in modes {
-                        ui.selectable_value(&mut mode, *m, tr(name));
+                        let r = ui.selectable_value(&mut mode, *m, tr(name));
+                        self.probe_widget(&format!("pull_mode_{}", name.to_lowercase().replace(' ', "_")), r.rect);
                     }
                 })
                 .response
@@ -1061,6 +1126,22 @@ impl App {
                     face: *face,
                 };
                 self.submit_pull(kind, *origin, *normal, v - d, PullMode::Auto);
+            }
+            (Target::Many { items, .. }, Act::MoveBy(v)) => {
+                if v.abs() < 1e-3 {
+                    return;
+                }
+                let items = items.clone();
+                let n = items.len();
+                self.submit(Command::PullMany {
+                    items,
+                    distance: v,
+                    mode: self.pull_mode,
+                });
+                self.set_status(
+                    trf("Pulled {} faces and regions together", &[n.to_string()]),
+                    false,
+                );
             }
             (Target::Region { sketch, idx, .. }, Act::MoveBy(v)) => {
                 let kind = PullKind::Region {

@@ -979,6 +979,13 @@ pub fn save_to_bytes(
             }
             // the shapes of several pieces (D168), by the places of their pieces; always written, so that a file of this version is never grouped again by guess
             j.insert("groups".into(), json!(s.sketch.group_places()));
+            // the pieces of the outline of a body that a trim cut against (D171); a file without any is the file of the versions before
+            let boundary = s.sketch.boundary_places();
+            if boundary.is_empty() {
+                j.remove("boundary");
+            } else {
+                j.insert("boundary".into(), json!(boundary));
+            }
             // shapes of a newer program that this one cannot show, written back as they were
             if let Some(Value::Array(u)) = j.remove("entities_unknown") {
                 if let Some(Value::Array(list)) = j.get_mut("entities") {
@@ -1393,6 +1400,14 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
                 .collect();
             sketch.set_smooth_places(&marked);
         }
+        if let Some(list) = j.get("boundary").and_then(Value::as_array) {
+            let marked: Vec<usize> = list
+                .iter()
+                .filter_map(Value::as_u64)
+                .filter_map(|k| places.get(k as usize).copied().flatten())
+                .collect();
+            sketch.set_boundary_places(&marked);
+        }
         match j.get("groups").and_then(Value::as_array) {
             Some(list) => {
                 let groups: Vec<Vec<usize>> = list
@@ -1436,6 +1451,7 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, FileError> {
                 "target_body",
                 "entities",
                 "smooth",
+                "boundary",
                 "visible",
                 "fill",
                 "anchor",

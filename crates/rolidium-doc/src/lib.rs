@@ -556,6 +556,9 @@ pub enum Command {
         sketch: SketchId,
         entity: rolidium_sketch::EntityId,
         at: rolidium_sketch::DVec2,
+        /// More curves in the plane of the sketch that cut (the outline of the bodies, shapes of other sketches of the plane: D171); the ones that cut at the ends
+        /// of the removed piece stay in the sketch as pieces of the outline, so what is left closes regions with them.
+        cutters: Vec<Entity>,
     },
     /// Deletes several shapes of one sketch at once (one step of Undo).
     DeleteEntities {
@@ -659,6 +662,12 @@ pub enum Command {
     },
     DeleteSketch {
         sketch: SketchId,
+    },
+    /// The sketches `from` that lie in the plane of the sketch `into` (with either normal) become part of it, each shape as it was (its groups and smooth pieces),
+    /// at the same place in space; they are deleted (D171). `into` takes the body of the first of them that has one when it has none. One step of Undo.
+    JoinSketches {
+        into: SketchId,
+        from: Vec<SketchId>,
     },
     /// A curve (3D line or helix) as an object of the document.
     AddCurve {
@@ -3239,16 +3248,27 @@ impl Job {
                 }
                 Ok(self.done(st, "Delete shapes"))
             }
-            Command::TrimEntity { sketch, entity, at } => {
+            Command::TrimEntity {
+                sketch,
+                entity,
+                at,
+                cutters,
+            } => {
                 let idx = st
                     .sketches
                     .iter()
                     .position(|s| s.id == *sketch)
                     .ok_or(DocError::NoSuchSketch)?;
-                let t = rolidium_sketch::trim::trim_at(&st.sketches[idx].sketch, *entity, *at)
-                    .ok_or_else(|| KernelError::Invalid("There is nothing to trim here".into()))?;
-                // the pieces that stay are pieces of the same shape (D168)
-                st.sketches[idx].sketch.replace_with(t.remove, t.add)?;
+                let (t, used) =
+                    rolidium_sketch::trim::trim_at_with(&st.sketches[idx].sketch, *entity, *at, cutters)
+                        .ok_or_else(|| KernelError::Invalid("There is nothing to trim here".into()))?;
+                // what is left of the shape falls apart into the runs that still hold together, each one shape (D168, D171)
+                st.sketches[idx].sketch.replace_trimmed(t.remove, t.add)?;
+                for k in used {
+                    if let Some(e) = cutters.get(k) {
+                        st.sketches[idx].sketch.add_boundary(*e)?;
+                    }
+                }
                 if st.sketches[idx].sketch.is_empty() {
                     st.sketches.remove(idx);
                 }
@@ -3290,6 +3310,78 @@ impl Job {
                     st.sketches.remove(idx);
                 }
                 Ok(self.done(st, "Delete shapes"))
+            }
+            Command::JoinSketches { into, from } => {
+                if from.is_empty() || from.contains(into) {
+                    return Err(KernelError::Invalid("Nothing to join".into()).into());
+                }
+                let keep = st
+                    .sketches
+                    .iter()
+                    .position(|s| s.id == *into)
+                    .ok_or(DocError::NoSuchSketch)?;
+                let plane = st.sketches[keep].plane;
+                for id in from {
+                    let s = st
+                        .sketches
+                        .iter()
+                        .find(|s| s.id == *id)
+                        .ok_or(DocError::NoSuchSketch)?;
+                    let coplanar = s.plane.normal.dot(plane.normal).abs() > 1.0 - 1e-9
+                        && (s.plane.origin - plane.origin).dot(plane.normal).abs() < 1e-6;
+                    if !coplanar {
+                        return Err(
+                            KernelError::Invalid("The sketches do not lie in one plane".into()).into(),
+                        );
+                    }
+                    if s.anchor.is_some() || sketch_used(&st, *id) {
+                        return Err(KernelError::Invalid(format!(
+                            "The sketch '{}' is a source of a body or follows a curve: it is not joined",
+                            s.name
+                        ))
+                        .into());
+                    }
+                }
+                for id in from {
+                    let pos = st
+                        .sketches
+                        .iter()
+                        .position(|s| s.id == *id)
+                        .ok_or(DocError::NoSuchSketch)?;
+                    let s = st.sketches.remove(pos);
+                    let keep = st
+                        .sketches
+                        .iter()
+                        .position(|k| k.id == *into)
+                        .ok_or(DocError::NoSuchSketch)?;
+                    let all: Vec<rolidium_sketch::EntityId> = s
+                        .sketch
+                        .entities()
+                        .iter()
+                        .map(|(i, _)| *i)
+                        .filter(|i| !s.sketch.is_boundary(*i))
+                        .collect();
+                    let shapes: Vec<rolidium_sketch::ShapeCopy> = s
+                        .sketch
+                        .copy_shapes(&all)
+                        .iter()
+                        .map(|c| c.between_planes(&s.plane, &plane))
+                        .collect();
+                    let k = &mut st.sketches[keep];
+                    k.sketch.paste_shapes(&shapes)?;
+                    // the pieces of the outline of a body stay pieces of the outline
+                    for (i, e) in s.sketch.entities() {
+                        if s.sketch.is_boundary(*i) {
+                            for m in e.between_planes(&s.plane, &plane) {
+                                k.sketch.add_boundary(m)?;
+                            }
+                        }
+                    }
+                    if k.target.is_none() {
+                        k.target = s.target;
+                    }
+                }
+                Ok(self.done(st, "Join sketches"))
             }
             Command::DeleteSketch { sketch } => {
                 let n = st.sketches.len();
@@ -5172,6 +5264,11 @@ impl Document {
     }
     pub fn sketch(&self, id: SketchId) -> Option<&SketchDoc> {
         self.current.sketches.iter().find(|s| s.id == id)
+    }
+
+    /// The sketch is a source of a link (a loft, a sweep, a path, the rectangle of a fill): it is not joined with others (D171).
+    pub fn sketch_is_used(&self, id: SketchId) -> bool {
+        sketch_used(&self.current, id)
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -8158,4 +8255,14 @@ mod naming_tests {
         // a body without a name is named by what it is
         assert_eq!(d.bodies()[1].name, "Box");
     }
+}
+
+/// The sketch `id` is a source of a link of the state (see `Document::sketch_is_used`).
+fn sketch_used(st: &State, id: SketchId) -> bool {
+    st.links.iter().any(|l| {
+        generate::deps(&l.kind).sketches.contains(&id)
+            || l.fill
+                .as_ref()
+                .is_some_and(|f| matches!(f.rect, links::RectRef::Sketch { sketch, .. } if sketch == id))
+    })
 }

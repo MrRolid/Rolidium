@@ -26,7 +26,9 @@ pub enum DialogAction {
 pub struct ExportDialog {
     pub open: bool,
     dir: String,
-    name: String,
+    pub name: String,
+    /// The name the program offered last (the name of the document): a name typed over it is kept for the next export, an offered one follows the document.
+    pub offered: String,
     preset: String,
     dev_text: String,
     ang_text: String,
@@ -95,6 +97,7 @@ impl ExportDialog {
             open: false,
             dir,
             name: "model.stl".into(),
+            offered: "model.stl".into(),
             preset: s.preset.clone(),
             dev_text: format!("{}", s.deviation),
             ang_text: format!("{}", s.angle_deg),

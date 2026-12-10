@@ -37,6 +37,10 @@ sys-locale = "0.3"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Shift+Insert reads the text of the clipboard (the window library turns the Insert keys into copy and paste only on Windows); the same crate the window library uses
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.6", default-features = false }
+
 [dev-dependencies]
 rqrr = "0.9"
 arboard = { version = "3.7", default-features = false }
