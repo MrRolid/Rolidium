@@ -169,7 +169,11 @@ fn slot_rounded_rectangle_and_annulus() {
     let mut s = Server::new(None, Duration::from_secs(120)).unwrap();
     ok(&mut s, "start_sketch", json!({"on": "xy"}));
     ok(&mut s, "sketch_annulus", json!({"outer": d, "inner": di}));
-    ok(&mut s, "pull_region", json!({"region": 0, "distance": 1.0, "mode": "new"}));
+    ok(
+        &mut s,
+        "pull_region",
+        json!({"region": 0, "distance": 1.0, "mode": "new"}),
+    );
     let left: Vec<_> = s
         .runner
         .doc
