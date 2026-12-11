@@ -2343,3 +2343,14 @@ The bend radius {} mm is not larger than the {} mm the profile reaches towards t
 The cut divided {} into {} separate bodies => Řez rozdělil těleso {} na samostatná tělesa, celkem {}
 Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => Až k: v režimu {} by oblast šla od cíle opačným směrem, takže se nic neprovedlo; zvolte Auto
 {}; Pulled the other way it shares a face with the body and joins it => {}; Tažená opačným směrem sdílí s tělesem plochu a sloučí se s ním
+Hold Ctrl: no grid (points and centres still snap), Shift: no snapping. => Držte Ctrl: bez mřížky (body a středy se chytají dál), Shift: bez přichytávání.
+Plane of the face => Rovina plochy
+Plane square to the face through its axis => Rovina kolmá k ploše osou plochy
+Plane square to the face through its axis, turned by 90 degrees => Rovina kolmá k ploše osou plochy, otočená o 90 stupňů
+Plane through the axis of the face and the point => Rovina osou plochy a bodem
+Plane tangent to the face => Tečná rovina plochy
+Plane square to the axis of the face => Rovina kolmá k ose plochy
+Show the distances on the main lines of the grid => Ukazovat vzdálenosti na hlavních čarách mřížky
+Hold Ctrl while drawing to turn the grid off for the moment: the points of shapes and bodies, the centres of circles and the guides still snap. Shift turns all snapping off. => Držte při kreslení Ctrl a mřížka se na chvíli vypne: body tvarů a těles, středy kružnic a vodicí čáry se chytají dál. Shift vypne přichytávání úplně.
+Over a flat face the plane of the face is shown; the wheel gives the planes square to it through its axis (the line square to the face through the centre of its round outline, else through its centre), the same turned by 90 degrees, the planes parallel to XY, XZ and YZ and the free plane. Over a cylindrical face: the plane through its axis and the point, the tangent plane and the plane square to the axis there. => Nad rovinnou plochou se ukáže rovina plochy; kolečkem roviny kolmé k ní procházející její osou (přímkou kolmou k ploše středem jejího kruhového obrysu, jinak jejím středem), totéž otočené o 90 stupňů, roviny rovnoběžné s XY, XZ a YZ a volná rovina. Nad válcovou plochou: rovina její osou a bodem, tečná rovina a rovina kolmá k ose v tom bodě.
+However the plane is chosen, the sketch origin is the point of the plane nearest to the document origin, and on planes parallel to XY, XZ and YZ the sketch axes are the main axes, so the grid of the sketch lies on the grid of the document; the clicked point only places the plane. => Ať se rovina vybere jakkoli, počátek skici je bod roviny nejbližší počátku dokumentu a na rovinách rovnoběžných s XY, XZ a YZ jsou osy skici hlavními osami, takže mřížka skici lícuje s mřížkou dokumentu; místo kliknutí jen umístí rovinu.

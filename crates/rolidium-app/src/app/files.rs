@@ -183,6 +183,8 @@ impl App {
         self.live.caption = None;
         self.end_tools();
         self.trim = Default::default();
+        // a new or opened document starts in the mode Auto: a mode Cut left from the work before would make the first region of a clean document fail (D175)
+        self.pull_mode = PullMode::Auto;
         self.doc = doc;
         self.file_path = path;
         self.clear_selection();

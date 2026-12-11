@@ -446,6 +446,9 @@ impl Solid {
         finish(native::boolean_op(self.raw(), other.raw(), code, true)?)
     }
 
+    /// A measured gap below this (mm) is no gap at all: a join across it is exact and says nothing (D175).
+    pub const EXACT_GAP: f64 = 1e-6;
+
     /// What this solid and `other` share where they touch, measured (D172): a face lying on a face (with the largest gap between them), only an edge, only a point, or nothing (with
     /// their distance).
     pub fn contact_with(&self, other: &Solid) -> Result<Contact> {
@@ -498,6 +501,14 @@ impl Solid {
             Err(e) => return Err(e),
         }
         let contact = self.contact_with(tool)?;
+        // why the exact merge was not taken, for the log of a report (the cases are rare and were not seen again in a test, D175)
+        eprintln!(
+            "join: the exact merge was not taken ({}), volumes {va:.6} and {vb:.6} mm3, contact {contact:?}",
+            match wrong {
+                Some(vr) => format!("its volume {vr:.6} mm3"),
+                None => "it gave no single solid".to_string(),
+            }
+        );
         if let Contact::Face { gap } = contact {
             if gap < JOIN_GAP {
                 let mut tries = vec![(gap * 1.5).max(1e-6), (gap * 4.0).max(1e-5)];
@@ -511,9 +522,10 @@ impl Solid {
                         Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
                         Ok(r) if r.solid.volume().is_ok_and(|vr| (vr - (va + vb)).abs() <= rel) => {
                             crate::note_fuzzy_used(f);
+                            // a gap below a millionth of a millimetre is no gap: the faces lie on each other and the join is exact (D175)
                             return Ok(Joined::One {
                                 result: r,
-                                tolerance: Some(f),
+                                tolerance: (gap >= Self::EXACT_GAP).then_some(f),
                             });
                         }
                         _ => {}

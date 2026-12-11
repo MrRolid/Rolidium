@@ -39,6 +39,7 @@
       "Snapping markers show what the cursor is attached to, also points of 3D features: hover a vertex, an edge midpoint or a circle centre of a body and the point is projected into the sketch plane (a thin line shows where it comes from).",
       "Dotted guides show alignment with other points, extensions of lines and edges, and crossings; a placed point can be typed as two distances from a reference (Tab).",
       "K without a selected face asks for the plane: XY, XZ or YZ.",
+      "Hold Ctrl while drawing to turn the grid off for the moment: the points of shapes and bodies, the centres of circles and the guides still snap. Shift turns all snapping off.",
       "One plane has one sketch: a sketch started on a plane or a face where a visible sketch lies continues in it, and opening a sketch joins the other visible sketches of its plane into it (the status line says so, one Undo takes it back). A sketch on the end of a curve and a sketch that a body is made from stay apart."
     ],
     "illustration": "sketch.svg",
@@ -513,7 +514,9 @@
     "text": "Chooses the plane of a new sketch with the mouse. Point at the end of a curve, a vertex of a body, the centre of a round edge or a point of an edge: the plane that would be chosen is shown. The mouse wheel goes through the proposals (at the end of a helix: the plane through its axis, the plane square to the curve, the plane square to the axis; then planes parallel to XY, XZ and YZ and a free plane), the status line names the one shown, and a click starts a sketch on it. The free plane has three rings round the point: drag one to turn the plane in steps (1, 5, 10 or 15 degrees), or type the angles to XY, XZ and YZ; Enter chooses, Esc cancels.",
     "tips": [
       "A sketch laid on the end of a curve remembers the end: when the curve changes (the pitch or the turns of a helix) the sketch moves with it and what was made from it is made again.",
-      "The ends of the curves are marked while the tool is active: the start green, the end orange."
+      "The ends of the curves are marked while the tool is active: the start green, the end orange.",
+      "Over a flat face the plane of the face is shown; the wheel gives the planes square to it through its axis (the line square to the face through the centre of its round outline, else through its centre), the same turned by 90 degrees, the planes parallel to XY, XZ and YZ and the free plane. Over a cylindrical face: the plane through its axis and the point, the tangent plane and the plane square to the axis there.",
+      "However the plane is chosen, the sketch origin is the point of the plane nearest to the document origin, and on planes parallel to XY, XZ and YZ the sketch axes are the main axes, so the grid of the sketch lies on the grid of the document; the clicked point only places the plane."
     ],
     "illustration": "sketch_plane_at.svg",
     "animation": null

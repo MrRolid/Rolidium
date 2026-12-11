@@ -1513,3 +1513,33 @@ Checked after the change of D172 (the merge of Loft and Sweep with Add no longer
 the test of the window, and 5 private ones, as copies) opened at e822c35 and after the change give the same bodies with the same volumes (they hold no loft or sweep links that
 would be made again on opening), and the 10 example scripts that build models with loft and sweep (the 9 models and the vice of the demos) give the same bodies and volumes.
 
+
+## D175. The origin and the axes of every sketch plane; planes of faces in the tool Sketch plane; snapping to centres, two guides, Ctrl (0.5.0-rc.2)
+
+The origin and the axes of a sketch plane follow one rule however the plane was chosen (an edge, a face, a vertex, the free plane, a moved plane, the MCP): the origin is
+the world origin projected square onto the plane (`PlaneDef::from_face`, `canonical`); the first axis is the world X on a level plane, else the projection of the world X or
+Y, whichever lies nearer to the plane (X when they are alike), turned so that the second axis points up. The world Z is never the first axis: on a wall the second axis
+stays the upright one, as the view shows the wall from outside, and a wall turned a little from YZ does not swap its axes. So on planes parallel to XY, XZ and YZ the axes
+are the main axes and the grid of the sketch lies on the grid of the document; only planes slanted both ways changed (before, their first axis was Z x normal). A plane
+without a side of its own (square to an edge, through an axis) gets its normal turned toward (+X, -Y, +Z), the normals of the base planes, so the same plane always has
+the same axes (`PlaneDef::through`). The clicked point places the plane, never its origin. Two exceptions: a sketch on the end of a curve keeps the end as its origin, as it
+follows the end and its profile is swept from there; a sketch saved before keeps its plane and nothing in it is worked out again.
+
+The tool Sketch plane (N) takes faces after the ends of curves, vertices, centres of round edges and points of edges. A flat face: the plane of the face (the same sketch as
+K on the face: it belongs to the body and knows its outline), the plane square to it through its axis (the line square to the face through the centre of its round outline,
+exact on the axis of a round face of the body, else through its centre), along the first axis of the face; the same turned by 90 degrees; the planes parallel to XY, XZ and
+YZ (the proposals at the other points) where they are not one of these; the free plane. A cylindrical face: the plane through its axis and the point, the tangent plane, the
+plane square to the axis there, the free plane. The plane square to a round edge uses the tangent of the circle (the chords of the mesh missed the axis by 0.4 mm). One notch
+of the wheel is one proposal (the raw events, at most one step in 0.25 s: one notch can come as two events), and the wheel does not zoom while it points at something.
+
+Snapping in a sketch: the centres of the round edges of the bodies that lie in the plane or are square to it, and the vertices and the middles of the straight edges in it,
+are points of the sketch (the label "center", before the grid; the centre is put on the exact axis of the round face). The first point of the shape being drawn is a
+reference of the guides, so the next point lines up with it and with a centre at once (two guides, the cursor at their crossing off the grid). The hints are purple with a
+dark edge (seen on a light face and on the dark background). Ctrl held turns the grid off for the moment (the points, centres and guides still snap); Shift turns every snap
+off as before. Ctrl is not used by the drawing tools, and Alt with a drag moves the window on Linux.
+
+A join that needed a tolerance is information in the status line (no red, no tone) with the value to two significant digits; a measured gap below 1e-6 mm is no gap, and the
+join says nothing. The case of five regions pulled up to the bottom of a pin that said "0.00000 mm" was not seen again (the document, the window and the build of dev.415):
+the exact merge must have been refused although the faces touched; why it was refused is written to the log since. A new or opened document starts in the mode Auto. The
+main lines of the grid along its axes are labelled with their distance (multiples of ten steps of the finest grid shown, at most three along each axis, grey), in the 3D
+view and in a sketch; Settings can turn them off.

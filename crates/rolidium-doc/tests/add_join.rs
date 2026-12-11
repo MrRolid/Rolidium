@@ -514,3 +514,14 @@ fn a_loft_between_the_ends_of_two_tubes_joins_them_into_one() {
         }
     }
 }
+
+/// A join that needed a tolerance says it to two significant digits (D175): 0.0004 mm, not 0.00040 or 0.00000.
+#[test]
+fn the_tolerance_of_a_join_is_said_to_significant_digits() {
+    use rolidium_doc::join::{significant, tolerance_text};
+    assert_eq!(significant(0.0004), "0.0004");
+    assert_eq!(significant(0.00042), "0.00042");
+    assert_eq!(significant(0.000001), "0.000001");
+    assert_eq!(significant(0.015), "0.015");
+    assert!(tolerance_text(0.0004).starts_with("Joined with a tolerance of 0.0004 mm:"));
+}

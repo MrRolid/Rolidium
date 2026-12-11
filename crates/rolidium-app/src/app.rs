@@ -43,6 +43,7 @@ mod editbench;
 mod feedback;
 mod files;
 mod filltool;
+mod gridlabels;
 mod guide_ui;
 mod history;
 mod holetool;
@@ -312,6 +313,8 @@ type ChainAnswer = (ChainKey, Vec<u32>);
 /// The way a region was last found to go when pulled in: sketch, region, revision of the document, mode, and -1 or 1 (see `effective_distance`).
 type RegionWay = (SketchId, usize, u64, PullMode, f64);
 /// The key of the cached colour of the preview of a region: the sketch, the region, the revision of the document, the mode and the distance (its bits).
+/// The points of the bodies in the plane of a sketch: the stamp of the meshes, the plane (bits), the points.
+type BodyPoints = (u64, [u64; 6], Vec<(DVec2, SnapKind)>);
 type RegionAddsKey = (SketchId, usize, u64, PullMode, u32);
 
 /// See [`App::tool_mark`].
@@ -632,6 +635,9 @@ pub struct App {
     region_way: std::cell::Cell<Option<RegionWay>>,
     /// The last answer of [`App::region_adds`]: the colour of the preview of a region.
     region_adds_cache: std::cell::Cell<Option<(RegionAddsKey, bool)>>,
+    /// The points of the bodies in the plane of the open sketch (centres of round edges, vertices, middles of straight edges) for the stamps of the meshes and the plane
+    /// they were found for (D175).
+    body_points_cache: std::cell::RefCell<Option<BodyPoints>>,
     chain_pending: std::cell::RefCell<std::collections::HashSet<ChainKey>>,
     chain_inbox: Arc<std::sync::Mutex<Vec<ChainAnswer>>>,
     /// Whether the selected edges lie where another body touches (revision, body, edges) -> yes/no.
@@ -676,6 +682,11 @@ pub struct App {
     crash_notice: Option<std::path::PathBuf>,
 }
 
+/// The colour of the hints of snapping in a sketch (markers, guide lines, labels): purple, with a dark edge under it, readable on a light face and on the dark
+/// background (D175).
+const SNAP_PURPLE: Color32 = Color32::from_rgb(190, 110, 255);
+const SNAP_HALO: Color32 = Color32::from_rgba_premultiplied(14, 8, 22, 170);
+const SNAP_TEXT: Color32 = Color32::from_rgb(214, 170, 255);
 impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -942,6 +953,7 @@ impl App {
             probe_bodies: Default::default(),
             region_way: Default::default(),
             region_adds_cache: Default::default(),
+            body_points_cache: Default::default(),
             chain_pending: Default::default(),
             chain_inbox: Default::default(),
             fill_entities: Vec::new(),
@@ -1290,7 +1302,13 @@ impl App {
                                             ),
                                             false,
                                         ),
-                                        None => self.set_status(n, true),
+                                        // a join that needed a tolerance is information, not an error: no red, no sound (D175)
+                                        None => {
+                                            let info = n
+                                                .split("; ")
+                                                .all(|p| p.starts_with("Joined with a tolerance of "));
+                                            self.set_status(n, !info)
+                                        }
                                     },
                                 }
                             }
@@ -3264,6 +3282,8 @@ impl App {
         for e in &self.plane_section.exact {
             v.extend(e.snap_points());
         }
+        // the centres of the round edges of the bodies in the plane or square to it, the vertices and the middles of the straight edges in it (D175)
+        v.extend(self.body_points_in_plane(&sm.plane));
         v
     }
 
@@ -4383,10 +4403,13 @@ impl App {
         let (shift, scroll) = ctx.input(|i| (i.modifiers.shift, i.smooth_scroll_delta.y));
         let pointer = resp.hover_pos().or_else(|| ctx.input(|i| i.pointer.latest_pos()));
         // the wheel goes through the planes proposed at a point while the tool Sketch plane points at one
-        let wheel_taken = self
-            .plane_at
-            .as_ref()
-            .is_some_and(|p| p.hover.is_some() && p.free.is_none());
+        // (the point under the pointer now, too: the first turn of the wheel onto a face or an edge must not zoom, D175)
+        let wheel_taken = self.plane_at.as_ref().is_some_and(|p| {
+            p.free.is_none()
+                && (p.hover.is_some()
+                    || (scroll.abs() > 0.0
+                        && pointer.is_some_and(|q| self.plane_hover_at(q, rect).is_some())))
+        });
         if resp.hovered() && scroll.abs() > 0.0 && !wheel_taken {
             if let Some(p) = pointer {
                 self.camera
@@ -4496,7 +4519,25 @@ impl App {
         // choosing the sketch plane with the mouse also works before any sketch exists
         if self.plane_at.is_some() {
             self.hover_region = None;
-            self.plane_at_input(&resp, pointer, rect, scroll);
+            // the wheel as it was turned (not spread over frames): one notch is one proposal (D175)
+            // (a frame that egui lays out again sees the same events: they count once)
+            let first_pass = ctx.current_pass_index() == 0;
+            let raw = ctx.input(|i| {
+                i.raw
+                    .events
+                    .iter()
+                    .map(|e| match e {
+                        egui::Event::MouseWheel { unit, delta, .. } => match unit {
+                            egui::MouseWheelUnit::Line => delta.y * 40.0,
+                            egui::MouseWheelUnit::Page => delta.y * rect.height(),
+                            _ => delta.y,
+                        },
+                        _ => 0.0,
+                    })
+                    .sum::<f32>()
+            });
+            let raw = if first_pass { raw } else { 0.0 };
+            self.plane_at_input(&resp, pointer, rect, raw);
         } else if self.sk.is_some() || self.plane_pick {
             self.hover_region = None;
             self.sketch_input(&resp, pointer, ray, rect);
@@ -4760,6 +4801,7 @@ impl App {
             return;
         }
         self.paint_axis_labels(ui, rect);
+        self.paint_grid_labels(ui, rect);
         self.paint_sketch_overlay(ui, rect);
         self.box_select_paint(ui);
         self.hole_drag_paint(ui, rect);
@@ -5133,7 +5175,9 @@ impl App {
         }
         let snap: Option<Snap> = hit.map(|(raw, _)| {
             let mpp = self.mm_per_px(&plane, raw, rect);
-            let g = if self.settings.snap {
+            // the Ctrl key held turns the grid off for the moment; the points, centres and guides still snap (D175)
+            let no_grid = resp.ctx.input(|i| i.modifiers.ctrl);
+            let g = if self.settings.snap && !no_grid {
                 // The user's step as long as it is at least 4 px on the screen, else the grid shown.
                 let step = self.settings.grid_step;
                 if step / mpp >= 4.0 {
@@ -5337,7 +5381,8 @@ impl App {
         if centre.is_none() {
             if let (Some(d), Some(s), Some(raw)) = (&dims, snap, raw) {
                 let mpp = self.mm_per_px(&plane, raw, rect);
-                let free = matches!(s.label, SnapLabel::Free | SnapLabel::Grid);
+                // (a guide from the middle of a straight edge of the body lines up with that middle too, D175)
+                let free = matches!(s.label, SnapLabel::Free | SnapLabel::Grid | SnapLabel::Alignment);
                 let sm = self.sk.as_ref().unwrap();
                 let (ta, tb) = sm.edge_edit.values();
                 let mut pos = s.pos;
@@ -5468,7 +5513,7 @@ impl App {
                 painter.circle_stroke(
                     hp,
                     5.0,
-                    Stroke::new(1.5, Color32::from_rgba_unmultiplied(120, 255, 160, 110)),
+                    Stroke::new(1.5, Color32::from_rgba_unmultiplied(200, 140, 255, 140)),
                 );
             }
         }
@@ -5495,11 +5540,13 @@ impl App {
                 self.project(plane.to_3d(*a).as_vec3(), rect),
                 self.project(plane.to_3d(*b).as_vec3(), rect),
             ) {
+                // purple on a dark edge: seen on a light face and on the dark background (D175)
+                painter.line_segment([pa, pb], Stroke::new(3.5, SNAP_HALO));
                 painter.extend(egui::Shape::dashed_line(
                     &[pa, pb],
-                    Stroke::new(1.2, crate::theme::rgb(120, 220, 255)),
-                    4.0,
-                    4.0,
+                    Stroke::new(1.6, SNAP_PURPLE),
+                    5.0,
+                    3.0,
                 ));
             }
         }
@@ -5509,72 +5556,36 @@ impl App {
                 self.project(real, rect),
                 self.project(plane.to_3d(snap.pos).as_vec3(), rect),
             ) {
-                painter.line_segment(
-                    [pr, pp],
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 255, 160, 170)),
-                );
-                painter.circle_filled(pr, 3.5, crate::theme::rgb(120, 255, 160));
+                painter.line_segment([pr, pp], Stroke::new(3.0, SNAP_HALO));
+                painter.line_segment([pr, pp], Stroke::new(1.2, SNAP_PURPLE));
+                painter.circle_filled(pr, 4.5, SNAP_HALO);
+                painter.circle_filled(pr, 3.5, SNAP_PURPLE);
             }
         }
         // snap marker
         let Some(c) = self.project(plane.to_3d(snap.pos).as_vec3(), rect) else {
             return;
         };
-        let col = crate::theme::rgb(120, 255, 160);
-        let stroke = Stroke::new(2.0, col);
-        match snap.label {
-            SnapLabel::Endpoint | SnapLabel::FaceVertex => drop(painter.rect_stroke(
-                Rect::from_center_size(c, Vec2::splat(11.0)),
-                0.0,
-                stroke,
-                egui::StrokeKind::Middle,
-            )),
-            SnapLabel::Midpoint => drop(painter.add(egui::Shape::closed_line(
-                vec![
-                    c + Vec2::new(0.0, -7.0),
-                    c + Vec2::new(7.0, 6.0),
-                    c + Vec2::new(-7.0, 6.0),
-                ],
-                stroke,
-            ))),
-            SnapLabel::Center => drop(painter.circle_stroke(c, 6.0, stroke)),
-            SnapLabel::FaceEdge => drop(painter.add(egui::Shape::closed_line(
-                vec![
-                    c + Vec2::new(0.0, -7.0),
-                    c + Vec2::new(7.0, 0.0),
-                    c + Vec2::new(0.0, 7.0),
-                    c + Vec2::new(-7.0, 0.0),
-                ],
-                stroke,
-            ))),
-            SnapLabel::Grid => {
-                painter.line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0)], stroke);
-                painter.line_segment([c + Vec2::new(0.0, -5.0), c + Vec2::new(0.0, 5.0)], stroke);
-            }
-            SnapLabel::Free => drop(painter.circle_filled(c, 2.5, col)),
-            SnapLabel::Intersection => {
-                painter.line_segment([c + Vec2::new(-6.0, -6.0), c + Vec2::new(6.0, 6.0)], stroke);
-                painter.line_segment([c + Vec2::new(-6.0, 6.0), c + Vec2::new(6.0, -6.0)], stroke);
-            }
-            SnapLabel::Vertex3D => drop(painter.rect_stroke(
-                Rect::from_center_size(c, Vec2::splat(11.0)),
-                0.0,
-                stroke,
-                egui::StrokeKind::Middle,
-            )),
-            SnapLabel::Mid3D => drop(painter.add(egui::Shape::closed_line(
-                vec![
-                    c + Vec2::new(0.0, -7.0),
-                    c + Vec2::new(7.0, 6.0),
-                    c + Vec2::new(-7.0, 6.0),
-                ],
-                stroke,
-            ))),
-            SnapLabel::Center3D | SnapLabel::Symmetric => drop(painter.circle_stroke(c, 6.0, stroke)),
-            // the crossing of two curves: a cross
-            // (Intersection above shares the square of the 3D vertex; the cross is drawn on top of it)
-            SnapLabel::Quadrant => {
-                painter.add(egui::Shape::closed_line(
+        // the marker twice: a dark edge under the purple one (D175)
+        let draw_marker = |col: Color32, width: f32| {
+            let stroke = Stroke::new(width, col);
+            match snap.label {
+                SnapLabel::Endpoint | SnapLabel::FaceVertex => drop(painter.rect_stroke(
+                    Rect::from_center_size(c, Vec2::splat(11.0)),
+                    0.0,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                )),
+                SnapLabel::Midpoint => drop(painter.add(egui::Shape::closed_line(
+                    vec![
+                        c + Vec2::new(0.0, -7.0),
+                        c + Vec2::new(7.0, 6.0),
+                        c + Vec2::new(-7.0, 6.0),
+                    ],
+                    stroke,
+                ))),
+                SnapLabel::Center => drop(painter.circle_stroke(c, 6.0, stroke)),
+                SnapLabel::FaceEdge => drop(painter.add(egui::Shape::closed_line(
                     vec![
                         c + Vec2::new(0.0, -7.0),
                         c + Vec2::new(7.0, 0.0),
@@ -5582,42 +5593,82 @@ impl App {
                         c + Vec2::new(-7.0, 0.0),
                     ],
                     stroke,
-                ));
-                painter.circle_filled(c, 2.0, col);
-            }
-            SnapLabel::OnCurve => {
-                painter.circle_stroke(c, 4.5, stroke);
-                painter.line_segment(
-                    [c + Vec2::new(-7.0, 0.0), c + Vec2::new(7.0, 0.0)],
-                    Stroke::new(1.0, col),
-                );
-            }
-            SnapLabel::Perpendicular => {
-                painter.line_segment([c + Vec2::new(-7.0, 6.0), c + Vec2::new(7.0, 6.0)], stroke);
-                painter.line_segment([c + Vec2::new(0.0, 6.0), c + Vec2::new(0.0, -6.0)], stroke);
-                painter.line_segment(
-                    [c + Vec2::new(0.0, -1.0), c + Vec2::new(5.0, -1.0)],
-                    Stroke::new(1.5, col),
-                );
-                painter.line_segment(
-                    [c + Vec2::new(5.0, -1.0), c + Vec2::new(5.0, 6.0)],
-                    Stroke::new(1.5, col),
-                );
-            }
-            SnapLabel::Tangent => {
-                painter.circle_stroke(c + Vec2::new(0.0, -3.0), 5.0, stroke);
-                painter.line_segment([c + Vec2::new(-8.0, 2.0), c + Vec2::new(8.0, 2.0)], stroke);
-            }
-            _ => drop(painter.add(egui::Shape::closed_line(
-                vec![
-                    c + Vec2::new(0.0, -7.0),
-                    c + Vec2::new(7.0, 0.0),
-                    c + Vec2::new(0.0, 7.0),
-                    c + Vec2::new(-7.0, 0.0),
-                ],
-                stroke,
-            ))),
+                ))),
+                SnapLabel::Grid => {
+                    painter.line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0)], stroke);
+                    painter.line_segment([c + Vec2::new(0.0, -5.0), c + Vec2::new(0.0, 5.0)], stroke);
+                }
+                SnapLabel::Free => drop(painter.circle_filled(c, 2.5, col)),
+                SnapLabel::Intersection => {
+                    painter.line_segment([c + Vec2::new(-6.0, -6.0), c + Vec2::new(6.0, 6.0)], stroke);
+                    painter.line_segment([c + Vec2::new(-6.0, 6.0), c + Vec2::new(6.0, -6.0)], stroke);
+                }
+                SnapLabel::Vertex3D => drop(painter.rect_stroke(
+                    Rect::from_center_size(c, Vec2::splat(11.0)),
+                    0.0,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                )),
+                SnapLabel::Mid3D => drop(painter.add(egui::Shape::closed_line(
+                    vec![
+                        c + Vec2::new(0.0, -7.0),
+                        c + Vec2::new(7.0, 6.0),
+                        c + Vec2::new(-7.0, 6.0),
+                    ],
+                    stroke,
+                ))),
+                SnapLabel::Center3D | SnapLabel::Symmetric => drop(painter.circle_stroke(c, 6.0, stroke)),
+                // the crossing of two curves: a cross
+                // (Intersection above shares the square of the 3D vertex; the cross is drawn on top of it)
+                SnapLabel::Quadrant => {
+                    painter.add(egui::Shape::closed_line(
+                        vec![
+                            c + Vec2::new(0.0, -7.0),
+                            c + Vec2::new(7.0, 0.0),
+                            c + Vec2::new(0.0, 7.0),
+                            c + Vec2::new(-7.0, 0.0),
+                        ],
+                        stroke,
+                    ));
+                    painter.circle_filled(c, 2.0, col);
+                }
+                SnapLabel::OnCurve => {
+                    painter.circle_stroke(c, 4.5, stroke);
+                    painter.line_segment(
+                        [c + Vec2::new(-7.0, 0.0), c + Vec2::new(7.0, 0.0)],
+                        Stroke::new(1.0, col),
+                    );
+                }
+                SnapLabel::Perpendicular => {
+                    painter.line_segment([c + Vec2::new(-7.0, 6.0), c + Vec2::new(7.0, 6.0)], stroke);
+                    painter.line_segment([c + Vec2::new(0.0, 6.0), c + Vec2::new(0.0, -6.0)], stroke);
+                    painter.line_segment(
+                        [c + Vec2::new(0.0, -1.0), c + Vec2::new(5.0, -1.0)],
+                        Stroke::new(1.5, col),
+                    );
+                    painter.line_segment(
+                        [c + Vec2::new(5.0, -1.0), c + Vec2::new(5.0, 6.0)],
+                        Stroke::new(1.5, col),
+                    );
+                }
+                SnapLabel::Tangent => {
+                    painter.circle_stroke(c + Vec2::new(0.0, -3.0), 5.0, stroke);
+                    painter.line_segment([c + Vec2::new(-8.0, 2.0), c + Vec2::new(8.0, 2.0)], stroke);
+                }
+                _ => drop(painter.add(egui::Shape::closed_line(
+                    vec![
+                        c + Vec2::new(0.0, -7.0),
+                        c + Vec2::new(7.0, 0.0),
+                        c + Vec2::new(0.0, 7.0),
+                        c + Vec2::new(-7.0, 0.0),
+                    ],
+                    stroke,
+                ))),
+            };
         };
+        draw_marker(SNAP_HALO, 4.5);
+        draw_marker(SNAP_PURPLE, 2.0);
+        let col = SNAP_TEXT;
         let mut tag = tr(snap.label.text());
         if snap.horizontal {
             tag = if tag.is_empty() {
@@ -6176,6 +6227,14 @@ impl App {
                 {
                     changed = true;
                 }
+                let gl = ui.checkbox(
+                    &mut self.settings.grid_labels,
+                    tr("Show the distances on the main lines of the grid"),
+                );
+                self.probe_widget("grid_labels_checkbox", gl.rect);
+                if gl.changed() {
+                    changed = true;
+                }
                 if ui
                     .checkbox(&mut self.settings.sound, tr("Sound on error"))
                     .changed()
@@ -6236,16 +6295,20 @@ impl App {
             return tr("Choose a plane or a face for the sketch");
         }
         if let Some(sm) = &self.sk {
+            // while drawing: the keys that change the snapping (D175)
+            let keys = tr("Hold Ctrl: no grid (points and centres still snap), Shift: no snapping.");
             return match (&sm.drawing, sm.tool) {
-                (Some(_), _) => tr(
-                    "Click to finish (or release the button after a drag), or type a size (Tab: next field, Enter: confirm, Esc: cancel shape).",
+                (Some(_), _) => format!(
+                    "{} {keys}",
+                    tr("Click to finish (or release the button after a drag), or type a size (Tab: next field, Enter: confirm, Esc: cancel shape).")
                 ),
                 (None, SkTool::None) => {
                     tr("Sketch: L line, R rectangle, C circle. V faces the sketch, D or P leaves.")
                 }
-                (None, _) => {
+                (None, _) => format!(
+                    "{} {keys}",
                     tr("Click, or press and drag, to place the first point. Esc/right click cancels, D or P leaves the sketch.")
-                }
+                ),
             };
         }
         if self.up_to.is_some() {

@@ -34,9 +34,26 @@ pub fn separate_text(c: Contact) -> String {
     }
 }
 
-/// The text for a merge that needed a tolerance.
+/// The text for a merge that needed a tolerance: information, not an error, the value to two significant digits (0.0004 mm, not 0.00040) (D175).
 pub fn tolerance_text(t: f64) -> String {
-    format!("Joined with a tolerance of {t:.5} mm: the faces did not lie exactly on each other")
+    format!(
+        "Joined with a tolerance of {} mm: the faces did not lie exactly on each other",
+        significant(t)
+    )
+}
+
+/// `v` to two significant digits without the trailing zeros: 0.00042, 0.0004, 0.015.
+pub fn significant(v: f64) -> String {
+    if !(v.is_finite() && v > 0.0) {
+        return "0".to_string();
+    }
+    let places = (1 - v.log10().floor() as i32).clamp(0, 12) as usize;
+    let s = format!("{v:.places$}");
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        s
+    }
 }
 
 /// Joins `tool` to the bodies `targets`, in order, into one body: the first one it joins keeps the result, every later one it joins is taken into it and removed. A

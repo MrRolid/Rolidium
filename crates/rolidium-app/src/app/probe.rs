@@ -166,6 +166,14 @@ impl App {
                     "shapes": s.sketch.shape_count(),
                     "pieces": s.sketch.entities().len(),
                     "normal": [round3(s.plane.normal.x), round3(s.plane.normal.y), round3(s.plane.normal.z)],
+                    "origin": [s.plane.origin.x, s.plane.origin.y, s.plane.origin.z],
+                    "circles": s.sketch.entities().iter().filter_map(|(_, e)| match e {
+                        rolidium_doc::rolidium_sketch::Entity::Circle { center, radius } => {
+                            let c = s.plane.to_3d(*center);
+                            Some(json!({"c2": [center.x, center.y], "c3": [c.x, c.y, c.z], "r": radius}))
+                        }
+                        _ => None,
+                    }).collect::<Vec<_>>(),
                     "middles": s.sketch.shapes().iter().map(|ids| {
                         let m = rolidium_cli::shapes_cmd::middle_of(&s.sketch, ids);
                         [round3(m.x), round3(m.y)]
@@ -328,6 +336,20 @@ impl App {
             "sketch_quick": self.sk.as_ref().map(|s| s.quick),
             "sketch_plane": self.sk.as_ref().map(|s| json!({"x_dir": [round3(s.plane.x_dir.x), round3(s.plane.x_dir.y), round3(s.plane.x_dir.z)], "y_dir": [round3(s.plane.y_dir().x), round3(s.plane.y_dir().y), round3(s.plane.y_dir().z)], "origin": [round3(s.plane.origin.x), round3(s.plane.origin.y), round3(s.plane.origin.z)], "normal": [round3(s.plane.normal.x), round3(s.plane.normal.y), round3(s.plane.normal.z)]})),
             "camera": [round3(self.camera.yaw as f64), round3(self.camera.pitch as f64)],
+            "camera_distance": round3(self.camera.distance as f64),
+            "plane_at": self.plane_at.as_ref().and_then(|pa| pa.hover.as_ref().map(|h| {
+                let i = pa.choice.min(h.props.len().saturating_sub(1));
+                let pl = h.props.get(i).map(|x| x.plane).unwrap_or(rolidium_doc::rolidium_sketch::PlaneDef::base());
+                json!({
+                    "name": h.props.get(i).map(|x| x.name),
+                    "choice": i,
+                    "count": h.props.len(),
+                    "point": [round3(h.point.x), round3(h.point.y), round3(h.point.z)],
+                    "normal": [round3(pl.normal.x), round3(pl.normal.y), round3(pl.normal.z)],
+                    "through": [round3(pl.origin.x), round3(pl.origin.y), round3(pl.origin.z)],
+                    "face": h.face.map(|f| f.1),
+                })
+            })),
             "preview_mesh": self.preview_mesh.as_ref().map(|p| json!({"triangles": p.mesh.triangles.len(), "hides": p.hides, "bbox": p.mesh.bounding_box().map(|(lo, hi)| json!([round3(lo[0]), round3(lo[1]), round3(lo[2]), round3(hi[0]), round3(hi[1]), round3(hi[2])]))})),
             "simplify": self.simplify_probe(),
             "stretch": json!({"plane": self.stretch.plane.as_ref().map(|(p, n, l)| json!({"label": l, "point": [round3(p.x), round3(p.y), round3(p.z)], "normal": [round3(n.x), round3(n.y), round3(n.z)]})), "pick": self.stretch.pick, "distance": self.stretch.distance, "position": self.stretch.position, "preview": self.stretch.preview}),
@@ -360,6 +382,8 @@ impl App {
             "pieces": self.sk.as_ref().map(|s| json!({"available": s.pieces_available(), "editing": s.pieces_edit, "text": s.pieces_text, "n": s.pieces()})),
             "box_sel": self.box_sel.map(|b| json!({"window": b.window()})),
             "snap": self.sk.as_ref().and_then(|s| s.snap).map(|s| json!({"label": s.label.text(), "x": round3(s.pos.x), "y": round3(s.pos.y)})),
+            "snap_exact": self.sk.as_ref().and_then(|s| s.snap).map(|s| [s.pos.x, s.pos.y]),
+            "guides": self.sk.as_ref().map(|s| s.guides.iter().map(|(a, b)| [[round3(a.x), round3(a.y)], [round3(b.x), round3(b.y)]]).collect::<Vec<_>>()),
             "tilt": self.mesh_ui.tilt,
             "conversion": self.body_sel.and_then(rolidium_doc::meshes::conversion_report).map(|r| json!({"kinds": r.kinds, "single": r.single, "single_share": round3(r.single_share), "deviation": round3(r.max_deviation), "volume_solid": round3(r.volume_solid), "volume_mesh": round3(r.volume_mesh), "seconds": round3(r.seconds), "kept": r.kept})),
             "move_arrows": self.probe_move_arrows(),

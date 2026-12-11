@@ -294,6 +294,7 @@ the network, and `ROLIDIUM_OFFLINE=1` switches all of it off. Details: [docs/PRI
 | `F2` | Rename the selected body (also a double click on its name in the list) |
 | `Ctrl`+click, `Shift`+click | Add to or remove from the selection |
 | `Shift` while dragging | Switch snapping off |
+| `Ctrl` held while drawing in a sketch | Switch the grid off (points, centres and guides still snap) |
 | `Ctrl+Z`, `Ctrl+Y` (`Ctrl+Shift+Z`) | Undo, redo |
 | `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S` | New, open, save, save as |
 | File dialog: `Ctrl+L`, `Backspace`, arrows, typing | Type a path, go up, move, jump to a name |

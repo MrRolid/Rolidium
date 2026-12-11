@@ -490,6 +490,8 @@ impl App {
         }
         let mut refs: Vec<DVec2> = points.iter().map(|(p, _)| *p).collect();
         refs.extend(sm.corners.iter().copied());
+        // the first point of the shape being drawn: a guide from it lines the next point up with it (D175)
+        refs.extend(sm.drawing.as_ref().map(|d| d.start));
         // projections of the vertices of all bodies
         let mut n3 = 0;
         for m in self.meshes.iter() {
@@ -607,6 +609,100 @@ impl App {
             }
         }
         result
+    }
+
+    /// The points of the visible bodies that a sketch on `plane` snaps to as its own points (D175): the centre of every round edge that lies in the plane or whose axis
+    /// is square to it (projected: the circle of the far end of a cylinder has its centre on the axis too), and the vertices and the middles of the straight edges that lie
+    /// in the plane. The centres are put on the exact axis of a round face when one passes there (the points of the mesh are single precision). Kept while the meshes
+    /// and the plane stay.
+    pub(super) fn body_points_in_plane(&self, plane: &PlaneDef) -> Vec<(DVec2, SnapKind)> {
+        let stamp = self
+            .meshes
+            .iter()
+            .filter(|m| self.doc.body(m.id).is_none_or(|b| b.visible))
+            .fold(0u64, |a, m| a.wrapping_mul(31).wrapping_add(m.stamp));
+        let key = [
+            plane.origin.x.to_bits(),
+            plane.origin.y.to_bits(),
+            plane.origin.z.to_bits(),
+            plane.normal.x.to_bits(),
+            plane.normal.y.to_bits(),
+            plane.x_dir.x.to_bits()
+                ^ plane.x_dir.y.to_bits().rotate_left(1)
+                ^ plane.normal.z.to_bits().rotate_left(2),
+        ];
+        if let Some((st, k, v)) = &*self.body_points_cache.borrow() {
+            if *st == stamp && *k == key {
+                return v.clone();
+            }
+        }
+        let n = plane.normal.normalize();
+        let off = |p: DVec3| (p - plane.origin).dot(n);
+        let mut out: Vec<(DVec2, SnapKind)> = Vec::new();
+        let push = |p: DVec3, k: SnapKind, out: &mut Vec<(DVec2, SnapKind)>| {
+            let q = plane.to_2d(p);
+            if !out.iter().any(|(o, kk)| *kk == k && o.distance(q) < 1e-6) {
+                out.push((q, k));
+            }
+        };
+        for m in self.meshes.iter() {
+            if !self.doc.body(m.id).is_none_or(|b| b.visible) {
+                continue;
+            }
+            for e in &m.mesh.edges {
+                let pts = &e.points;
+                if pts.len() < 2 {
+                    continue;
+                }
+                let tol = 1e-3;
+                let flat = pts.iter().all(|p| off(p.as_dvec3()).abs() < tol);
+                // a circle: its centre, when it lies in the plane or its axis is square to the plane
+                if pts.len() >= 8 {
+                    let k = pts.len();
+                    let closed = (pts[0] - pts[k - 1]).length() < 1e-3;
+                    let idx = if closed {
+                        [0, k / 3, 2 * k / 3]
+                    } else {
+                        [0, k / 2, k - 1]
+                    };
+                    let f = |p: Vec3| [p.x as f64, p.y as f64, p.z as f64];
+                    if let Some(c) =
+                        crate::sketchguides::circle_centre(f(pts[idx[0]]), f(pts[idx[1]]), f(pts[idx[2]]))
+                    {
+                        let c = DVec3::new(c[0], c[1], c[2]);
+                        let r0 = (pts[idx[0]].as_dvec3() - c).length();
+                        let axis = (pts[idx[1]] - pts[idx[0]])
+                            .as_dvec3()
+                            .cross((pts[idx[2]] - pts[idx[0]]).as_dvec3())
+                            .normalize_or_zero();
+                        if r0 > 1e-3
+                            && axis.dot(n).abs() > 1.0 - 1e-6
+                            && pts
+                                .iter()
+                                .all(|p| ((p.as_dvec3() - c).length() - r0).abs() < r0 * 0.01 + 1e-3)
+                        {
+                            let c = self.onto_round_axis(c, n, 1e-3 * r0.max(1.0));
+                            push(c - n * off(c), SnapKind::Center, &mut out);
+                            continue;
+                        }
+                    }
+                }
+                if !flat {
+                    continue;
+                }
+                let (a, b) = (pts[0].as_dvec3(), pts[pts.len() - 1].as_dvec3());
+                push(a, SnapKind::Endpoint, &mut out);
+                push(b, SnapKind::Endpoint, &mut out);
+                let ab = (b - a).normalize_or_zero();
+                let straight =
+                    ab.length() > 0.5 && pts.iter().all(|p| (p.as_dvec3() - a).cross(ab).length() < 1e-3);
+                if straight {
+                    push((a + b) * 0.5, SnapKind::Midpoint, &mut out);
+                }
+            }
+        }
+        *self.body_points_cache.borrow_mut() = Some((stamp, key, out.clone()));
+        out
     }
 
     /// The vertex, edge midpoint, circle centre or point on an edge (at grid steps) of any body that the

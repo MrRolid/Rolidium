@@ -209,6 +209,45 @@ fn normal_text(n: DVec3) -> String {
     format!("({:.2}, {:.2}, {:.2})", n.x, n.y, n.z)
 }
 
+/// The point where the axis of the flat face meets it (D175): on the axis of a cylindrical or conical face of the body that shares an edge with it and stands square to
+/// it (the centre of a round end), else the centre of the area of its outline.
+fn face_axis_point(solid: &Solid, face: FaceId, origin: DVec3, n: DVec3) -> DVec3 {
+    let on_face = |q: DVec3| q - n * (q - origin).dot(n);
+    let mine = solid.face_edges(face).unwrap_or_default();
+    for f in solid.faces().filter(|f| *f != face) {
+        let Ok(i) = solid.face_info(f) else { continue };
+        if !matches!(i.kind, FaceKind::Cylinder | FaceKind::Cone)
+            || i.normal.normalize().dot(n).abs() < 1.0 - 1e-9
+        {
+            continue;
+        }
+        if solid
+            .face_edges(f)
+            .unwrap_or_default()
+            .iter()
+            .any(|e| mine.contains(e))
+        {
+            return on_face(i.origin);
+        }
+    }
+    let loops = solid.face_outline(face, 0.01).unwrap_or_default();
+    let Some(outer) = loops.iter().max_by_key(|l| l.len()) else {
+        return origin;
+    };
+    let pts: Vec<DVec3> = outer.iter().map(|p| p.as_dvec3()).collect();
+    let (mut area, mut c) = (0.0, DVec3::ZERO);
+    for k in 0..pts.len() {
+        let (a, b) = (pts[k] - pts[0], pts[(k + 1) % pts.len()] - pts[0]);
+        let t = a.cross(b).dot(n) * 0.5;
+        area += t;
+        c += (pts[0] + pts[k] + pts[(k + 1) % pts.len()]) / 3.0 * t;
+    }
+    if area.abs() < 1e-12 {
+        return origin;
+    }
+    on_face(c / area)
+}
+
 /// The flat faces of a body as a list for an error message: the number, the normal, the centre and the area (the largest first, at most `limit`).
 pub fn planar_faces_text(solid: &Solid, limit: usize) -> String {
     let mut rows: Vec<(f64, String)> = Vec::new();
@@ -1964,14 +2003,40 @@ impl Runner {
                     let solid = &self.doc.body(id).unwrap().solid;
                     let face = select_face(solid, sel)?;
                     let info = solid.face_info(face).map_err(|e| e.to_string())?;
-                    if info.kind != FaceKind::Plane {
-                        return Err(format!(
-                            "face {sel} is not flat (it is a {:?}); a sketch can only be drawn on a flat face. The numbers of faces change after every operation: ask describe_model again or pick the face by a query (+z, +z@3, -x/largest). The flat faces now: {}",
-                            info.kind,
-                            planar_faces_text(solid, 12)
-                        ));
-                    }
-                    self.plane = Some((PlaneDef::from_face(info.origin, info.normal), Some(id)));
+                    // the plane of the face, the plane square to it through its axis, the plane through the axis of a cylindrical face (D175)
+                    let kw = |k: &str| w.iter().position(|x| *x == k).and_then(|i| w.get(i + 1)).copied();
+                    let how = kw("plane").unwrap_or("face");
+                    let angle = match kw("angle") {
+                        Some(a) => a
+                            .parse::<f64>()
+                            .map_err(|_| format!("angle '{a}' is not a number"))?,
+                        None => 0.0,
+                    };
+                    let turn =
+                        |axis: DVec3, v: DVec3| glam::DQuat::from_axis_angle(axis, angle.to_radians()) * v;
+                    let plane = match (info.kind, how) {
+                        (FaceKind::Plane, "face") => (PlaneDef::from_face(info.origin, info.normal), Some(id)),
+                        (FaceKind::Plane, "square") => {
+                            let n = info.normal.normalize();
+                            let a = face_axis_point(solid, face, info.origin, n);
+                            let d = turn(n, PlaneDef::first_axis(n));
+                            (PlaneDef::through(a, n.cross(d)), None)
+                        }
+                        (FaceKind::Cylinder, "axis") => {
+                            let ax = info.normal.normalize();
+                            let d = turn(ax, PlaneDef::first_axis(ax));
+                            (PlaneDef::through(info.origin, ax.cross(d)), None)
+                        }
+                        (FaceKind::Plane, _) => return Err(format!("face {sel} is flat: plane must be face or square, not {how}")),
+                        _ => {
+                            return Err(format!(
+                                "face {sel} is not flat (it is a {:?}); a sketch can be drawn on a flat face (plane face or square) or on the plane through the axis of a cylindrical face (plane axis). The numbers of faces change after every operation: ask describe_model again or pick the face by a query (+z, +z@3, -x/largest). The flat faces now: {}",
+                                info.kind,
+                                planar_faces_text(solid, 12)
+                            ))
+                        }
+                    };
+                    self.plane = Some(plane);
                 }
                 self.sketch = None;
                 let pl = self.plane.map(|p| p.0).unwrap_or_else(PlaneDef::base);

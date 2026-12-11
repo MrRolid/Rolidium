@@ -38,26 +38,67 @@ impl PlaneDef {
         }
     }
 
-    /// Plane of a flat face. The sketch origin is the point of the plane nearest to the world origin. The axes are those that the view shows when it faces the sketch from
-    /// outside with the Z axis up: on a face that is not level the x axis points to the right (Z x normal) and y up the slope; on a level face x is the world X (projected), as the
-    /// views from above and from below show it. (Up to 0.5.0-rc.2 the x axis was the world X projected on every face, so on a face looking toward +Y or -X a sketch stood on its head
-    /// when the view faced it: a wing profile had its nose on the right and its camber down.)
+    /// Plane of a flat face, and the rule of every sketch plane (D175): however the plane was chosen, the sketch origin is the point of the plane nearest to the world
+    /// origin (the world origin projected square onto it), never the clicked point. The first axis:
+    /// - on a level plane the world X;
+    /// - on any other plane the projection of the world X or Y, whichever lies nearer to the plane (the longer projection; X when they are alike), turned so that the second
+    ///   axis points up (the world Z is never the first axis: on a wall the second axis stays the upright one, as the view shows the wall from outside).
+    ///
+    /// So on planes parallel to XY, XZ and YZ the axes are the main axes and the grid of the sketch lies on the grid of the document. (Up to D174 the first axis of a plane that
+    /// was not level was Z x normal: the same on level, upright and once-slanted planes, only planes slanted both ways differ now.)
     pub fn from_face(point_on_plane: DVec3, outward_normal: DVec3) -> Self {
         let n = outward_normal.normalize();
-        let proj = |v: DVec3| v - n * v.dot(n);
-        let mut x = if n.z.abs() < 1.0 - 1e-9 {
-            DVec3::Z.cross(n)
-        } else {
-            proj(DVec3::X)
-        };
-        if x.length() < 1e-6 {
-            x = proj(DVec3::Y);
-        }
         PlaneDef {
             origin: n * n.dot(point_on_plane),
             normal: n,
-            x_dir: x.normalize(),
+            x_dir: Self::first_axis(n),
         }
+    }
+
+    /// A plane through `point` square to `direction` whose side is not given by a face (a plane square to an edge, through an axis): the normal is turned toward the viewer
+    /// of the default view ([`PlaneDef::facing`]), so the same plane always gets the same axes; origin and axes by the rule of [`PlaneDef::from_face`].
+    pub fn through(point: DVec3, direction: DVec3) -> Self {
+        Self::from_face(point, Self::facing(direction))
+    }
+
+    /// `n` or `-n`, whichever looks toward (+X, -Y, +Z), as the normals of the base planes XY, XZ (seen from the front) and YZ (seen from the right) do; on a plane square to
+    /// that direction Z, then X, then -Y decide.
+    pub fn facing(n: DVec3) -> DVec3 {
+        let n = n.normalize();
+        let s = n.dot(DVec3::new(1.0, -1.0, 1.0));
+        let key = if s.abs() > 1e-9 {
+            s
+        } else if n.z.abs() > 1e-9 {
+            n.z
+        } else if n.x.abs() > 1e-9 {
+            n.x
+        } else {
+            -n.y
+        };
+        if key < 0.0 {
+            -n
+        } else {
+            n
+        }
+    }
+
+    /// The first axis of a sketch on a plane with the normal `n` (see [`PlaneDef::from_face`]).
+    pub fn first_axis(n: DVec3) -> DVec3 {
+        let proj = |v: DVec3| v - n * v.dot(n);
+        if n.z.abs() > 1.0 - 1e-9 {
+            return proj(DVec3::X).normalize();
+        }
+        let (px, py) = (proj(DVec3::X), proj(DVec3::Y));
+        let mut x = if px.length() >= py.length() - 1e-9 { px } else { py }.normalize();
+        if n.cross(x).z < -1e-12 {
+            x = -x;
+        }
+        x
+    }
+
+    /// The same plane with the origin and the axes of the rule of [`PlaneDef::from_face`] (the normal is kept).
+    pub fn canonical(&self) -> Self {
+        Self::from_face(self.origin, self.normal)
     }
 
     pub fn y_dir(&self) -> DVec3 {

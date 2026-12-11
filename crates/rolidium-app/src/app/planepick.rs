@@ -162,12 +162,10 @@ impl App {
     }
 }
 
-/// The sketch plane tangent to a curved face: its normal is the surface normal there and its origin the clicked point.
+/// The sketch plane tangent to a curved face: its normal is the surface normal there; the origin and the axes follow the rule of every sketch plane (the world origin
+/// projected onto the plane, D175), the clicked point only places the plane.
 pub fn tangent_plane_def(point: DVec3, normal: DVec3) -> PlaneDef {
-    PlaneDef {
-        origin: point,
-        ..PlaneDef::from_face(point, normal)
-    }
+    PlaneDef::from_face(point, normal)
 }
 
 #[cfg(test)]
@@ -177,7 +175,8 @@ mod tests {
     use rolidium_kernel::{FaceKind, Solid};
 
     #[test]
-    fn the_tangent_plane_of_a_cylinder_starts_at_the_clicked_point_and_is_perpendicular_to_the_axis() {
+    fn the_tangent_plane_of_a_cylinder_goes_through_the_clicked_point_and_has_its_origin_where_the_world_origin_falls(
+    ) {
         let c = Solid::cylinder(5.0, 20.0, DVec3::ZERO, DVec3::Z).unwrap();
         let side = c
             .faces()
@@ -191,7 +190,16 @@ mod tests {
         let dir = (target - origin).normalize();
         let (pt, n) = ray_mesh_face_hit(&mesh, side.0, origin, dir).expect("the ray hits the cylinder");
         let plane = tangent_plane_def(pt, n);
-        assert!((plane.origin - pt).length() < 1e-9, "origin at the clicked point");
+        // the clicked point lies in the plane; the origin is the world origin projected onto it (D175)
+        assert!(
+            (pt - plane.origin).dot(plane.normal).abs() < 1e-9,
+            "the clicked point is in the plane"
+        );
+        assert!(
+            (plane.origin - plane.normal * plane.normal.dot(pt)).length() < 1e-9,
+            "the origin is the foot of the world origin: {:?}",
+            plane.origin
+        );
         assert!((pt - target.as_dvec3()).length() < 0.02, "{pt:?}");
         assert!(
             plane.normal.z.abs() < 1e-3,

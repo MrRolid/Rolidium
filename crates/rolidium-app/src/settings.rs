@@ -98,6 +98,8 @@ pub struct Settings {
     pub auto_turn_view: bool,
     /// The three dimensions of the bounding box round a selected body (a click on one changes it).
     pub body_dims: bool,
+    /// The distances written on the main lines of the grid along its axes (D175).
+    pub grid_labels: bool,
     /// The conversion of a mesh to a solid: how far a point may be from its flat face (mm), whether sizes near a round value are rounded, whether the mesh is kept hidden.
     pub convert_tolerance: f64,
     pub convert_round: bool,
@@ -194,6 +196,7 @@ impl Default for Settings {
             donate_index: None,
             auto_turn_view: true,
             body_dims: true,
+            grid_labels: true,
             convert_tolerance: 0.05,
             convert_round: true,
             convert_keep: false,
@@ -266,6 +269,7 @@ impl Settings {
                 "donate_index" => s.donate_index = v.parse().ok(),
                 "auto_turn_view" => s.auto_turn_view = v != "false",
                 "body_dims" => s.body_dims = v != "false",
+                "grid_labels" => s.grid_labels = v != "false",
                 "convert_tolerance" => {
                     if let Ok(x) = v.parse::<f64>() {
                         if (1e-4..=5.0).contains(&x) {
@@ -370,8 +374,8 @@ impl Settings {
         );
         let mut text = text;
         text.push_str(&format!(
-            "auto_turn_view={}\nbody_dims={}\nconvert_tolerance={}\nconvert_round={}\nconvert_keep={}\nnew_doc_sketch={}\nguide_enabled={}\nguide_mask={}\njoin_gap={}\nreport_skip={}\nbrightness={}\n",
-            self.auto_turn_view, self.body_dims, self.convert_tolerance, self.convert_round, self.convert_keep, self.new_doc_sketch, self.guide_enabled, self.guide_mask, self.join_gap, self.report_skip.join(","), self.brightness
+            "auto_turn_view={}\nbody_dims={}\ngrid_labels={}\nconvert_tolerance={}\nconvert_round={}\nconvert_keep={}\nnew_doc_sketch={}\nguide_enabled={}\nguide_mask={}\njoin_gap={}\nreport_skip={}\nbrightness={}\n",
+            self.auto_turn_view, self.body_dims, self.grid_labels, self.convert_tolerance, self.convert_round, self.convert_keep, self.new_doc_sketch, self.guide_enabled, self.guide_mask, self.join_gap, self.report_skip.join(","), self.brightness
         ));
         text.push_str(&format!("fps_cap={}\n", self.fps_cap));
         if let Some([x, y]) = self.diag_pos {
@@ -443,6 +447,7 @@ mod tests {
             donate_index: Some(1),
             auto_turn_view: false,
             body_dims: false,
+            grid_labels: false,
             convert_tolerance: 0.05,
             convert_round: false,
             convert_keep: true,

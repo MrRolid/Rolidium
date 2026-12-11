@@ -26,6 +26,8 @@ pub struct Prop {
     /// Kept with the sketch when the point is the end of a curve.
     pub kind: Option<PlaneKind>,
     pub free: bool,
+    /// The plane of this flat face: chosen as K chooses a face (the sketch belongs to the body and knows the outline of the face).
+    pub face: Option<(BodyId, u32)>,
 }
 
 /// The point under the pointer and the planes that can be chosen there.
@@ -34,6 +36,8 @@ pub struct Hover {
     pub point: DVec3,
     pub anchor: Option<(CurveId, CurveEnd)>,
     pub props: Vec<Prop>,
+    /// The face under the pointer (D175): the wheel keeps its proposal while the pointer moves over the same face.
+    pub face: Option<(BodyId, u32)>,
 }
 
 /// The free plane that is being turned.
@@ -54,6 +58,9 @@ pub struct PlaneAt {
     pub last: Option<Hover>,
     pub choice: usize,
     wheel: f32,
+    /// When the wheel last moved to another proposal: one notch of some wheels comes as two events (the press and the release of the wheel button, up to about
+    /// 0.2 s apart when the frames are slow), and they make one step; so at most four proposals a second.
+    stepped: Option<std::time::Instant>,
     pub free: Option<FreeEdit>,
 }
 
@@ -65,6 +72,7 @@ fn props_for(kinds: &[(&'static str, PlaneDef)], point: DVec3, free_from: Option
             plane: *p,
             kind: None,
             free: false,
+            face: None,
         })
         .collect();
     for (name, base) in [
@@ -80,6 +88,7 @@ fn props_for(kinds: &[(&'static str, PlaneDef)], point: DVec3, free_from: Option
             },
             kind: None,
             free: false,
+            face: None,
         });
     }
     v.push(Prop {
@@ -90,8 +99,53 @@ fn props_for(kinds: &[(&'static str, PlaneDef)], point: DVec3, free_from: Option
         },
         kind: None,
         free: true,
+        face: None,
     });
     v
+}
+
+/// The proposals without a plane that an earlier one already gives (the plane of a top face is the plane parallel to XY through its centre).
+fn without_repeats(props: Vec<Prop>) -> Vec<Prop> {
+    let mut out: Vec<Prop> = Vec::new();
+    for p in props {
+        let same = |q: &Prop| {
+            !p.free
+                && !q.free
+                && p.plane.normal.dot(q.plane.normal).abs() > 1.0 - 1e-9
+                && (p.plane.origin - q.plane.origin).dot(q.plane.normal).abs() < 1e-6
+        };
+        if !out.iter().any(same) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The circle through the points (the boundary of a round face): its centre and radius, when they all lie on one within 1 % of the radius.
+fn circle_through(points: &[DVec3], n: DVec3) -> Option<(DVec3, f64)> {
+    let a = *points.first()?;
+    let b = *points
+        .iter()
+        .max_by(|p, q| (**p - a).length().total_cmp(&(**q - a).length()))?;
+    let ab = (b - a).normalize_or_zero();
+    let c = *points.iter().max_by(|p, q| {
+        (**p - a)
+            .cross(ab)
+            .length()
+            .total_cmp(&(**q - a).cross(ab).length())
+    })?;
+    let (u, v) = (b - a, c - a);
+    let w = u.cross(v);
+    if w.length() < 1e-9 || w.normalize().dot(n.normalize()).abs() < 0.999 {
+        return None;
+    }
+    let centre =
+        a + (w.cross(u) * v.length_squared() + v.cross(w) * u.length_squared()) / (2.0 * w.length_squared());
+    let r = (a - centre).length();
+    points
+        .iter()
+        .all(|p| ((*p - centre).length() - r).abs() < 0.01 * r)
+        .then_some((centre, r))
 }
 
 /// The circle (or arc) a polyline lies on: its centre and the axis, when all its points are on one circle.
@@ -99,11 +153,22 @@ fn circle_of(points: &[Vec3]) -> Option<(DVec3, DVec3)> {
     if points.len() < 6 {
         return None;
     }
-    let (a, b, c) = (
-        points[0].as_dvec3(),
-        points[points.len() / 2].as_dvec3(),
-        points[points.len() - 1].as_dvec3(),
-    );
+    // (on a closed circle the last point is the first one: take three points a third apart)
+    let n = points.len();
+    let closed = (points[0] - points[n - 1]).length() < 1e-4 * (points[0] - points[n / 2]).length().max(1e-6);
+    let (a, b, c) = if closed {
+        (
+            points[0].as_dvec3(),
+            points[n / 3].as_dvec3(),
+            points[2 * n / 3].as_dvec3(),
+        )
+    } else {
+        (
+            points[0].as_dvec3(),
+            points[n / 2].as_dvec3(),
+            points[n - 1].as_dvec3(),
+        )
+    };
     let (ab, ac) = (b - a, c - a);
     let n = ab.cross(ac);
     if n.length() < 1e-9 {
@@ -245,6 +310,7 @@ impl App {
                             plane,
                             free: matches!(k, PlaneKind::Free { .. }),
                             kind: Some(k),
+                            face: None,
                         })
                     })
                     .collect();
@@ -254,6 +320,7 @@ impl App {
                         point: frame.point,
                         anchor: Some((c.id, end)),
                         props,
+                        face: None,
                     },
                 ));
             }
@@ -274,11 +341,28 @@ impl App {
                 if pts.len() < 2 {
                     continue;
                 }
+                // a round edge: the tangent at a point of it is square to the radius there (the chords of the mesh are not), so the plane square to it goes through
+                // the axis exactly (D175)
+                let round = circle_of(pts).map(|(c, axis)| {
+                    let r = (pts[0].as_dvec3() - c).length();
+                    (self.onto_round_axis(c, axis, 1e-3 * r.max(1.0)), axis)
+                });
+                let tangent_at = |q: DVec3, chord: DVec3| match round {
+                    Some((c, axis)) => {
+                        let t = axis.cross(q - c).normalize_or_zero();
+                        if t.dot(chord) < 0.0 {
+                            -t
+                        } else {
+                            t
+                        }
+                    }
+                    None => chord,
+                };
                 for (i, end) in [(0usize, pts[0]), (pts.len() - 1, pts[pts.len() - 1])] {
                     if let Some(d) = dist(end).filter(|d| *d < REACH_POINT) {
                         if vertex.as_ref().is_none_or(|v| d < v.0) {
                             let nb = if i == 0 { pts[1] } else { pts[pts.len() - 2] };
-                            let t = (end - nb).as_dvec3().normalize_or_zero();
+                            let t = tangent_at(end.as_dvec3(), (end - nb).as_dvec3().normalize_or_zero());
                             vertex = Some((d, end.as_dvec3(), (t.length() > 0.5).then_some(t)));
                         }
                     }
@@ -303,22 +387,17 @@ impl App {
                     let d = (a + ab * t).distance(p);
                     if d < REACH_EDGE && on_edge.as_ref().is_none_or(|v| d < v.0) {
                         let q = w[0] + (w[1] - w[0]) * t;
-                        on_edge = Some((d, q.as_dvec3(), (w[1] - w[0]).as_dvec3().normalize_or_zero()));
+                        let chord = (w[1] - w[0]).as_dvec3().normalize_or_zero();
+                        on_edge = Some((d, q.as_dvec3(), tangent_at(q.as_dvec3(), chord)));
                     }
                 }
             }
         }
-        let tangent_plane = |t: DVec3, o: DVec3| {
-            let x = t.cross(DVec3::Z);
-            PlaneDef {
-                origin: o,
-                normal: t,
-                x_dir: if x.length() > 1e-6 {
-                    x.normalize()
-                } else {
-                    DVec3::X
-                },
-            }
+        // the proposals keep the point as their origin while the pointer is there (the preview and the rings of the free plane turn about it); the sketch gets the origin
+        // and the axes of the rule of every sketch plane when it starts (`start_sketch_on`, D175)
+        let tangent_plane = |t: DVec3, o: DVec3| PlaneDef {
+            origin: o,
+            ..PlaneDef::through(o, t)
         };
         if let Some((_, o, t)) = vertex {
             let mut first = Vec::new();
@@ -329,23 +408,20 @@ impl App {
                 point: o,
                 anchor: None,
                 props: props_for(&first, o, None),
+                face: None,
             });
         }
         if let Some((_, c, axis)) = centre {
-            let x = axis.cross(DVec3::Z);
+            let c = self.onto_round_axis(c, axis, 1e-3 + 1e-3 * self.camera.distance as f64);
             let plane = PlaneDef {
                 origin: c,
-                normal: axis,
-                x_dir: if x.length() > 1e-6 {
-                    x.normalize()
-                } else {
-                    DVec3::X
-                },
+                ..PlaneDef::through(c, axis)
             };
             return Some(Hover {
                 point: c,
                 anchor: None,
                 props: props_for(&[("Plane of the round edge", plane)], c, None),
+                face: None,
             });
         }
         if let Some((_, o, t)) = on_edge {
@@ -358,9 +434,178 @@ impl App {
                 point: o,
                 anchor: None,
                 props: props_for(&first, o, None),
+                face: None,
             });
         }
-        None
+        // 3. a face (D175)
+        self.plane_face_hover(p, rect)
+    }
+
+    /// The point of the axis of a flat face (the line square to it through the centre of its round outline, else through its centre) and the planes there: the plane of
+    /// the face, the two planes square to it through the axis (the first one along the main axis nearest to the face, the other one turned by 90 degrees), the planes
+    /// parallel to the base planes, the free plane. On a cylindrical face: the plane through its axis and the point under the pointer, the tangent plane and the plane
+    /// square to the axis there, the free plane. On another round face: the tangent plane and the free plane.
+    fn plane_face_hover(&self, p: Pos2, rect: Rect) -> Option<Hover> {
+        let (b, f) = self.hovered_face()?;
+        if !self.doc.body(b).is_some_and(|x| x.visible) && self.doc.mesh(b).is_none() {
+            return None;
+        }
+        let entry = self.entry(b)?;
+        let meta = *entry.faces.get(f as usize)?;
+        let face_prop = |name: &'static str, plane: PlaneDef| Prop {
+            name,
+            plane,
+            kind: None,
+            free: false,
+            face: None,
+        };
+        if meta.kind == FaceKind::Plane {
+            let n = meta.normal.normalize();
+            let a = self.face_axis_point(b, f, &meta);
+            let x = PlaneDef::first_axis(n);
+            let first = vec![
+                (
+                    "Plane of the face",
+                    PlaneDef {
+                        origin: a,
+                        ..PlaneDef::from_face(a, n)
+                    },
+                ),
+                (
+                    "Plane square to the face through its axis",
+                    PlaneDef {
+                        origin: a,
+                        ..PlaneDef::through(a, n.cross(x))
+                    },
+                ),
+                (
+                    "Plane square to the face through its axis, turned by 90 degrees",
+                    PlaneDef {
+                        origin: a,
+                        ..PlaneDef::through(a, x)
+                    },
+                ),
+            ];
+            let mut props = props_for(&first, a, None);
+            props[0].face = Some((b, f));
+            return Some(Hover {
+                point: a,
+                anchor: None,
+                props: without_repeats(props),
+                face: Some((b, f)),
+            });
+        }
+        let aspect = rect.width() / rect.height().max(1.0);
+        let (o, d) = self.camera.ray(Self::ndc(p, rect), aspect);
+        let (pt, normal) = self.ray_face_hit(b, f, o, d)?;
+        let mut props = Vec::new();
+        if meta.kind == FaceKind::Cylinder {
+            let ax = meta.normal.normalize();
+            let rel = pt - meta.origin;
+            let radial = (rel - ax * ax.dot(rel)).normalize_or_zero();
+            if radial.length() > 0.5 {
+                props.push(face_prop(
+                    "Plane through the axis of the face and the point",
+                    PlaneDef {
+                        origin: pt,
+                        ..PlaneDef::through(pt, ax.cross(radial))
+                    },
+                ));
+                props.push(face_prop(
+                    "Plane tangent to the face",
+                    PlaneDef {
+                        origin: pt,
+                        ..PlaneDef::from_face(pt, if radial.dot(normal) < 0.0 { -radial } else { radial })
+                    },
+                ));
+                props.push(face_prop(
+                    "Plane square to the axis of the face",
+                    PlaneDef {
+                        origin: pt,
+                        ..PlaneDef::through(pt, ax)
+                    },
+                ));
+            }
+        }
+        if props.is_empty() {
+            props.push(face_prop(
+                "Plane tangent to the face",
+                PlaneDef {
+                    origin: pt,
+                    ..PlaneDef::from_face(pt, normal)
+                },
+            ));
+        }
+        props.push(Prop {
+            name: "Free plane",
+            plane: PlaneDef {
+                origin: pt,
+                ..PlaneDef::base()
+            },
+            kind: None,
+            free: true,
+            face: None,
+        });
+        Some(Hover {
+            point: pt,
+            anchor: None,
+            props,
+            face: Some((b, f)),
+        })
+    }
+
+    /// The point where the axis of the flat face `f` of `b` meets it: the centre of its round outline (exact when a round face of the bodies has that axis), else
+    /// the centre of the face.
+    fn face_axis_point(&self, b: BodyId, f: u32, meta: &crate::worker::FaceMeta) -> DVec3 {
+        let n = meta.normal.normalize();
+        let on_face = |q: DVec3| q - n * (q - meta.origin).dot(n);
+        if let Some(e) = self.entry(b) {
+            let (segs, corners) = rolidium_render::face_boundary(&e.mesh, f);
+            if corners.is_empty() && !segs.is_empty() {
+                let pts: Vec<DVec3> = segs.iter().map(|(a, _)| a.as_dvec3()).collect();
+                if let Some((c, r)) = circle_through(&pts, n) {
+                    return on_face(self.onto_round_axis(c, n, 1e-3 * r.max(1.0)));
+                }
+                // a ring (the end of a tube): its outer circle
+                let far = pts
+                    .iter()
+                    .map(|p| (*p - meta.centroid.as_dvec3()).length())
+                    .fold(0.0, f64::max);
+                let outer: Vec<DVec3> = pts
+                    .iter()
+                    .copied()
+                    .filter(|p| (*p - meta.centroid.as_dvec3()).length() > 0.9 * far)
+                    .collect();
+                if let Some((c, r)) = circle_through(&outer, n) {
+                    return on_face(self.onto_round_axis(c, n, 1e-3 * r.max(1.0)));
+                }
+            }
+        }
+        on_face(meta.centroid.as_dvec3())
+    }
+
+    /// `c` moved onto the exact axis of a round face (a cylinder or a cone) of a visible body when that axis is parallel to `n` and passes within `tol` of `c` (the
+    /// centre of a circle fitted to the single precision points of the mesh is a little off).
+    pub(super) fn onto_round_axis(&self, c: DVec3, n: DVec3, tol: f64) -> DVec3 {
+        let n = n.normalize();
+        let mut best: Option<(f64, DVec3)> = None;
+        for m in self.meshes.iter() {
+            for meta in m.faces.iter() {
+                if !matches!(meta.kind, FaceKind::Cylinder | FaceKind::Cone) {
+                    continue;
+                }
+                let ax = meta.normal.normalize();
+                if ax.dot(n).abs() < 1.0 - 1e-9 {
+                    continue;
+                }
+                let q = meta.origin + ax * ax.dot(c - meta.origin);
+                let d = (q - c).length();
+                if d < tol && best.is_none_or(|x| d < x.0) {
+                    best = Some((d, q));
+                }
+            }
+        }
+        best.map_or(c, |x| x.1)
     }
 
     /// The pointer, the wheel and the clicks while the tool is active.
@@ -383,7 +628,10 @@ impl App {
         let Some(pa) = &mut self.plane_at else { return };
         // a new point starts again with the first proposal
         let same = match (&pa.hover, &hover) {
-            (Some(a), Some(b)) => (a.point - b.point).length() < 1e-9 && a.props.len() == b.props.len(),
+            (Some(a), Some(b)) => {
+                ((a.point - b.point).length() < 1e-9 || (a.face.is_some() && a.face == b.face))
+                    && a.props.len() == b.props.len()
+            }
             (None, None) => true,
             _ => false,
         };
@@ -399,12 +647,18 @@ impl App {
         if let Some(h) = &pa.hover {
             let n = h.props.len();
             pa.wheel += scroll;
-            while pa.wheel >= WHEEL_STEP {
-                pa.wheel -= WHEEL_STEP;
-                pa.choice = (pa.choice + n - 1) % n;
+            // one step per notch of the wheel; what is left over does not carry into the next notch
+            if pa.stepped.is_some_and(|t| t.elapsed().as_secs_f32() < 0.25) {
+                pa.wheel = 0.0;
             }
-            while pa.wheel <= -WHEEL_STEP {
-                pa.wheel += WHEEL_STEP;
+            if pa.wheel.abs() >= WHEEL_STEP {
+                pa.stepped = Some(std::time::Instant::now());
+            }
+            if pa.wheel >= WHEEL_STEP {
+                pa.wheel = 0.0;
+                pa.choice = (pa.choice + n - 1) % n;
+            } else if pa.wheel <= -WHEEL_STEP {
+                pa.wheel = 0.0;
                 pa.choice = (pa.choice + 1) % n;
             }
             pa.choice = pa.choice.min(n - 1);
@@ -426,6 +680,11 @@ impl App {
                 let prop = h.props[i.min(h.props.len() - 1)].clone();
                 if prop.free {
                     self.begin_free_plane(&h, &prop);
+                } else if let Some((b, f)) = prop.face {
+                    // the plane of a flat face: as K takes a selected face (the sketch belongs to the body, snaps to its outline, continues a sketch there)
+                    self.end_plane_at();
+                    self.selection = vec![(b, f)];
+                    self.enter_sketch_on(PlaneDef::base());
                 } else {
                     self.start_sketch_on(prop.plane, h.anchor.map(|(c, e)| (c, e, prop.kind.clone())));
                 }
@@ -556,6 +815,13 @@ impl App {
         self.selection.clear();
         let anchor =
             anchor.and_then(|(curve, end, kind)| kind.map(|plane| SketchAnchor { curve, end, plane }));
+        // the origin and the axes of every sketch plane (D175): the world origin projected onto it, the main axes where they lie in it; a sketch on the end of a curve
+        // keeps its point as the origin, as it follows the end (its profile is swept from there)
+        let plane = if anchor.is_none() {
+            plane.canonical()
+        } else {
+            plane
+        };
         // a visible sketch already lies in the plane: the drawing continues in it (D171); a sketch on the end of a curve is always a new one
         let existing = if anchor.is_none() {
             self.sketch_to_continue(&plane, None)

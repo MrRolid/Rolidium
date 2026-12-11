@@ -430,13 +430,24 @@ pub static COMMANDS: &[Cmd] = &[
         "start_sketch",
         "Choose where the next sketch shapes (line, rect, circle, arc) are drawn: a base plane (xy, xz or yz, optionally moved along its normal) or a flat face of a body \
 (top, bottom, front, back, left, right = the highest planar face looking that way, or #N for the face with id N from describe_model; the numbers of faces change after every operation, so also a face query: the outward normal +x -x +y -y +z -z, with a position and a choice: `+z@3` the face looking up at z = 3, `-x/largest` the largest one looking to -x, `+z@3/near:10,20,3` the one nearest the point; the message of a miss lists the flat faces the body has now). \
-Shapes drawn afterwards belong to one sketch until the next start_sketch. Plane coordinates: on xy the sketch x is X and y is Y; on xz x is X and y is Z; on yz x is Y and y is Z.",
+Shapes drawn afterwards belong to one sketch until the next start_sketch. Plane coordinates: on xy the sketch x is X and y is Y; on xz x is X and y is Z; on yz x is Y and y is Z. \
+Besides the plane of a face (plane = face), a face gives the plane square to it through its axis (plane = square: the line square to the face through the centre of its round outline, else through its centre; \
+angle 0 is the plane along the main axis nearest to the face, 90 the one turned by 90 degrees round the axis) and a cylindrical face the plane through its axis (plane = axis, turned by angle round it, 0 along the nearest main axis). \
+Whatever the plane, the sketch point (0, 0) is the world origin projected square onto the plane, and on planes parallel to xy, xz and yz the sketch axes are the main axes (on other planes the first axis is the projection of the X or Y axis nearer to the plane); the answer says where the origin and the axes are.",
         &[
             p("on", Kind::Text, "xy, xz, yz, top, bottom, front, back, left, right, #N (face id) or a face query: +z, +z@3, -x/largest, +z/near:x,y,z (the numbers of faces change after every operation; a query does not)"),
             p("offset", Kind::Num, "Distance of the plane from the base plane along its normal (only for xy, xz, yz)")
                 .unit("mm")
                 .opt()
                 .range(-1.0e5, 1.0e5),
+            p("plane", Kind::Enum(&["face", "square", "axis"]), "With a face: face = its plane (the default for a flat face), square = the plane square to it through its axis, axis = the plane through the axis of a cylindrical face")
+                .opt()
+                .word("plane"),
+            p("angle", Kind::Num, "With plane square or axis: the turn of the plane round the axis from the main axis nearest to the face")
+                .unit("deg")
+                .opt()
+                .range(-360.0, 360.0)
+                .word("angle"),
             BODY,
         ],
         false,

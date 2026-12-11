@@ -2343,3 +2343,14 @@ The bend radius {} mm is not larger than the {} mm the profile reaches towards t
 The cut divided {} into {} separate bodies => カットにより {} は {} 個の別々のボディに分かれました
 Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => 指定位置まで: モード {} では領域が目標から離れる方向に進むため、何も行いませんでした。Auto を選んでください
 {}; Pulled the other way it shares a face with the body and joins it => {}; 反対方向に押し出すとボディと面を共有して結合します
+Hold Ctrl: no grid (points and centres still snap), Shift: no snapping. => Ctrl を押している間: グリッドなし(点と中心にはスナップ)、Shift: スナップなし。
+Plane of the face => 面の平面
+Plane square to the face through its axis => 面の軸を通り面に垂直な平面
+Plane square to the face through its axis, turned by 90 degrees => 面の軸を通り面に垂直な平面(90 度回転)
+Plane through the axis of the face and the point => 面の軸と点を通る平面
+Plane tangent to the face => 面の接平面
+Plane square to the axis of the face => 面の軸に垂直な平面
+Show the distances on the main lines of the grid => グリッドの主線に距離を表示
+Hold Ctrl while drawing to turn the grid off for the moment: the points of shapes and bodies, the centres of circles and the guides still snap. Shift turns all snapping off. => 描画中に Ctrl を押すと一時的にグリッドがオフになります。形状やボディの点、円の中心、ガイドにはスナップし続けます。Shift はすべてのスナップをオフにします。
+Over a flat face the plane of the face is shown; the wheel gives the planes square to it through its axis (the line square to the face through the centre of its round outline, else through its centre), the same turned by 90 degrees, the planes parallel to XY, XZ and YZ and the free plane. Over a cylindrical face: the plane through its axis and the point, the tangent plane and the plane square to the axis there. => 平らな面の上では面の平面が表示されます。ホイールで、面の軸(丸い輪郭の中心、なければ面の中心を通る垂線)を通り面に垂直な平面、それを 90 度回転した平面、XY・XZ・YZ に平行な平面、自由平面を切り替えます。円筒面の上では、軸とその点を通る平面、接平面、その点で軸に垂直な平面です。
+However the plane is chosen, the sketch origin is the point of the plane nearest to the document origin, and on planes parallel to XY, XZ and YZ the sketch axes are the main axes, so the grid of the sketch lies on the grid of the document; the clicked point only places the plane. => どの方法で平面を選んでも、スケッチの原点は文書の原点に最も近い平面上の点で、XY・XZ・YZ に平行な平面ではスケッチの軸が主軸になるため、スケッチのグリッドは文書のグリッドと一致します。クリックした点は平面の位置を決めるだけです。

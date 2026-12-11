@@ -263,6 +263,50 @@ fn plane_axes_are_those_the_view_shows() {
     assert!((top.to_2d(p) - v(7.0, 8.0)).length() < 1e-12);
 }
 
+/// The rule of every sketch plane (D175): the origin is the world origin projected onto the plane; on planes parallel to the base planes the axes are the main axes; on a
+/// plane slanted both ways the first axis is the projection of the X or Y axis nearer to the plane, turned so that the second one points up; a plane without a side of its
+/// own (square to an edge, through an axis) gets the same axes whichever way its normal was given.
+#[test]
+fn every_sketch_plane_has_its_origin_where_the_world_origin_falls_and_the_main_axes() {
+    use glam::DVec3;
+    for (p, n) in [
+        (DVec3::new(3.37, 7.21, 100.0), DVec3::Z),
+        (DVec3::new(3.37, -12.0, 40.0), -DVec3::Y),
+        (DVec3::new(-8.0, 7.21, 4.0), DVec3::X),
+    ] {
+        let pl = PlaneDef::from_face(p, n);
+        assert!((pl.origin - n * n.dot(p)).length() < 1e-12, "{pl:?}");
+        for a in [pl.x_dir, pl.y_dir()] {
+            let m = a.abs().max_element();
+            assert!((m - 1.0).abs() < 1e-12, "a main axis: {a:?}");
+        }
+    }
+    // slanted both ways: the first axis is the projection of X (nearer to the plane than Y here), the second one points up
+    let n = DVec3::new(0.3, 0.5, 0.8).normalize();
+    let pl = PlaneDef::from_face(DVec3::new(10.0, 20.0, 30.0), n);
+    let px = (DVec3::X - n * n.x).normalize();
+    assert!(
+        (pl.x_dir - px).length() < 1e-12 || (pl.x_dir + px).length() < 1e-12,
+        "{pl:?}"
+    );
+    assert!(pl.y_dir().z > 0.0, "{pl:?}");
+    assert!((pl.origin - n * n.dot(DVec3::new(10.0, 20.0, 30.0))).length() < 1e-12);
+    // a plane square to an edge: the same plane whichever way the edge runs
+    let a = PlaneDef::through(DVec3::new(5.0, 1.0, 2.0), DVec3::new(1.0, 2.0, 0.5));
+    let b = PlaneDef::through(DVec3::new(5.0, 1.0, 2.0), -DVec3::new(1.0, 2.0, 0.5));
+    assert_eq!(a, b);
+    // the base planes keep the axes of xy, xz (seen from the front) and yz (seen from the right)
+    assert_eq!(
+        PlaneDef::through(DVec3::new(1.0, 2.0, 3.0), -DVec3::Z).normal,
+        DVec3::Z
+    );
+    let xz = PlaneDef::through(DVec3::new(1.0, 2.0, 3.0), DVec3::Y);
+    assert_eq!((xz.normal, xz.x_dir, xz.y_dir()), (-DVec3::Y, DVec3::X, DVec3::Z));
+    let yz = PlaneDef::through(DVec3::new(1.0, 2.0, 3.0), -DVec3::X);
+    assert_eq!((yz.normal, yz.x_dir, yz.y_dir()), (DVec3::X, DVec3::Y, DVec3::Z));
+    assert_eq!(yz.origin, DVec3::new(1.0, 0.0, 0.0));
+}
+
 #[test]
 fn arcs_close_regions_with_lines() {
     use std::f64::consts::PI;
