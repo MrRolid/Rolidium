@@ -124,6 +124,112 @@ impl PullMode {
     }
 }
 
+/// The smallest change of volume that counts as material that a tool of volume `tool` took from or gave to a body of volume `body` (D174). The volume of a large body is
+/// measured to about 1e-14 of it: with a fixed 1e-9 mm3 the noise of a cut that only touched the body counted as a cut, and the region of the sketch was used up for nothing.
+pub fn volume_noise(body: f64, tool: f64) -> f64 {
+    1e-9f64.max(1e-10 * body.abs()).max(1e-7 * tool.abs())
+}
+
+/// The parts of a body that a cut divided (D174): the largest keeps the body (its id, name, colour, material, and so the links and the loads that point at it), the others are
+/// new bodies of the same colour and material named after it. Returns the ids of the new bodies.
+pub(crate) fn split_body(st: &mut State, pos: usize, mut parts: Vec<Solid>, next_id: u64) -> Vec<BodyId> {
+    let mut sized: Vec<(f64, Solid)> = parts.drain(..).map(|p| (p.volume().unwrap_or(0.0), p)).collect();
+    sized.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut it = sized.into_iter().map(|(_, p)| p);
+    let Some(largest) = it.next() else {
+        return Vec::new();
+    };
+    let (name, color, material) = {
+        let b = &mut st.bodies[pos];
+        b.solid = largest;
+        // the rounds and chamfers cannot be followed through a body that fell apart
+        b.features.clear();
+        (b.name.clone(), b.color, b.material.clone())
+    };
+    let mut made = Vec::new();
+    for (k, p) in it.enumerate() {
+        let id = next_id + k as u64;
+        st.body_counter += 1;
+        let base = format!("{name} {}", k + 2);
+        let taken = |n: &str| st.bodies.iter().any(|b| b.name == n);
+        let mut nm = base.clone();
+        let mut extra = 2;
+        while taken(&nm) {
+            nm = format!("{base}.{extra}");
+            extra += 1;
+        }
+        st.bodies.push(Body {
+            id,
+            name: nm,
+            solid: p,
+            color,
+            visible: true,
+            features: Vec::new(),
+            material: material.clone(),
+        });
+        made.push(id);
+    }
+    made
+}
+
+/// What [`cut_body`] did.
+pub(crate) enum CutOutcome {
+    /// The tool removed nothing (it only touches the body or lies apart): the body is as it was.
+    Nothing,
+    Cut,
+    /// The body fell into parts: the new bodies of the smaller parts.
+    Split(Vec<BodyId>),
+}
+
+/// Cuts `tool` (of volume `tool_volume`) out of the body at `pos`. A cut that divides the body leaves its parts as separate bodies (D174); `next` is the id of the next new body.
+pub(crate) fn cut_body(
+    st: &mut State,
+    pos: usize,
+    tool: &Solid,
+    tool_volume: f64,
+    next: &mut u64,
+) -> Result<CutOutcome, DocError> {
+    let before = st.bodies[pos].solid.volume()?;
+    match st.bodies[pos].solid.boolean(tool, BooleanOp::Cut) {
+        Ok(r) => {
+            let after = r.solid.volume()?;
+            if before - after <= volume_noise(before, tool_volume) {
+                return Ok(CutOutcome::Nothing);
+            }
+            if after > before + volume_noise(before, tool_volume) {
+                return Err(
+                    KernelError::Invalid("the pull did not change the solid as expected".into()).into(),
+                );
+            }
+            let b = &mut st.bodies[pos];
+            remap_features(&mut b.features, &r.history);
+            b.solid = r.solid;
+            Ok(CutOutcome::Cut)
+        }
+        Err(KernelError::SplitResult) => {
+            let parts = st.bodies[pos].solid.boolean_pieces(tool, BooleanOp::Cut)?;
+            let left: f64 = parts.iter().filter_map(|p| p.volume().ok()).sum();
+            if parts.is_empty() || before - left <= volume_noise(before, tool_volume) {
+                return Ok(CutOutcome::Nothing);
+            }
+            if parts.len() == 1 {
+                st.bodies[pos].solid = parts.into_iter().next().unwrap_or_else(|| unreachable!());
+                st.bodies[pos].features.clear();
+                return Ok(CutOutcome::Cut);
+            }
+            let made = split_body(st, pos, parts, *next);
+            *next += made.len() as u64;
+            Ok(CutOutcome::Split(made))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The text of the status line for a cut that divided a body into `parts` parts.
+pub fn split_text(name: &str, parts: usize) -> String {
+    format!("The cut divided {name} into {parts} separate bodies")
+}
+
 /// Whether a region of a sketch drawn on a body, pulled into the body (against the normal of the sketch), runs beside it (D172): more than 1 % of its area lies, a little way in
 /// from the plane, outside the body. The middles of its largest triangles are tried.
 pub fn region_runs_beside(st: &State, sd: &SketchDoc, reg: &Region) -> bool {
@@ -156,6 +262,40 @@ pub fn region_runs_beside(st: &State, sd: &SketchDoc, reg: &Region) -> bool {
         .map(|t| t.0)
         .sum();
     outside > 0.01 * total
+}
+
+/// Whether the volume of a region pulled by `distance` reaches into a body (D174): the middles of its largest triangles are tried a little way from the plane, halfway
+/// and near the end. Into the body the sketch is drawn on, or, for a sketch on a plane, into any body. For the colour of the preview; the pull itself measures the volume.
+pub fn region_pull_enters(st: &State, sd: &SketchDoc, reg: &Region, distance: f64) -> bool {
+    let mut tris: Vec<(f64, rolidium_sketch::DVec2)> = reg
+        .triangulate(0.5)
+        .into_iter()
+        .map(|t| {
+            (
+                ((t[1] - t[0]).perp_dot(t[2] - t[0])).abs() / 2.0,
+                (t[0] + t[1] + t[2]) / 3.0,
+            )
+        })
+        .collect();
+    tris.sort_by(|a, b| b.0.total_cmp(&a.0));
+    tris.truncate(24);
+    let len = distance.abs();
+    let mut depths = vec![len.min(0.01)];
+    if len > 0.05 {
+        depths.extend([len / 2.0, len - 0.01]);
+    }
+    let dir = sd.plane.normal * distance.signum();
+    let bodies: Vec<&Body> = match sd.target {
+        Some(t) => st.bodies.iter().filter(|b| b.id == t).collect(),
+        None => st.bodies.iter().filter(|b| b.visible).collect(),
+    };
+    bodies.iter().any(|b| {
+        tris.iter().any(|(_, c)| {
+            depths
+                .iter()
+                .any(|dp| !b.solid.point_is_outside(sd.plane.to_3d(*c) + dir * *dp))
+        })
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -903,6 +1043,8 @@ pub struct Computed {
     pub touched_body: Option<BodyId>,
     /// A remark for the user about how the command was carried out (shown in the status bar).
     pub notice: Option<String>,
+    /// A cut that divided a body (D174): the body that kept the largest part (its id, name, links and loads) and the new bodies of the other parts.
+    pub split: Vec<(BodyId, Vec<BodyId>)>,
     base_revision: u64,
 }
 
@@ -1441,21 +1583,32 @@ impl Job {
 
     /// Cuts `tool` out of every body and mesh it overlaps. Returns the first body that was changed and how many holes of meshes were patched; `None`
     /// when nothing was removed (the volume only touches or lies apart).
-    fn cut_from_all(&self, st: &mut State, tool: &Solid) -> Result<Option<(BodyId, usize)>, DocError> {
+    ///
+    /// A body that the cut divides falls into separate bodies (D174, see [`split_body`]); `split` gets each of them.
+    fn cut_from_all(
+        &self,
+        st: &mut State,
+        tool: &Solid,
+        split: &mut Vec<(BodyId, Vec<BodyId>)>,
+    ) -> Result<Option<(BodyId, usize)>, DocError> {
         let mut first_id = None;
-        for b in st.bodies.iter_mut() {
+        let tool_volume = tool.volume()?;
+        let mut next = self.next_id;
+        // the parts that a cut makes are put at the end of the list: only the bodies that were there are cut
+        let count = st.bodies.len();
+        for i in 0..count {
+            let b = &st.bodies[i];
             if !b.solid.may_be_within(tool, 1e-6) || !b.solid.distance_to(tool).is_ok_and(|d| d < 1e-6) {
                 continue;
             }
-            let before = b.solid.volume()?;
-            let r = b.solid.boolean(tool, BooleanOp::Cut)?;
-            if (r.solid.volume()? - before).abs() < 1e-9 {
-                continue; // only touches: nothing removed
+            let id = b.id;
+            match cut_body(st, i, tool, tool_volume, &mut next)? {
+                CutOutcome::Nothing => continue, // only touches: nothing removed
+                CutOutcome::Cut => {}
+                CutOutcome::Split(made) => split.push((id, made)),
             }
-            remap_features(&mut b.features, &r.history);
-            b.solid = r.solid;
-            log_tool(b.id, tool, BooleanOp::Cut);
-            first_id.get_or_insert(b.id);
+            log_tool(id, tool, BooleanOp::Cut);
+            first_id.get_or_insert(id);
         }
         let mut filled = 0;
         if let Some((mid, n)) = self.pull_on_meshes(st, tool, true, None)? {
@@ -1511,6 +1664,7 @@ impl Job {
         let mut cur: State = st;
         let mut first: Option<BodyId> = None;
         let mut notices: Vec<String> = Vec::new();
+        let mut splits: Vec<(BodyId, Vec<BodyId>)> = Vec::new();
         for k in 0..keys.len() {
             let command = match &keys[k] {
                 Key::Face(b, f) => Command::PullFace {
@@ -1545,11 +1699,19 @@ impl Job {
                     }
                 }
             };
+            // a cut that divided a body made several new bodies: the next one gets an id after them
+            let next_id = cur
+                .bodies
+                .iter()
+                .map(|b| b.id + 1)
+                .max()
+                .unwrap_or(0)
+                .max(self.next_id + k as u64);
             let job = Job {
                 command,
                 base: Arc::new(cur),
                 base_revision: self.base_revision,
-                next_id: self.next_id + k as u64,
+                next_id,
             };
             let c = match job.compute_command() {
                 Ok(c) => c,
@@ -1574,6 +1736,7 @@ impl Job {
                     notices.push(n);
                 }
             }
+            splits.extend(c.split.iter().cloned());
             // the faces that are still to be pulled keep their place in the body that was changed
             if let Some((b, h)) = &c.history {
                 for later in keys.iter_mut().skip(k + 1) {
@@ -1591,6 +1754,7 @@ impl Job {
         }
         let mut c = self.done(cur, "Pull");
         c.touched_body = first;
+        c.split = splits;
         c.notice = if notices.is_empty() {
             None
         } else {
@@ -1633,6 +1797,7 @@ impl Job {
             created_entities: Vec::new(),
             touched_body: None,
             notice: None,
+            split: Vec::new(),
             base_revision: self.base_revision,
         }
     }
@@ -2457,10 +2622,11 @@ impl Job {
                     Solid::extrude_profile(&profile, plane.origin, plane.normal, plane.x_dir, *distance)?;
                 let mut c;
                 let mut notice = None;
+                let mut split: Vec<(BodyId, Vec<BodyId>)> = Vec::new();
                 // a sketch on a plane (not on a body) pulled inwards in Auto cuts a pocket where it overlaps a body or a mesh; where it overlaps
                 // nothing it is a body of its own as before
                 let mut pre_cut = if target.is_none() && *mode == PullMode::Auto && *distance < 0.0 && !fill {
-                    self.cut_from_all(&mut st, &tool)?
+                    self.cut_from_all(&mut st, &tool, &mut split)?
                 } else {
                     None
                 };
@@ -2489,7 +2655,7 @@ impl Job {
                     }
                     None if *mode == PullMode::Cut => {
                         // cutting: the volume is taken out of every body it overlaps (holes and pockets from a sketch on a plane)
-                        let mut found = self.cut_from_all(&mut st, &tool)?;
+                        let mut found = self.cut_from_all(&mut st, &tool, &mut split)?;
                         let mut turned = false;
                         if found.is_none() {
                             // a sketch on a plane of no body: the pull went away from what it should cut, so the other way is tried (the depth is the same)
@@ -2500,7 +2666,7 @@ impl Job {
                                 plane.x_dir,
                                 -*distance,
                             )?;
-                            found = self.cut_from_all(&mut st, &back)?;
+                            found = self.cut_from_all(&mut st, &back, &mut split)?;
                             turned = found.is_some();
                         }
                         let Some((first, n)) = found else {
@@ -2598,38 +2764,61 @@ impl Job {
                             .iter()
                             .position(|b| b.id == bid)
                             .ok_or(DocError::TargetGone)?;
-                        let before = st.bodies[bpos].solid.volume()?;
                         // Add adds also where it goes in along the body (a rib beside a tube, D172)
                         let op = if *distance > 0.0 || fill || *mode == PullMode::Add {
                             BooleanOp::Fuse
                         } else {
                             BooleanOp::Cut
                         };
-                        if op == BooleanOp::Fuse {
+                        // Cut removes; Auto removes only what the volume really takes out of the body, and where it takes nothing (a tip beside the body pulled
+                        // down along it) it adds, as a pull the other way does (D174)
+                        let mut cut_done = false;
+                        if op == BooleanOp::Cut {
+                            let tool_volume = tool.volume()?;
+                            let mut next = self.next_id;
+                            match cut_body(&mut st, bpos, &tool, tool_volume, &mut next)? {
+                                CutOutcome::Nothing if *mode == PullMode::Auto => {}
+                                CutOutcome::Nothing => {
+                                    return Err(KernelError::Invalid(
+                                        "There is nothing to remove here: the region does not overlap the body"
+                                            .into(),
+                                    )
+                                    .into());
+                                }
+                                CutOutcome::Cut => {
+                                    log_tool(bid, &tool, BooleanOp::Cut);
+                                    cut_done = true;
+                                }
+                                CutOutcome::Split(made) => {
+                                    log_tool(bid, &tool, BooleanOp::Cut);
+                                    split.push((bid, made));
+                                    cut_done = true;
+                                }
+                            }
+                        }
+                        if cut_done {
+                            c = (bid, None);
+                        } else {
                             // the one place where Add joins (D172)
                             let a = join::add_to_bodies(&mut st, &[bid], tool, "Extrusion", self.next_id)?;
                             notice = a.notice;
+                            if a.body != bid {
+                                // a body of its own that touches only along an edge or at a point: pulled the other way it may share a face, then say so (D174)
+                                notice = notice.map(|n| {
+                                    let other = Solid::extrude_profile(&profile, plane.origin, plane.normal, plane.x_dir, -*distance);
+                                    let shares = other.ok().is_some_and(|o| {
+                                        st.bodies.iter().find(|b| b.id == bid).is_some_and(|b| {
+                                            matches!(b.solid.contact_with(&o), Ok(rolidium_kernel::Contact::Face { .. }))
+                                        })
+                                    });
+                                    if shares {
+                                        format!("{n}; Pulled the other way it shares a face with the body and joins it")
+                                    } else {
+                                        n
+                                    }
+                                });
+                            }
                             c = (a.body, a.history);
-                        } else {
-                            let r = st.bodies[bpos].solid.boolean(&tool, op)?;
-                            let after = r.solid.volume()?;
-                            if (after - before).abs() < 1e-9 {
-                                return Err(KernelError::Invalid(
-                                    "There is nothing to remove here: the region does not overlap the body"
-                                        .into(),
-                                )
-                                .into());
-                            }
-                            if after > before + 1e-6 {
-                                return Err(KernelError::Invalid(
-                                    "the pull did not change the solid as expected".into(),
-                                )
-                                .into());
-                            }
-                            let b = &mut st.bodies[bpos];
-                            remap_features(&mut b.features, &r.history);
-                            b.solid = r.solid;
-                            c = (bid, Some(r.history));
                         }
                     }
                 }
@@ -2641,7 +2830,13 @@ impl Job {
                 let mut out = self.done(st, "Pull from sketch");
                 out.notice = notice;
                 out.touched_body = Some(c.0);
-                out.history = c.1.take().map(|h| (c.0, h));
+                // a body that fell apart has no face history to follow
+                out.history = if split.is_empty() {
+                    c.1.take().map(|h| (c.0, h))
+                } else {
+                    None
+                };
+                out.split = split;
                 Ok(out)
             }
             Command::FilletEdges {
@@ -5226,6 +5421,32 @@ impl Document {
                 .get(region)
                 .is_some_and(|r| region_runs_beside(st, sd, r))
         })
+    }
+
+    /// Whether a pull of a region by `distance` in `mode` adds material (the colour of its preview, D174): Add and New add, Cut cuts, Auto cuts only where the
+    /// volume reaches into a body (see [`region_pull_enters`]).
+    pub fn region_pull_adds(&self, sketch: SketchId, region: usize, distance: f64, mode: PullMode) -> bool {
+        let st = self.state();
+        let Some(sd) = st.sketches.iter().find(|s| s.id == sketch) else {
+            return distance >= 0.0;
+        };
+        if sd.fill {
+            return true;
+        }
+        let distance = self.region_pull_distance(sketch, region, distance, mode);
+        match mode {
+            PullMode::Add | PullMode::New => true,
+            PullMode::Cut => false,
+            PullMode::Auto => {
+                // outwards from a body adds; from a plane, or into the body, it cuts where it reaches into a body
+                (distance >= 0.0 && sd.target.is_some())
+                    || !sd
+                        .sketch
+                        .regions()
+                        .get(region)
+                        .is_some_and(|r| region_pull_enters(st, sd, r, distance))
+            }
+        }
     }
 
     /// `loft_link` with the way the two ends are joined.

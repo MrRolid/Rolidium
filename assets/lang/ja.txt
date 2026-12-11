@@ -2340,3 +2340,6 @@ The mitre elbow does not fit: the plane of the mitre would pass through the prof
 An elbow needs two profiles whose axes meet in front of both of them: choose the smooth join for these profiles => エルボには、両方の前方で軸が交わる2つのプロファイルが必要です。これらのプロファイルには滑らかな遷移を選んでください
 The bend radius {} mm is larger than the room allows: the nearer profile is {} mm from where the axes meet, so the radius is at most {} mm => 曲げ半径 {} mm はスペースが許すより大きいです：近い方のプロファイルは軸の交点から {} mm なので、半径は最大 {} mm です
 The bend radius {} mm is not larger than the {} mm the profile reaches towards the centre of the bend: the wall would cut through itself => 曲げ半径 {} mm はプロファイルが曲げの中心側へ広がる {} mm より大きくありません：壁が自分自身と交差します
+The cut divided {} into {} separate bodies => カットにより {} は {} 個の別々のボディに分かれました
+Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => 指定位置まで: モード {} では領域が目標から離れる方向に進むため、何も行いませんでした。Auto を選んでください
+{}; Pulled the other way it shares a face with the body and joins it => {}; 反対方向に押し出すとボディと面を共有して結合します

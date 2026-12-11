@@ -583,6 +583,7 @@ impl App {
             if tool == Tool::Pull {
                 self.pull_btn_rect = r.rect;
             }
+            self.probe_widget(&format!("tool_{tool:?}").to_lowercase(), r.rect);
             if r.clicked() && in_sketch_select {
                 self.sketch_select_tool();
             } else if r.clicked() {

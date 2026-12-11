@@ -415,6 +415,40 @@ impl Runner {
         Ok(())
     }
 
+    /// A cut that divided bodies (D174): which body kept the largest part and which new bodies the other parts are, with their labels, names and volumes.
+    fn say_split(&mut self, split: &[(BodyId, Vec<BodyId>)]) {
+        for (whole, made) in split {
+            let all: Vec<BodyId> = std::iter::once(*whole).chain(made.iter().copied()).collect();
+            let name = |id: BodyId| {
+                self.doc
+                    .bodies()
+                    .iter()
+                    .find(|b| b.id == id)
+                    .map(|b| b.name.clone())
+                    .unwrap_or_default()
+            };
+            let parts: Vec<String> = all
+                .iter()
+                .map(|id| {
+                    let v = self
+                        .doc
+                        .bodies()
+                        .iter()
+                        .find(|b| b.id == *id)
+                        .and_then(|b| b.solid.volume().ok())
+                        .unwrap_or(0.0);
+                    format!("body {} '{}' {v:.3} mm3", self.body_label(*id), name(*id))
+                })
+                .collect();
+            let text = format!(
+                "{}: {}",
+                rolidium_doc::split_text(&name(*whole), all.len()),
+                parts.join(", ")
+            );
+            self.say(text);
+        }
+    }
+
     fn say(&mut self, s: impl Into<String>) {
         let s = s.into();
         if !self.quiet {
@@ -2019,7 +2053,8 @@ impl Runner {
                         return Err("'regions' needs the labels of the regions".into());
                     }
                     let n = items.len();
-                    self.doc
+                    let c = self
+                        .doc
                         .apply(Command::PullMany {
                             items,
                             distance: d,
@@ -2027,13 +2062,18 @@ impl Runner {
                         })
                         .map_err(|e| e.to_string())?;
                     self.say(format!("pull-region: {n} regions by {d} mm in one step"));
+                    self.say_split(&c.split);
+                    if let Some(n) = c.notice.clone() {
+                        self.say(n);
+                    }
                     return Ok(());
                 }
                 let id = self.sketch.ok_or("there is no current sketch")?;
                 let region = self.region_index(num(1)? as usize)?;
                 let d = num(2)?;
                 let t = std::time::Instant::now();
-                self.doc
+                let c = self
+                    .doc
                     .apply(Command::PullRegion {
                         sketch: id,
                         region,
@@ -2052,6 +2092,10 @@ impl Runner {
                     "pull-region {region} {d}: {ms:.1} ms, total volume {vol:.3} mm3, {} body(ies)",
                     self.doc.bodies().len()
                 ));
+                self.say_split(&c.split);
+                if let Some(n) = c.notice.clone() {
+                    self.say(n);
+                }
             }
             "duplicate" => {
                 // duplicate [count n] [dx a] [dy b] [dz c] [axis x|y|z] [angle d] [pivot x y z]

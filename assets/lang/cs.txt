@@ -2340,3 +2340,6 @@ The mitre elbow does not fit: the plane of the mitre would pass through the prof
 An elbow needs two profiles whose axes meet in front of both of them: choose the smooth join for these profiles => Koleno potřebuje dva profily, jejichž osy se protínají před oběma z nich: pro tyto profily zvolte hladký přechod
 The bend radius {} mm is larger than the room allows: the nearer profile is {} mm from where the axes meet, so the radius is at most {} mm => Poloměr ohybu {} mm je větší, než místo dovolí: bližší profil je {} mm od průsečíku os, takže poloměr je nejvýš {} mm
 The bend radius {} mm is not larger than the {} mm the profile reaches towards the centre of the bend: the wall would cut through itself => Poloměr ohybu {} mm není větší než {} mm, o které profil sahá ke středu ohybu: stěna by protnula sama sebe
+The cut divided {} into {} separate bodies => Řez rozdělil těleso {} na samostatná tělesa, celkem {}
+Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => Až k: v režimu {} by oblast šla od cíle opačným směrem, takže se nic neprovedlo; zvolte Auto
+{}; Pulled the other way it shares a face with the body and joins it => {}; Tažená opačným směrem sdílí s tělesem plochu a sloučí se s ním

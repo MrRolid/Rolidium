@@ -2340,3 +2340,6 @@ The mitre elbow does not fit: the plane of the mitre would pass through the prof
 An elbow needs two profiles whose axes meet in front of both of them: choose the smooth join for these profiles => Un coude demande deux profils dont les axes se coupent devant les deux : choisissez la transition lisse pour ces profils
 The bend radius {} mm is larger than the room allows: the nearer profile is {} mm from where the axes meet, so the radius is at most {} mm => Le rayon de cintrage {} mm dépasse ce que permet la place : le profil le plus proche est à {} mm du point où les axes se coupent, donc le rayon est au plus {} mm
 The bend radius {} mm is not larger than the {} mm the profile reaches towards the centre of the bend: the wall would cut through itself => Le rayon de cintrage {} mm ne dépasse pas les {} mm que le profil atteint vers le centre du cintrage : la paroi se couperait elle-même
+The cut divided {} into {} separate bodies => La coupe a divisé {} en {} corps séparés
+Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => Jusqu'à : en mode {} la région s'éloignerait de la cible, rien n'a donc été fait ; choisissez Auto
+{}; Pulled the other way it shares a face with the body and joins it => {} ; Tirée dans l'autre sens, elle partage une face avec le corps et s'y joint

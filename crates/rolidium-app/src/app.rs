@@ -311,6 +311,17 @@ type ChainAnswer = (ChainKey, Vec<u32>);
 
 /// The way a region was last found to go when pulled in: sketch, region, revision of the document, mode, and -1 or 1 (see `effective_distance`).
 type RegionWay = (SketchId, usize, u64, PullMode, f64);
+/// The key of the cached colour of the preview of a region: the sketch, the region, the revision of the document, the mode and the distance (its bits).
+type RegionAddsKey = (SketchId, usize, u64, PullMode, u32);
+
+/// See [`App::tool_mark`].
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct ToolMark {
+    tool: Tool,
+    sketch: bool,
+    plane: bool,
+    pulling: bool,
+}
 
 pub struct App {
     doc: Document,
@@ -619,6 +630,8 @@ pub struct App {
     probe_bodies: std::cell::RefCell<Option<(u64, Vec<serde_json::Value>)>>,
     /// The last region asked whether it runs beside its body when pulled in (sketch, region, revision of the document, mode, the distance it is pulled by for -1).
     region_way: std::cell::Cell<Option<RegionWay>>,
+    /// The last answer of [`App::region_adds`]: the colour of the preview of a region.
+    region_adds_cache: std::cell::Cell<Option<(RegionAddsKey, bool)>>,
     chain_pending: std::cell::RefCell<std::collections::HashSet<ChainKey>>,
     chain_inbox: Arc<std::sync::Mutex<Vec<ChainAnswer>>>,
     /// Whether the selected edges lie where another body touches (revision, body, edges) -> yes/no.
@@ -928,6 +941,7 @@ impl App {
             edge_screen: Default::default(),
             probe_bodies: Default::default(),
             region_way: Default::default(),
+            region_adds_cache: Default::default(),
             chain_pending: Default::default(),
             chain_inbox: Default::default(),
             fill_entities: Vec::new(),
@@ -1209,6 +1223,7 @@ impl App {
                         None
                     };
                     let notice = computed.notice.clone();
+                    let split = computed.split.clone();
                     // a pull that did not make a body of its own says what it did to the body it touched ("Added to Body 1": the person looks for a second body to combine)
                     let before = touched.and_then(|id| {
                         let b = self.doc.bodies().iter().find(|b| b.id == id)?;
@@ -1244,6 +1259,18 @@ impl App {
                                             }
                                         }
                                     }
+                                }
+                            }
+                            // a cut that divided a body says into how many bodies (D174)
+                            for (whole, made) in &split {
+                                if let Some(b) = self.doc.bodies().iter().find(|b| b.id == *whole) {
+                                    self.set_status(
+                                        trf(
+                                            "The cut divided {} into {} separate bodies",
+                                            &[b.name.clone(), (made.len() + 1).to_string()],
+                                        ),
+                                        false,
+                                    );
                                 }
                             }
                             if let Some(n) = notice {
@@ -1556,6 +1583,67 @@ impl App {
     /// The tool that is on ends and the temporary drawings of every tool go (previews, chosen profiles and paths, panels): a new or an opened document, an import, a step
     /// back or forward and Esc all come here, so that nothing that was made for another state of the document is drawn or asked about. The sketch mode is not left here
     /// (its own commands do that).
+    /// What the person started last: the tool, an open sketch, the choice of the plane of a sketch, a move of that plane (D174, see [`App::after_tool_start`]).
+    pub(super) fn tool_mark(&self) -> ToolMark {
+        ToolMark {
+            tool: self.tool,
+            sketch: self.sk.is_some(),
+            plane: self.plane_pick || self.plane_move.is_some() || self.plane_at.is_some(),
+            pulling: self.pull.is_some(),
+        }
+    }
+
+    /// After a click on a tool or a key of one (D174): when another tool, a sketch or the plane of a sketch was started, what belonged to the one before goes. "Up to"
+    /// stops waiting for its target, a pull that was being dragged is dropped, and the faces and regions chosen for a pull or for their sizes are let go, so the arrow
+    /// of the pull and the panel of the sizes (the pin, the region) do not stay over the model. A pull that the new tool began itself (Fill) stays, and so do the
+    /// flat faces and the regions when the tool Pull is taken (they are pulled next) and the edges chosen for a round.
+    pub(super) fn after_tool_start(&mut self, before: ToolMark) {
+        let now = self.tool_mark();
+        let started =
+            now.tool != before.tool || (now.sketch && !before.sketch) || (now.plane && !before.plane);
+        if !started {
+            return;
+        }
+        let fresh_pull = now.pulling && !before.pulling;
+        if self.up_to.take().is_some() {
+            self.layers_changed = true;
+        }
+        if !fresh_pull && self.pull.take().is_some() {
+            self.clear_preview();
+            self.clear_edge_preview();
+        }
+        if !fresh_pull {
+            // the tool Pull keeps the flat faces (their panel is the panel of the pull: select, P, type the distance, Enter); a pin, a hole or a round lets go,
+            // its panel of sizes closes
+            let keep_flat = now.tool == Tool::Pull && !now.sketch && !now.plane;
+            let before_len = self.selection.len();
+            if keep_flat {
+                let flat: Vec<(BodyId, u32)> = self
+                    .selection
+                    .iter()
+                    .copied()
+                    .filter(|&(b, f)| {
+                        self.entry(b)
+                            .and_then(|m| m.faces.get(f as usize))
+                            .is_some_and(|m| m.kind == FaceKind::Plane)
+                    })
+                    .collect();
+                self.selection = flat;
+            } else {
+                self.selection.clear();
+            }
+            if self.selection.len() != before_len {
+                self.layers_changed = true;
+            }
+            if now.tool != Tool::Pull || now.sketch {
+                if self.region_sel.take().is_some() | !self.region_multi.is_empty() {
+                    self.layers_changed = true;
+                }
+                self.region_multi.clear();
+            }
+        }
+    }
+
     pub(super) fn end_tools(&mut self) {
         self.revolve = None;
         self.move_ui.drag = None;
@@ -2165,7 +2253,8 @@ impl App {
                 }
                 PullItem::Region { sketch, region } => {
                     let sr = self.regions.iter().find(|r| r.id == *sketch)?;
-                    region_pull_preview(sr.geoms.get(*region)?, sr.plane.normal.as_vec3(), d)
+                    let adds = self.region_adds(*sketch, *region, d);
+                    region_pull_preview(sr.geoms.get(*region)?, sr.plane.normal.as_vec3(), d, adds)
                 }
             };
             match &mut out {
@@ -2219,14 +2308,29 @@ impl App {
                     self.preview_changed = true;
                 }
             }
-            (PullKind::Region { .. }, Some(g)) => {
-                self.preview = Some(region_pull_preview(g, p.normal, d));
+            (PullKind::Region { sketch, idx }, Some(g)) => {
+                let (g, normal) = (g.clone(), p.normal);
+                let adds = self.region_adds(*sketch, *idx, d);
+                self.preview = Some(region_pull_preview(&g, normal, d, adds));
                 self.preview_changed = true;
             }
             (PullKind::Edges { .. }, _) => self.request_edge_preview(),
             _ => {}
         }
         self.preview_ms = t.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    /// Whether the pull of a region by `d` (as dragged) adds material: the colour of its preview (D174). The answer is kept for the last distance.
+    fn region_adds(&self, sketch: SketchId, idx: usize, d: f32) -> bool {
+        let key = (sketch, idx, self.doc.revision(), self.pull_mode, d.to_bits());
+        if let Some((k, v)) = self.region_adds_cache.get() {
+            if k == key {
+                return v;
+            }
+        }
+        let v = self.doc.region_pull_adds(sketch, idx, d as f64, self.pull_mode);
+        self.region_adds_cache.set(Some((key, v)));
+        v
     }
 
     /// The distance a pull really moves by, after the Add / Cut mode forced a direction.
@@ -2510,7 +2614,10 @@ impl App {
                 self.set_status("The face is already there", false);
                 return;
             }
-            self.submit_pull(up.kind, up.origin, up.normal, d, PullMode::Auto);
+            let Some(mode) = self.up_to_mode(&[(up.kind, d)]) else {
+                return;
+            };
+            self.submit_pull(up.kind, up.origin, up.normal, d, mode);
             return;
         }
         // several faces: each goes to the target along its own normal
@@ -2555,12 +2662,50 @@ impl App {
             self.set_status("Still working on the previous operation", true);
             return;
         }
+        let kinds: Vec<(PullKind, f64)> = each
+            .iter()
+            .map(|(it, d)| match *it {
+                PullItem::Face { body, face } => (PullKind::Face { body, face: face.0 }, *d),
+                PullItem::Region { sketch, region } => (PullKind::Region { sketch, idx: region }, *d),
+            })
+            .collect();
+        let Some(mode) = self.up_to_mode(&kinds) else {
+            return;
+        };
         self.pending = None;
-        self.submit(Command::PullEach {
-            items: each,
-            mode: PullMode::Auto,
-        });
+        self.submit(Command::PullEach { items: each, mode });
         self.set_status("Computing…", false);
+    }
+
+    /// The mode a pull "up to" a target is made in (D174): the target says how far and which way, the mode of the panel says whether the regions add or cut. Faces are
+    /// moved to the target (Auto). A region that the mode would send away from the target is refused with the reason (`None`); the region stays.
+    fn up_to_mode(&mut self, items: &[(PullKind, f64)]) -> Option<PullMode> {
+        let mode = self.pull_mode;
+        if mode == PullMode::Auto || items.iter().any(|(k, _)| !matches!(k, PullKind::Region { .. })) {
+            return Some(PullMode::Auto);
+        }
+        for (k, d) in items {
+            if let PullKind::Region { sketch, idx } = *k {
+                let way = self.doc.region_pull_distance(sketch, idx, *d, mode);
+                if way * d < 0.0 {
+                    let name = match mode {
+                        PullMode::Add => tr("Add"),
+                        PullMode::Cut => tr("Cut"),
+                        PullMode::New => tr("New body"),
+                        PullMode::Auto => tr("Auto"),
+                    };
+                    self.set_status(
+                        trf(
+                            "Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto",
+                            &[name],
+                        ),
+                        true,
+                    );
+                    return None;
+                }
+            }
+        }
+        Some(mode)
     }
 
     fn cancel_pull(&mut self) {
@@ -3200,6 +3345,29 @@ impl App {
                                 ctx.memory_mut(|m| m.surrender_focus(id));
                             }
                             self.key_pressed(*key, *modifiers, rect);
+                        }
+                    }
+                }
+            }
+            // outside a sketch the letters of the tools that leave the panel (the sketch, its plane, Select, Pull, Move, Combine) start them while the field of the panel was
+            // not typed in (a click on a pin puts the cursor into the field of its diameter, and K landed in the field: D174); a size is a number, the letter is taken out
+            if in_dim && self.sk.is_none() && self.dim_untouched_but_letter() {
+                for ev in &events {
+                    if let egui::Event::Key {
+                        key: key @ (Key::K | Key::N | Key::S | Key::P | Key::M | Key::I),
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } = ev
+                    {
+                        if !modifiers.command && !modifiers.shift && !modifiers.alt {
+                            self.dim_restore();
+                            ctx.memory_mut(|m| m.stop_text_input());
+                            if let Some(id) = ctx.memory(|m| m.focused()) {
+                                ctx.memory_mut(|m| m.surrender_focus(id));
+                            }
+                            self.key_pressed(*key, *modifiers, rect);
+                            return;
                         }
                     }
                 }
@@ -4361,7 +4529,9 @@ impl App {
             resp.context_menu(|ui| self.context_menu_ui(ui));
         }
 
+        let before = self.tool_mark();
         self.handle_keys(&ctx, rect);
+        self.after_tool_start(before);
         // Whatever a click, a release or a key did shows in the next frame too (the status line and the panels are drawn before the model area): a
         // frame always follows an input, also when the pointer does not move afterwards.
         if ctx.input(|i| {
@@ -6244,7 +6414,11 @@ impl eframe::App for App {
             egui::Panel::top("toolbar")
                 .resizable(false)
                 .exact_size(46.0)
-                .show(ui, |ui| prof!("toolbar", self.top_toolbar(ui)));
+                .show(ui, |ui| {
+                    let before = self.tool_mark();
+                    prof!("toolbar", self.top_toolbar(ui));
+                    self.after_tool_start(before);
+                });
             if self.shapes_row {
                 egui::Panel::top("shapes_row")
                     .resizable(false)
@@ -6327,7 +6501,11 @@ impl eframe::App for App {
                     let out = egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .max_height((column_h - bottom_h).max(60.0))
-                        .show(ui, |ui| prof!("left column", self.left_column(ui)));
+                        .show(ui, |ui| {
+                            let before = self.tool_mark();
+                            prof!("left column", self.left_column(ui));
+                            self.after_tool_start(before);
+                        });
                     self.left_rest_h = out.content_size.y;
                     self.left_scrolls = out.content_size.y > out.inner_rect.height() + 0.5;
                     self.left_file_rect = Rect::NOTHING;

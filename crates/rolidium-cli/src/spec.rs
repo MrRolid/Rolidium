@@ -520,7 +520,7 @@ Shapes drawn afterwards belong to one sketch until the next start_sketch. Plane 
         "pull-region",
         "pull_region",
         "Extrude a closed region of the current sketch along the normal of its plane by a distance (mm). A positive distance goes along the normal, a negative one against it. \
-Mode auto joins the result to a body it touches or makes a new body, add joins, cut removes material from the bodies the region passes through (use it for holes and pockets). \
+Mode auto removes material only where the volume reaches into a body; where it does not (a tip beside a body pulled down along it) it joins the body it shares a face with, or makes a new body. Add joins, cut removes material from the bodies the region passes through (use it for holes and pockets); a cut that divides a body leaves its parts as separate bodies (the largest keeps the body, its links and loads) and the answer names them. \
 Add joins the bodies the new volume shares a face with or overlaps; when it cannot, the answer says what they share (a face, only an edge, only a point, nothing). A region of a sketch on a body pulled with add or new by a negative distance goes along the body when it lies beside it (a tip outside the end of a tube pulled down is a rib of the tube), otherwise it grows out of the face. \
 `regions` (a list of labels, instead of `region`) pulls several regions by the same distance in ONE step: N circles drawn in one sketch are cut as an irregular grid of holes with one call.",
         &[

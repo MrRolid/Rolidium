@@ -524,6 +524,18 @@ impl App {
         self.dim.dismissed_tool = None;
     }
 
+    /// Whether the fields of the panel are as they were shown, but for the letter of a key that also came to a field: at the end of it, or in place of its text (the
+    /// text of a field that gets the cursor is selected).
+    pub(super) fn dim_untouched_but_letter(&self) -> bool {
+        let letter = |t: &str| t.chars().last().is_some_and(|c| c.is_ascii_alphabetic());
+        self.dim.fields.len() == self.dim.initial.len()
+            && self.dim.fields.iter().zip(self.dim.initial.iter()).all(|(f, i)| {
+                f == i
+                    || (f.len() == i.len() + 1 && f.starts_with(i.as_str()) && letter(f))
+                    || (f.chars().count() == 1 && letter(f))
+            })
+    }
+
     pub(super) fn dim_untouched(&self) -> bool {
         self.dim.fields == self.dim.initial
     }
@@ -899,7 +911,13 @@ impl App {
                     "Auto adds material outwards and removes it inwards. Add and Cut force one of them whichever way you pull.",
                 ));
                 ui.horizontal(|ui| {
-                    if ui.button(format!("{} (U)", tr("Up to"))).clicked() {
+                    // lit while it waits for the target (D174): after the click, Esc or another tool it goes out
+                    let r = ui.add(egui::Button::new(format!("{} (U)", tr("Up to"))).selected(self.up_to.is_some()));
+                    self.probe_widget("pull_up_to", r.rect);
+                    if self.up_to.is_some() {
+                        self.probe_widget("pull_up_to_lit", r.rect);
+                    }
+                    if r.clicked() {
                         acts.push(Act::UpTo);
                     }
                     if ui.button(tr("Revolve")).clicked() {

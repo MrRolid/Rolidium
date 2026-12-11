@@ -2340,3 +2340,6 @@ The mitre elbow does not fit: the plane of the mitre would pass through the prof
 An elbow needs two profiles whose axes meet in front of both of them: choose the smooth join for these profiles => Ein Krümmer braucht zwei Profile, deren Achsen sich vor beiden schneiden: wählen Sie für diese Profile den glatten Übergang
 The bend radius {} mm is larger than the room allows: the nearer profile is {} mm from where the axes meet, so the radius is at most {} mm => Der Biegeradius {} mm ist größer, als der Platz erlaubt: das nähere Profil ist {} mm vom Schnittpunkt der Achsen entfernt, also ist der Radius höchstens {} mm
 The bend radius {} mm is not larger than the {} mm the profile reaches towards the centre of the bend: the wall would cut through itself => Der Biegeradius {} mm ist nicht größer als die {} mm, die das Profil zur Mitte der Biegung reicht: die Wand würde sich selbst schneiden
+The cut divided {} into {} separate bodies => Der Schnitt hat {} in {} getrennte Körper geteilt
+Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => Bis: im Modus {} würde der Bereich vom Ziel weg gehen, daher wurde nichts getan; wählen Sie Auto
+{}; Pulled the other way it shares a face with the body and joins it => {}; In die andere Richtung gezogen teilt er eine Fläche mit dem Körper und wird mit ihm verbunden

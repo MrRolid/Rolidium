@@ -89,9 +89,11 @@ pub fn fill_layer(geoms: &[&RegionGeom], color: [f32; 4]) -> PreviewDraw {
 }
 
 /// Translucent prism standing on a region and extending `distance` along `normal`.
-pub fn region_pull_preview(g: &RegionGeom, normal: Vec3, distance: f32) -> PreviewDraw {
+/// The volume of a region pulled by `distance` along `normal`; blue when it `adds`, red when it cuts (the sign of the distance does not say which: a rib pulled down
+/// along a body adds, D174).
+pub fn region_pull_preview(g: &RegionGeom, normal: Vec3, distance: f32, adds: bool) -> PreviewDraw {
     let off = normal * distance;
-    let color = if distance >= 0.0 {
+    let color = if adds {
         [0.30, 0.70, 1.00, 0.32]
     } else {
         [1.00, 0.45, 0.30, 0.32]
