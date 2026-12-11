@@ -2343,7 +2343,7 @@ The bend radius {} mm is not larger than the {} mm the profile reaches towards t
 The cut divided {} into {} separate bodies => Řez rozdělil těleso {} na samostatná tělesa, celkem {}
 Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => Až k: v režimu {} by oblast šla od cíle opačným směrem, takže se nic neprovedlo; zvolte Auto
 {}; Pulled the other way it shares a face with the body and joins it => {}; Tažená opačným směrem sdílí s tělesem plochu a sloučí se s ním
-Hold Ctrl: no grid (points and centres still snap), Shift: no snapping. => Držte Ctrl: bez mřížky (body a středy se chytají dál), Shift: bez přichytávání.
+Ctrl: no grid, Shift: no snapping. => Ctrl: bez mřížky, Shift: bez přichytávání.
 Plane of the face => Rovina plochy
 Plane square to the face through its axis => Rovina kolmá k ploše osou plochy
 Plane square to the face through its axis, turned by 90 degrees => Rovina kolmá k ploše osou plochy, otočená o 90 stupňů

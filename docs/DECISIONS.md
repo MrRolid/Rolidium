@@ -1530,16 +1530,22 @@ K on the face: it belongs to the body and knows its outline), the plane square t
 exact on the axis of a round face of the body, else through its centre), along the first axis of the face; the same turned by 90 degrees; the planes parallel to XY, XZ and
 YZ (the proposals at the other points) where they are not one of these; the free plane. A cylindrical face: the plane through its axis and the point, the tangent plane, the
 plane square to the axis there, the free plane. The plane square to a round edge uses the tangent of the circle (the chords of the mesh missed the axis by 0.4 mm). One notch
-of the wheel is one proposal (the raw events, at most one step in 0.25 s: one notch can come as two events), and the wheel does not zoom while it points at something.
+of the wheel is one proposal (the raw events; one notch can come as two events a frame or two apart, so after a step the wheel rests for 0.25 s and six frames, which
+are drawn at once), and the wheel does not zoom while it points at something. A centre of a round edge that lies in the flat face under the pointer gives way to the
+face (its proposals hold that plane too, and the plane of the face belongs to the body); a centre hidden behind a body is not offered. The axis of a face without a
+round outline goes through the centre of its area. The first axis of a plane slanted both ways changed: a script (CLI, MCP) that starts a sketch on such a face and
+gives 2D points puts them elsewhere than before; saved documents keep their planes.
 
 Snapping in a sketch: the centres of the round edges of the bodies that lie in the plane or are square to it, and the vertices and the middles of the straight edges in it,
 are points of the sketch (the label "center", before the grid; the centre is put on the exact axis of the round face). The first point of the shape being drawn is a
-reference of the guides, so the next point lines up with it and with a centre at once (two guides, the cursor at their crossing off the grid). The hints are purple with a
-dark edge (seen on a light face and on the dark background). Ctrl held turns the grid off for the moment (the points, centres and guides still snap); Shift turns every snap
-off as before. Ctrl is not used by the drawing tools, and Alt with a drag moves the window on Linux.
+reference of the guides, so the next point lines up with it and with a centre at once (two guides, the cursor at their crossing off the grid); on one guide the other coordinate keeps the grid (before, it followed the cursor), so a circle drawn level
+from its centre keeps a radius on the grid. The hints are purple with a
+dark edge (seen on a light face and on the dark background). Ctrl held turns the grid off for the moment while drawing and while placing, moving and dragging shapes (the points, centres and
+guides still snap); Shift turns every snap off as before. Ctrl is not used by the drawing tools, and Alt with a drag moves the window on Linux.
 
 A join that needed a tolerance is information in the status line (no red, no tone) with the value to two significant digits; a measured gap below 1e-6 mm is no gap, and the
 join says nothing. The case of five regions pulled up to the bottom of a pin that said "0.00000 mm" was not seen again (the document, the window and the build of dev.415):
-the exact merge must have been refused although the faces touched; why it was refused is written to the log since. A new or opened document starts in the mode Auto. The
-main lines of the grid along its axes are labelled with their distance (multiples of ten steps of the finest grid shown, at most three along each axis, grey), in the 3D
+the exact merge must have been refused although the faces touched; with ROLIDIUM_COMBINE_LOG set, the join now writes why it did not take the exact
+merge to the error output. A new or opened document starts in the mode Auto. The
+main lines of the grid along its axes are labelled with their distance (the main lines of the grid shown, at most three along each axis, grey), in the 3D
 view and in a sketch; Settings can turn them off.

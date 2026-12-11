@@ -501,14 +501,16 @@ impl Solid {
             Err(e) => return Err(e),
         }
         let contact = self.contact_with(tool)?;
-        // why the exact merge was not taken, for the log of a report (the cases are rare and were not seen again in a test, D175)
-        eprintln!(
+        // why the exact merge was not taken (D175: a case of five ribs said "0.00000 mm" and was not seen again in a test); with ROLIDIUM_COMBINE_LOG set
+        if std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some() {
+            eprintln!(
             "join: the exact merge was not taken ({}), volumes {va:.6} and {vb:.6} mm3, contact {contact:?}",
             match wrong {
                 Some(vr) => format!("its volume {vr:.6} mm3"),
                 None => "it gave no single solid".to_string(),
             }
-        );
+            );
+        }
         if let Contact::Face { gap } = contact {
             if gap < JOIN_GAP {
                 let mut tries = vec![(gap * 1.5).max(1e-6), (gap * 4.0).max(1e-5)];

@@ -682,6 +682,12 @@ pub struct App {
     crash_notice: Option<std::path::PathBuf>,
 }
 
+/// A notice of a command that is information, not an error (no red, no tone): a join that needed a tolerance (D175).
+fn notice_is_info(n: &str) -> bool {
+    n.split("; ")
+        .all(|p| p.starts_with("Joined with a tolerance of "))
+}
+
 /// The colour of the hints of snapping in a sketch (markers, guide lines, labels): purple, with a dark edge under it, readable on a light face and on the dark
 /// background (D175).
 const SNAP_PURPLE: Color32 = Color32::from_rgb(190, 110, 255);
@@ -1304,9 +1310,7 @@ impl App {
                                         ),
                                         // a join that needed a tolerance is information, not an error: no red, no sound (D175)
                                         None => {
-                                            let info = n
-                                                .split("; ")
-                                                .all(|p| p.starts_with("Joined with a tolerance of "));
+                                            let info = notice_is_info(&n);
                                             self.set_status(n, !info)
                                         }
                                     },
@@ -2925,7 +2929,7 @@ impl App {
         });
         let tangent = self.tangent_plane.take();
         if let Some((b, point, normal)) = tangent {
-            // tangent to the curved face, with the origin at the clicked point
+            // tangent to the curved face, through the clicked point, with the origin where the world origin falls on it (D175)
             plane = planepick::tangent_plane_def(point, normal);
             body = Some(b);
         }
@@ -5389,6 +5393,8 @@ impl App {
                 let mut label = s.label;
                 if free {
                     let (p2, k) = d.snap(pos, 8.0 * mpp);
+                    // a point on a guide keeps its place: the distance snap only names it when it lies there too
+                    let k = k.filter(|_| s.label != SnapLabel::Alignment || p2.distance(pos) < 1e-9);
                     if let Some(k) = k {
                         pos = p2;
                         edge_snap = Some(k);
@@ -6296,17 +6302,17 @@ impl App {
         }
         if let Some(sm) = &self.sk {
             // while drawing: the keys that change the snapping (D175)
-            let keys = tr("Hold Ctrl: no grid (points and centres still snap), Shift: no snapping.");
+            let keys = tr("Ctrl: no grid, Shift: no snapping.");
             return match (&sm.drawing, sm.tool) {
                 (Some(_), _) => format!(
-                    "{} {keys}",
+                    "{keys} {}",
                     tr("Click to finish (or release the button after a drag), or type a size (Tab: next field, Enter: confirm, Esc: cancel shape).")
                 ),
                 (None, SkTool::None) => {
                     tr("Sketch: L line, R rectangle, C circle. V faces the sketch, D or P leaves.")
                 }
                 (None, _) => format!(
-                    "{} {keys}",
+                    "{keys} {}",
                     tr("Click, or press and drag, to place the first point. Esc/right click cancels, D or P leaves the sketch.")
                 ),
             };
@@ -7638,6 +7644,18 @@ fn scene_bounds(meshes: &[MeshEntry], lo: &mut Vec3, hi: &mut Vec3) {
 
 #[cfg(test)]
 mod marks_tests {
+    #[test]
+    fn a_join_with_a_tolerance_is_information_and_other_notices_stay_errors() {
+        assert!(notice_is_info(&rolidium_doc::join::tolerance_text(0.0004)));
+        assert!(!notice_is_info(
+            "The new volume touches the body only along an edge"
+        ));
+        assert!(!notice_is_info(&format!(
+            "{}; something else",
+            rolidium_doc::join::tolerance_text(0.0004)
+        )));
+    }
+
     #[test]
     fn the_plane_of_a_sketch_is_described_for_the_tree() {
         crate::i18n::set_language("en");

@@ -145,7 +145,9 @@ impl App {
     }
 
     fn spline_snap(&self, p: DVec2) -> DVec2 {
-        if !self.settings.snap || self.settings.grid_step <= 0.0 {
+        // Ctrl held: no grid, as when drawing (D175)
+        if !self.settings.snap || self.settings.grid_step <= 0.0 || self.egui_ctx.input(|i| i.modifiers.ctrl)
+        {
             return p;
         }
         let g = self.settings.grid_step;

@@ -2343,7 +2343,7 @@ The bend radius {} mm is not larger than the {} mm the profile reaches towards t
 The cut divided {} into {} separate bodies => カットにより {} は {} 個の別々のボディに分かれました
 Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => 指定位置まで: モード {} では領域が目標から離れる方向に進むため、何も行いませんでした。Auto を選んでください
 {}; Pulled the other way it shares a face with the body and joins it => {}; 反対方向に押し出すとボディと面を共有して結合します
-Hold Ctrl: no grid (points and centres still snap), Shift: no snapping. => Ctrl を押している間: グリッドなし(点と中心にはスナップ)、Shift: スナップなし。
+Ctrl: no grid, Shift: no snapping. => Ctrl: グリッドなし、Shift: スナップなし。
 Plane of the face => 面の平面
 Plane square to the face through its axis => 面の軸を通り面に垂直な平面
 Plane square to the face through its axis, turned by 90 degrees => 面の軸を通り面に垂直な平面(90 度回転)

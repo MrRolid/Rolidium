@@ -2343,7 +2343,7 @@ The bend radius {} mm is not larger than the {} mm the profile reaches towards t
 The cut divided {} into {} separate bodies => Der Schnitt hat {} in {} getrennte Körper geteilt
 Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => Bis: im Modus {} würde der Bereich vom Ziel weg gehen, daher wurde nichts getan; wählen Sie Auto
 {}; Pulled the other way it shares a face with the body and joins it => {}; In die andere Richtung gezogen teilt er eine Fläche mit dem Körper und wird mit ihm verbunden
-Hold Ctrl: no grid (points and centres still snap), Shift: no snapping. => Strg halten: kein Raster (Punkte und Mittelpunkte rasten weiter ein), Umschalt: kein Einrasten.
+Ctrl: no grid, Shift: no snapping. => Strg: kein Raster, Umschalt: kein Einrasten.
 Plane of the face => Ebene der Fläche
 Plane square to the face through its axis => Ebene senkrecht zur Fläche durch ihre Achse
 Plane square to the face through its axis, turned by 90 degrees => Ebene senkrecht zur Fläche durch ihre Achse, um 90 Grad gedreht

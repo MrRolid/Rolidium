@@ -9,11 +9,11 @@ use super::*;
 const LABELS: usize = 3;
 
 impl App {
-    /// The distances of the labels along each axis: multiples of ten steps of the finest grid shown now (never a single step), so they follow the step of the grid and
-    /// the zoom.
+    /// The distances of the labels along each axis: the main lines of the grid shown now (ten steps of the finest one, or five of 2 or four of 2.5 so that they stay round
+    /// numbers; never a single step), so they follow the step of the grid and the zoom.
     pub(super) fn grid_label_spacing(&self, rect: Rect) -> f64 {
-        let (minor, _) = self.grid_levels(rect);
-        minor as f64 * 10.0
+        let (_, major) = self.grid_levels(rect);
+        major as f64
     }
 
     /// Paints the labels; a probe widget `grid_label_<axis><k>` for each one drawn.

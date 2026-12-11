@@ -528,7 +528,8 @@ impl App {
         }
         let g = self.settings.grid_step;
         let snapped = raw.map(|at| {
-            if self.settings.snap && g > 0.0 {
+            // Ctrl held: no grid, as when drawing (D175)
+            if self.settings.snap && g > 0.0 && !resp.ctx.input(|i| i.modifiers.ctrl) {
                 DVec2::new((at.x / g).round() * g, (at.y / g).round() * g)
             } else {
                 at

@@ -459,7 +459,7 @@ impl App {
                 m.surrender_focus(id);
             }
         });
-        let grid = if self.settings.snap {
+        let grid = if self.settings.snap && !resp.ctx.input(|i| i.modifiers.ctrl) {
             self.settings.grid_step
         } else {
             0.0

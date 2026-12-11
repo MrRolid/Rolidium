@@ -2343,7 +2343,7 @@ The bend radius {} mm is not larger than the {} mm the profile reaches towards t
 The cut divided {} into {} separate bodies => El corte dividió {} en {} cuerpos separados
 Up to: in the mode {} the region would go away from the target, so nothing was done; choose Auto => Hasta: en el modo {} la región se alejaría del objetivo, así que no se hizo nada; elija Auto
 {}; Pulled the other way it shares a face with the body and joins it => {}; Extruida en sentido contrario comparte una cara con el cuerpo y se une a él
-Hold Ctrl: no grid (points and centres still snap), Shift: no snapping. => Mantenga Ctrl: sin cuadrícula (los puntos y centros siguen ajustándose), Mayús: sin ajuste.
+Ctrl: no grid, Shift: no snapping. => Ctrl: sin cuadrícula, Mayús: sin ajuste.
 Plane of the face => Plano de la cara
 Plane square to the face through its axis => Plano perpendicular a la cara por su eje
 Plane square to the face through its axis, turned by 90 degrees => Plano perpendicular a la cara por su eje, girado 90 grados

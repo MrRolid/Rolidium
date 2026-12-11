@@ -538,13 +538,28 @@ impl App {
             helpers: &helpers,
         }) {
             if !keep {
+                // one guide along X or Y fixes one coordinate; the other one keeps the grid when the grid holds (a circle drawn level from its centre keeps a
+                // radius on the grid, D175)
+                let mut pos = g.pos;
+                if let ([(a, b)], SnapLabel::Alignment, SnapLabel::Grid) =
+                    (g.guides.as_slice(), g.label, base.label)
+                {
+                    if (a.x - b.x).abs() < 1e-12 {
+                        pos.y = base.pos.y;
+                    } else if (a.y - b.y).abs() < 1e-12 {
+                        pos.x = base.pos.x;
+                    }
+                }
                 result = Snap {
-                    pos: g.pos,
+                    pos,
                     label: g.label,
                     horizontal: false,
                     vertical: false,
                 };
                 guides = g.guides;
+                if let [(_, b)] = guides.as_mut_slice() {
+                    *b = pos;
+                }
             }
         }
         // an arc that continues a line or an arc tangentially

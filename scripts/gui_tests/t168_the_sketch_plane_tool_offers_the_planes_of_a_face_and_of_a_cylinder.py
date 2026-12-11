@@ -6,7 +6,7 @@ the plane square to it through the axis of the cylinder, the next one the same t
 the plane through the axis and the point, the tangent plane, the plane square to the axis. A click on the top face starts a sketch in it, its origin above the origin of
 the document."""
 # FIXTURE: cylinder 17 100 name Pin
-# POINTS: top=5,4,100;side=6.5,-15.706,50;void=150,150,0
+# POINTS: top=5,4,100;mid=0,0,100;side=6.5,-15.706,50;void=150,150,0
 from guitest import *
 
 time.sleep(1.0)
@@ -61,6 +61,9 @@ pa = p["extra"]["plane_at"]
 check(pa["name"] == "Plane square to the axis of the face" and abs(pa["normal"][2]) == 1.0, f"the plane square to the axis there: {pa}")
 check(abs(p["extra"]["camera_distance"] - d0) < 1e-6, "no zoom over the side either")
 
+move(*screen(p, "mid"))
+p = settle(0.6)
+check(p["extra"]["plane_at"]["name"] == "Plane of the face", f"at the centre of the top the face wins over the centre of its round edge: {p['extra']['plane_at']}")
 move(*screen(p, "top"))
 p = settle(0.6)
 check(p["extra"]["plane_at"]["name"] == "Plane of the face", "back on the top: the plane of the face first")

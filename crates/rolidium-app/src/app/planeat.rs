@@ -61,6 +61,8 @@ pub struct PlaneAt {
     /// When the wheel last moved to another proposal: one notch of some wheels comes as two events (the press and the release of the wheel button, up to about
     /// 0.2 s apart when the frames are slow), and they make one step; so at most four proposals a second.
     stepped: Option<std::time::Instant>,
+    /// The frames since that step: when the frames are slow (a software drawing), the second event of a notch comes after a frame or two but later than the time.
+    frames_since_step: u32,
     pub free: Option<FreeEdit>,
 }
 
@@ -411,6 +413,20 @@ impl App {
                 face: None,
             });
         }
+        // a centre hidden behind a body is not offered (the bottom of a cylinder seen from above); one that lies in the flat face under the pointer gives way to the
+        // face, whose proposals hold the plane of the round edge and more (D175)
+        let centre = centre.filter(|(_, c, _)| {
+            if self.point_hidden(c.as_vec3()) {
+                return false;
+            }
+            !self.hovered_face().is_some_and(|(b, f)| {
+                self.entry(b)
+                    .and_then(|e| e.faces.get(f as usize).copied())
+                    .is_some_and(|m| {
+                        m.kind == FaceKind::Plane && (*c - m.origin).dot(m.normal.normalize()).abs() < 1e-3
+                    })
+            })
+        });
         if let Some((_, c, axis)) = centre {
             let c = self.onto_round_axis(c, axis, 1e-3 + 1e-3 * self.camera.distance as f64);
             let plane = PlaneDef {
@@ -581,7 +597,22 @@ impl App {
                 }
             }
         }
-        on_face(meta.centroid.as_dvec3())
+        // the centre of the area of its triangles
+        let centre = self.entry(b).and_then(|e| {
+            let m = &e.mesh;
+            let (mut area, mut c) = (0.0f64, DVec3::ZERO);
+            for (t, tri) in m.indices.as_chunks::<3>().0.iter().enumerate() {
+                if m.tri_face.get(t) != Some(&f) {
+                    continue;
+                }
+                let [p0, p1, p2] = [0, 1, 2].map(|k| m.positions[tri[k] as usize].as_dvec3());
+                let a = (p1 - p0).cross(p2 - p0).length() * 0.5;
+                area += a;
+                c += (p0 + p1 + p2) / 3.0 * a;
+            }
+            (area > 1e-12).then(|| c / area)
+        });
+        on_face(centre.unwrap_or(meta.centroid.as_dvec3()))
     }
 
     /// `c` moved onto the exact axis of a round face (a cylinder or a cone) of a visible body when that axis is parallel to `n` and passes within `tol` of `c` (the
@@ -648,11 +679,20 @@ impl App {
             let n = h.props.len();
             pa.wheel += scroll;
             // one step per notch of the wheel; what is left over does not carry into the next notch
-            if pa.stepped.is_some_and(|t| t.elapsed().as_secs_f32() < 0.25) {
+            pa.frames_since_step = pa.frames_since_step.saturating_add(1);
+            if pa.frames_since_step <= 6 {
+                // the frames after a step are drawn even when nothing else moves, so that the window of six frames passes (at 60 frames a second in 0.1 s)
+                ctx.request_repaint();
+            }
+            if pa
+                .stepped
+                .is_some_and(|t| t.elapsed().as_secs_f32() < 0.25 || pa.frames_since_step <= 6)
+            {
                 pa.wheel = 0.0;
             }
             if pa.wheel.abs() >= WHEEL_STEP {
                 pa.stepped = Some(std::time::Instant::now());
+                pa.frames_since_step = 0;
             }
             if pa.wheel >= WHEEL_STEP {
                 pa.wheel = 0.0;
