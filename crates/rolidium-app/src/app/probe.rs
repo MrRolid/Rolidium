@@ -367,6 +367,7 @@ impl App {
             "move_panel": self.docks.rect("move").map(|r| json!([round3(r.min.x as f64), round3(r.min.y as f64), round3(r.max.x as f64), round3(r.max.y as f64)])),
             "mesh_check": self.mesh_ui.report.as_ref().map(|(_, a)| super::meshtool::findings_text(a)),
             "preview_thick": self.preview.as_ref().map(|p| p.thick.len()),
+            "preview_color": self.preview.as_ref().map(|p| [round3(p.color[0] as f64), round3(p.color[1] as f64), round3(p.color[2] as f64)]),
             "preview_triangles": self.preview.as_ref().map(|p| p.triangles.len()),
             "mesh_cyls": self.doc.meshes().iter().map(|m| rolidium_doc::display::regions_of(&m.mesh).map(|r| r.cylinders.iter().map(|c| json!({"d": round3(c.radius * 2.0), "hole": c.is_hole, "facets": c.facets, "arc": round3(c.arc), "axis": [round3(c.axis[0]), round3(c.axis[1]), round3(c.axis[2])]})).collect::<Vec<_>>())).collect::<Vec<_>>(),
         })

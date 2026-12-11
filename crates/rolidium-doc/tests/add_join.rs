@@ -175,6 +175,26 @@ fn the_face_of_a_rib_is_the_round_face_of_the_tube() {
 }
 
 #[test]
+fn auto_pulls_a_tip_down_along_the_tube_into_a_rib_too() {
+    // D174: Auto removes only where the volume reaches into the body; the tip beside the tube does not, so it is a rib
+    let (mut d, sk, v0) = ribs_setup();
+    let area = tip_area(&d, sk);
+    let r = tip_region(&d, sk, 0.0);
+    let c = d
+        .apply(Command::PullRegion {
+            sketch: sk,
+            region: r,
+            distance: -100.0,
+            mode: PullMode::Auto,
+        })
+        .unwrap();
+    assert!(c.notice.is_none(), "{:?}", c.notice);
+    assert_eq!(d.bodies().len(), 1);
+    assert!(close(total(&d), v0 + area * 100.0));
+    assert_eq!(z_range(&d, 0), (0.0, 100.0));
+}
+
+#[test]
 fn a_rib_pulled_out_of_the_end_touches_only_along_an_edge_and_says_so() {
     // Add with a positive distance goes out of the end of the tube: the tip stands on the end only along the arc of its outer circle, which the notice says
     let (mut d, sk, v0) = ribs_setup();

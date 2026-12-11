@@ -5438,13 +5438,17 @@ impl Document {
             PullMode::Add | PullMode::New => true,
             PullMode::Cut => false,
             PullMode::Auto => {
-                // outwards from a body adds; from a plane, or into the body, it cuts where it reaches into a body
-                (distance >= 0.0 && sd.target.is_some())
-                    || !sd
-                        .sketch
-                        .regions()
-                        .get(region)
-                        .is_some_and(|r| region_pull_enters(st, sd, r, distance))
+                // as the pull does: on a wall of a mesh only outwards adds; elsewhere outwards adds, and inwards it cuts only where it reaches into a body
+                if sd.target.is_some_and(|t| st.meshes.iter().any(|m| m.id == t)) {
+                    distance > 0.0
+                } else {
+                    distance >= 0.0
+                        || !sd
+                            .sketch
+                            .regions()
+                            .get(region)
+                            .is_some_and(|r| region_pull_enters(st, sd, r, distance))
+                }
             }
         }
     }

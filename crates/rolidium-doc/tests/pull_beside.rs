@@ -391,3 +391,41 @@ fn a_cut_from_the_middle_in_auto_and_with_several_regions_divides_too() {
     assert!(close(total(&d), v0 - slice));
     assert_eq!(c.split.len(), 1);
 }
+
+#[test]
+fn the_colour_of_the_preview_says_what_the_pull_does() {
+    // a tip beside the pin pulled down adds in Auto and Add, cuts in Cut
+    let (d, sk, _) = pin_setup();
+    let r = tip_region(&d, sk);
+    assert!(d.region_pull_adds(sk, r, -50.0, PullMode::Auto));
+    assert!(d.region_pull_adds(sk, r, -50.0, PullMode::Add));
+    assert!(d.region_pull_adds(sk, r, 20.0, PullMode::Auto));
+    assert!(!d.region_pull_adds(sk, r, -50.0, PullMode::Cut));
+    // a disc on a plane through the pin: up adds (a body of its own or joined), down cuts the pin
+    let (d, sk, _) = pin_and_disc(40.0);
+    assert!(d.region_pull_adds(sk, 0, 10.0, PullMode::Auto));
+    assert!(!d.region_pull_adds(sk, 0, -10.0, PullMode::Auto));
+    // a circle inside the top of the pin pulled in cuts a pocket
+    let mut d = Document::new();
+    d.apply(Command::AddSolids {
+        solids: vec![Solid::cylinder(17.0, 100.0, DVec3::ZERO, DVec3::Z).unwrap()],
+    })
+    .unwrap();
+    let body = d.bodies()[0].id;
+    let sk = d
+        .apply(Command::AddEntity {
+            target: SketchTarget::New {
+                plane: PlaneDef::from_face(DVec3::new(0.0, 0.0, 100.0), DVec3::Z),
+                body: Some(body),
+            },
+            entity: Entity::Circle {
+                center: DVec2::ZERO,
+                radius: 5.0,
+            },
+        })
+        .unwrap()
+        .created_sketch
+        .unwrap();
+    assert!(!d.region_pull_adds(sk, 0, -10.0, PullMode::Auto));
+    assert!(d.region_pull_adds(sk, 0, 10.0, PullMode::Auto));
+}

@@ -79,6 +79,8 @@ def drag_tip_down(shot_name, px=160):
     q = probe()
     d = q["extra"]["pull_distance"]
     check(q["tool"] == "Pull" and q["extra"]["pull_active"] and d is not None and d < -1.0, f"the drag of the arrow down is a pull down: {q['tool']} {d}")
+    c = q["extra"]["preview_color"]
+    check(c is not None and c[2] > c[0], f"the preview is blue (it adds): {c}")
     shot(shot_name)
     release()
     return d
