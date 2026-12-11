@@ -95,6 +95,12 @@ pub mod ffi {
         fn revolve(shape: &Shape, point: [f64; 3], dir: [f64; 3], angle: f64) -> Result<SharedPtr<Shape>>;
         fn face_frame(face: &Shape) -> Result<Vec<f64>>;
         fn face_matches_turned(a: &Shape, b: &Shape, point: [f64; 3], dir: [f64; 3], angle: f64) -> bool;
+        /// Whether `a` moved (or mirrored) by the 3x4 matrix `m` (rows) lies on `b`.
+        fn face_matches_moved(a: &Shape, b: &Shape, m: [f64; 12]) -> bool;
+        /// A copy of the shape moved (or mirrored) by the 3x4 matrix `m` (rows).
+        fn moved_copy(shape: &Shape, m: [f64; 12]) -> Result<SharedPtr<Shape>>;
+        /// The largest value of (q . d) over the points q of a flat face.
+        fn face_extent(face: &Shape, d: [f64; 3]) -> Result<f64>;
         fn loft_along(
             a: &Shape,
             b: &Shape,

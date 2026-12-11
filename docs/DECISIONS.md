@@ -1466,3 +1466,48 @@ solids are kept among the things added by hand, so a recalculation joins them ag
 split the body" could not be made to happen: tubes as cylinders with a hole along z and along x, turned about their axis, turned over, copied, pulled from an annulus, regions
 of annuli, every pair of ends, ruled and smooth, by the document, the MCP and in the window with gaps of 5 and 20 mm, all gave a body; Add joined only the first tube.
 
+## D173. Kinds of join in the Loft: the arc elbow, the mitre elbow, the smooth transition; the live preview (0.5.0-rc.2)
+
+The choice "Ends: Directly / Tangent" of the Loft panel is a choice of the kind of join of two profiles: Directly, Arc elbow, Mitre elbow and Smooth transition (the tangent
+join of D157 and D164). `LoftJoin` has the variants `Arc { radius }` and `Mitre`; a link writes them as `"elbow": "arc", "radius"` and `"elbow": "mitre"` (the tangent join keeps
+its key, a file without the keys is the direct join).
+
+The geometry (`elbow.rs` in the kernel): the axis of a profile is the line through the centre of its area square to its plane; the way out of the first profile and into the
+second one are found as for the tangent join (a face of a body is left along its outward normal). The closest points of the two axes give the point P where they meet (to 1e-6
+of the size), `d1` and `d2` are the distances of the centres from P along the ways and `theta` the angle of the turn; P must lie ahead of both profiles and theta between 0 and
+180 degrees (not on one axis, not turned back).
+
+The arc elbow is the profile pulled along its axis by `d1 - t`, turned by theta about the axis of the bend (through the centre of the arc, square to both axes) and pulled by
+`d2 - t`, with `t = R tan(theta/2)`; a straight run of no length is left out, so the largest radius `min(d1, d2) / tan(theta/2)` with equal distances is one turned piece (four
+faces for a tube). The faces are the exact ones of a prism and a revolution (cylinders and a part of a torus for a round profile). R must be larger than the reach of the profile
+towards the centre of the bend (measured exactly: the distance of its outline from a plane far out in that direction), otherwise the wall cuts through itself. The volume of the
+result is checked against S (R theta + d1 + d2 - 2t) to 1e-6 (Pappus: the centre of the profile runs on the arc of radius R). The second profile must be the first one carried
+along the bend (the turn by theta about the axis of the bend that takes the one centre to the other): a test of the outlines of the two faces, as for the exact arc of D164.
+
+The mitre elbow pulls each profile along its axis past P and cuts it on the plane through P whose normal is `da + eb` (the plane that mirrors the one leg onto the other); the
+two legs are fused and the volume checked against S (d1 + d2). The second profile must be the mirror image of the first in that plane, moved along its axis to its place
+(`d2 - d1`). The plane must not pass through the profiles: on the inner side of the turn it reaches `r_in tan(theta/2)` from P along each axis, the same threshold as the smallest
+arc (`R > r_in`, `t <= min(d)`). So the mitre fits exactly where the arc does, and when the arc does not fit for want of room the mitre does not either: the message says how many
+mm are missing for the arc and that the mitre needs as much room; the panel offers the mitre (a button under the message) only where the profiles allow the mitre and not the
+arc. A mitre whose plane crosses the profiles was tried: the plane cuts a leg into more than one piece, so it is refused.
+
+The kind offered first (`Solid::loft_join_advice`): on one axis Directly; the same profiles whose axes meet the Arc elbow (the Mitre elbow where only that fits); anything else
+the Smooth transition (axes that pass each other, parallel axes, different profiles). The user may change it. The link keeps the radius as a number: when the largest radius was
+taken, it is worked out when the link is made, so a move of a body keeps the bend and says how many mm are missing when it no longer fits. Over the MCP `loft_profiles` takes
+`join` (direct by default, so the scripts of before make what they made, arc, mitre, smooth or auto) and `radius`; the answer says the kind, the radius and the volume the join
+adds. `ends tangent` stays as the smooth join.
+
+A click with the Loft tool on a closed edge (the circle of the end of a tube) takes the flat face with a hole that the edge bounds (the ring of the end), and the full disc the edge
+closes only where that face has no hole; the same for closed edges selected before the tool. A flat face under the pointer is taken before an edge near it. The kernel function that makes a face of an edge loop is not changed, so the sweeps
+and the links of before that use edge loops are made as they were.
+
+The preview: the body of the join is worked out on a thread of its own whenever the profiles, the kind, the radius or the document under the open panel (a body moved over the MCP) change (Undo and Redo end the tool);
+until it is there the last body stays. For the elbows no straight outlines are drawn (they would show the direct join). The cause of the report (after a failed join and a move of
+a body the straight join of before stayed in the view) was twofold: a join that failed cleared the body of the preview but left the outlines of the direct join, and a move of a
+body did not change the key of the preview (the profiles were the same references). Now a failure clears both and the panel says why, Apply that fails clears the preview, and the
+key holds the revision of the document. Closing the panel or Escape leaves nothing of the preview.
+
+Checked after the change of D172 (the merge of Loft and Sweep with Add no longer tries tolerances up to 0.05 mm): the 37 documents (the 32 of the repository: examples, demos and
+the test of the window, and 5 private ones, as copies) opened at e822c35 and after the change give the same bodies with the same volumes (they hold no loft or sweep links that
+would be made again on opening), and the 10 example scripts that build models with loft and sweep (the 9 models and the vice of the demos) give the same bodies and volumes.
+

@@ -1919,6 +1919,10 @@ pub enum LoftJoin {
     /// The join leaves each profile square to its plane (and so continues the walls of a body whose face the profile is). `start` and `end` say how far it runs straight on from each profile before it
     /// turns: 1 is the natural amount (a quarter turn comes out as a circle), a larger number a longer straight run.
     Tangent { start: f64, end: f64 },
+    /// An elbow of a straight run, a circular arc and a straight run (D173): the same profiles whose axes meet. `radius` is the radius of the bend, None the largest the room allows.
+    Arc { radius: Option<f64> },
+    /// An elbow cut on the plane that halves the angle between the axes (D173): the same profiles whose axes meet.
+    Mitre,
 }
 
 /// The message of a tangent join whose path turns more sharply than the profiles allow.
@@ -2568,7 +2572,7 @@ impl TangentPlan {
 pub const HOLES_DIFFER: &str =
     "All profiles must have the same number of holes: profile {} has {}, profile {} has {}";
 
-fn clone_input<'a>(i: &LoftInput<'a>) -> LoftInput<'a> {
+pub(crate) fn clone_input<'a>(i: &LoftInput<'a>) -> LoftInput<'a> {
     match i {
         LoftInput::Profile {
             profile,

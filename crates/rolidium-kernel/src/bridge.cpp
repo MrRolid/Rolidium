@@ -2631,13 +2631,69 @@ rust::Vec<double> face_frame(const Shape& face) {
     });
 }
 
+// A rigid motion (or a mirror image) from 12 numbers: the rows of a 3x4 matrix.
+static gp_Trsf trsf_of(const std::array<double, 12>& m) {
+    gp_Trsf t;
+    t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+    return t;
+}
+
+static bool face_matches_trsf(const Shape& a, const Shape& b, const gp_Trsf& rot);
+
 // Whether the flat face `a`, turned by `angle` round the axis, lies on the flat face `b`: the outlines and the holes of the two are the same curves in space.
 bool face_matches_turned(const Shape& a, const Shape& b, std::array<double, 3> p, std::array<double, 3> d, double angle) {
     try {
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
-        TopoDS_Face fa = flat_face_of(a), fb = flat_face_of(b);
         gp_Trsf rot;
         rot.SetRotation(gp_Ax1(gp_Pnt(p[0], p[1], p[2]), gp_Dir(d[0], d[1], d[2])), angle);
+        return face_matches_trsf(a, b, rot);
+    } catch (...) {
+        return false;
+    }
+}
+
+// Whether the flat face `a`, moved (or mirrored) by the matrix `m`, lies on the flat face `b`.
+bool face_matches_moved(const Shape& a, const Shape& b, std::array<double, 12> m) {
+    try {
+        return face_matches_trsf(a, b, trsf_of(m));
+    } catch (...) {
+        return false;
+    }
+}
+
+// A copy of the shape moved (or mirrored) by the matrix `m`.
+std::shared_ptr<Shape> moved_copy(const Shape& shape, std::array<double, 12> m) {
+    return guarded("moved_copy", [&] {
+        BRepBuilderAPI_Transform mk(shape.s, trsf_of(m), true);
+        if (!mk.IsDone()) fail("the shape could not be moved");
+        return wrap(mk.Shape());
+    });
+}
+
+// How far the flat face reaches along the direction `d`: the largest value of (q . d) over its points q (exact: the distance of its outline from a plane far out along `d`).
+double face_extent(const Shape& face, std::array<double, 3> d) {
+    return guarded("face_extent", [&] {
+        TopoDS_Face f = flat_face_of(face);
+        gp_Dir dir(d[0], d[1], d[2]);
+        Bnd_Box box;
+        BRepBndLib::Add(f, box);
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        gp_Pnt mid((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+        double size = std::sqrt(box.SquareExtent()) + 1.0;
+        gp_Pnt beyond = mid.Translated(gp_Vec(dir) * (4.0 * size));
+        gp_Pln pl(beyond, dir);
+        TopoDS_Face plane = BRepBuilderAPI_MakeFace(pl, -4.0 * size, 4.0 * size, -4.0 * size, 4.0 * size).Face();
+        BRepExtrema_DistShapeShape dist(BRepTools::OuterWire(f), plane);
+        if (!dist.IsDone() || dist.NbSolution() == 0) fail("the reach of a profile could not be measured");
+        double far_along = beyond.X() * dir.X() + beyond.Y() * dir.Y() + beyond.Z() * dir.Z();
+        return far_along - dist.Value();
+    });
+}
+
+static bool face_matches_trsf(const Shape& a, const Shape& b, const gp_Trsf& rot) {
+    try {
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        TopoDS_Face fa = flat_face_of(a), fb = flat_face_of(b);
         BRep_Builder bb;
         TopoDS_Compound wb;
         bb.MakeCompound(wb);

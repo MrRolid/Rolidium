@@ -1326,7 +1326,9 @@ impl Runner {
                 };
                 let mode = match w.get(2).copied() {
                     None | Some("new") | Some("sketches") | Some("regions") | Some("faces")
-                    | Some("ends") | Some("start") | Some("end") => rolidium_doc::LoftMode::NewBody,
+                    | Some("ends") | Some("start") | Some("end") | Some("join") | Some("radius") => {
+                        rolidium_doc::LoftMode::NewBody
+                    }
                     Some("add") => rolidium_doc::LoftMode::Add,
                     Some("cut") => rolidium_doc::LoftMode::Cut,
                     Some(o) => return Err(format!("unknown mode '{o}'")),
@@ -1362,13 +1364,43 @@ impl Runner {
                         }),
                     }
                 };
-                let join = match after("ends") {
-                    None | Some("direct") => rolidium_doc::LoftJoin::Direct,
-                    Some("tangent") => rolidium_doc::LoftJoin::Tangent {
-                        start: strength("start")?,
-                        end: strength("end")?,
-                    },
-                    Some(o) => return Err(format!("unknown way of joining '{o}': direct or tangent")),
+                // `join direct|arc|mitre|smooth|auto [radius R]` (D173); `ends tangent` is the smooth join of before
+                let radius = match after("radius") {
+                    None => None,
+                    Some(t) => Some(
+                        t.parse::<f64>()
+                            .map_err(|_| format!("'{t}' is not a number (the bend radius in mm)"))?,
+                    ),
+                };
+                let kind = match (after("join"), after("ends")) {
+                    (Some(k), _) => k,
+                    (None, Some("tangent")) => "smooth",
+                    (None, None | Some("direct")) => "direct",
+                    (None, Some(o)) => {
+                        return Err(format!("unknown way of joining '{o}': direct or tangent"))
+                    }
+                };
+                let smooth = rolidium_doc::LoftJoin::Tangent {
+                    start: strength("start")?,
+                    end: strength("end")?,
+                };
+                let join_of = |k: &str| -> Result<rolidium_doc::LoftJoin, String> {
+                    Ok(match k {
+                        "direct" => rolidium_doc::LoftJoin::Direct,
+                        "smooth" | "tangent" => smooth,
+                        "arc" => rolidium_doc::LoftJoin::Arc { radius },
+                        "mitre" => rolidium_doc::LoftJoin::Mitre,
+                        o => {
+                            return Err(format!(
+                                "unknown kind of join '{o}': direct, arc, mitre, smooth or auto"
+                            ))
+                        }
+                    })
+                };
+                let join = if kind == "auto" {
+                    None
+                } else {
+                    Some(join_of(kind)?)
                 };
                 // `faces <body> <face> <body> <face> ...`: flat faces of bodies as the profiles (the ends of two tubes), each a body number and a face selector
                 let face_profiles: Option<Vec<rolidium_doc::LoftRef>> = match w
@@ -1377,7 +1409,9 @@ impl Runner {
                 {
                     None => None,
                     Some(i) => {
-                        let stop = ["ends", "start", "end", "name", "sketches", "regions"];
+                        let stop = [
+                            "ends", "start", "end", "name", "sketches", "regions", "join", "radius",
+                        ];
                         let mut out = Vec::new();
                         let mut j = i + 1;
                         while let (Some(b), Some(f)) = (w.get(j), w.get(j + 1)) {
@@ -1447,6 +1481,39 @@ impl Runner {
                         }
                     }
                 };
+                // `auto`: the kind the window offers for these profiles
+                let advice = if profiles.len() == 2 {
+                    self.doc.loft_join_advice(&profiles).ok()
+                } else {
+                    None
+                };
+                let join = match join {
+                    Some(j) => j,
+                    None => match advice.map(|a| a.kind) {
+                        Some(rolidium_kernel::JoinKind::Arc) => rolidium_doc::LoftJoin::Arc { radius },
+                        Some(rolidium_kernel::JoinKind::Mitre) => rolidium_doc::LoftJoin::Mitre,
+                        Some(rolidium_kernel::JoinKind::Smooth) => smooth,
+                        _ => rolidium_doc::LoftJoin::Direct,
+                    },
+                };
+                let (kind_text, radius_text) = match join {
+                    rolidium_doc::LoftJoin::Direct => ("direct", String::new()),
+                    rolidium_doc::LoftJoin::Tangent { .. } => ("smooth", String::new()),
+                    rolidium_doc::LoftJoin::Mitre => ("mitre", String::new()),
+                    rolidium_doc::LoftJoin::Arc { radius } => (
+                        "arc",
+                        radius
+                            .or_else(|| advice.and_then(|a| a.meet).map(|m| m.largest_radius()))
+                            .map(|r| format!(", bend radius {} mm", rolidium_kernel::short_mm(r)))
+                            .unwrap_or_default(),
+                    ),
+                };
+                let before: f64 = self
+                    .doc
+                    .bodies()
+                    .iter()
+                    .filter_map(|b| b.solid.volume().ok())
+                    .sum();
                 // the lengths of the tangents in mm: what the strengths mean for these profiles
                 let tangents = match join {
                     rolidium_doc::LoftJoin::Tangent { start, end } if profiles.len() == 2 => self
@@ -1479,7 +1546,8 @@ impl Runner {
                     .filter_map(|b| b.solid.volume().ok())
                     .sum();
                 self.say(format!(
-                    "loft: total volume {vol:.3} mm3, {} body(ies){}",
+                    "loft: join {kind_text}{radius_text}, the join adds {:.3} mm3; total volume {vol:.3} mm3, {} body(ies){}",
+                    vol - before,
                     self.doc.bodies().len(),
                     tangents.unwrap_or_default()
                 ));

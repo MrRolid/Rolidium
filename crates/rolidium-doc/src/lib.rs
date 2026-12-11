@@ -5236,7 +5236,22 @@ impl Document {
         mode: LoftMode,
         join: LoftJoin,
     ) -> Result<LinkKind, DocError> {
+        // the link keeps the radius of an arc elbow as a number: "the largest" is worked out now, so a move of a body does not change the bend (D173)
+        let join = match join {
+            LoftJoin::Arc { radius: None } => LoftJoin::Arc {
+                radius: generate::loft_join_advice(self.state(), profiles)?
+                    .meet
+                    .map(|m| m.largest_radius()),
+            },
+            j => j,
+        };
         generate::loft_kind(self.state(), profiles, ruled, mode, join)
+    }
+
+    /// The kind of join offered for two profiles (on one axis the direct join, the same profiles whose axes meet an elbow, anything else the smooth join) and what the
+    /// elbows need: where the axes meet, the largest radius of an arc, how many mm are missing.
+    pub fn loft_join_advice(&self, profiles: &[LoftRef]) -> Result<rolidium_kernel::JoinAdvice, DocError> {
+        generate::loft_join_advice(self.state(), profiles)
     }
 
     /// The same for a sweep of `profile` along `path`.

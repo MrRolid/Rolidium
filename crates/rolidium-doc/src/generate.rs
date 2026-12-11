@@ -123,17 +123,23 @@ pub(crate) fn loft(
         .collect::<Result<_, _>>()?;
     let inputs: Vec<rolidium_kernel::LoftInput> =
         gathered.iter().map(|g| input(st, g)).collect::<Result<_, _>>()?;
+    if join != rolidium_kernel::LoftJoin::Direct && inputs.len() != 2 {
+        return Err(KernelError::Invalid(format!(
+            "A tangent join is made between two profiles; {} are chosen (join them two at a time, or choose the direct join)",
+            inputs.len()
+        ))
+        .into());
+    }
     let made = match join {
         rolidium_kernel::LoftJoin::Direct => Solid::loft(&inputs, ruled),
         rolidium_kernel::LoftJoin::Tangent { start, end } => {
-            if inputs.len() != 2 {
-                return Err(KernelError::Invalid(format!(
-                    "A tangent join is made between two profiles; {} are chosen (join them two at a time, or choose the direct join)",
-                    inputs.len()
-                ))
-                .into());
-            }
             Solid::loft_tangent_out(&inputs[0], &inputs[1], start, end, outward(st, &gathered)).map(|x| x.0)
+        }
+        rolidium_kernel::LoftJoin::Arc { radius } => {
+            Solid::loft_arc_elbow(&inputs[0], &inputs[1], radius, outward(st, &gathered)).map(|x| x.0)
+        }
+        rolidium_kernel::LoftJoin::Mitre => {
+            Solid::loft_mitre_elbow(&inputs[0], &inputs[1], outward(st, &gathered))
         }
     };
     let tool = made.map_err(|e| match e {
@@ -193,6 +199,28 @@ pub(crate) fn loft_preview(
         &inputs[1],
         start,
         end,
+        outward(st, &gathered),
+    )?)
+}
+
+/// The kind of join to offer for two profiles and what the elbows need (see `rolidium_kernel::Solid::loft_join_advice`).
+pub(crate) fn loft_join_advice(
+    st: &State,
+    profiles: &[LoftRef],
+) -> Result<rolidium_kernel::JoinAdvice, DocError> {
+    if profiles.len() != 2 {
+        return Err(KernelError::Invalid("A tangent join is made between two profiles".into()).into());
+    }
+    let (mut used, mut target) = (Vec::new(), None);
+    let gathered: Vec<Gathered> = profiles
+        .iter()
+        .map(|p| gather(st, p, &mut used, &mut target))
+        .collect::<Result<_, _>>()?;
+    let inputs: Vec<rolidium_kernel::LoftInput> =
+        gathered.iter().map(|g| input(st, g)).collect::<Result<_, _>>()?;
+    Ok(Solid::loft_join_advice(
+        &inputs[0],
+        &inputs[1],
         outward(st, &gathered),
     )?)
 }

@@ -395,8 +395,19 @@ fn link_json(l: &crate::Link) -> Value {
         } => {
             j.insert("type".into(), json!("loft"));
             // the tangent join is written only when it is chosen: a file without it is read by the versions before it
-            if let rolidium_kernel::LoftJoin::Tangent { start, end } = join {
-                j.insert("tangent".into(), json!([start, end]));
+            match join {
+                rolidium_kernel::LoftJoin::Tangent { start, end } => {
+                    j.insert("tangent".into(), json!([start, end]));
+                }
+                // the elbows (D173): the kind and the radius of the bend (null: the largest the room allows)
+                rolidium_kernel::LoftJoin::Arc { radius } => {
+                    j.insert("elbow".into(), json!("arc"));
+                    j.insert("radius".into(), json!(radius));
+                }
+                rolidium_kernel::LoftJoin::Mitre => {
+                    j.insert("elbow".into(), json!("mitre"));
+                }
+                rolidium_kernel::LoftJoin::Direct => {}
             }
             mode(m, &mut j);
             j.insert(
@@ -686,8 +697,15 @@ fn link_from(
                 .collect::<Result<_, _>>()?,
             ruled: j["ruled"].as_bool().unwrap_or(false),
             mode: mode()?,
-            join: match j.get("tangent").and_then(|t| t.as_array()) {
-                Some(t) if t.len() == 2 => rolidium_kernel::LoftJoin::Tangent {
+            join: match (
+                j.get("elbow").and_then(|e| e.as_str()),
+                j.get("tangent").and_then(|t| t.as_array()),
+            ) {
+                (Some("arc"), _) => rolidium_kernel::LoftJoin::Arc {
+                    radius: j.get("radius").and_then(|r| r.as_f64()),
+                },
+                (Some("mitre"), _) => rolidium_kernel::LoftJoin::Mitre,
+                (_, Some(t)) if t.len() == 2 => rolidium_kernel::LoftJoin::Tangent {
                     start: t[0].as_f64().unwrap_or(1.0),
                     end: t[1].as_f64().unwrap_or(1.0),
                 },

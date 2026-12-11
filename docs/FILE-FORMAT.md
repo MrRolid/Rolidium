@@ -166,6 +166,9 @@ A loft and a sweep (`"type": "loft"` and `"sweep"`) have `"mode"` and `"target"`
 }
 ```
 
+A loft of two profiles may say how they are joined: `"tangent": [start, end]` is the smooth join (the strengths of the tangents, 1 = the natural length), `"elbow": "arc"` with
+`"radius"` (mm) the arc elbow and `"elbow": "mitre"` the mitre elbow (D173). Without these keys the join is direct (and a program that does not know them makes the direct join).
+
 `sources` lists the bodies they name (not the target); the sketches and curves are the ones of the file with those ids. A link whose sketch, curve or body is not in the file is dropped (its body stays as an ordinary body). The sketches the body was made from stay in the file with `visible: false`.
 
 `links/<id>.base.brep` (only for "add" and "cut"): the solid of the target body before the pattern; every recalculation starts from it. Units are millimetres, angles degrees.

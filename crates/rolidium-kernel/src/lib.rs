@@ -12,6 +12,7 @@
 
 mod blend;
 mod diameter;
+mod elbow;
 mod feature;
 mod frustum;
 pub mod journal;
@@ -79,6 +80,9 @@ pub fn short_mm(v: f64) -> String {
     t.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+pub use elbow::{
+    ElbowGeometry, JoinAdvice, JoinKind, Meeting, ARC_DOES_NOT_FIT, AXES_DO_NOT_MEET, MITRE_DOES_NOT_FIT,
+};
 pub use ops::{
     BlendCombo, BlendGroup, BlendInput, ConeInfo, Contact, CylinderInfo, EdgeSpec, FaceSpec, JoinMade,
     Joined, LoftInput, LoftJoin, Profile, ProfileSegment, SectionCurve, SurfaceSpec, TangentPreview,

@@ -1571,6 +1571,7 @@ impl App {
         self.combine = Default::default();
         self.sweep = Default::default();
         self.loft = Default::default();
+        self.loft_path_note = None;
         self.line3 = Default::default();
         self.close_link_tool();
         self.close_sketch_pattern();
@@ -4760,7 +4761,7 @@ impl App {
             Tool::Pattern | Tool::Mirror => self.link_input(resp),
             Tool::Loft => {
                 let raw_face = self.hovered_face();
-                self.loft_input(resp, raw_face);
+                self.loft_input(resp, raw_face, pointer, rect);
             }
             Tool::Sweep => {
                 let raw_face = self.hovered_face();

@@ -378,7 +378,9 @@
     "tips": [
       "Profiles with holes (rings) are joined with their holes; all profiles must have the same number of holes.",
       "Use the Offset field of the sketch to draw profiles on planes at different heights.",
-      "A ruled loft between two coaxial circles is a real cone."
+      "A ruled loft between two coaxial circles is a real cone.",
+      "Two profiles: choose the join. Directly is the shortest way; Arc elbow (a straight run, an arc of the Bend radius and a straight run) and Mitre elbow join the same profiles whose axes meet; Smooth transition joins axes that pass each other, parallel axes and different profiles. The kind that suits the profiles is chosen first.",
+      "A click on the circle of the end of a tube takes the ring of the end as the profile."
     ],
     "illustration": "loft.svg",
     "animation": null

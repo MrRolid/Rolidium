@@ -752,7 +752,12 @@ by an exact arc (a part of a torus, one face per wall); any other pair by a smoo
 outlines are paired for the least twist; profiles that are the same shape grown or shrunk change size along an S curve, so the join stays tangent at both ends. A tangent join is always smooth (`kind` does not \
 change it). `start` and `end` are the strengths of the tangents: 1 = the natural length, which is worked out from how far apart the profiles are and the angle of their axes (the gentlest bend); 2 = twice as \
 long a straight run along the axis before the turn. The answer says the lengths in mm. A region of a sketch that lies on a face of a body is left along the outward normal of that face. \
-A path that would turn too sharply for the profiles is refused with the radius it has and what the profiles need.",
+A path that would turn too sharply for the profiles is refused with the radius it has and what the profiles need. \
+`join` chooses the kind of join of TWO profiles (D173): direct (default), arc (an elbow of a straight run, an exact circular arc and a straight run: the same profiles whose axes meet; `radius` is the bend \
+radius in mm, default the largest the room allows = the distance of the nearer profile from where the axes meet / tan(half the angle of the turn); it must be larger than the reach of the profile towards \
+the centre of the bend), mitre (each profile pulled along its axis to the plane that halves the angle between the axes), smooth (the tangent join above: axes that pass each other, parallel axes, \
+different profiles) or auto (what the window offers: on one axis direct, the same profiles whose axes meet arc, anything else smooth). An elbow that does not fit says how many mm are missing. \
+The answer says the kind used, the radius and the volume the join adds.",
         &[
             p("kind", Kind::Enum(&["ruled", "smooth"]), "ruled or smooth"),
             p("mode", Kind::Enum(&["new", "add", "cut"]), "new, add or cut").opt(),
@@ -760,6 +765,8 @@ A path that would turn too sharply for the profiles is refused with the radius i
             p("regions", Kind::Nums, "The region (label from list_regions) of each of the sketches; default 0 for each").opt().word("regions").items(2, 200),
             p("faces", Kind::Words, "Flat faces of bodies as the profiles: <body number> <face> for each, the face as top, bottom, #N or a query like +x@80").opt().word("faces"),
             p("ends", Kind::Enum(&["direct", "tangent"]), "How the two ends are joined: direct (default) or tangent (two profiles)").opt().word("ends"),
+            p("join", Kind::Enum(&["direct", "arc", "mitre", "smooth", "auto"]), "The kind of join of two profiles: direct (default), arc, mitre, smooth or auto").opt().word("join"),
+            p("radius", Kind::Num, "The bend radius of an arc elbow in mm (default the largest the room allows)").opt().word("radius").range(0.001, 1.0e6),
             p("start", Kind::Num, "Strength of the tangent at the first profile (default 1)").opt().word("start").range(0.01, 20.0),
             p("end", Kind::Num, "Strength of the tangent at the second profile (default 1)").opt().word("end").range(0.01, 20.0),
             NAME,

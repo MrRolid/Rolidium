@@ -5,6 +5,7 @@
 use super::*;
 use crate::i18n::tr;
 use rolidium_doc::{LoftMode, LoftRef};
+use rolidium_kernel::JoinKind;
 
 pub struct LoftUi {
     pub profiles: Vec<LoftRef>,
@@ -12,8 +13,20 @@ pub struct LoftUi {
     /// Set once the user chose Ruled or Smooth; until then 3 or more profiles default to Smooth.
     pub chosen: bool,
     pub mode: LoftMode,
-    /// The two ends are joined so that the join leaves each profile square to its plane (two profiles), with these lengths of the tangents (mm, as typed).
-    pub tangent: bool,
+    /// The kind of join of two profiles (D173): direct, an arc elbow, a mitre elbow or the smooth join (the tangent join, with these lengths of the tangents, mm as typed).
+    pub kind: JoinKind,
+    /// Set once the user chose the kind; until then the kind offered for the profiles is taken.
+    pub kind_chosen: bool,
+    /// The bend radius of an arc elbow as typed (mm), whether the user typed it (otherwise it follows the largest radius) and the largest radius the room allows.
+    pub radius: String,
+    pub radius_typed: bool,
+    pub largest: Option<f64>,
+    /// The mitre elbow fits where the arc elbow does not: the panel offers it.
+    pub offer_mitre: bool,
+    /// The revision of the document the preview was made for: a move of a body works it out again.
+    pub revision: u64,
+    /// What the elbows need for the two profiles chosen (where the axes meet, whether the profiles are the same).
+    pub advice: Option<rolidium_kernel::JoinAdvice>,
     pub start: String,
     pub end: String,
     /// Which of the two lengths the user typed; the others follow the natural lengths of the profiles chosen.
@@ -39,7 +52,14 @@ impl Default for LoftUi {
             ruled: true,
             chosen: false,
             mode: LoftMode::NewBody,
-            tangent: false,
+            kind: JoinKind::Direct,
+            kind_chosen: false,
+            radius: String::new(),
+            radius_typed: false,
+            largest: None,
+            offer_mitre: false,
+            revision: 0,
+            advice: None,
             start: String::new(),
             end: String::new(),
             typed: [false; 2],
@@ -64,8 +84,22 @@ impl LoftUi {
     /// The way the ends are joined, as the panel says it. The lengths typed are turned into the strengths the document keeps (the length over the natural one); a length that is not a number, or
     /// the natural length itself as the panel shows it, is the strength 1 (so the exact arc stays the exact arc).
     pub fn join(&self) -> rolidium_doc::LoftJoin {
-        if !(self.tangent && self.profiles.len() == 2) {
+        if self.profiles.len() != 2 {
             return rolidium_doc::LoftJoin::Direct;
+        }
+        match self.kind {
+            JoinKind::Direct => return rolidium_doc::LoftJoin::Direct,
+            JoinKind::Mitre => return rolidium_doc::LoftJoin::Mitre,
+            JoinKind::Arc => {
+                return rolidium_doc::LoftJoin::Arc {
+                    radius: if self.radius_typed {
+                        typed_mm(&self.radius)
+                    } else {
+                        None
+                    },
+                }
+            }
+            JoinKind::Smooth => {}
         }
         let factor = |i: usize, t: &str| -> f64 {
             let (Some(nat), Some(v)) = (self.natural.map(|n| n[i]), typed_mm(t)) else {
@@ -156,6 +190,25 @@ impl App {
             .is_some_and(|p| p.len() >= 8 && (p[0] - p[p.len() - 1]).length() < 1e-3)
     }
 
+    /// A closed edge as a profile (D173): when it bounds a flat face with a hole (the circles of the end of a tube), the profile is that face (the ring); otherwise the flat face
+    /// the edge closes (a full disc).
+    pub(super) fn edge_profile(&self, body: BodyId, edge: u32) -> LoftRef {
+        let ring = self.doc.body(body).and_then(|b| {
+            b.solid.faces().find(|f| {
+                b.solid
+                    .face_info(*f)
+                    .is_ok_and(|i| i.kind == FaceKind::Plane && i.inner_wires > 0)
+                    && b.solid
+                        .face_edges(*f)
+                        .is_ok_and(|e| e.iter().any(|x| x.0 == edge))
+            })
+        });
+        match ring {
+            Some(face) => LoftRef::Face { body, face },
+            None => LoftRef::EdgeLoop { body, edge },
+        }
+    }
+
     /// The profiles selected in the Select tool, in selection order: sketch regions, flat faces, closed edges.
     pub(super) fn sync_sel_order(&mut self) {
         let mut eligible: Vec<LoftRef> = Vec::new();
@@ -183,7 +236,10 @@ impl App {
         );
         for (b, e) in &self.edge_sel {
             if self.closed_edge(*b, *e) {
-                eligible.push(LoftRef::EdgeLoop { body: *b, edge: *e });
+                let p = self.edge_profile(*b, *e);
+                if !eligible.contains(&p) {
+                    eligible.push(p);
+                }
             }
         }
         let mut order: Vec<LoftRef> = self
@@ -250,11 +306,17 @@ impl App {
         }
     }
 
-    pub(super) fn loft_input(&mut self, resp: &egui::Response, hovered_face: Option<(BodyId, u32)>) {
+    pub(super) fn loft_input(
+        &mut self,
+        resp: &egui::Response,
+        hovered_face: Option<(BodyId, u32)>,
+        pointer: Option<Pos2>,
+        rect: Rect,
+    ) {
         if !resp.clicked_by(PointerButton::Primary) {
             return;
         }
-        let pick = if let Some((s, i)) = self.hover_region {
+        let face = if let Some((s, i)) = self.hover_region {
             Some(LoftRef::Region { sketch: s, region: i })
         } else {
             hovered_face.and_then(|(b, f)| {
@@ -268,6 +330,14 @@ impl App {
                 })
             })
         };
+        // where no flat face or region is under the pointer, a closed edge near it (the circle of the end of a tube seen from the side): the flat face with a hole it bounds,
+        // or the disc it closes
+        let pick = face.or_else(|| {
+            pointer.and_then(|p| match self.pick_cycled(p, rect, true, false) {
+                Some(super::pick::Obj::Edge(b, e)) if self.closed_edge(b, e) => Some(self.edge_profile(b, e)),
+                _ => None,
+            })
+        });
         let Some(p) = pick else { return };
         if let Some(i) = self.loft.profiles.iter().position(|x| *x == p) {
             self.loft.profiles.remove(i);
@@ -284,6 +354,7 @@ impl App {
     /// The preview: at once the outlines of the profiles carried along the way the join takes (for a tangent join the sections the kernel builds it through, with the same pairing of their points),
     /// then the body that Apply makes, worked out in the background (the preview is the result).
     pub(super) fn update_loft_preview(&mut self) {
+        self.loft.revision = self.doc.revision();
         let outlines: Vec<Vec<Vec3>> = self
             .loft
             .profiles
@@ -291,18 +362,35 @@ impl App {
             .map(|p| resample_loop(&self.loft_outline(p), 64))
             .filter(|o| o.len() > 2)
             .collect();
+        self.loft_path_note = None;
+        self.loft.offer_mitre = false;
         if outlines.len() < 2 {
+            self.loft.advice = None;
             self.clear_preview();
             self.drop_loft_solid();
             return;
+        }
+        let two = self.loft.profiles.len() == 2;
+        // the kind of join offered for the two profiles (D173): on one axis direct, the same profiles whose axes meet an arc elbow (a mitre elbow where only that fits),
+        // anything else the smooth join; the largest radius of the bend is what the field shows until a radius is typed
+        self.loft.advice = if two {
+            self.doc.loft_join_advice(&self.loft.profiles).ok()
+        } else {
+            None
+        };
+        if !self.loft.kind_chosen {
+            self.loft.kind = self.loft.advice.map_or(JoinKind::Direct, |a| a.kind);
+        }
+        self.loft.largest = self.loft.advice.and_then(|a| a.meet).map(|m| m.largest_radius());
+        if !self.loft.radius_typed {
+            self.loft.radius = self.loft.largest.map(|r| format!("{r:.1}")).unwrap_or_default();
         }
         let mut aligned: Vec<Vec<Vec3>> = vec![outlines[0].clone()];
         for o in &outlines[1..] {
             let a = align_loop(aligned.last().unwrap(), o);
             aligned.push(a);
         }
-        self.loft_path_note = None;
-        if self.loft.tangent && self.loft.profiles.len() == 2 {
+        if self.loft.kind == JoinKind::Smooth && two {
             // the natural lengths first (the strengths of the panel are counted from them), then the sections of the join as it will be made
             let natural = self
                 .doc
@@ -329,26 +417,34 @@ impl App {
                 }
             }
         }
-        let mut tris = Vec::new();
-        let mut lines = Vec::new();
-        for w in aligned.windows(2) {
-            let n = w[0].len().min(w[1].len());
-            for i in 0..n {
-                let j = (i + 1) % n;
-                tris.extend([w[0][i], w[0][j], w[1][j], w[0][i], w[1][j], w[1][i]]);
-                if i % 8 == 0 {
-                    lines.extend([w[0][i], w[1][i]]);
+        // an elbow is shown by its body only (the straight outlines of the direct join would mislead); a join that cannot be made shows nothing
+        let elbow = two && matches!(self.loft.kind, JoinKind::Arc | JoinKind::Mitre);
+        if elbow || self.loft_path_note.is_some() {
+            if self.preview.take().is_some() {
+                self.preview_changed = true;
+            }
+        } else {
+            let mut tris = Vec::new();
+            let mut lines = Vec::new();
+            for w in aligned.windows(2) {
+                let n = w[0].len().min(w[1].len());
+                for i in 0..n {
+                    let j = (i + 1) % n;
+                    tris.extend([w[0][i], w[0][j], w[1][j], w[0][i], w[1][j], w[1][i]]);
+                    if i % 8 == 0 {
+                        lines.extend([w[0][i], w[1][i]]);
+                    }
                 }
             }
+            self.preview = Some(PreviewDraw {
+                triangles: tris,
+                lines,
+                color: [0.35, 0.65, 1.0, 0.33],
+                line_color: [1.0, 0.85, 0.35, 0.8],
+                ..Default::default()
+            });
+            self.preview_changed = true;
         }
-        self.preview = Some(PreviewDraw {
-            triangles: tris,
-            lines,
-            color: [0.35, 0.65, 1.0, 0.33],
-            line_color: [1.0, 0.85, 0.35, 0.8],
-            ..Default::default()
-        });
-        self.preview_changed = true;
         if self.loft_path_note.is_some() {
             self.drop_loft_solid();
         } else {
@@ -358,11 +454,13 @@ impl App {
 
     /// Works out in the background the body of the loft as the panel says it now (unless it is being worked out or shown already).
     fn start_loft_solid(&mut self) {
+        // the revision of the document too: a body moved under a profile gives another body
         let key = format!(
-            "{:?} {} {:?}",
+            "{:?} {} {:?} {}",
             self.loft.profiles,
             self.loft.ruled,
-            self.loft.join()
+            self.loft.join(),
+            self.doc.revision()
         );
         if self.loft.key == key {
             return;
@@ -419,10 +517,16 @@ impl App {
                         self.set_preview(Some(meshops::PreviewMesh { mesh, hides: None }));
                     }
                     Err(e) => {
+                        // nothing of the join is left in the view: not the body of before, not the outlines (D173)
                         self.loft.shown = None;
-                        if self.loft.tangent {
-                            self.loft_path_note = Some(e);
+                        if self.preview.take().is_some() {
+                            self.preview_changed = true;
                         }
+                        self.loft.offer_mitre = self.loft.kind == JoinKind::Arc
+                            && self.loft.advice.is_some_and(|a| {
+                                a.mitre_possible && a.meet.is_some_and(|m| m.mitre_missing() <= 0.0)
+                            });
+                        self.loft_path_note = Some(e);
                         self.set_preview(None);
                     }
                 }
@@ -456,6 +560,10 @@ impl App {
         ) {
             Ok(k) => k,
             Err(e) => {
+                // the join cannot be made: its preview goes and the panel says why
+                self.clear_preview();
+                self.drop_loft_solid();
+                self.loft_path_note = Some(e.to_string());
                 self.set_status(e.to_string(), true);
                 return;
             }
@@ -466,6 +574,10 @@ impl App {
             name: String::new(),
         });
         self.loft.profiles.clear();
+        self.loft.kind_chosen = false;
+        self.loft.radius_typed = false;
+        self.loft.advice = None;
+        self.loft_path_note = None;
         self.clear_preview();
         self.drop_loft_solid();
         self.layers_changed = true;
@@ -476,6 +588,10 @@ impl App {
         self.loft.profiles.clear();
         self.loft.natural = None;
         self.loft.typed = [false; 2];
+        self.loft.kind_chosen = false;
+        self.loft.radius_typed = false;
+        self.loft.advice = None;
+        self.loft_path_note = None;
         self.clear_preview();
         self.drop_loft_solid();
         self.layers_changed = true;
@@ -525,10 +641,17 @@ impl App {
     #[allow(deprecated)]
     pub(super) fn loft_panel(&mut self, ctx: &egui::Context, rect: Rect) {
         if self.tool != Tool::Loft {
-            if self.loft.shown.is_some() {
+            // the panel is closed: nothing of the join stays in the view
+            if self.loft.shown.is_some() || self.loft.job.is_some() || !self.loft.key.is_empty() {
+                self.loft.job = None;
                 self.drop_loft_solid();
+                self.loft_path_note = None;
             }
             return;
+        }
+        // a body moved (or Undo) under the profiles: the preview is worked out again
+        if !self.loft.profiles.is_empty() && self.doc.revision() != self.loft.revision {
+            self.update_loft_preview();
         }
         self.loft_tick();
         let mut apply = false;
@@ -573,13 +696,13 @@ impl App {
                     ui.label(format!("{}. {name}", i + 1));
                 }
                 // a tangent join of two profiles is always smooth (it follows a curved path): Ruled and Smooth say nothing there and are not offered
-                let tangent_join = self.loft.tangent && self.loft.profiles.len() == 2;
+                let tangent_join = self.loft.kind != JoinKind::Direct && self.loft.profiles.len() == 2;
                 ui.add_enabled_ui(!tangent_join, |ui| {
                     ui.horizontal(|ui| {
                         let r = ui
                             .selectable_value(&mut self.loft.ruled, true, tr("Ruled"))
                             .on_hover_text(tr("Straight lines from each profile to the next one"))
-                            .on_disabled_hover_text(tr("A tangent join is always smooth: it follows a curved path from the one profile to the other"));
+                            .on_disabled_hover_text(tr("Ruled and Smooth are for the direct join: an elbow and a smooth transition follow their own path from the one profile to the other"));
                         self.probe_widget("loft_ruled", r.rect);
                         if r.clicked() {
                             self.loft.chosen = true;
@@ -588,7 +711,7 @@ impl App {
                         let m = ui
                             .selectable_value(&mut self.loft.ruled, false, tr("Smooth"))
                             .on_hover_text(tr("One smooth surface through all the profiles"))
-                            .on_disabled_hover_text(tr("A tangent join is always smooth: it follows a curved path from the one profile to the other"));
+                            .on_disabled_hover_text(tr("Ruled and Smooth are for the direct join: an elbow and a smooth transition follow their own path from the one profile to the other"));
                         if m.clicked() {
                             self.loft.chosen = true;
                             changed = true;
@@ -596,25 +719,51 @@ impl App {
                     });
                 });
                 if tangent_join {
-                    ui.label(tr("A tangent join is always smooth: it follows a curved path from the one profile to the other"));
+                    ui.label(tr("Ruled and Smooth are for the direct join: an elbow and a smooth transition follow their own path from the one profile to the other"));
                 }
-                // how the two ends are joined (two profiles): directly, or leaving each profile square to its plane (an elbow between two tubes)
+                // the kind of join of two profiles (D173)
                 if self.loft.profiles.len() == 2 {
-                    ui.horizontal(|ui| {
-                        ui.label(tr("Ends"));
-                        let d = ui.selectable_value(&mut self.loft.tangent, false, tr("Directly")).on_hover_text(tr(
-                            "The shortest way from the one profile to the other",
-                        ));
-                        let t = ui.selectable_value(&mut self.loft.tangent, true, tr("Tangent")).on_hover_text(tr(
-                            "The join leaves each profile square to its plane and goes on smoothly from the walls of a body whose face the profile is: an elbow between two tubes. Two equal profiles whose axes meet are joined by an exact arc",
-                        ));
-                        self.probe_widget("loft_direct", d.rect);
-                        self.probe_widget("loft_tangent", t.rect);
-                        if d.clicked() || t.clicked() {
-                            changed = true;
+                    ui.label(tr("Join"));
+                    ui.horizontal_wrapped(|ui| {
+                        for (k, name, id, hint) in [
+                            (JoinKind::Direct, tr("Directly"), "loft_direct", tr("The shortest way from the one profile to the other")),
+                            (JoinKind::Arc, tr("Arc elbow"), "loft_arc", tr("A straight run, a circular arc and a straight run: the same profiles whose axes meet. The faces are exact (a round profile gives cylinders and a part of a torus)")),
+                            (JoinKind::Mitre, tr("Mitre elbow"), "loft_mitre", tr("Each profile goes on along its axis up to the plane that halves the angle between the axes: the same profiles whose axes meet")),
+                            (JoinKind::Smooth, tr("Smooth transition"), "loft_smooth", tr("A free curve that leaves each profile square to its plane: axes that pass each other, parallel axes, different profiles")),
+                        ] {
+                            let r = ui.selectable_value(&mut self.loft.kind, k, name).on_hover_text(hint);
+                            self.probe_widget(id, r.rect);
+                            if r.clicked() {
+                                self.loft.kind_chosen = true;
+                                changed = true;
+                            }
                         }
                     });
-                    if self.loft.tangent {
+                    if self.loft.kind == JoinKind::Arc {
+                        ui.horizontal(|ui| {
+                            ui.label(tr("Bend radius"));
+                            let r = ui
+                                .add(egui::TextEdit::singleline(&mut self.loft.radius).desired_width(60.0))
+                                .on_hover_text(tr("The radius of the arc at the axis (mm). The value given at first is the largest the room allows: the arc then starts at the nearer profile"));
+                            ui.label("mm");
+                            self.probe_widget("loft_radius", r.rect);
+                            if r.changed() {
+                                self.loft.radius_typed = true;
+                                changed = true;
+                            }
+                            if self.loft.radius_typed {
+                                let d = ui
+                                    .small_button(tr("Largest"))
+                                    .on_hover_text(tr("The largest radius the room allows"));
+                                self.probe_widget("loft_radius_largest", d.rect);
+                                if d.clicked() {
+                                    self.loft.radius_typed = false;
+                                    changed = true;
+                                }
+                            }
+                        });
+                    }
+                    if self.loft.kind == JoinKind::Smooth {
                         ui.label(tr("Straight run along the axis of each profile before the join turns (the length of its tangent, mm):"));
                         let hint = tr("How far the join goes on along the axis of the profile before it turns. The value given at first is worked out from how far apart the profiles are and the angle of their axes (the gentlest bend); a longer run makes a tighter turn later, a shorter one a tighter turn sooner");
                         ui.horizontal(|ui| {
@@ -647,11 +796,20 @@ impl App {
                                 }
                             }
                         });
-                        if let Some(note) = &self.loft_path_note {
-                            ui.colored_label(crate::theme::rgb(240, 120, 110), tr(note));
-                        } else if self.loft.job.is_some() {
-                            ui.weak(tr("Working out the join…"));
+                    }
+                    if let Some(note) = &self.loft_path_note {
+                        ui.colored_label(crate::theme::rgb(240, 120, 110), tr(note));
+                        if self.loft.offer_mitre {
+                            let m = ui.button(tr("Mitre elbow"));
+                            self.probe_widget("loft_offer_mitre", m.rect);
+                            if m.clicked() {
+                                self.loft.kind = JoinKind::Mitre;
+                                self.loft.kind_chosen = true;
+                                changed = true;
+                            }
                         }
+                    } else if self.loft.job.is_some() {
+                        ui.weak(tr("Working out the join…"));
                     }
                 }
                 ui.horizontal(|ui| {
