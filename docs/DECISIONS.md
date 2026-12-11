@@ -1489,7 +1489,8 @@ two legs are fused and the volume checked against S (d1 + d2). The second profil
 (`d2 - d1`). The plane must not pass through the profiles: on the inner side of the turn it reaches `r_in tan(theta/2)` from P along each axis, the same threshold as the smallest
 arc (`R > r_in`, `t <= min(d)`). So the mitre fits exactly where the arc does, and when the arc does not fit for want of room the mitre does not either: the message says how many
 mm are missing for the arc and that the mitre needs as much room; the panel offers the mitre (a button under the message) only where the profiles allow the mitre and not the
-arc. A mitre whose plane crosses the profiles was tried: the plane cuts a leg into more than one piece, so it is refused.
+arc. A mitre whose plane crosses the profiles was tried: the plane cuts a leg into more than one piece, so it is refused. The smooth transition does not fit there either (ends 20 mm from P: the tightest radius of its path stays below the 30 mm the tube reaches, whatever the strengths of the
+tangents), so the message does not offer it: the profiles must move further apart.
 
 The kind offered first (`Solid::loft_join_advice`): on one axis Directly; the same profiles whose axes meet the Arc elbow (the Mitre elbow where only that fits); anything else
 the Smooth transition (axes that pass each other, parallel axes, different profiles). The user may change it. The link keeps the radius as a number: when the largest radius was
@@ -1501,11 +1502,12 @@ A click with the Loft tool on a closed edge (the circle of the end of a tube) ta
 closes only where that face has no hole; the same for closed edges selected before the tool. A flat face under the pointer is taken before an edge near it. The kernel function that makes a face of an edge loop is not changed, so the sweeps
 and the links of before that use edge loops are made as they were.
 
-The preview: the body of the join is worked out on a thread of its own whenever the profiles, the kind, the radius or the document under the open panel (a body moved over the MCP) change (Undo and Redo end the tool);
-until it is there the last body stays. For the elbows no straight outlines are drawn (they would show the direct join). The cause of the report (after a failed join and a move of
-a body the straight join of before stayed in the view) was twofold: a join that failed cleared the body of the preview but left the outlines of the direct join, and a move of a
-body did not change the key of the preview (the profiles were the same references). Now a failure clears both and the panel says why, Apply that fails clears the preview, and the
-key holds the revision of the document. Closing the panel or Escape leaves nothing of the preview.
+The preview: the body of the join is worked out on a thread of its own whenever the profiles, the kind or the radius change; until it is there the last body stays. For the
+elbows no straight outlines are drawn (they would show the direct join). The cause of the report (after a failed join and a move of a body the straight join of before stayed in
+the view): a join that failed cleared the body of the preview but left the outlines of the direct join, which no later step took away. Now a failure clears both and the panel
+says why, and Apply that fails clears the preview. A change of the document (a move, also one made by an agent over the live MCP while the panel is open, Undo, Redo) ends the
+tool and its preview with it (window tests t159 and t160); the key of the job holds the revision of the document as well, so a body worked out for a document of before is never
+shown. Closing the panel or Escape leaves nothing of the preview.
 
 Checked after the change of D172 (the merge of Loft and Sweep with Add no longer tries tolerances up to 0.05 mm): the 37 documents (the 32 of the repository: examples, demos and
 the test of the window, and 5 private ones, as copies) opened at e822c35 and after the change give the same bodies with the same volumes (they hold no loft or sweep links that

@@ -818,8 +818,8 @@ pub(crate) mod coverage {
         // the messages of a join of profiles that the kernel puts together from a pattern
         "All profiles must have the same number of holes: profile {} has {}, profile {} has {}",
         // the elbows of the Loft (D173): messages kept in constants and patterns of the kernel
-        "The arc elbow does not fit: its radius must be larger than the {} mm the profile reaches towards the centre of the bend, and then the bend needs {} mm from where the axes meet, but the nearer profile is {} mm from there: {} mm are missing. The mitre elbow needs as much room: move the profiles further apart or choose the smooth join",
-        "The mitre elbow does not fit: the plane of the mitre would pass through the profiles, which are {} mm from where the axes meet and need {} mm: {} mm are missing. Move the profiles further apart or choose the smooth join",
+        "The arc elbow does not fit: its radius must be larger than the {} mm the profile reaches towards the centre of the bend, and then the bend needs {} mm from where the axes meet, but the nearer profile is {} mm from there: {} mm are missing. The mitre elbow needs as much room: move the profiles further apart",
+        "The mitre elbow does not fit: the plane of the mitre would pass through the profiles, which are {} mm from where the axes meet and need {} mm: {} mm are missing. Move the profiles further apart",
         "An elbow needs two profiles whose axes meet in front of both of them: choose the smooth join for these profiles",
         "The bend radius {} mm is larger than the room allows: the nearer profile is {} mm from where the axes meet, so the radius is at most {} mm",
         "The bend radius {} mm is not larger than the {} mm the profile reaches towards the centre of the bend: the wall would cut through itself",

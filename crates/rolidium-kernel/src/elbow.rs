@@ -122,9 +122,9 @@ fn mirror(p: DVec3, k: DVec3) -> [f64; 12] {
 }
 
 /// The message of an arc elbow that does not fit.
-pub const ARC_DOES_NOT_FIT: &str = "The arc elbow does not fit: its radius must be larger than the {} mm the profile reaches towards the centre of the bend, and then the bend needs {} mm from where the axes meet, but the nearer profile is {} mm from there: {} mm are missing. The mitre elbow needs as much room: move the profiles further apart or choose the smooth join";
+pub const ARC_DOES_NOT_FIT: &str = "The arc elbow does not fit: its radius must be larger than the {} mm the profile reaches towards the centre of the bend, and then the bend needs {} mm from where the axes meet, but the nearer profile is {} mm from there: {} mm are missing. The mitre elbow needs as much room: move the profiles further apart";
 /// The message of a mitre elbow that does not fit.
-pub const MITRE_DOES_NOT_FIT: &str = "The mitre elbow does not fit: the plane of the mitre would pass through the profiles, which are {} mm from where the axes meet and need {} mm: {} mm are missing. Move the profiles further apart or choose the smooth join";
+pub const MITRE_DOES_NOT_FIT: &str = "The mitre elbow does not fit: the plane of the mitre would pass through the profiles, which are {} mm from where the axes meet and need {} mm: {} mm are missing. Move the profiles further apart";
 /// The profiles of an elbow whose axes do not meet.
 pub const AXES_DO_NOT_MEET: &str = "An elbow needs two profiles whose axes meet in front of both of them: choose the smooth join for these profiles";
 

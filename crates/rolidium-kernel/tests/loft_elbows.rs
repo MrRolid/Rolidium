@@ -298,6 +298,37 @@ fn axes_that_do_not_meet_and_different_profiles_are_offered_the_smooth_join() {
         // the ends lie on the profiles
         end_face(&j, DVec3::new(-80.0, 0.0, 0.0), -DVec3::X);
         end_face(&j, at, -out);
+        // the volume: the same profile carried square to the path of its centre is S times the length of the path (Pappus and Guldin); a profile that changes lies
+        // between the two areas times the length, and the exact volume agrees with that of its fine mesh
+        let path = Solid::loft_tangent_path(&ia, &ib, 1.0, 1.0).unwrap();
+        let len: f64 = path.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+        let v = j.volume().unwrap();
+        let mesh = j.mesh(0.01, 0.05).unwrap();
+        let mv: f64 = mesh
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[t[k] as usize].as_dvec3());
+                a.dot(b.cross(c)) / 6.0
+            })
+            .sum();
+        eprintln!("{name}: volume {v:.1}, S L {:.1}, mesh {mv:.1}", area(&p) * len);
+        assert!(
+            (mv - v).abs() < 1e-3 * v,
+            "{name}: the mesh gives {mv:.1} against {v:.1}"
+        );
+        if name == "two sizes" {
+            assert!(
+                v > area(&q) * len && v < area(&p) * len,
+                "{name}: {v:.1} outside the areas times {len:.2} mm"
+            );
+        } else {
+            let want = area(&p) * len;
+            assert!(
+                (v - want).abs() < 1e-3 * want,
+                "{name}: volume {v:.1} against S L {want:.1}"
+            );
+        }
     }
     // on one axis: the direct join
     let e = bar(&p, DVec3::new(30.0, 0.0, 0.0), -DVec3::X);
