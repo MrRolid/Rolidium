@@ -14,6 +14,7 @@ rolidium-kernel = { path = "../rolidium-kernel" }
 glam.workspace = true
 bytemuck.workspace = true
 thiserror.workspace = true
-wgpu = "30"
+# counters: the memory of the graphics card that the program holds (buffers and textures), for the diagnostics (D177)
+wgpu = { version = "30", features = ["counters"] }
 pollster = "0.4"
 png = "0.18"

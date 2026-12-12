@@ -103,6 +103,16 @@ fn fmt(v: f64) -> String {
 }
 
 impl Target {
+    /// The rows of the panel in a tool: outside the tool Pull a face or a region offers only the sizes of its shape (a diameter, a radius), never a distance to
+    /// pull by (D177: Select only selects).
+    fn rows_for(&self, pull: bool) -> Vec<(Row, String)> {
+        let mut v = self.rows();
+        if !pull {
+            v.retain(|(r, _)| !matches!(r, Row::MoveBy | Row::Opposite));
+        }
+        v
+    }
+
     fn rows(&self) -> Vec<(Row, String)> {
         match self {
             Target::Entity { e, .. } => match e {
@@ -447,7 +457,14 @@ impl App {
     /// The rows of the panel next to the selection with the text in their fields (for the scripted tests).
     /// The title of the panel of the selection (for the window tests).
     pub(super) fn panel_title(&self) -> Option<String> {
-        self.dim_target().map(|(_, t, _)| t.title())
+        let (_, t, _) = self.dim_target()?;
+        // a panel that would have no rows is not shown (D177: a flat face or a region in Select)
+        if t.rows_for(self.tool == Tool::Pull).is_empty()
+            && !matches!(t, Target::Edges { .. } | Target::Entity { .. })
+        {
+            return None;
+        }
+        Some(t.title())
     }
 
     pub(super) fn panel_fields(&self) -> Vec<(String, String)> {
@@ -456,7 +473,7 @@ impl App {
         };
         let fresh = self.dim.key == key;
         target
-            .rows()
+            .rows_for(self.tool == Tool::Pull)
             .into_iter()
             .enumerate()
             .map(|(i, (_, label))| {
@@ -474,7 +491,12 @@ impl App {
 
     pub(super) fn panel_rows(&self) -> Vec<String> {
         self.dim_target()
-            .map(|(_, t, _)| t.rows().into_iter().map(|(_, l)| l).collect())
+            .map(|(_, t, _)| {
+                t.rows_for(self.tool == Tool::Pull)
+                    .into_iter()
+                    .map(|(_, l)| l)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -700,7 +722,13 @@ impl App {
             return;
         }
         self.dim.dismissed.clear();
-        let mut rows = target.rows();
+        let pull = self.tool == Tool::Pull;
+        let mut rows = target.rows_for(pull);
+        // in Select a flat face or a region has nothing but pulling to offer: no panel (D177)
+        if rows.is_empty() && !matches!(target, Target::Edges { .. } | Target::Entity { .. }) {
+            self.dim.key.clear();
+            return;
+        }
         // the field of a round says Radius, that of a chamfer Distance
         for r in rows.iter_mut() {
             if matches!(r.0, Row::EdgeSize) {
@@ -782,7 +810,7 @@ impl App {
         };
         let title = target.title();
         let is_edges = matches!(target, Target::Edges { .. });
-        let pull_controls = target.has_pull_controls();
+        let pull_controls = pull && target.has_pull_controls();
         let mut acts: Vec<Act> = Vec::new();
         let mut dismiss = false;
         let mut chamfer = self.edge_chamfer;

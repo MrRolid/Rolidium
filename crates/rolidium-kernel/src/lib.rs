@@ -242,6 +242,18 @@ pub fn reset_cancel() {
     native::set_cancel(false);
 }
 
+/// The calling thread starts a job that may be given up (the worker of the window, the thread of a call of the MCP): see [`abandon_running`].
+pub fn job_begin() {
+    native::job_begin();
+}
+
+/// Gives up the job that runs now (D177): a cancel that the kernel did not obey within a moment (a calculation of Open CASCADE that does not look at the cancel flag).
+/// The thread of that job finishes the native call it is in and every native call after it fails as cancelled, so its result never comes; the algorithm it runs is told to
+/// stop at its next check. The jobs after it do not wait for it: they take a new lock of the native calls. The caller throws its result away.
+pub fn abandon_running() {
+    native::abandon_running();
+}
+
 /// What the calling thread spent in native calls since the last ask: (calls, ms waiting for the lock, ms running, the dearest call in ms and its name).
 pub fn take_thread_stats() -> (u32, f64, f64, f64, String) {
     let worst = native::take_thread_worst();

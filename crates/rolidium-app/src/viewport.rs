@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 pub struct Resources {
     pub renderer: Renderer,
+    /// Bytes of the memory of the graphics card the program holds, read at the last frame (the diagnostics, D177).
+    pub gpu_bytes: u64,
 }
 
 pub struct ViewportCb {
@@ -69,6 +71,7 @@ impl CallbackTrait for ViewportCb {
                 r.set_preview(device, p.as_ref());
             }
             r.render(device, queue, encoder, &self.frame, self.pick_at);
+            res.gpu_bytes = Renderer::gpu_bytes(device);
         }
         Vec::new()
     }

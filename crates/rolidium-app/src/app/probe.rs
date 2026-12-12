@@ -327,6 +327,9 @@ impl App {
         json!({
             "body_dims": self.body_dims.shown.map(|s| json!([round3(s[0]), round3(s[1]), round3(s[2])])),
             "body_dims_editing": self.body_dims.editing,
+            "gfx": json!({"samples": self.gfx.samples, "scale": self.gfx.scale, "lowered": self.gfx.lowered, "gpu_bytes": self.gfx.gpu_bytes, "target_bytes": self.gfx.target_bytes, "errors": crate::graphics::error_count()}),
+            "busy_secs": (!self.idle()).then(|| self.busy_since.map(|t| t.elapsed().as_secs_f32())).flatten(),
+            "cancelling": self.cancelling,
             "body_dims_bodies": self.dims_bodies_for_probe(),
             "quick_tool": self.quick_tool.map(|t| format!("{t:?}")),
             "toolbar_lit": self.toolbar_lit(),

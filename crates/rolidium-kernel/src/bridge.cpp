@@ -181,7 +181,23 @@ namespace rol {
 
 namespace {
 
-std::recursive_mutex g_lock;
+// The lock of the native calls. It is reached through a pointer: a calculation that the window gave up (a cancel that the kernel did not obey within a moment, D177)
+// keeps the lock it took while its call runs on, and the calls after it take a new one (see `abandon_running`).
+std::atomic<std::recursive_mutex*> g_lock_ptr{new std::recursive_mutex()};
+
+// The generation of the jobs (D177): a thread that started its job (`job_begin`) in an older generation was given up; its next native call fails at once as cancelled.
+std::atomic<uint64_t> g_epoch{1};
+thread_local uint64_t t_epoch = 0;
+bool thread_abandoned() { return t_epoch != 0 && t_epoch != g_epoch.load(); }
+
+// Takes the lock of the native calls that is current now (and keeps that one until it goes out of scope).
+struct KernelLock {
+    std::recursive_mutex* m;
+    KernelLock() : m(g_lock_ptr.load()) { m->lock(); }
+    ~KernelLock() { m->unlock(); }
+    KernelLock(const KernelLock&) = delete;
+    KernelLock& operator=(const KernelLock&) = delete;
+};
 
 // Set when an algorithm of the running (locked) call saw the cancel flag. The flag itself can be cleared by the next job before the call
 // looks at it; an algorithm that stopped half way would then pass for a finished one (a damaged mesh or solid). This one stays set until
@@ -338,7 +354,8 @@ static double now_s() {
 
 template <bool Lock, typename F>
 auto guarded_impl(const char* name, F&& f) -> decltype(f()) {
-    std::unique_lock<std::recursive_mutex> lock(g_lock, std::defer_lock);
+    if (thread_abandoned()) throw std::runtime_error(std::string(name) + ": cancelled");
+    std::unique_lock<std::recursive_mutex> lock(*g_lock_ptr.load(), std::defer_lock);
     if (Lock) {
         auto w0 = std::chrono::steady_clock::now();
         lock.lock();
@@ -408,7 +425,7 @@ static thread_local bool t_mesh_serial = false;
 // long (the sweep along a helix of 40 turns of the selftest took 170 s instead of 28 in two runs of five; what had the pool there was the measurement of a heavy sweep
 // that an earlier step cancelled, see `t_abandoned`). A check, a boolean operation, an offset and the mesh of a
 // measurement wait for the pool; a mesh for the view waits a moment and otherwise runs on its own thread. Whoever holds the pool waits for nobody, so the waits end.
-static std::recursive_timed_mutex g_pool;
+static std::atomic<std::recursive_timed_mutex*> g_pool_ptr{new std::recursive_timed_mutex()};
 // who holds the pool (for ROLIDIUM_TRACE_NATIVE: a long wait names it)
 static std::atomic<const char*> g_pool_holder{""};
 static bool pool_trace() {
@@ -422,7 +439,7 @@ static void pool_waited(const char* who, std::chrono::steady_clock::time_point t
 }
 struct PoolUse {
     std::unique_lock<std::recursive_timed_mutex> lock;
-    PoolUse(const char* who = __builtin_FUNCTION()) : lock(g_pool, std::defer_lock) {
+    PoolUse(const char* who = __builtin_FUNCTION()) : lock(*g_pool_ptr.load(), std::defer_lock) {
         auto t0 = std::chrono::steady_clock::now();
         lock.lock();
         pool_waited(who, t0, true);
@@ -431,7 +448,7 @@ struct PoolUse {
 };
 // The pool for a mesh: true when it may run in parallel (the pool was free within `wait_ms`); the lock is kept by `held` while the mesh runs.
 static bool pool_for_mesh(std::unique_lock<std::recursive_timed_mutex>& held, int wait_ms, const char* who) {
-    held = std::unique_lock<std::recursive_timed_mutex>(g_pool, std::defer_lock);
+    held = std::unique_lock<std::recursive_timed_mutex>(*g_pool_ptr.load(), std::defer_lock);
     auto t0 = std::chrono::steady_clock::now();
     const bool got = held.try_lock_for(std::chrono::milliseconds(wait_ms));
     pool_waited(who, t0, got);
@@ -458,7 +475,13 @@ class CancelIndicator : public Message_ProgressIndicator {
 public:
     // `hit` is the memory of this indicator (a mesh run has its own), `g_hit` that of the locked call
     std::atomic<bool> hit{false};
+    // an indicator of a calculation that was given up (D177) says "stop" for ever; it does not mark the cancel of the calls after it
+    std::atomic<bool> stopped{false};
     bool UserBreak() override {
+        if (stopped.load()) {
+            hit.store(true);
+            return true;
+        }
         const bool b = g_cancel.load();
         if (b) { hit.store(true); g_hit.store(true); }
         return b;
@@ -467,13 +490,18 @@ public:
 };
 
 static Handle(CancelIndicator) g_indicator = new CancelIndicator();
+static std::mutex g_indicator_mx;
+static Handle(CancelIndicator) current_indicator() {
+    std::lock_guard<std::mutex> l(g_indicator_mx);
+    return g_indicator;
+}
 
-static Message_ProgressRange progress() { return g_indicator->Start(); }
+static Message_ProgressRange progress() { return current_indicator()->Start(); }
 
 // How far the operation that reports to the indicator is, 0 to 1 (0 when it does not report).
 static double progress_fraction_now() {
     try {
-        double p = g_indicator->GetPosition();
+        double p = current_indicator()->GetPosition();
         return (p >= 0.0 && p <= 1.0) ? p : 0.0;
     } catch (...) {
         return 0.0;
@@ -481,7 +509,7 @@ static double progress_fraction_now() {
 }
 
 static void check_cancelled() {
-    if (g_cancel.load() || g_hit.load()) fail("cancelled");
+    if (g_cancel.load() || g_hit.load() || thread_abandoned()) fail("cancelled");
 }
 
 // The thread of a calculation of `run_cancellable` (below): set when the caller stopped waiting for it (a cancel). The fine mesh of a measurement in it looks at it
@@ -540,7 +568,7 @@ R run_cancellable(const char* name, F f) {
     }).detach();
     std::unique_lock<std::mutex> lk(st->m);
     while (!st->cv.wait_for(lk, std::chrono::milliseconds(15), [&] { return st->done; })) {
-        if (g_cancel.load()) {
+        if (g_cancel.load() || thread_abandoned()) {
             st->abandoned.store(true);
             fail("cancelled");
         }
@@ -1769,7 +1797,7 @@ rust::Vec<double> edge_ends(const Shape& sh, uint32_t index) {
 // True when the faces of the shape cut through each other (a damaged result of a round or chamfer, for example).
 bool has_self_intersections(const Shape& sh) {
     try {
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        KernelLock lock;
         PoolUse pool;
         BOPAlgo_ArgumentAnalyzer an;
         an.SetShape1(sh.s);
@@ -2038,16 +2066,37 @@ OpResult chamfer_edges(const Shape& sh, rust::Slice<const uint32_t> edges, doubl
 OpResult defeature_faces(const Shape& sh, rust::Slice<const uint32_t> faces) {
     return guarded("defeature", [&] {
         check_cancelled();
-        BRepAlgoAPI_Defeaturing df;
-        df.SetShape(sh.s);
-        for (uint32_t f : faces) df.AddFaceToRemove(face_at(sh, f));
-        df.SetToFillHistory(true);
-        df.Build(progress());
-        check_cancelled();
-        if (!df.IsDone() || df.HasErrors()) fail("the faces cannot be removed (the neighbouring faces cannot be extended to close the gap)");
-        TopoDS_Shape res = df.Shape();
-        if (res.IsNull()) fail("removing the faces produced an empty result");
-        return make_result(first_solid(res), df.History(), &sh, nullptr);
+        // D177: the removal of faces extends their neighbours and trims them with a boolean operation of its own that does not look at the cancel flag; beside the faces
+        // of a thread it ran for minutes and Cancel waited for it. It runs on a copy of the body (nothing it writes is shared) on a thread of its own: a cancel returns at
+        // once, and the thread stops at its next check or ends by itself, its answer thrown away.
+        BRepBuilderAPI_Copy cp(sh.s, Standard_True, Standard_False);
+        auto copy = std::make_shared<Shape>(cp.Shape());
+        std::vector<uint32_t> orig_of(copy->faces.Extent(), UINT32_MAX);
+        for (int i = 1; i <= sh.faces.Extent(); ++i) {
+            int j = copy->faces.FindIndex(cp.ModifiedShape(sh.faces.FindKey(i)));
+            if (j > 0) orig_of[j - 1] = (uint32_t)(i - 1);
+        }
+        std::vector<TopoDS_Shape> remove;
+        for (uint32_t f : faces) remove.push_back(cp.ModifiedShape(face_at(sh, f)));
+        OpResult r = run_cancellable<OpResult>("defeature", [copy, remove]() {
+            Handle(AbandonIndicator) ind = new AbandonIndicator();
+            ind->flag = t_abandoned;
+            BRepAlgoAPI_Defeaturing df;
+            df.SetShape(copy->s);
+            for (const TopoDS_Shape& f : remove) df.AddFaceToRemove(f);
+            df.SetToFillHistory(true);
+            df.Build(ind->Start());
+            check_abandoned();
+            if (!df.IsDone() || df.HasErrors()) fail("the faces cannot be removed (the neighbouring faces cannot be extended to close the gap)");
+            TopoDS_Shape res = df.Shape();
+            if (res.IsNull()) fail("removing the faces produced an empty result");
+            return make_result(first_solid(res), df.History(), copy.get(), nullptr);
+        });
+        // the history names the faces of the copy: back to those of the body
+        for (size_t k = 0; k + 2 < r.history.size(); k += 3) {
+            if (r.history[k] == 0 && r.history[k + 1] < orig_of.size()) r.history[k + 1] = orig_of[r.history[k + 1]];
+        }
+        return r;
     });
 }
 
@@ -2692,7 +2741,7 @@ double face_extent(const Shape& face, std::array<double, 3> d) {
 
 static bool face_matches_trsf(const Shape& a, const Shape& b, const gp_Trsf& rot) {
     try {
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        KernelLock lock;
         TopoDS_Face fa = flat_face_of(a), fb = flat_face_of(b);
         BRep_Builder bb;
         TopoDS_Compound wb;
@@ -3092,6 +3141,24 @@ rust::String take_stages() {
 }
 
 void set_cancel(bool on) { g_cancel.store(on); }
+
+// D177: the job that runs now is given up (the window stopped waiting for it). Its thread finishes the native call it is in and every call after it fails as cancelled;
+// the algorithm it runs is told to stop at its next check; the calls of the jobs after it take a new lock and a new pool, so they do not wait for it.
+void abandon_running() {
+    g_epoch.fetch_add(1);
+    {
+        std::lock_guard<std::mutex> l(g_indicator_mx);
+        g_indicator->stopped.store(true);
+        g_indicator = new CancelIndicator();
+    }
+    // the old lock and pool stay held by the thread that was given up (and are not freed: it unlocks them when its call returns)
+    g_lock_ptr.store(new std::recursive_mutex());
+    g_pool_ptr.store(new std::recursive_timed_mutex());
+    g_cancel.store(false);
+    g_hit.store(false);
+}
+
+void job_begin() { t_epoch = g_epoch.load(); }
 bool cancel_requested() { return g_cancel.load(); }
 
 rust::Vec<double> take_thread_stats() {
@@ -3142,7 +3209,7 @@ double progress_fraction() { return progress_fraction_now(); }
 
 int32_t check_reason(const Shape& sh) {
     try {
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        KernelLock lock;
         if (sh.s.IsNull()) return 1;
         int solids = 0;
         for (TopExp_Explorer ex(sh.s, TopAbs_SOLID); ex.More(); ex.Next()) solids++;
@@ -3190,7 +3257,7 @@ int32_t check_reason(const Shape& sh) {
 
 bool check_shape(const Shape& sh) {
     try {
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        KernelLock lock;
         StageTimer st("validity check");
         PoolUse pool;
         BRepCheck_Analyzer an(sh.s, /*GeomControls=*/false, /*isParallel=*/true);

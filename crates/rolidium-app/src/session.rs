@@ -68,6 +68,7 @@ pub const ENDED_NORMALLY: &str = "session: ended normally";
 /// The proper end of this program.
 pub fn end() {
     if let Some(s) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        crate::graphics::log_repeated_errors();
         // the log says that the program ended on purpose (the report of a problem does not take the next start for a restart after a crash)
         crate::logging::log_sync(ENDED_NORMALLY);
         s.finish();

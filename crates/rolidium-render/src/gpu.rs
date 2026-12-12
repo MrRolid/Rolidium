@@ -333,10 +333,27 @@ struct GpuPreview {
     thick_bind: wgpu::BindGroup,
 }
 
-/// Offscreen render target sized to the viewport.
+/// A step the renderer took because the graphics card had no memory for the targets of the view (D177).
+#[derive(Debug, Clone, PartialEq)]
+pub struct QualityNotice {
+    /// The size of the view in pixels.
+    pub size: [u32; 2],
+    /// The smoothing (samples) and the resolution (part of the view) that did not fit, and what is used now (`None`: nothing fitted, the view stays empty).
+    pub from: (u32, f32),
+    pub to: Option<(u32, f32)>,
+    /// The error of the graphics card (its first line).
+    pub error: String,
+}
+
+/// Offscreen render target sized to the viewport (times the resolution of the drawing).
 pub struct RenderTarget {
     size: [u32; 2],
-    msaa_color: wgpu::TextureView,
+    /// The size of the view it was made for, and the smoothing and resolution it was made with.
+    full: [u32; 2],
+    samples: u32,
+    scale: f32,
+    /// None without smoothing: the scene is drawn straight into `color`.
+    msaa_color: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
     pub color: wgpu::Texture,
     color_view: wgpu::TextureView,
@@ -358,20 +375,29 @@ const MAP_PENDING: u32 = u32::MAX;
 const MAP_FAILED: u32 = u32::MAX - 1;
 
 pub struct Renderer {
-    mesh_pipe: wgpu::RenderPipeline,
-    mesh_xray_pipe: wgpu::RenderPipeline,
-    result_pipe: wgpu::RenderPipeline,
+    pipes: Pipes,
+    shader: wgpu::ShaderModule,
+    scene_layout: wgpu::PipelineLayout,
+    /// The smoothing and the resolution in use now, and what was asked for (Settings); `fallback` says how far the program went down on its own (D177).
+    samples: u32,
+    scale: f32,
+    want_samples: u32,
+    want_scale: f32,
+    fallback: u32,
+    /// What the program did about the memory of the graphics card, for the status line and the log (taken by the caller).
+    notices: Vec<QualityNotice>,
+    /// Bytes of the render targets now (the diagnostics), and how many of the next creations of targets fail on purpose (the tests).
+    target_bytes: u64,
+    pub simulate_target_failures: u32,
+    /// The number of samples the pipelines were made for.
+    pipes_samples: u32,
+    /// The size of the view at which no target fitted (it is not tried again until the size changes).
+    failed_full: Option<[u32; 2]>,
     result: Option<GpuResult>,
     result_scale: f32,
     result_buf: wgpu::Buffer,
     result_bind: wgpu::BindGroup,
-    id_pipe: wgpu::RenderPipeline,
-    line_pipe: wgpu::RenderPipeline,
-    line_free_pipe: wgpu::RenderPipeline,
-    prev_tri_pipe: wgpu::RenderPipeline,
-    thick_pipe: wgpu::RenderPipeline,
     ids_dirty: bool,
-    grid_pipe: wgpu::RenderPipeline,
     blit_pipe: wgpu::RenderPipeline,
     body_layout: wgpu::BindGroupLayout,
     blit_layout: wgpu::BindGroupLayout,
@@ -410,6 +436,289 @@ fn uniform_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, color: [f
             resource: buf.as_entire_binding(),
         }],
     })
+}
+
+/// The pipelines of the scene: they depend on the number of samples of the smoothing (D177: lowered when the graphics card has no memory for the targets).
+struct Pipes {
+    mesh: wgpu::RenderPipeline,
+    mesh_xray: wgpu::RenderPipeline,
+    result: wgpu::RenderPipeline,
+    id: wgpu::RenderPipeline,
+    line: wgpu::RenderPipeline,
+    line_free: wgpu::RenderPipeline,
+    prev_tri: wgpu::RenderPipeline,
+    thick: wgpu::RenderPipeline,
+    grid: wgpu::RenderPipeline,
+}
+
+impl Pipes {
+    fn new(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        scene_layout: &wgpu::PipelineLayout,
+        samples: u32,
+    ) -> Self {
+        let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
+        let mesh_vb = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &mesh_attrs,
+        };
+        let line_attrs = wgpu::vertex_attr_array![0 => Float32x3];
+        let line_vb = wgpu::VertexBufferLayout {
+            array_stride: 12,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &line_attrs,
+        };
+
+        let depth = |write: bool, bias: i32| wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState {
+                constant: bias,
+                slope_scale: if bias != 0 { 1.0 } else { 0.0 },
+                clamp: 0.0,
+            },
+        };
+        let ms = wgpu::MultisampleState {
+            count: samples,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        };
+        let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
+        let color_target = |blend| {
+            Some(wgpu::ColorTargetState {
+                format: COLOR_FORMAT,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })
+        };
+        let prim = |topology| wgpu::PrimitiveState {
+            topology,
+            cull_mode: None,
+            ..Default::default()
+        };
+
+        let mesh_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mesh"),
+            layout: Some(scene_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_mesh"),
+                compilation_options: Default::default(),
+                buffers: &[Some(mesh_vb.clone())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_mesh"),
+                compilation_options: Default::default(),
+                targets: &[color_target(None)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
+            depth_stencil: Some(depth(true, 2)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
+        let mesh_xray_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mesh x-ray"),
+            layout: Some(scene_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_mesh"),
+                compilation_options: Default::default(),
+                buffers: &[Some(mesh_vb.clone())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_mesh"),
+                compilation_options: Default::default(),
+                targets: &[color_target(alpha)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
+            depth_stencil: Some(depth(false, 0)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
+        let result_attrs =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3];
+        let result_vb = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ResultVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &result_attrs,
+        };
+        let result_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("result"),
+            layout: Some(scene_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_result"),
+                compilation_options: Default::default(),
+                buffers: &[Some(result_vb)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_result"),
+                compilation_options: Default::default(),
+                targets: &[color_target(None)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
+            depth_stencil: Some(depth(true, 2)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
+        let id_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ids"),
+            layout: Some(scene_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_mesh"),
+                compilation_options: Default::default(),
+                buffers: &[Some(mesh_vb)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_id"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: ID_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
+            depth_stencil: Some(depth(true, 0)),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let line_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("lines"),
+            layout: Some(scene_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_line"),
+                compilation_options: Default::default(),
+                buffers: &[Some(line_vb.clone())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_line"),
+                compilation_options: Default::default(),
+                targets: &[color_target(alpha)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::LineList),
+            depth_stencil: Some(depth(false, 0)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
+        let line_free_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("lines (overlay)"),
+            layout: Some(scene_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_line"),
+                compilation_options: Default::default(),
+                buffers: &[Some(line_vb.clone())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_free"),
+                compilation_options: Default::default(),
+                targets: &[color_target(alpha)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::LineList),
+            depth_stencil: Some(depth(false, 0)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
+        let prev_tri_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("preview triangles"),
+            layout: Some(scene_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_prev"),
+                compilation_options: Default::default(),
+                buffers: &[Some(line_vb)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_free"),
+                compilation_options: Default::default(),
+                targets: &[color_target(alpha)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
+            depth_stencil: Some(depth(false, 0)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
+        let thick_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let thick_vb = wgpu::VertexBufferLayout {
+            array_stride: 24,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &thick_attrs,
+        };
+        let thick_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("thick lines"),
+            layout: Some(scene_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_thick"),
+                compilation_options: Default::default(),
+                buffers: &[Some(thick_vb)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_free"),
+                compilation_options: Default::default(),
+                targets: &[color_target(alpha)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
+            depth_stencil: Some(depth(false, 0)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
+        let grid_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("grid"),
+            layout: Some(scene_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_grid"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_grid"),
+                compilation_options: Default::default(),
+                targets: &[color_target(alpha)],
+            }),
+            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
+            depth_stencil: Some(depth(false, 0)),
+            multisample: ms,
+            multiview_mask: None,
+            cache: None,
+        });
+        Pipes {
+            mesh: mesh_pipe,
+            mesh_xray: mesh_xray_pipe,
+            result: result_pipe,
+            id: id_pipe,
+            line: line_pipe,
+            line_free: line_free_pipe,
+            prev_tri: prev_tri_pipe,
+            thick: thick_pipe,
+            grid: grid_pipe,
+        }
+    }
 }
 
 impl Renderer {
@@ -479,255 +788,12 @@ impl Renderer {
             immediate_size: 0,
         });
 
-        let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
-        let mesh_vb = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Vertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &mesh_attrs,
-        };
-        let line_attrs = wgpu::vertex_attr_array![0 => Float32x3];
-        let line_vb = wgpu::VertexBufferLayout {
-            array_stride: 12,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &line_attrs,
-        };
-
-        let depth = |write: bool, bias: i32| wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(write),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState {
-                constant: bias,
-                slope_scale: if bias != 0 { 1.0 } else { 0.0 },
-                clamp: 0.0,
-            },
-        };
-        let ms = wgpu::MultisampleState {
-            count: SAMPLES,
-            mask: !0,
-            alpha_to_coverage_enabled: false,
-        };
-        let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
-        let color_target = |blend| {
-            Some(wgpu::ColorTargetState {
-                format: COLOR_FORMAT,
-                blend,
-                write_mask: wgpu::ColorWrites::ALL,
-            })
-        };
+        let pipes = Pipes::new(device, &shader, &scene_layout, SAMPLES);
         let prim = |topology| wgpu::PrimitiveState {
             topology,
             cull_mode: None,
             ..Default::default()
         };
-
-        let mesh_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mesh"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_mesh"),
-                compilation_options: Default::default(),
-                buffers: &[Some(mesh_vb.clone())],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_mesh"),
-                compilation_options: Default::default(),
-                targets: &[color_target(None)],
-            }),
-            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
-            depth_stencil: Some(depth(true, 2)),
-            multisample: ms,
-            multiview_mask: None,
-            cache: None,
-        });
-        let mesh_xray_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mesh x-ray"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_mesh"),
-                compilation_options: Default::default(),
-                buffers: &[Some(mesh_vb.clone())],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_mesh"),
-                compilation_options: Default::default(),
-                targets: &[color_target(alpha)],
-            }),
-            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
-            depth_stencil: Some(depth(false, 0)),
-            multisample: ms,
-            multiview_mask: None,
-            cache: None,
-        });
-        let result_attrs =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3];
-        let result_vb = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<ResultVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &result_attrs,
-        };
-        let result_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("result"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_result"),
-                compilation_options: Default::default(),
-                buffers: &[Some(result_vb)],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_result"),
-                compilation_options: Default::default(),
-                targets: &[color_target(None)],
-            }),
-            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
-            depth_stencil: Some(depth(true, 2)),
-            multisample: ms,
-            multiview_mask: None,
-            cache: None,
-        });
-        let id_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ids"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_mesh"),
-                compilation_options: Default::default(),
-                buffers: &[Some(mesh_vb)],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_id"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: ID_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
-            depth_stencil: Some(depth(true, 0)),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        let line_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("lines"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_line"),
-                compilation_options: Default::default(),
-                buffers: &[Some(line_vb.clone())],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_line"),
-                compilation_options: Default::default(),
-                targets: &[color_target(alpha)],
-            }),
-            primitive: prim(wgpu::PrimitiveTopology::LineList),
-            depth_stencil: Some(depth(false, 0)),
-            multisample: ms,
-            multiview_mask: None,
-            cache: None,
-        });
-        let line_free_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("lines (overlay)"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_line"),
-                compilation_options: Default::default(),
-                buffers: &[Some(line_vb.clone())],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_free"),
-                compilation_options: Default::default(),
-                targets: &[color_target(alpha)],
-            }),
-            primitive: prim(wgpu::PrimitiveTopology::LineList),
-            depth_stencil: Some(depth(false, 0)),
-            multisample: ms,
-            multiview_mask: None,
-            cache: None,
-        });
-        let prev_tri_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("preview triangles"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_prev"),
-                compilation_options: Default::default(),
-                buffers: &[Some(line_vb)],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_free"),
-                compilation_options: Default::default(),
-                targets: &[color_target(alpha)],
-            }),
-            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
-            depth_stencil: Some(depth(false, 0)),
-            multisample: ms,
-            multiview_mask: None,
-            cache: None,
-        });
-        let thick_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-        let thick_vb = wgpu::VertexBufferLayout {
-            array_stride: 24,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &thick_attrs,
-        };
-        let thick_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("thick lines"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_thick"),
-                compilation_options: Default::default(),
-                buffers: &[Some(thick_vb)],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_free"),
-                compilation_options: Default::default(),
-                targets: &[color_target(alpha)],
-            }),
-            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
-            depth_stencil: Some(depth(false, 0)),
-            multisample: ms,
-            multiview_mask: None,
-            cache: None,
-        });
-        let grid_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("grid"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_grid"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_grid"),
-                compilation_options: Default::default(),
-                targets: &[color_target(alpha)],
-            }),
-            primitive: prim(wgpu::PrimitiveTopology::TriangleList),
-            depth_stencil: Some(depth(false, 0)),
-            multisample: ms,
-            multiview_mask: None,
-            cache: None,
-        });
         let blit_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("blit"),
             layout: Some(&blit_pl),
@@ -798,7 +864,8 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Nearest,
+            // a picture drawn at a lower resolution (D177) is stretched smoothly; at full resolution every pixel is read at its centre
+            mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
@@ -810,20 +877,24 @@ impl Renderer {
         });
 
         Renderer {
-            mesh_pipe,
-            mesh_xray_pipe,
-            result_pipe,
+            pipes,
+            shader,
+            scene_layout,
+            samples: SAMPLES,
+            scale: 1.0,
+            want_samples: SAMPLES,
+            want_scale: 1.0,
+            fallback: 0,
+            notices: Vec::new(),
+            target_bytes: 0,
+            simulate_target_failures: 0,
+            pipes_samples: SAMPLES,
+            failed_full: None,
             result: None,
             result_scale: 1.0,
             result_buf,
             result_bind,
-            id_pipe,
-            line_pipe,
-            line_free_pipe,
-            prev_tri_pipe,
-            thick_pipe,
             ids_dirty: true,
-            grid_pipe,
             blit_pipe,
             body_layout,
             blit_layout,
@@ -1060,12 +1131,94 @@ impl Renderer {
         self.layers = layers.iter().map(|p| self.make_layer(device, p)).collect();
     }
 
-    /// Returns true if the target was (re)created.
-    fn ensure_target(&mut self, device: &wgpu::Device, size: [u32; 2]) -> bool {
-        let size = [size[0].max(1), size[1].max(1)];
-        if self.target.as_ref().is_some_and(|t| t.size == size) {
+    /// The smoothing (samples per pixel: 4, 2 or 1) and the resolution of the drawing (1, 0.75 or 0.5 of the view) that the person chose (Settings). The program
+    /// may go lower by itself when the graphics card has no memory (D177); a choice made here starts again from it.
+    pub fn set_quality(&mut self, samples: u32, scale: f32) {
+        let samples = if [1, 2, 4].contains(&samples) {
+            samples
+        } else {
+            SAMPLES
+        };
+        let scale = scale.clamp(0.25, 1.0);
+        self.want_samples = samples;
+        self.want_scale = scale;
+        self.fallback = 0;
+        self.failed_full = None;
+        self.samples = samples;
+        self.scale = scale;
+    }
+
+    /// The smoothing and the resolution in use now, and whether the program lowered them by itself.
+    pub fn quality(&self) -> (u32, f32, bool) {
+        (self.samples, self.scale, self.fallback > 0)
+    }
+
+    /// What the program did about the memory of the graphics card since the last call (for the status line and the log).
+    pub fn take_notices(&mut self) -> Vec<QualityNotice> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// Bytes of the render targets of the view now.
+    pub fn target_bytes(&self) -> u64 {
+        self.target_bytes
+    }
+
+    /// Bytes of the memory of the graphics card that the program holds now (all its buffers and textures, as the graphics library counts them).
+    pub fn gpu_bytes(device: &wgpu::Device) -> u64 {
+        let c = device.get_internal_counters();
+        (c.hal.buffer_memory.read().max(0) + c.hal.texture_memory.read().max(0)) as u64
+    }
+
+    /// One step lower (D177): fewer samples of the smoothing, then none, then a smaller resolution of the drawing. False: there is nothing lower.
+    fn step_down(&mut self, device: &wgpu::Device) -> bool {
+        let (samples, scale) = if self.samples > 1 {
+            // 2 samples are not promised by every card (only 1 and 4 are): without the feature the step goes straight to none
+            let two = self.samples == 4
+                && device
+                    .features()
+                    .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
+            (if two { 2 } else { 1 }, self.scale)
+        } else if self.scale > 0.76 {
+            (1, 0.75)
+        } else if self.scale > 0.51 {
+            (1, 0.5)
+        } else {
             return false;
+        };
+        let mut samples = samples;
+        if samples != self.pipes_samples {
+            // a card that does not take this number of samples says so here: then none
+            let invalid = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let pipes = Pipes::new(device, &self.shader, &self.scene_layout, samples);
+            if pollster::block_on(invalid.pop()).is_some() && samples > 1 {
+                samples = 1;
+                self.pipes = Pipes::new(device, &self.shader, &self.scene_layout, 1);
+            } else {
+                self.pipes = pipes;
+            }
+            self.pipes_samples = samples;
         }
+        self.samples = samples;
+        self.scale = scale;
+        self.fallback += 1;
+        true
+    }
+
+    /// Makes the set of targets of `size` pixels with the smoothing in use. The errors of the graphics card (no memory, or a number of samples the card does not
+    /// take) are caught here instead of making every later frame fail.
+    fn make_target(
+        &mut self,
+        device: &wgpu::Device,
+        size: [u32; 2],
+        full: [u32; 2],
+    ) -> Result<RenderTarget, String> {
+        if self.simulate_target_failures > 0 {
+            self.simulate_target_failures -= 1;
+            return Err("Out of Memory (simulated)".into());
+        }
+        let samples = self.samples;
+        let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let invalid = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let extent = wgpu::Extent3d {
             width: size[0],
             height: size[1],
@@ -1084,16 +1237,18 @@ impl Renderer {
             })
         };
         let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
-        let msaa = tex(
-            "msaa color",
-            COLOR_FORMAT,
-            SAMPLES,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
+        let msaa = (samples > 1).then(|| {
+            tex(
+                "msaa color",
+                COLOR_FORMAT,
+                samples,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+            )
+        });
         let depth = tex(
-            "msaa depth",
+            if samples > 1 { "msaa depth" } else { "depth" },
             DEPTH_FORMAT,
-            SAMPLES,
+            samples,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
         let color = tex(
@@ -1135,9 +1290,12 @@ impl Renderer {
                 },
             ],
         });
-        self.target = Some(RenderTarget {
+        let target = RenderTarget {
             size,
-            msaa_color: view(&msaa),
+            full,
+            samples,
+            scale: self.scale,
+            msaa_color: msaa.as_ref().map(view),
             depth: view(&depth),
             color,
             color_view,
@@ -1145,8 +1303,74 @@ impl Renderer {
             id_tex,
             id_depth: view(&id_depth),
             blit_bind,
-        });
-        true
+        };
+        let bad = pollster::block_on(invalid.pop());
+        let short = pollster::block_on(oom.pop());
+        match short.or(bad) {
+            Some(e) => Err(e
+                .to_string()
+                .lines()
+                .next()
+                .unwrap_or("graphics error")
+                .to_string()),
+            None => Ok(target),
+        }
+    }
+
+    /// Bytes of a set of targets: the smoothed colour and depth (4 bytes a sample), the resolved colour, the ids and their depth.
+    fn bytes_of(size: [u32; 2], samples: u32) -> u64 {
+        let px = u64::from(size[0]) * u64::from(size[1]);
+        let smoothed = if samples > 1 { 2 * u64::from(samples) } else { 1 };
+        px * 4 * (smoothed + 3)
+    }
+
+    /// Returns true if the target was (re)created. When the graphics card has no memory for it, the old set is let go first and the smoothing, then the
+    /// resolution are lowered until it fits (D177: before, a maximised window got a target that was not there, and every frame failed until the size changed);
+    /// what was done is told through [`Renderer::take_notices`].
+    fn ensure_target(&mut self, device: &wgpu::Device, size: [u32; 2]) -> bool {
+        let full = [size[0].max(1), size[1].max(1)];
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|t| t.full == full && t.samples == self.samples && t.scale == self.scale)
+        {
+            return false;
+        }
+        if self.target.is_none() && self.failed_full == Some(full) {
+            // nothing fitted at this size: asked again when the size changes
+            return false;
+        }
+        // the old set goes first, so that its memory is free for the new one
+        self.target = None;
+        self.target_bytes = 0;
+        loop {
+            let scaled = [
+                ((full[0] as f32 * self.scale).round() as u32).max(1),
+                ((full[1] as f32 * self.scale).round() as u32).max(1),
+            ];
+            match self.make_target(device, scaled, full) {
+                Ok(t) => {
+                    self.target_bytes = Self::bytes_of(scaled, self.samples);
+                    self.target = Some(t);
+                    self.failed_full = None;
+                    return true;
+                }
+                Err(e) => {
+                    let (was_samples, was_scale) = (self.samples, self.scale);
+                    let stepped = self.step_down(device);
+                    self.notices.push(QualityNotice {
+                        size: full,
+                        from: (was_samples, was_scale),
+                        to: stepped.then_some((self.samples, self.scale)),
+                        error: e,
+                    });
+                    if !stepped {
+                        self.failed_full = Some(full);
+                        return false;
+                    }
+                }
+            }
+        }
     }
 
     /// Draws the scene and the ID buffer into the offscreen target.
@@ -1160,7 +1384,24 @@ impl Renderer {
         pick_at: Option<[u32; 2]>,
     ) {
         self.advance_pick(device);
+        // the quality chosen in Settings (set_quality) needs pipelines of its number of samples
+        if self.pipes_samples != self.samples {
+            let invalid = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let pipes = Pipes::new(device, &self.shader, &self.scene_layout, self.samples);
+            if pollster::block_on(invalid.pop()).is_none() {
+                self.pipes = pipes;
+            } else {
+                self.samples = 1;
+                self.pipes = Pipes::new(device, &self.shader, &self.scene_layout, 1);
+            }
+            self.pipes_samples = self.samples;
+        }
         let created = self.ensure_target(device, frame.size);
+        let Some(tsize) = self.target.as_ref().map(|t| t.size) else {
+            // no memory for any target: nothing is drawn (the view stays empty, without an error in every frame)
+            return;
+        };
+        let pick_at = pick_at.map(|[x, y]| [(x as f32 * self.scale) as u32, (y as f32 * self.scale) as u32]);
         let ids_needed = frame.render_ids || created || std::mem::take(&mut self.ids_dirty);
         let aspect = frame.size[0].max(1) as f32 / frame.size[1].max(1) as f32;
         let vp = frame.camera.view_proj(aspect);
@@ -1201,7 +1442,7 @@ impl Renderer {
             grid_o: grid.origin.extend(0.0).to_array(),
             grid_u: grid.u.extend(0.0).to_array(),
             grid_v: grid.v.extend(0.0).to_array(),
-            viewport: [frame.size[0] as f32, frame.size[1] as f32, 3.0, 0.0],
+            viewport: [tsize[0] as f32, tsize[1] as f32, 3.0, 0.0],
             grid_col: {
                 let c = grid_colors(background_lightness());
                 [c.0[0], c.0[1], c.0[2], 0.0]
@@ -1259,9 +1500,10 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.msaa_color,
+                    // without smoothing the scene goes straight into the colour that is shown (D177)
+                    view: t.msaa_color.as_ref().unwrap_or(&t.color_view),
                     depth_slice: None,
-                    resolve_target: Some(&t.color_view),
+                    resolve_target: t.msaa_color.as_ref().map(|_| &t.color_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear({
                             let c = background_color();
@@ -1272,7 +1514,11 @@ impl Renderer {
                                 a: 1.0,
                             }
                         }),
-                        store: wgpu::StoreOp::Discard,
+                        store: if t.msaa_color.is_some() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -1294,9 +1540,9 @@ impl Renderer {
                 .filter(|b| !frame.hidden_bodies.contains(&b.id))
             {
                 pass.set_pipeline(if frame.xray || frame.xray_bodies.contains(&b.id) {
-                    &self.mesh_xray_pipe
+                    &self.pipes.mesh_xray
                 } else {
-                    &self.mesh_pipe
+                    &self.pipes.mesh
                 });
                 pass.set_bind_group(1, &b.bind, &[]);
                 pass.set_vertex_buffer(0, b.vbuf.slice(..));
@@ -1322,13 +1568,13 @@ impl Renderer {
                 }
             }
             if let Some(r) = &self.result {
-                pass.set_pipeline(&self.result_pipe);
+                pass.set_pipeline(&self.pipes.result);
                 pass.set_bind_group(1, &self.result_bind, &[]);
                 pass.set_vertex_buffer(0, r.vbuf.slice(..));
                 pass.set_index_buffer(r.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..r.count, 0, 0..1);
             }
-            pass.set_pipeline(&self.line_pipe);
+            pass.set_pipeline(&self.pipes.line);
             pass.set_bind_group(1, &self.edge_bind, &[]);
             for b in self
                 .bodies
@@ -1355,24 +1601,24 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.zaxis_buf.slice(..));
             pass.draw(0..2, 0..1);
             // Grid last, depth-tested, so bodies hide it.
-            pass.set_pipeline(&self.grid_pipe);
+            pass.set_pipeline(&self.pipes.grid);
             pass.set_bind_group(1, &self.edge_bind, &[]);
             pass.draw(0..3, 0..1);
             for p in self.layers.iter().chain(self.preview.iter()) {
                 if p.thick_count > 0 {
-                    pass.set_pipeline(&self.thick_pipe);
+                    pass.set_pipeline(&self.pipes.thick);
                     pass.set_bind_group(1, &p.thick_bind, &[]);
                     pass.set_vertex_buffer(0, p.thick_buf.slice(..));
                     pass.draw(0..6, 0..p.thick_count);
                 }
                 if p.tri_count > 0 {
-                    pass.set_pipeline(&self.prev_tri_pipe);
+                    pass.set_pipeline(&self.pipes.prev_tri);
                     pass.set_bind_group(1, &p.tri_bind, &[]);
                     pass.set_vertex_buffer(0, p.tri_buf.slice(..));
                     pass.draw(0..p.tri_count, 0..1);
                 }
                 if p.line_count > 0 {
-                    pass.set_pipeline(&self.line_free_pipe);
+                    pass.set_pipeline(&self.pipes.line_free);
                     pass.set_bind_group(1, &p.line_bind, &[]);
                     pass.set_vertex_buffer(0, p.line_buf.slice(..));
                     pass.draw(0..p.line_count, 0..1);
@@ -1405,7 +1651,7 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.id_pipe);
+            pass.set_pipeline(&self.pipes.id);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             for b in &self.bodies {
                 pass.set_bind_group(1, &b.bind, &[]);
@@ -1539,7 +1785,10 @@ impl Renderer {
             label: Some("offscreen"),
         });
         self.render(device, queue, &mut enc, frame, None);
-        let t = self.target.as_ref().expect("target");
+        let t = self
+            .target
+            .as_ref()
+            .ok_or_else(|| RenderError::Device("the graphics card has no memory for the picture".into()))?;
         let [w, h] = t.size;
         let row = (w * 4).next_multiple_of(256);
         let buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1602,7 +1851,10 @@ impl Renderer {
     ) -> Result<Vec<u32>, RenderError> {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ids") });
         self.render(device, queue, &mut enc, frame, None);
-        let t = self.target.as_ref().expect("target");
+        let t = self
+            .target
+            .as_ref()
+            .ok_or_else(|| RenderError::Device("the graphics card has no memory for the picture".into()))?;
         let [w, h] = t.size;
         let row = (w * 4).next_multiple_of(256);
         let buf = device.create_buffer(&wgpu::BufferDescriptor {

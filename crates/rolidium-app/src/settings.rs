@@ -118,6 +118,12 @@ pub struct Settings {
     /// Ceiling of the frame rate: `monitor` (default), `30`, `60`, `120` or `none`. Between the monitor-synchronised group and the
     /// unsynchronised one (120, none) it takes effect after a restart.
     pub fps_cap: String,
+    /// An operation of the kernel that runs longer than this offers to be cancelled (seconds; 0: never). The same limit holds for a call of the MCP in the window (D177).
+    pub op_limit_secs: u32,
+    /// The smoothing of the edges of the 3D view (samples per pixel: 4, 2 or 1 = off) and the resolution of its drawing in per cent of the view (100, 75 or 50).
+    /// When the graphics card has no memory for them the program lowers them for the session by itself (D177); these are what the person chose.
+    pub msaa: u32,
+    pub render_scale_pct: u32,
 }
 
 /// The values of the frame rate ceiling.
@@ -207,6 +213,9 @@ impl Default for Settings {
             report_skip: Vec::new(),
             diag_pos: None,
             fps_cap: "monitor".into(),
+            op_limit_secs: 30,
+            msaa: 4,
+            render_scale_pct: 100,
         }
     }
 }
@@ -240,6 +249,9 @@ impl Settings {
                 "volume" => s.volume = v.parse().unwrap_or(s.volume),
                 "long_beep" => s.long_beep = v != "false",
                 "long_beep_secs" => s.long_beep_secs = v.parse().unwrap_or(s.long_beep_secs),
+                "op_limit_secs" => s.op_limit_secs = v.parse().unwrap_or(s.op_limit_secs),
+                "msaa" => s.msaa = v.parse().unwrap_or(s.msaa),
+                "render_scale_pct" => s.render_scale_pct = v.parse().unwrap_or(s.render_scale_pct),
                 "check_updates" => {
                     s.check_updates = match v {
                         "yes" => Some(true),
@@ -323,6 +335,13 @@ impl Settings {
         }
         s.volume = s.volume.clamp(0.0, 1.0);
         s.long_beep_secs = s.long_beep_secs.clamp(1, 3600);
+        s.op_limit_secs = s.op_limit_secs.min(3600);
+        if ![1, 2, 4].contains(&s.msaa) {
+            s.msaa = 4;
+        }
+        if ![50, 75, 100].contains(&s.render_scale_pct) {
+            s.render_scale_pct = 100;
+        }
         s
     }
 
@@ -378,6 +397,10 @@ impl Settings {
             self.auto_turn_view, self.body_dims, self.grid_labels, self.convert_tolerance, self.convert_round, self.convert_keep, self.new_doc_sketch, self.guide_enabled, self.guide_mask, self.join_gap, self.report_skip.join(","), self.brightness
         ));
         text.push_str(&format!("fps_cap={}\n", self.fps_cap));
+        text.push_str(&format!(
+            "op_limit_secs={}\nmsaa={}\nrender_scale_pct={}\n",
+            self.op_limit_secs, self.msaa, self.render_scale_pct
+        ));
         if let Some([x, y]) = self.diag_pos {
             text.push_str(&format!("diag_pos={x},{y}\n"));
         }
@@ -458,6 +481,9 @@ mod tests {
             report_skip: vec!["log.txt".into()],
             diag_pos: Some([12.0, 34.5]),
             fps_cap: "120".into(),
+            op_limit_secs: 45,
+            msaa: 2,
+            render_scale_pct: 75,
         };
         s.save();
         assert_eq!(Settings::load(), s);

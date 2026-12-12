@@ -539,10 +539,16 @@ impl Server {
         }
     }
 
-    /// Runs `f` with a time limit: after it, the calculation is cancelled through the kernel (the model stays unchanged).
+    /// Runs `f` with a time limit: after it, the calculation is cancelled through the kernel (the model stays unchanged). A calculation that does not stop within
+    /// a moment after the cancel is given up in the kernel (D177): the native call it is in runs to its end, every call after it fails at once.
     fn with_limit<R>(&mut self, f: impl FnOnce(&mut Runner) -> R) -> (R, bool) {
         let timeout = self.timeout;
+        self.with_limit_of(timeout, f)
+    }
+
+    fn with_limit_of<R>(&mut self, timeout: Duration, f: impl FnOnce(&mut Runner) -> R) -> (R, bool) {
         rolidium_kernel::reset_cancel();
+        rolidium_kernel::job_begin();
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let fired2 = fired.clone();
@@ -557,6 +563,12 @@ impl Server {
                 }
                 fired2.store(true, std::sync::atomic::Ordering::SeqCst);
                 rolidium_kernel::request_cancel();
+                // the kernel stops at its checks within milliseconds; one that is still running a second later is in a calculation that does not look at the flag
+                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    rx.recv_timeout(Duration::from_millis(1000))
+                {
+                    rolidium_kernel::abandon_running();
+                }
                 break;
             }
         });
@@ -764,7 +776,9 @@ impl Server {
         let snap = self.snapshot();
         // a call that fails, is cancelled or runs out of time leaves the document exactly as it was (a command of several steps may have done some of them)
         let doc_before = self.runner.doc.clone();
+        let started = std::time::Instant::now();
         let (result, timed_out) = self.with_limit(|r| r.run_line(&line));
+        let took = started.elapsed().as_secs_f64();
         if result.is_err() {
             self.runner.doc = doc_before;
         }
@@ -807,7 +821,7 @@ impl Server {
                     "The operation was cancelled; the model is unchanged.".to_string()
                 } else if timed_out {
                     format!(
-                        "The operation took longer than the time limit ({:.1} s) and was cancelled; the model is unchanged. \
+                        "The operation was cancelled after {took:.1} s: it took longer than the time limit of {:.0} s; the model is unchanged. \
 Try a smaller or simpler operation (fewer turns, a coarser shape) or start the server with a longer --timeout.",
                         self.timeout.as_secs_f64()
                     )
@@ -1046,7 +1060,9 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
         let obj = &obj;
         let (result, timed_out) = {
             let obj = obj.clone();
-            self.with_limit(move |r| crate::analyze::mcp_analyze(&*r, &obj))
+            // an analysis meshes and solves for minutes without steps of the kernel: its limit is at least two minutes
+            let limit = self.timeout.max(Duration::from_secs(120));
+            self.with_limit_of(limit, move |r| crate::analyze::mcp_analyze(&*r, &obj))
         };
         match result {
             Ok((text, png)) => ToolOutput {
@@ -1061,7 +1077,7 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                 } else if timed_out || e.to_lowercase().contains("cancelled") {
                     format!(
                         "The analysis took longer than the time limit ({:.0} s) and was cancelled. Make the elements larger (`size`) or use `quick`.",
-                        self.timeout.as_secs_f64()
+                        self.timeout.max(Duration::from_secs(120)).as_secs_f64()
                     )
                 } else {
                     e

@@ -279,7 +279,7 @@ help_art = {
 
 tools = [
     ("select", "Select", "S", "Click a face, an edge, a sketch shape or a sketch region to select it. Ctrl+click adds to the selection. The object under the cursor is highlighted.",
-     ["Click empty space to clear the selection.", "A small panel appears next to the selection: sizes of holes, pins, rounds and sketch shapes, and Move by for flat faces."]),
+     ["Click empty space to clear the selection.", "A small panel appears next to the selection: sizes of holes, pins, rounds and sketch shapes. Pull (P) takes the selection over and pulls it."]),
     ("pull", "Pull", "P", "Drag a flat face or a sketch region along its normal: out adds material, in removes it. Drag a selected edge to round it. Type a number to enter an exact value, Enter applies, Esc cancels.",
      ["The distance snaps to other faces and vertices (also of other bodies) and otherwise to the grid. Hold Shift while dragging to turn snapping off.", "U (Up to) pulls the selected face to a face, edge, vertex or point you click.", "The panel's Mode forces Add or Cut whichever way you pull."]),
     ("sketch", "Sketch", "K", "Starts a sketch on the selected flat face, or on the base plane (XY) if no flat face is selected. Draw with Line, Rectangle and Circle, then leave with D or P.",

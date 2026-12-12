@@ -118,7 +118,8 @@ USAGE:
 
 OPTIONS:
     --root <directory>     the only directory files are read from and written to (without it file tools are refused)
-    --timeout <seconds>    time limit of one operation (default 120); a slower one is cancelled and the model stays unchanged
+    --timeout <seconds>    time limit of one operation (default 30, the same as in the window); a slower one is cancelled and the model stays unchanged
+                           (an analysis has at least 120 s)
 
 The server keeps one document in memory for as long as it runs. It uses no network and runs no commands.
 See docs/MCP.md.";
@@ -178,7 +179,7 @@ pub fn mcp(mut args: Vec<String>) -> i32 {
         return if args.is_empty() { 0 } else { 2 };
     }
     let secs: f64 = match timeout.as_deref().map(str::parse::<f64>) {
-        None => 120.0,
+        None => 30.0,
         Some(Ok(s)) if s > 0.0 && s <= 86400.0 => s,
         Some(_) => {
             eprintln!("--timeout needs a number of seconds between 0 and 86400");

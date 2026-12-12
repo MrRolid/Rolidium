@@ -212,7 +212,13 @@ impl LiveUi {
 }
 
 /// The thread that carries out the calls of one connection on its own copy of the document.
-fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
+/// `limit_secs`: the time limit of one call, the limit of Settings (D177; 0: none).
+fn spawn_exec(root: Option<String>, limit_secs: u32) -> (Sender<ExecIn>, Receiver<ExecOut>) {
+    let limit = if limit_secs == 0 {
+        Duration::from_secs(86_400)
+    } else {
+        Duration::from_secs(u64::from(limit_secs))
+    };
     let (tx_in, rx_in) = channel::<ExecIn>();
     let (tx_out, rx_out) = channel::<ExecOut>();
     let _ = std::thread::Builder::new()
@@ -220,8 +226,8 @@ fn spawn_exec(root: Option<String>) -> (Sender<ExecIn>, Receiver<ExecOut>) {
         .stack_size(256 << 20)
         .spawn(move || {
             let root_path = root.as_deref().map(std::path::Path::new);
-            let mut server = Server::new(root_path, Duration::from_secs(120))
-                .or_else(|_| Server::new(None, Duration::from_secs(120)))
+            let mut server = Server::new(root_path, limit)
+                .or_else(|_| Server::new(None, limit))
                 .expect("a server without a root cannot fail");
             while let Ok(job) = rx_in.recv() {
                 let before = job.doc.clone();
@@ -505,7 +511,7 @@ impl App {
         if let Some(old) = self.live.conn.take() {
             old.closed.store(true, Ordering::SeqCst);
         }
-        let (to_exec, from_exec) = spawn_exec(ask.root.clone());
+        let (to_exec, from_exec) = spawn_exec(ask.root.clone(), self.settings.op_limit_secs);
         let _ = ask.reply.send(true);
         self.live.client_name = ask.client.clone();
         self.live.conn = Some(Conn {

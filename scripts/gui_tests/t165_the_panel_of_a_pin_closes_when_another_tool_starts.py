@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Rolid spol. s r.o.
 # SPDX-License-Identifier: AGPL-3.0-only
 """D174: a click on the round side of a pin opens its panel (the diameter). The panel closes as soon as another tool starts and does not cover the model: the plane of a sketch
-(button), a sketch (the key K, although the cursor is in the field of the diameter; the face is round, so the sketch asks for its plane), the tool Pull (button)."""
+(button), a sketch (the key K, although the cursor is in the field of the diameter; the face is round, so the sketch asks for its plane). The tool Pull (button) takes the
+selected pin over (D177: Select only selects, Pull pulls what is selected): the pin stays selected and its panel stays, now with the pull."""
 # FIXTURE: cylinder 17 100 name Pin
 # POINTS: side=6.5,-15.706,50;top=8,0,100;void=150,150,0
 from guitest import *
@@ -49,6 +50,7 @@ p = wait_for(lambda q: q["extra"]["sketch_plane"] is None and not q["extra"]["pl
 open_panel("the tool Pull")
 click(*screen(probe(), "tool_pull"))
 p = settle(0.6)
-check(p["tool"] == "Pull" and "dim_close" not in p["widgets"], f"the tool Pull closes the panel: {p['tool']}")
+check(p["tool"] == "Pull" and len(p["selection"]) == 1, f"the tool Pull keeps the pin selected: {p['tool']} {p['selection']}")
+check("dim_close" in p["widgets"], "the panel of the pin stays for the pull")
 shot("04-pull")
 finish()

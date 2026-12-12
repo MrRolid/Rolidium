@@ -44,6 +44,7 @@ mod editbench;
 mod feedback;
 mod files;
 mod filltool;
+mod gfx;
 mod gridlabels;
 mod guide_ui;
 mod history;
@@ -582,6 +583,13 @@ pub struct App {
     /// How many times the tone of a long operation was asked for (the scripted tests read it; the tone itself is off in them).
     long_beeps: u32,
     cancelling: bool,
+    /// The memory of the graphics card and the quality of the drawing, as the renderer last said (F12, the probe; D177).
+    gfx: gfx::GfxState,
+    /// When the cancel was asked for (D177: a job that does not stop within a moment is given up) and whether the last cancel gave a job up.
+    cancel_since: Option<Instant>,
+    gave_up: bool,
+    /// The offer to cancel an operation that runs longer than the limit of Settings was answered "wait" (for this operation).
+    limit_waited: bool,
     move_curves: Vec<rolidium_doc::CurveId>,
     about_open: bool,
     donate_idx: usize,
@@ -731,10 +739,10 @@ impl App {
             .clone()
             .expect("the wgpu renderer is required");
         let renderer = rolidium_render::Renderer::new(&rs.device, rs.target_format);
-        rs.renderer
-            .write()
-            .callback_resources
-            .insert(Resources { renderer });
+        rs.renderer.write().callback_resources.insert(Resources {
+            renderer,
+            gpu_bytes: 0,
+        });
         let info = rs.adapter.get_info();
         let adapter = format!("{} ({:?})", info.name, info.device_type);
         logging::log(&format!(
@@ -747,6 +755,17 @@ impl App {
         cc.egui_ctx
             .all_styles_mut(|st| st.interaction.tooltip_delay = 0.5);
         let settings = Settings::load();
+        if let Some(res) = rs.renderer.write().callback_resources.get_mut::<Resources>() {
+            res.renderer
+                .set_quality(settings.msaa, settings.render_scale_pct as f32 / 100.0);
+            // for the tests: the first creations of the targets fail as when the graphics card has no memory (D177)
+            if let Some(n) = std::env::var("ROLIDIUM_TEST_GPU_OOM")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                res.renderer.simulate_target_failures = n;
+            }
+        }
         rolidium_kernel::par::configure(settings.threads as usize);
         rolidium_fea::solve::set_thread_setting(settings.threads as usize);
         let guide = crate::guide::Guide::new(settings.guide_mask, settings.guide_enabled);
@@ -923,6 +942,10 @@ impl App {
             long_silent: false,
             long_beeps: 0,
             cancelling: false,
+            gfx: gfx::GfxState::default(),
+            cancel_since: None,
+            gave_up: false,
+            limit_waited: false,
             move_curves: Vec::new(),
             about_open: false,
             donate_idx,
@@ -1266,6 +1289,7 @@ impl App {
                     };
                     let notice = computed.notice.clone();
                     let split = computed.split.clone();
+                    let cut_from = computed.cut_from.clone();
                     // a pull that did not make a body of its own says what it did to the body it touched ("Added to Body 1": the person looks for a second body to combine)
                     let before = touched.and_then(|id| {
                         let b = self.doc.bodies().iter().find(|b| b.id == id)?;
@@ -1302,6 +1326,15 @@ impl App {
                                         }
                                     }
                                 }
+                            }
+                            // a cut through several bodies names all of them (D177)
+                            if cut_from.len() > 1 {
+                                let names: Vec<String> = cut_from
+                                    .iter()
+                                    .filter_map(|id| self.doc.bodies().iter().find(|b| b.id == *id))
+                                    .map(|b| b.name.clone())
+                                    .collect();
+                                self.set_status(trf("Cut from the bodies {}", &[names.join(", ")]), false);
                             }
                             // a cut that divided a body says into how many bodies (D174)
                             for (whole, made) in &split {
@@ -1659,8 +1692,8 @@ impl App {
             self.clear_edge_preview();
         }
         if !fresh_pull {
-            // the tool Pull keeps the flat faces (their panel is the panel of the pull: select, P, type the distance, Enter); a pin, a hole or a round lets go,
-            // its panel of sizes closes
+            // the tool Pull keeps what can be pulled (select, P, type the distance, Enter: D177 Select only selects, so P takes the selection over): the flat
+            // faces and the round ones (a hole, a pin, a round)
             let keep_flat = now.tool == Tool::Pull && !now.sketch && !now.plane;
             let before_len = self.selection.len();
             if keep_flat {
@@ -1671,7 +1704,12 @@ impl App {
                     .filter(|&(b, f)| {
                         self.entry(b)
                             .and_then(|m| m.faces.get(f as usize))
-                            .is_some_and(|m| m.kind == FaceKind::Plane)
+                            .is_some_and(|m| {
+                                matches!(
+                                    m.kind,
+                                    FaceKind::Plane | FaceKind::Cylinder | FaceKind::Cone | FaceKind::Torus
+                                )
+                            })
                     })
                     .collect();
                 self.selection = flat;
@@ -3850,6 +3888,11 @@ impl App {
             Key::A => self.begin_quick_sketch(SkTool::Arc),
             Key::X => self.begin_quick_sketch(SkTool::Axis),
             Key::N => self.begin_plane_at(),
+            // Select only selects (D177): "Up to" is a pull and belongs to the tool Pull
+            Key::U if self.tool == Tool::Select => self.set_status(
+                tr("Select only selects: P pulls what is selected (then U pulls it up to a target)"),
+                false,
+            ),
             Key::U => self.begin_up_to(),
             Key::E => self.activate_measure(),
             Key::F => self.activate_fill(),
@@ -4650,6 +4693,7 @@ impl App {
                 None => (false, 0),
             }
         };
+        self.gfx_tick();
         // a read-back was started since the last frame: what was asked for is being done
         if pick_serial != self.pick_serial {
             self.pick_serial = pick_serial;
@@ -6145,12 +6189,24 @@ impl App {
                         .weak()
                         .small(),
                 );
+                if self.gfx_settings_ui(ui) {
+                    changed = true;
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(tr("Autosave every (minutes, 0 = off)"));
                     let mut m = self.settings.autosave_minutes;
                     if ui.add(egui::DragValue::new(&mut m).range(0..=240)).changed() {
                         self.settings.autosave_minutes = m;
+                        changed = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    // D177: also the time limit of a call of an agent connected to the window
+                    ui.label(tr("Offer to cancel an operation after (seconds, 0 = never)"));
+                    let mut s = self.settings.op_limit_secs;
+                    if ui.add(egui::DragValue::new(&mut s).range(0..=3600)).changed() {
+                        self.settings.op_limit_secs = s;
                         changed = true;
                     }
                 });
@@ -6363,7 +6419,7 @@ impl App {
             }
             (Some(_), _) => tr("Pull: drag along the normal (snaps to faces, vertices and the grid; hold Shift for free movement), or type a number."),
             (None, Tool::Select) => {
-                tr("Select: click a face or a sketch region. K sketches on the selected flat face (or the base plane).")
+                tr("Select: click a face or a sketch region. P pulls what is selected, K sketches on the selected flat face (or the base plane).")
             }
             (None, Tool::Loft) => tr("Loft: click the profiles (sketch regions or flat faces) in the order they should be joined, then Apply or Enter."),
             (None, Tool::Combine) => tr("Combine: click the target body, then the bodies to combine with it; choose Merge, Cut or Intersect and press Apply or Enter."),
@@ -7263,14 +7319,15 @@ impl eframe::App for App {
         if self.show_debug || self.bench.is_some() {
             let tris: usize = self.meshes.iter().map(|m| m.mesh.triangle_count()).sum();
             let text = format!(
-                "{}\nbackend: {}\n{:.0} fps   frame {:.1} ms\ntriangles: {}\nlast kernel op: {}",
+                "{}\nbackend: {}\n{:.0} fps   frame {:.1} ms\ntriangles: {}\nlast kernel op: {}\n{}",
                 self.adapter,
                 self.backend,
                 self.fps_smooth,
                 self.frame_ms,
                 tris,
                 self.last_op_ms
-                    .map_or("-".to_string(), |v| format!("{v:.1} ms (incl. meshing)"))
+                    .map_or("-".to_string(), |v| format!("{v:.1} ms (incl. meshing)")),
+                self.gfx_debug_text()
             );
             let text = format!(
                 "{text}\nwork of the window per frame: {:.1} ms (viewport {:.1}, pointer {:.1}; the wait for the frame rate ceiling, {:.1} ms, is not counted)\nthe three dearest parts (ms): {}\nceiling: {}\nhand-over (as requested): {}\nframes drawn: {}",

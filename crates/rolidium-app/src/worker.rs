@@ -151,7 +151,17 @@ pub enum Done {
 pub struct Worker {
     tx: Sender<Work>,
     atx: Sender<Work>,
-    rx: Receiver<(Done, f32)>,
+    rx: Receiver<(Done, f32, u64)>,
+    /// The generation of the worker thread (D177): a thread that was given up after a cancel keeps running, its late answer (of an older generation) is thrown away.
+    /// 0: the autosave thread, whose answers always count.
+    gen: u64,
+    /// For a new worker thread: the queue of the jobs (the new thread takes over what waits in it) and the generation that is current.
+    wtx: Sender<(Done, f32, u64)>,
+    queue: Arc<std::sync::Mutex<Receiver<Work>>>,
+    current: Arc<std::sync::atomic::AtomicU64>,
+    ctx: eframe::egui::Context,
+    /// Answers given without the thread (the cancel of a job that was given up).
+    injected: std::collections::VecDeque<(Done, f32)>,
 }
 
 /// The entry of a body for a mesh made for the current zoom (`pixel_mm` per pixel), with at most `max_triangles` triangles.
@@ -361,6 +371,16 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
                     }
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
+            }
+            // for the GUI tests: the first command is a calculation that does not look at the cancel flag (as some of Open CASCADE do), so the window has to
+            // give it up (D177); the commands after it run normally
+            static STUCK_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if let Some(ms) = std::env::var("ROLIDIUM_TEST_STUCK_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|_| !STUCK_DONE.swap(true, std::sync::atomic::Ordering::SeqCst))
+            {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
             }
             let started = std::time::Instant::now();
             let _ = rolidium_kernel::timing::take();
@@ -682,9 +702,33 @@ fn write_3mf(
     Ok((path.to_path_buf(), made.iter().map(|m| m.triangles.len()).sum()))
 }
 
-fn worker_loop(wrx: Receiver<Work>, wtx: Sender<(Done, f32)>, ctx: eframe::egui::Context) {
+fn worker_loop(
+    wrx: Arc<std::sync::Mutex<Receiver<Work>>>,
+    wtx: Sender<(Done, f32, u64)>,
+    ctx: eframe::egui::Context,
+    gen: u64,
+    current: Arc<std::sync::atomic::AtomicU64>,
+) {
     let mut cache = MeshCache::default();
-    while let Ok(work) = wrx.recv() {
+    loop {
+        // a thread that was given up takes no more jobs: the thread after it serves the queue
+        if gen != 0 && current.load(std::sync::atomic::Ordering::SeqCst) != gen {
+            break;
+        }
+        let Ok(work) = wrx.lock().unwrap_or_else(|e| e.into_inner()).recv() else {
+            break;
+        };
+        // a job of this thread may be given up (D177): the kernel knows the thread by the generation of the job it began
+        if gen != 0 {
+            rolidium_kernel::job_begin();
+        }
+        // the answer counts for the generation that was current when the job was taken: a thread that was waiting for a job while it was given up may still
+        // take one, and that job was not given up
+        let tag = if gen == 0 {
+            0
+        } else {
+            current.load(std::sync::atomic::Ordering::SeqCst)
+        };
         let t0 = std::time::Instant::now();
         let (kind, ticket) = match &work {
             Work::MeshStats { ticket, .. } => (3, *ticket),
@@ -724,7 +768,10 @@ fn worker_loop(wrx: Receiver<Work>, wtx: Sender<(Done, f32)>, ctx: eframe::egui:
                 }
             }
         };
-        if wtx.send((done, t0.elapsed().as_secs_f32() * 1000.0)).is_err() {
+        if wtx
+            .send((done, t0.elapsed().as_secs_f32() * 1000.0, tag))
+            .is_err()
+        {
             break;
         }
         ctx.request_repaint();
@@ -734,22 +781,61 @@ fn worker_loop(wrx: Receiver<Work>, wtx: Sender<(Done, f32)>, ctx: eframe::egui:
 impl Worker {
     pub fn spawn(ctx: eframe::egui::Context) -> Self {
         let (tx, wrx) = channel::<Work>();
-        let (wtx, rx) = channel::<(Done, f32)>();
+        let wrx = Arc::new(std::sync::Mutex::new(wrx));
+        let current = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let (wtx, rx) = channel::<(Done, f32, u64)>();
         // The autosave has a thread of its own: writing the file image of a big document takes a while and must never keep
         // an operation waiting.
         let (atx, arx) = channel::<Work>();
         {
             let (wtx, ctx) = (wtx.clone(), ctx.clone());
+            let arx = Arc::new(std::sync::Mutex::new(arx));
+            let none = Arc::new(std::sync::atomic::AtomicU64::new(0));
             std::thread::Builder::new()
                 .name("rolidium-autosave".into())
-                .spawn(move || worker_loop(arx, wtx, ctx))
+                .spawn(move || worker_loop(arx, wtx, ctx, 0, none))
                 .expect("cannot start autosave thread");
         }
+        let (wtx2, ctx2, q2, c2) = (wtx.clone(), ctx.clone(), wrx.clone(), current.clone());
         std::thread::Builder::new()
             .name("rolidium-worker".into())
-            .spawn(move || worker_loop(wrx, wtx, ctx))
+            .spawn(move || worker_loop(q2, wtx2, ctx2, 1, c2))
             .expect("cannot start worker thread");
-        Worker { tx, atx, rx }
+        Worker {
+            tx,
+            atx,
+            rx,
+            gen: 1,
+            wtx,
+            queue: wrx,
+            current,
+            ctx,
+            injected: Default::default(),
+        }
+    }
+
+    /// Gives up the job that runs (D177: a cancel that the kernel did not obey within a moment): a new worker thread takes the next jobs, the old one finishes by
+    /// itself and its answer is thrown away; `answer` stands for it now (a cancel). The kernel is told first (see [`rolidium_kernel::abandon_running`]).
+    pub fn abandon(&mut self, answer: Done) {
+        rolidium_kernel::abandon_running();
+        self.gen += 1;
+        let gen = self.gen;
+        self.current.store(gen, std::sync::atomic::Ordering::SeqCst);
+        let (wtx, ctx, q, c) = (
+            self.wtx.clone(),
+            self.ctx.clone(),
+            self.queue.clone(),
+            self.current.clone(),
+        );
+        std::thread::Builder::new()
+            .name("rolidium-worker".into())
+            .spawn(move || worker_loop(q, wtx, ctx, gen, c))
+            .expect("cannot start worker thread");
+        // the old thread ends after its job (it sees that it is no longer current); the new one serves the queue
+        self.injected.push_back((answer, 0.0));
+        log(&format!(
+            "cancel: the kernel did not stop in time; the job is given up (worker generation {gen}), its result will be thrown away"
+        ));
     }
 
     pub fn send(&self, w: Work) -> bool {
@@ -759,7 +845,19 @@ impl Worker {
         }
     }
 
-    pub fn poll(&self) -> Option<(Done, f32)> {
-        self.rx.try_recv().ok()
+    pub fn poll(&mut self) -> Option<(Done, f32)> {
+        if let Some(a) = self.injected.pop_front() {
+            return Some(a);
+        }
+        loop {
+            let (done, ms, gen) = self.rx.try_recv().ok()?;
+            if gen == 0 || gen == self.gen {
+                return Some((done, ms));
+            }
+            log(&format!(
+                "a job that was given up after a cancel ended after {:.1} s; its result is thrown away",
+                ms / 1000.0
+            ));
+        }
     }
 }

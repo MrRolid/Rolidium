@@ -32,11 +32,11 @@ the client asked for, or 2025-11-25) and the revision 2026-07-28 with `server/di
 
 ## Starting it and adding it to a client
 
-    rolidium mcp --root /home/me/models [--timeout 120]
+    rolidium mcp --root /home/me/models [--timeout 30]
 
 * `--root DIR` — the only directory the server reads files from and writes files to. A path is joined to it; `..`, absolute paths
   elsewhere and symbolic links pointing out are refused. Without `--root` all file tools are refused.
-* `--timeout SECONDS` — the time limit of one operation (default 120). A slower one is cancelled (the cancellable calculation of the
+* `--timeout SECONDS` — the time limit of one operation (default 30, the same as the limit of the window in Settings; an analysis has at least 120 s). A slower one is cancelled (the cancellable calculation of the
   kernel), the model stays unchanged and the answer says so.
 
 The server holds **one document in memory** for as long as it runs; the state stays between calls. There is no network access and no
@@ -328,7 +328,7 @@ The server carries one call out at a time, in the order the calls came. The read
 
 * **A call that the client cancels while it waits** (`notifications/cancelled` with its `requestId`) is taken out of the queue and never carried out; there is no answer for it. A cancel of the call that runs asks the operation to stop: its answer is *cancelled, the model is unchanged*.
 * **`queue_status`** is answered at once: what runs, what waits, how long, and how many waiting calls were cancelled.
-* **A call that runs longer than the time limit of a call** (`--timeout`, 120 s) is told to stop at the limit, as before. When it has not stopped ten seconds later (the kernel does not look at the cancel flag everywhere; an analysis or a job of the window may simply take long), the call is answered with **the number of a job**: *'shell_body' runs longer than the time limit of a call and goes on as job 3*. `job_status` then says how far it is and gives its answer when it is done (the answer is kept until it is asked for); `job_cancel` stops it; the calls made meanwhile wait behind it. A call never runs on without the client knowing.
+* **A call that runs longer than the time limit of a call** (`--timeout`, 30 s) is told to stop at the limit, as before. The answer of a cancelled call says after how many seconds it was cancelled; a calculation of the kernel that does not stop within 1 s is given up (the calls after it do not wait for it). When it has not stopped ten seconds later (the kernel does not look at the cancel flag everywhere; an analysis or a job of the window may simply take long), the call is answered with **the number of a job**: *'shell_body' runs longer than the time limit of a call and goes on as job 3*. `job_status` then says how far it is and gives its answer when it is done (the answer is kept until it is asked for); `job_cancel` stops it; the calls made meanwhile wait behind it. A call never runs on without the client knowing.
 * **`job_status`** of a job says how far the kernel is and about how long it still needs, when the operation reports its progress: `running: 'combine_bodies' for 40 s; 35 % done, about 74 s left`. Every tool takes `background: true`.
 * **`batch`** for a series that belongs together: one call, one drawing of the view, one step of Undo, all or nothing.
 

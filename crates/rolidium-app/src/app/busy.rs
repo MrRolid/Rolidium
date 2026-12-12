@@ -13,6 +13,10 @@ pub const SHOW_AFTER: std::time::Duration = std::time::Duration::from_millis(300
 /// What the worker reports for a cancelled calculation.
 pub const CANCELLED: &str = "Cancelled";
 
+/// A cancelled calculation that has not ended after this is given up (D177): the window takes its next jobs on a new thread, the old one ends by itself and its
+/// result is thrown away. The kernel stops at its checks within milliseconds; a calculation of Open CASCADE that does not look at the flag can run for minutes.
+pub const GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_millis(1000);
+
 impl App {
     /// Bookkeeping once a frame: since when the program has been busy.
     pub(super) fn busy_tick(&mut self) {
@@ -47,7 +51,15 @@ impl App {
         self.long_work_tick();
         crate::memwatch::start();
         crate::memwatch::set_computing(!self.idle());
+        if self.cancelling
+            && self.can_cancel()
+            && self.cancel_since.is_some_and(|t| t.elapsed() >= GIVE_UP_AFTER)
+        {
+            self.give_up_job();
+        }
         if self.idle() {
+            self.cancel_since = None;
+            self.limit_waited = false;
             self.busy_since = None;
             rolidium_doc::progress::clear();
             if self.cancelling {
@@ -97,8 +109,22 @@ impl App {
             return;
         }
         self.cancelling = true;
+        self.cancel_since = Some(Instant::now());
         rolidium_kernel::request_cancel();
         self.set_status("Cancelling…", false);
+    }
+
+    /// The cancelled job did not stop in time: it is given up and its cancel is answered at once (the model stays as it was, the result of the old thread is thrown away).
+    fn give_up_job(&mut self) {
+        let answer = match self.busy {
+            Busy::Command => Done::Command(Err(CANCELLED.into())),
+            Busy::Meshes => Done::Meshes(Err(CANCELLED.into())),
+            Busy::Export => Done::Export(Err(CANCELLED.into())),
+            _ => return,
+        };
+        self.cancel_since = None;
+        self.gave_up = true;
+        self.worker.abandon(answer);
     }
 
     /// The result of a cancelled calculation arrived (or the text is something else: `false`).
@@ -111,6 +137,11 @@ impl App {
                         &[crate::memwatch::limit_mb().to_string()],
                     ),
                     true,
+                );
+            } else if std::mem::take(&mut self.gave_up) {
+                self.set_status(
+                    "Cancelled: the model is unchanged. The calculation could not be stopped at once; it ends by itself in the background and its result is thrown away",
+                    false,
                 );
             } else {
                 self.set_status("Cancelled: the model is unchanged", false);
@@ -164,6 +195,38 @@ impl App {
                     }
                 });
             });
+        // an operation that runs longer than the limit of Settings offers to be cancelled by itself (D177)
+        let limit = self.settings.op_limit_secs;
+        if limit > 0 && secs >= limit as f32 && !self.cancelling && !self.limit_waited {
+            let mut wait = false;
+            egui::Window::new(tr("A long operation"))
+                .id(egui::Id::new("op_limit_offer"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    ui.label(trf(
+                        "The operation has been running for {} s, longer than the limit of {} s (Settings). Cancel it? The model stays as it was.",
+                        &[(secs as u32).to_string(), limit.to_string()],
+                    ));
+                    ui.horizontal(|ui| {
+                        let c = ui.button(tr("Cancel the operation"));
+                        self.probe_widget("limit_cancel", c.rect);
+                        if c.clicked() {
+                            cancel = true;
+                        }
+                        let w = ui.button(tr("Wait"));
+                        self.probe_widget("limit_wait", w.rect);
+                        if w.clicked() {
+                            wait = true;
+                        }
+                    });
+                });
+            if wait {
+                self.limit_waited = true;
+            }
+        }
         if cancel {
             self.cancel_computation();
         }

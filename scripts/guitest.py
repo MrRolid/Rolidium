@@ -202,6 +202,19 @@ def focus_app_window():
         sync()
 
 
+def resize_app_window(w, h):
+    """No window manager runs in Xvfb: a maximised window is the window made as large as the screen (at its top left corner)."""
+    x11.XDefaultRootWindow.restype = ctypes.c_ulong
+    root = x11.XDefaultRootWindow(D)
+    r, p = ctypes.c_ulong(), ctypes.c_ulong()
+    kids = ctypes.POINTER(ctypes.c_ulong)()
+    n = ctypes.c_uint()
+    x11.XQueryTree(D, ctypes.c_ulong(root), ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n))
+    if n.value:
+        x11.XMoveResizeWindow(D, ctypes.c_ulong(kids[n.value - 1]), 0, 0, ctypes.c_uint(w), ctypes.c_uint(h))
+        sync(0.5)
+
+
 def probe():
     for _ in range(60):
         try:

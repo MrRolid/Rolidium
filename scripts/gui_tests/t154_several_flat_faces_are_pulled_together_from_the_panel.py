@@ -23,6 +23,9 @@ def choose_both():
     settle(0.4)
     ctrl_click(*screen(probe(), "right"))
     p = settle(0.6)
+    check(p["panel_title"] is None and "pull_arrow" not in p["widgets"], f"Select only selects (D177): no panel of a pull: {p['panel_title']}")
+    key("p")  # P takes both faces over into Pull
+    p = settle(0.6)
     check(len(p["selection"]) == 2, f"two faces are selected: {p['selection']}")
     check(p["panel_title"] == "Faces (2)", f"the panel says how many: {p['panel_title']} {p['panel']}")
     return p

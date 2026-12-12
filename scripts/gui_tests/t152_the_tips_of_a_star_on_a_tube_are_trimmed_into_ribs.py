@@ -97,6 +97,8 @@ p = wait_for(lambda q: q["extra"]["sketch_plane"] is None, "the sketch is left",
 key("s")
 settle(0.3)
 click(*screen(probe(), "r0"))
+settle(0.6)
+key("p")  # Select only selects (D177): P takes the region over into Pull
 p = settle(0.6)
 check(len(p["extra"]["regions_selected"]) == 1, f"the tip is selected: {p['extra']['regions_selected']}")
 click(*screen(p, "pull_mode_add"))

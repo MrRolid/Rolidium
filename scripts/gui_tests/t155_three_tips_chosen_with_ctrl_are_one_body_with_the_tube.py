@@ -84,6 +84,8 @@ settle(0.4)
 ctrl_click(*screen(probe(), "r1"))
 settle(0.4)
 ctrl_click(*screen(probe(), "r2"))
+settle(0.6)
+key("p")  # Select only selects (D177): P takes the three regions over into Pull
 p = settle(0.6)
 check(len(p["extra"]["regions_selected"]) == 3, f"three tips are chosen: {p['extra']['regions_selected']}")
 click(*screen(p, "pull_mode_add"))

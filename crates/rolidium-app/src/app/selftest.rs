@@ -683,14 +683,20 @@ impl App {
                     near(self.body_volume(), 36000.0 - pi * 16.0 * 30.0)
                         && self.doc.bodies()[0].features.is_empty(),
                 );
-                // flat face: panel with Move by and the distance to the opposite face, forced Cut mode
+                // flat face: in Select no pull at all (D177); in Pull the panel with Move by and the distance to the opposite face, forced Cut mode
                 self.selection = self.top_face().into_iter().collect();
+                let tool = self.tool;
+                self.tool = Tool::Select;
+                let in_select = self.panel_rows();
+                self.tool = Tool::Pull;
                 let rows = self.panel_rows();
+                self.tool = tool;
                 check(
                     &mut st,
-                    "panel offers Move by and the opposite face",
+                    "panel offers Move by and the opposite face in Pull, nothing in Select",
                     rows.iter().any(|r| r == &tr("Move by"))
-                        && rows.iter().any(|r| r == &tr("Distance to opposite face")),
+                        && rows.iter().any(|r| r == &tr("Distance to opposite face"))
+                        && in_select.is_empty(),
                 );
                 let (b, f) = self.selection[0];
                 let meta = self.entry(b).unwrap().faces[f as usize];

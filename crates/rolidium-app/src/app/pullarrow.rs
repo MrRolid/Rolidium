@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Rolid spol. s r.o.
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The arrow of a pull (D169): when a flat face or a region of a sketch is selected (tools Select and Pull), an arrow leaves the middle of it in the direction
+//! The arrow of a pull (D169): when a flat face or a region of a sketch is selected in the tool Pull (D177: Select only selects), an arrow leaves the middle of it in the direction
 //! of the pull; a drag that starts on the arrow pulls that face or region (the tool Pull is taken), also where the arrow lies over another face.
 
 use super::*;
@@ -11,7 +11,7 @@ const ARROW_PX: f32 = 80.0;
 impl App {
     /// What the arrow pulls, where it starts and its direction.
     fn pull_arrow_target(&self) -> Option<(PullKind, Vec3, Vec3)> {
-        if !matches!(self.tool, Tool::Pull | Tool::Select)
+        if self.tool != Tool::Pull
             || self.pull.is_some()
             || self.sk.is_some()
             || self.helpers_hidden()

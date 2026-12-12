@@ -236,6 +236,8 @@ pub mod ffi {
             pb: [f64; 3],
         ) -> Result<Vec<f64>>;
         fn set_cancel(on: bool);
+        fn abandon_running();
+        fn job_begin();
         fn volume_of(shape: &Shape) -> Result<f64>;
         fn shape_diag(shape: &Shape) -> Result<String>;
         fn solid_distance(a: &Shape, b: &Shape) -> Result<f64>;

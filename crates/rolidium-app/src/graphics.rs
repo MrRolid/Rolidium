@@ -91,9 +91,67 @@ pub fn wgpu_setup(step: Step) -> WgpuSetup {
     WgpuSetup::CreateNew(setup)
 }
 
-/// Writes every graphics error (validation, pipeline creation, device loss) to the log.
+/// The graphics errors of this session: the text of each kind and how many times it came (D177: a target that was not there made the same error in every
+/// frame, hundreds of lines; now the first one is written whole and the others are only counted).
+static ERRORS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// The kind of an error: its text without numbers (the same error of another frame or object is the same kind).
+fn error_kind(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_ascii_digit())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Counts an error; true when it is the first of its kind (then it is written whole).
+fn count_error(text: &str) -> bool {
+    let kind = error_kind(text);
+    let mut all = ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(e) = all.iter_mut().find(|(k, _)| *k == kind) {
+        e.1 += 1;
+        false
+    } else {
+        all.push((kind, 1));
+        true
+    }
+}
+
+/// The kinds of graphics errors that came more than once, with their counts (the first line of each), for the diagnostics and the end of the session.
+pub fn repeated_errors() -> Vec<(String, u64)> {
+    let all = ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter()
+        .filter(|(_, n)| *n > 1)
+        .map(|(k, n)| (k.chars().take(120).collect(), *n))
+        .collect()
+}
+
+/// How many graphics errors came in this session.
+pub fn error_count() -> u64 {
+    ERRORS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|(_, n)| n)
+        .sum()
+}
+
+/// Writes the counts of the errors that came again (at the end of the session).
+pub fn log_repeated_errors() {
+    for (k, n) in repeated_errors() {
+        log(&format!("graphics error came {n} times in this session: {k}"));
+    }
+}
+
+/// Writes every kind of graphics error (validation, pipeline creation, device loss) to the log once; the repeats are counted.
 pub fn install_error_logging(device: &wgpu::Device) {
-    device.on_uncaptured_error(Arc::new(|e| log(&format!("graphics error: {e}"))));
+    device.on_uncaptured_error(Arc::new(|e| {
+        let text = e.to_string();
+        if count_error(&text) {
+            log(&format!("graphics error: {text}"));
+        }
+    }));
     device.set_device_lost_callback(|reason, message| {
         log(&format!("graphics device lost ({reason:?}): {message}"))
     });
@@ -101,4 +159,35 @@ pub fn install_error_logging(device: &wgpu::Device) {
 
 pub fn is_software_adapter(info: &wgpu::AdapterInfo) -> bool {
     is_software(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_error_of_every_frame_is_written_once_and_counted() {
+        let one = "Validation Error\n\nCaused by:\n  In a CommandEncoder, label = 'encoder'\n    In a pass parameter\n      TextureView with '' label is invalid";
+        let kind = error_kind(one);
+        let before = ERRORS
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|e| e.1)
+            .unwrap_or(0);
+        let first = count_error(one);
+        assert_eq!(first, before == 0);
+        for _ in 0..299 {
+            assert!(!count_error(one), "a repeat is only counted");
+        }
+        // the same error with another number in it is the same kind
+        assert!(!count_error(
+            &one.replace("label = 'encoder'", "label = 'encoder7'")
+        ));
+        assert!(repeated_errors().iter().any(|(_, n)| *n >= 300));
+        assert!(count_error(
+            "Out of Memory: a kind of its own that came for the first time in this test"
+        ));
+    }
 }

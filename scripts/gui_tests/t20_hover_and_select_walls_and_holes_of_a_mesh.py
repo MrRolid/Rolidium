@@ -20,6 +20,9 @@ time.sleep(0.8)
 h = probe()["hover"]
 check(h and h["kind"] == "Plane" and close(h["normal"][2], 1.0, 0.01), f"the top wall is under the pointer: {h}")
 shot("01-hover-wall")
+# the thickness of a wall is a pull to a size: it is offered in Pull (D177: Select only selects)
+key("p")
+settle(0.3)
 click(*screen(p, "top"))
 p = settle(0.5)
 f = p["face"]

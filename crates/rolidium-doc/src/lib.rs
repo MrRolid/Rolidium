@@ -231,6 +231,42 @@ pub(crate) fn cut_body(
     }
 }
 
+/// Cuts `tool` out of every visible body it goes through, except `skip` (D177: a cut from a sketch is no longer limited to the body the sketch was drawn on, so a region
+/// cut through two bodies one above the other takes from both). Only the bodies that were there are cut (the parts of a split are put at the end). `cut` gets every body
+/// that lost material; the first of them is returned.
+pub(crate) fn cut_visible_bodies(
+    st: &mut State,
+    tool: &Solid,
+    skip: Option<BodyId>,
+    next: &mut u64,
+    split: &mut Vec<(BodyId, Vec<BodyId>)>,
+    cut: &mut Vec<BodyId>,
+) -> Result<Option<BodyId>, DocError> {
+    let mut first_id = None;
+    let tool_volume = tool.volume()?;
+    let count = st.bodies.len();
+    for i in 0..count {
+        let b = &st.bodies[i];
+        if !b.visible
+            || Some(b.id) == skip
+            || !b.solid.may_be_within(tool, 1e-6)
+            || !b.solid.distance_to(tool).is_ok_and(|d| d < 1e-6)
+        {
+            continue;
+        }
+        let id = b.id;
+        match cut_body(st, i, tool, tool_volume, next)? {
+            CutOutcome::Nothing => continue, // only touches: nothing removed
+            CutOutcome::Cut => {}
+            CutOutcome::Split(made) => split.push((id, made)),
+        }
+        log_tool(id, tool, BooleanOp::Cut);
+        cut.push(id);
+        first_id.get_or_insert(id);
+    }
+    Ok(first_id)
+}
+
 /// The text of the status line for a cut that divided a body into `parts` parts.
 pub fn split_text(name: &str, parts: usize) -> String {
     format!("The cut divided {name} into {parts} separate bodies")
@@ -1051,6 +1087,8 @@ pub struct Computed {
     pub notice: Option<String>,
     /// A cut that divided a body (D174): the body that kept the largest part (its id, name, links and loads) and the new bodies of the other parts.
     pub split: Vec<(BodyId, Vec<BodyId>)>,
+    /// The bodies a cut took material from, in the order they were cut (D177: a cut from a sketch goes through every visible body in its way; the status line names them).
+    pub cut_from: Vec<BodyId>,
     base_revision: u64,
 }
 
@@ -1590,32 +1628,17 @@ impl Job {
     /// Cuts `tool` out of every body and mesh it overlaps. Returns the first body that was changed and how many holes of meshes were patched; `None`
     /// when nothing was removed (the volume only touches or lies apart).
     ///
-    /// A body that the cut divides falls into separate bodies (D174, see [`split_body`]); `split` gets each of them.
+    /// A body that the cut divides falls into separate bodies (D174, see [`split_body`]); `split` gets each of them. Hidden bodies are not cut (D177);
+    /// `cut` gets every body that lost material.
     fn cut_from_all(
         &self,
         st: &mut State,
         tool: &Solid,
         split: &mut Vec<(BodyId, Vec<BodyId>)>,
+        cut: &mut Vec<BodyId>,
     ) -> Result<Option<(BodyId, usize)>, DocError> {
-        let mut first_id = None;
-        let tool_volume = tool.volume()?;
         let mut next = self.next_id;
-        // the parts that a cut makes are put at the end of the list: only the bodies that were there are cut
-        let count = st.bodies.len();
-        for i in 0..count {
-            let b = &st.bodies[i];
-            if !b.solid.may_be_within(tool, 1e-6) || !b.solid.distance_to(tool).is_ok_and(|d| d < 1e-6) {
-                continue;
-            }
-            let id = b.id;
-            match cut_body(st, i, tool, tool_volume, &mut next)? {
-                CutOutcome::Nothing => continue, // only touches: nothing removed
-                CutOutcome::Cut => {}
-                CutOutcome::Split(made) => split.push((id, made)),
-            }
-            log_tool(id, tool, BooleanOp::Cut);
-            first_id.get_or_insert(id);
-        }
+        let mut first_id = cut_visible_bodies(st, tool, None, &mut next, split, cut)?;
         let mut filled = 0;
         if let Some((mid, n)) = self.pull_on_meshes(st, tool, true, None)? {
             first_id.get_or_insert(mid);
@@ -1671,6 +1694,7 @@ impl Job {
         let mut first: Option<BodyId> = None;
         let mut notices: Vec<String> = Vec::new();
         let mut splits: Vec<(BodyId, Vec<BodyId>)> = Vec::new();
+        let mut cut_from: Vec<BodyId> = Vec::new();
         for k in 0..keys.len() {
             let command = match &keys[k] {
                 Key::Face(b, f) => Command::PullFace {
@@ -1743,6 +1767,11 @@ impl Job {
                 }
             }
             splits.extend(c.split.iter().cloned());
+            for b in &c.cut_from {
+                if !cut_from.contains(b) {
+                    cut_from.push(*b);
+                }
+            }
             // the faces that are still to be pulled keep their place in the body that was changed
             if let Some((b, h)) = &c.history {
                 for later in keys.iter_mut().skip(k + 1) {
@@ -1761,6 +1790,7 @@ impl Job {
         let mut c = self.done(cur, "Pull");
         c.touched_body = first;
         c.split = splits;
+        c.cut_from = cut_from;
         c.notice = if notices.is_empty() {
             None
         } else {
@@ -1845,6 +1875,7 @@ impl Job {
             touched_body: None,
             notice: None,
             split: Vec::new(),
+            cut_from: Vec::new(),
             base_revision: self.base_revision,
         }
     }
@@ -2670,10 +2701,11 @@ impl Job {
                 let mut c;
                 let mut notice = None;
                 let mut split: Vec<(BodyId, Vec<BodyId>)> = Vec::new();
+                let mut cut_from: Vec<BodyId> = Vec::new();
                 // a sketch on a plane (not on a body) pulled inwards in Auto cuts a pocket where it overlaps a body or a mesh; where it overlaps
                 // nothing it is a body of its own as before
                 let mut pre_cut = if target.is_none() && *mode == PullMode::Auto && *distance < 0.0 && !fill {
-                    self.cut_from_all(&mut st, &tool, &mut split)?
+                    self.cut_from_all(&mut st, &tool, &mut split, &mut cut_from)?
                 } else {
                     None
                 };
@@ -2702,7 +2734,7 @@ impl Job {
                     }
                     None if *mode == PullMode::Cut => {
                         // cutting: the volume is taken out of every body it overlaps (holes and pockets from a sketch on a plane)
-                        let mut found = self.cut_from_all(&mut st, &tool, &mut split)?;
+                        let mut found = self.cut_from_all(&mut st, &tool, &mut split, &mut cut_from)?;
                         let mut turned = false;
                         if found.is_none() {
                             // a sketch on a plane of no body: the pull went away from what it should cut, so the other way is tried (the depth is the same)
@@ -2713,7 +2745,7 @@ impl Job {
                                 plane.x_dir,
                                 -*distance,
                             )?;
-                            found = self.cut_from_all(&mut st, &back, &mut split)?;
+                            found = self.cut_from_all(&mut st, &back, &mut split, &mut cut_from)?;
                             turned = found.is_some();
                         }
                         let Some((first, n)) = found else {
@@ -2820,18 +2852,12 @@ impl Job {
                         // Cut removes; Auto removes only what the volume really takes out of the body, and where it takes nothing (a tip beside the body pulled
                         // down along it) it adds, as a pull the other way does (D174)
                         let mut cut_done = false;
+                        let mut first_cut = None;
                         if op == BooleanOp::Cut {
                             let tool_volume = tool.volume()?;
                             let mut next = self.next_id;
                             match cut_body(&mut st, bpos, &tool, tool_volume, &mut next)? {
-                                CutOutcome::Nothing if *mode == PullMode::Auto => {}
-                                CutOutcome::Nothing => {
-                                    return Err(KernelError::Invalid(
-                                        "There is nothing to remove here: the region does not overlap the body"
-                                            .into(),
-                                    )
-                                    .into());
-                                }
+                                CutOutcome::Nothing => {}
                                 CutOutcome::Cut => {
                                     log_tool(bid, &tool, BooleanOp::Cut);
                                     cut_done = true;
@@ -2842,9 +2868,35 @@ impl Job {
                                     cut_done = true;
                                 }
                             }
+                            if cut_done {
+                                cut_from.push(bid);
+                                first_cut = Some(bid);
+                            }
+                            // Remove takes from every visible body the volume goes through, not only from the body the sketch was drawn on (D177: a circle on
+                            // the top of one tube cut through a second tube below it left the second whole). Auto removes from the others only when it removes
+                            // at all (where it takes nothing it adds, D174).
+                            if *mode == PullMode::Cut || cut_done {
+                                let others = cut_visible_bodies(
+                                    &mut st,
+                                    &tool,
+                                    Some(bid),
+                                    &mut next,
+                                    &mut split,
+                                    &mut cut_from,
+                                )?;
+                                first_cut = first_cut.or(others);
+                                cut_done |= others.is_some();
+                            }
+                            if !cut_done && *mode != PullMode::Auto {
+                                return Err(KernelError::Invalid(
+                                    "There is nothing to remove here: the region does not overlap the body"
+                                        .into(),
+                                )
+                                .into());
+                            }
                         }
                         if cut_done {
-                            c = (bid, None);
+                            c = (first_cut.unwrap_or(bid), None);
                         } else {
                             // the one place where Add joins (D172)
                             let a = join::add_to_bodies(&mut st, &[bid], tool, "Extrusion", self.next_id)?;
@@ -2884,6 +2936,7 @@ impl Job {
                     None
                 };
                 out.split = split;
+                out.cut_from = cut_from;
                 Ok(out)
             }
             Command::FilletEdges {

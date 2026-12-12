@@ -6,7 +6,7 @@
     "text": "Click a face, an edge, a sketch shape or a sketch region to select it. Ctrl+click adds to the selection. The object under the cursor is highlighted.",
     "tips": [
       "Click empty space to clear the selection.",
-      "A small panel appears next to the selection: sizes of holes, pins, rounds and sketch shapes, and Move by for flat faces.",
+      "A small panel appears next to the selection: sizes of holes, pins, rounds and sketch shapes. Pull (P) takes the selection over and pulls it.",
       "A shape of several pieces (an ellipse, a wing profile, an offset outline) is selected, moved, copied and deleted as one shape. Drag a selected shape to move it (several selected shapes move together); it snaps to the grid and to the points of other shapes. The arrow keys move the selection by one grid step; M opens dX, dY and an angle about a point.",
       "Ctrl+C, Ctrl+V and Ctrl+D copy, paste and duplicate the selected shapes; the pasted shapes are selected and can be dragged at once. A sketch chosen in the tree is copied whole and pasted onto a marked flat face or onto the plane of another sketch. The clipboard is one for bodies and shapes: the last thing copied is pasted.",
       "Ctrl+Insert copies and Shift+Insert pastes wherever Ctrl+C and Ctrl+V do: bodies, sketch shapes and text fields."
