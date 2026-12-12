@@ -29,6 +29,7 @@ mod analysis_ui;
 mod analysis_view;
 mod axislabels;
 mod bench;
+mod bgask;
 mod bodydims;
 mod boxselect;
 mod busy;
@@ -95,6 +96,26 @@ use panel::DimPanel;
 use pick::Obj;
 use selftest::SelfTest;
 use snap::{Candidate, SnapTarget, UpTo};
+
+/// The keys held when the primary button was let go in this frame (a click), else the keys held now. In a long frame the release of the button and the release of Ctrl
+/// come in one batch, and the state at the end of the frame already says that Ctrl is up: a Ctrl + click then counted as a plain click.
+fn click_modifiers(ui: &egui::Ui) -> egui::Modifiers {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                    ..
+                } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or(i.modifiers)
+    })
+}
 
 /// A signed distance for display, e.g. `+5` or `-2.5`.
 fn fmt_signed(v: f64) -> String {
@@ -656,6 +677,8 @@ pub struct App {
     file_path: Option<PathBuf>,
     file_dialog: Option<crate::filedialog::FileDialog>,
     egui_ctx: egui::Context,
+    /// The questions to the kernel that run on threads of their own while the window draws (see `bgask`).
+    bg_asked: bgask::Asked,
     confirm: Option<Pending>,
     after_save: Option<Pending>,
     allow_close: bool,
@@ -975,6 +998,7 @@ impl App {
             file_path: None,
             file_dialog: None,
             egui_ctx: cc.egui_ctx.clone(),
+            bg_asked: Default::default(),
             confirm: None,
             after_save: None,
             allow_close: false,
@@ -2114,7 +2138,7 @@ impl App {
                 };
                 if meta.kind != FaceKind::Plane {
                     // a round face: a hole or a pin changes its diameter, a round its size
-                    let Some(r) = self.round_pull_info(body, face) else {
+                    let Some(r) = self.round_pull_info_now(body, face) else {
                         self.set_status(
                             "Pull works on flat faces, on whole holes and pins and on rounds",
                             true,
@@ -2203,7 +2227,7 @@ impl App {
 
     /// The faces (flat ones) and sketch regions that are selected together with `kind`, when `kind` is one of them and there are several: they are pulled all at once.
     fn pull_group_of(&self, kind: PullKind) -> Vec<PullItem> {
-        let items = self.pull_selected_items();
+        let items = self.pull_selected_items_with(true);
         let me = match kind {
             PullKind::Face { body, face } => PullItem::Face {
                 body,
@@ -2223,15 +2247,28 @@ impl App {
         }
     }
 
-    /// The faces that can be pulled (flat ones and round ones) and the sketch regions that are selected now.
+    /// The faces that can be pulled (flat ones and round ones) and the sketch regions that are selected now. For the drawing of a frame: whether a round face is a whole
+    /// pin or hole is asked in the background, and the face is left out until the answer is known (no call of the kernel in a frame).
     pub(super) fn pull_selected_items(&self) -> Vec<PullItem> {
+        self.pull_selected_items_with(false)
+    }
+
+    /// The same for an action (a pull starts): the answer is waited for.
+    fn pull_selected_items_with(&self, wait: bool) -> Vec<PullItem> {
         let mut items: Vec<PullItem> = Vec::new();
         for &(b, f) in &self.selection {
             let planar = self
                 .entry(b)
                 .and_then(|m| m.faces.get(f as usize))
                 .is_some_and(|m| m.kind == FaceKind::Plane);
-            if planar || self.round_pull_info(b, f).is_some() {
+            if planar
+                || (if wait {
+                    self.round_pull_info_now(b, f)
+                } else {
+                    self.round_pull_info(b, f)
+                })
+                .is_some()
+            {
                 items.push(PullItem::Face {
                     body: b,
                     face: FaceId(f),
@@ -2515,7 +2552,7 @@ impl App {
                     normal: m.normal.as_vec3().normalize(),
                 });
             let item = flat.or_else(|| {
-                self.round_pull_info(b, f)?;
+                self.round_pull_info_now(b, f)?;
                 let (point, normal) = self.round_pull_grab(b, f)?;
                 Some(UpToItem {
                     kind: PullKind::Face { body: b, face: f },
@@ -6790,7 +6827,8 @@ impl eframe::App for App {
                                             });
                                         self.tree_scroll_y = scroll_out.state.clamped_offset().y;
                                         if let Some(id) = clicked {
-                                            let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+                                            let m = click_modifiers(ui);
+                                            let add = m.command || m.shift;
                                             if self.tool == Tool::Move && add {
                                                 self.move_toggle(id);
                                             } else if add {

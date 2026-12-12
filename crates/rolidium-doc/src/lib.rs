@@ -221,6 +221,12 @@ pub(crate) fn cut_body(
             *next += made.len() as u64;
             Ok(CutOutcome::Split(made))
         }
+        // the cut covers the whole body (`Solid::boolean` says so only then): the body is named, as a cut through several bodies may meet it only on its way (D176)
+        Err(KernelError::InvalidBecause(m)) if m == rolidium_kernel::NOTHING_LEFT => Err(KernelError::Invalid(format!(
+            "Nothing would be left of the body '{}': the cut takes all of it, so the operation was not applied",
+            st.bodies[pos].name
+        ))
+        .into()),
         Err(e) => Err(e.into()),
     }
 }
@@ -1764,6 +1770,25 @@ impl Job {
     }
 }
 
+/// Whether an error says that a calculation in the kernel failed (not a refusal of what was asked: nothing to remove, the body would vanish, a cancel): the errors that get
+/// the advice for bodies with faces made along a helix (D176). The texts are those of `explain_combine` and `Solid::join` for a result that cannot be trusted.
+fn calculation_failed(e: &KernelError) -> bool {
+    match e {
+        KernelError::Native(_) | KernelError::InvalidResult => true,
+        KernelError::InvalidBecause(m) => *m != rolidium_kernel::NOTHING_LEFT,
+        KernelError::Invalid(m) => [
+            "failed in the kernel",
+            "the result of the operation is not reliable",
+            "did not give a closed solid",
+            "which is not the two bodies together",
+            "did not change the solid as expected",
+        ]
+        .iter()
+        .any(|t| m.contains(t)),
+        _ => false,
+    }
+}
+
 impl Job {
     /// Runs the command. Native panics are converted into an error.
     pub fn run(self) -> Result<Computed, DocError> {
@@ -1773,8 +1798,14 @@ impl Job {
             let end = t.char_indices().nth(400).map(|(i, _)| i).unwrap_or(t.len());
             t[..end].to_string()
         });
+        let _ = rolidium_kernel::take_helix_failure();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.compute()));
+        let helix = rolidium_kernel::take_helix_failure();
         match r {
+            // a calculation failed on a body with faces made along a helix (a thread, a spring: D176): the reason is said with the advice
+            Ok(Err(DocError::Kernel(e))) if helix && calculation_failed(&e) => Err(DocError::Kernel(
+                KernelError::Invalid(rolidium_kernel::HELIX_ADVICE.replacen("{}", &e.to_string(), 1)),
+            )),
             Ok(r) => r,
             Err(p) => {
                 let msg = p

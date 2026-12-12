@@ -99,6 +99,24 @@ use occt::ffi as native;
 /// Errors from kernel operations. The `Display` text is meant to be shown to users.
 /// The messages of an invalid result whose fault is known.
 pub const NOTHING_LEFT: &str = "The operation would leave nothing of the body, so it was not applied";
+/// A merge or a cut whose calculation gave no body at all although the body is not covered whole by the other one: a failure of the kernel, not an empty result.
+pub const KERNEL_GAVE_NOTHING: &str =
+    "The calculation in the kernel failed: it gave no body although the bodies do not cover each other whole, so the operation was not applied";
+/// The advice put after the reason when a calculation failed on a body with faces made along a helix (`take_helix_failure`); `{}` is the reason.
+pub const HELIX_ADVICE: &str = "{} A body here has faces made along a helix (a thread or a spring), where the calculation in the kernel fails easily: make the thread as the last operation, or change a size a little so that faces do not lie on each other.";
+
+thread_local! {
+    static HELIX_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a boolean of this thread failed since the last call with a body that has faces made along a helix (`Solid::has_helix_faces`); the flag is cleared.
+pub fn take_helix_failure() -> bool {
+    HELIX_FAILURE.with(|f| f.replace(false))
+}
+
+pub(crate) fn note_helix_failure() {
+    HELIX_FAILURE.with(|f| f.set(true));
+}
 pub const NOT_CLOSED: &str = "The operation produced a body whose surface is not closed (a face is missing or does not meet its neighbour), so it was not applied";
 pub const CUTS_ITSELF: &str = "The operation produced a body with a face that cuts through itself (the shape folds over itself here: a smaller distance or radius may work), so it was not applied";
 pub const TURNED: &str = "The operation produced a body that is turned inside out at a face (the shape passes through itself here: a smaller distance may work), so it was not applied";
@@ -385,7 +403,26 @@ pub struct Solid {
     counts: std::sync::Arc<std::sync::OnceLock<(usize, usize)>>,
     /// The solid is another one moved as a whole (`Solid::moved`): which one and how. The display of the moved solid is the display of the other one, moved (nothing is meshed again).
     moved_from: Option<std::sync::Arc<MovedFrom>>,
+    /// The answers to the questions that the window asks in every frame (is a face a whole hole or pin, is a point inside, the outline of a face): asked once, then only read. On a
+    /// body of many freeform faces (a thread along a helix) one answer takes a tenth of a second, and the window asked it in every frame.
+    answers: std::sync::Arc<Answers>,
 }
+
+/// See `Solid::answers`.
+#[derive(Default)]
+struct Answers {
+    cylinders: std::sync::Mutex<std::collections::HashMap<u32, Option<CylinderInfo>>>,
+    inside: std::sync::Mutex<std::collections::HashMap<[u64; 3], bool>>,
+    outside: std::sync::Mutex<std::collections::HashMap<[u64; 3], bool>>,
+    outlines: std::sync::Mutex<std::collections::HashMap<(u32, u64), Outline>>,
+    helix: std::sync::OnceLock<bool>,
+}
+
+/// The most points kept by `Answers::inside` (a point asked by the window is asked again in the next frame; the points of a calculation are not).
+/// The outline of a face: its loops of points.
+type Outline = Vec<Vec<Vec3>>;
+
+const INSIDE_KEPT: usize = 4096;
 
 /// The solid that a moved solid was made of (its identity, see `Solid::shape_id`), and the movement: a turn by `angle` about `axis` through `pivot`, then the shift `translation`.
 #[derive(Debug, Clone, Copy)]
@@ -424,6 +461,107 @@ impl std::fmt::Debug for Solid {
     }
 }
 
+/// Whether a part of the polyline is a piece of a helix round one of the main axes through `centre` (see `Solid::has_helix_faces`): it turns at least 0.8 of half a turn
+/// (a thread made in the program is cut into faces of half a turn) one way round the axis, at nearly the same distance from it (5 %), while it moves one way along the
+/// axis by more than a hundredth of that distance and evenly with the turn (a tenth), in steps of at most an eighth of a turn and at least six points. A circle turns without
+/// moving along, a straight sweep moves without turning, a straight edge that passes near the axis jumps.
+fn winds_along_an_axis(pts: &[Vec3], centre: DVec3) -> bool {
+    if pts.len() < 4 {
+        return false;
+    }
+    let need = 0.8 * std::f64::consts::PI;
+    for axis in [DVec3::X, DVec3::Y, DVec3::Z] {
+        let (u, v) = axis.any_orthonormal_pair();
+        // the run that goes on: its turn, its sign, where it started along the axis, the way it moves along, the nearest and the farthest distance from the axis
+        struct Run {
+            turn: f64,
+            sign: f64,
+            h0: f64,
+            way: f64,
+            rmin: f64,
+            rmax: f64,
+            /// the turn so far and the place along the axis at every point (a helix rises evenly with the turn)
+            path: Vec<(f64, f64)>,
+        }
+        let mut run: Option<Run> = None;
+        let mut prev: Option<(f64, f64, f64)> = None; // angle, along, distance
+        for p in pts {
+            let d = p.as_dvec3() - centre;
+            let (x, y) = (d.dot(u), d.dot(v));
+            let rho = (x * x + y * y).sqrt();
+            if rho < 1e-6 {
+                prev = None;
+                run = None;
+                continue;
+            }
+            let (a, h) = (y.atan2(x), d.dot(axis));
+            if let Some((pa, ph, pr)) = prev {
+                let mut da = a - pa;
+                while da > std::f64::consts::PI {
+                    da -= std::f64::consts::TAU;
+                }
+                while da < -std::f64::consts::PI {
+                    da += std::f64::consts::TAU;
+                }
+                let dh = h - ph;
+                // a step of more than an eighth of a turn is no piece of a curve that winds (a straight edge that passes near the axis jumps by half a turn)
+                if da.abs() > std::f64::consts::FRAC_PI_4 {
+                    run = None;
+                    prev = Some((a, h, rho));
+                    continue;
+                }
+                let same = run.as_ref().is_some_and(|r| {
+                    da.abs() > 1e-9
+                        && da.signum() == r.sign
+                        && (dh.abs() < 1e-9 || r.way == 0.0 || dh.signum() == r.way)
+                });
+                if same {
+                    if let Some(r) = run.as_mut() {
+                        r.turn += da.abs();
+                        if r.way == 0.0 && dh.abs() >= 1e-9 {
+                            r.way = dh.signum();
+                        }
+                        r.rmin = r.rmin.min(rho);
+                        r.rmax = r.rmax.max(rho);
+                        r.path.push((r.turn, h));
+                    }
+                } else if da.abs() > 1e-9 {
+                    run = Some(Run {
+                        turn: da.abs(),
+                        sign: da.signum(),
+                        h0: ph,
+                        way: if dh.abs() < 1e-9 { 0.0 } else { dh.signum() },
+                        rmin: pr.min(rho),
+                        rmax: pr.max(rho),
+                        path: vec![(0.0, ph), (da.abs(), h)],
+                    });
+                } else {
+                    run = None;
+                }
+                if let Some(r) = &run {
+                    let rise = h - r.h0;
+                    if r.turn >= need
+                        && r.path.len() >= 6
+                        && r.rmax - r.rmin <= 0.05 * r.rmax
+                        && rise.abs() > 0.01 * r.rmax
+                    {
+                        // evenly: no point lies off the straight line from the start to here (in the turn and the rise) by more than a tenth of the rise
+                        let even = r
+                            .path
+                            .iter()
+                            .all(|(t, hh)| (hh - (r.h0 + rise * t / r.turn)).abs() <= 0.1 * rise.abs());
+                        if even {
+                            return true;
+                        }
+                    }
+                }
+            }
+            prev = Some((a, h, rho));
+        }
+    }
+    false
+}
+
 fn v3(a: [f64; 3]) -> DVec3 {
     DVec3::new(a[0], a[1], a[2])
 }
@@ -441,6 +579,7 @@ impl Solid {
             props: Default::default(),
             counts: Default::default(),
             moved_from: None,
+            answers: Default::default(),
         }
     }
     pub(crate) fn raw(&self) -> &native::Shape {
@@ -499,6 +638,30 @@ impl Solid {
         Ok(i)
     }
 
+    /// What `cylinder_info` says of the face, if that is known already (no call of the kernel): a face known not to be a cylinder is no hole or pin.
+    pub fn cylinder_info_known(&self, face: FaceId) -> Option<Option<CylinderInfo>> {
+        let kind = self
+            .face_infos
+            .get()
+            .and_then(|s| s.get(face.0 as usize))
+            .and_then(|s| s.get())
+            .map(|i| i.kind);
+        if kind.is_some_and(|k| k != FaceKind::Cylinder) {
+            return Some(None);
+        }
+        self.answers
+            .cylinders
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&face.0).copied())
+    }
+
+    pub(crate) fn keep_cylinder_info(&self, face: FaceId, c: Option<CylinderInfo>) {
+        if let Ok(mut m) = self.answers.cylinders.lock() {
+            m.insert(face.0, c);
+        }
+    }
+
     fn face_info_now(&self, face: FaceId) -> Result<FaceInfo> {
         let i = native::face_info(&self.shape, face.0)?;
         Ok(FaceInfo {
@@ -541,8 +704,53 @@ impl Solid {
             .collect())
     }
 
-    /// Boundary polylines of a face (for preview drawing), as lists of points.
+    /// Boundary polylines of a face (for preview drawing), as lists of points. Worked out once for a face and a deflection (`Solid::answers`).
     pub fn face_outline(&self, face: FaceId, deflection: f64) -> Result<Vec<Vec<Vec3>>> {
+        let key = (face.0, deflection.to_bits());
+        if let Some(o) = self
+            .answers
+            .outlines
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&key).cloned())
+        {
+            return Ok(o);
+        }
+        let out = self.face_outline_now(face, deflection)?;
+        if let Ok(mut m) = self.answers.outlines.lock() {
+            m.insert(key, out.clone());
+        }
+        Ok(out)
+    }
+
+    /// Whether the solid has faces made along a helix (a thread or a spring), found from its shape (a file keeps no record of it): a piece of the outline of a freeform face
+    /// that winds round an axis while it moves along it (`winds_along_an_axis`). The axes are the main axes through the middle of the box of the solid, where a thread made in
+    /// the program lies. Worked out once (only when a calculation failed: it reads the outline of every freeform face).
+    pub fn has_helix_faces(&self) -> bool {
+        *self.answers.helix.get_or_init(|| {
+            let Ok((lo, hi)) = self.bounding_box() else {
+                return false;
+            };
+            let centre = (lo + hi) * 0.5;
+            self.faces().any(|f| {
+                self.face_info(f).is_ok_and(|i| i.kind == FaceKind::Other)
+                    && self
+                        .face_outline(f, 0.05)
+                        .is_ok_and(|loops| loops.iter().any(|l| winds_along_an_axis(l, centre)))
+            })
+        })
+    }
+
+    /// The outline of a face if it was worked out already (no call of the kernel).
+    pub fn face_outline_known(&self, face: FaceId, deflection: f64) -> Option<Vec<Vec<Vec3>>> {
+        self.answers
+            .outlines
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&(face.0, deflection.to_bits())).cloned())
+    }
+
+    fn face_outline_now(&self, face: FaceId, deflection: f64) -> Result<Vec<Vec<Vec3>>> {
         let mut pts = Vec::new();
         let mut offs = Vec::new();
         native::face_outline(&self.shape, face.0, deflection, &mut pts, &mut offs)?;
@@ -779,14 +987,48 @@ impl Solid {
         Ok(v)
     }
 
-    /// True if the point lies inside the solid.
+    /// True if the point lies inside the solid. The answer for the same point is kept (`Solid::answers`).
     pub fn contains_point(&self, p: DVec3) -> Result<bool> {
-        Ok(native::point_in_solid(&self.shape, p.to_array()))
+        let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        if let Some(v) = self.answers.inside.lock().ok().and_then(|m| m.get(&key).copied()) {
+            return Ok(v);
+        }
+        let v = native::point_in_solid(&self.shape, p.to_array());
+        if let Ok(mut m) = self.answers.inside.lock() {
+            if m.len() >= INSIDE_KEPT {
+                m.clear();
+            }
+            m.insert(key, v);
+        }
+        Ok(v)
     }
 
-    /// True if the point lies outside the solid (a point on its surface is neither inside nor outside).
+    /// Whether the point lies inside, if that was asked already (no call of the kernel).
+    pub fn contains_point_known(&self, p: DVec3) -> Option<bool> {
+        let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        self.answers.inside.lock().ok().and_then(|m| m.get(&key).copied())
+    }
+
+    /// True if the point lies outside the solid (a point on its surface is neither inside nor outside). The answer for the same point is kept (`Solid::answers`).
     pub fn point_is_outside(&self, p: DVec3) -> bool {
-        native::point_outside(&self.shape, p.to_array())
+        let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        if let Some(v) = self
+            .answers
+            .outside
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&key).copied())
+        {
+            return v;
+        }
+        let v = native::point_outside(&self.shape, p.to_array());
+        if let Ok(mut m) = self.answers.outside.lock() {
+            if m.len() >= INSIDE_KEPT {
+                m.clear();
+            }
+            m.insert(key, v);
+        }
+        v
     }
 
     /// Up to `most` corners of the solid, spread over it (the ends of its edges, as the kernel has them).

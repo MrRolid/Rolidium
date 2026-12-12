@@ -3285,8 +3285,9 @@ double solid_distance(const Shape& a, const Shape& b) {
     });
 }
 
-// What two solids share where they touch (D172), measured: [the distance of the solids, the gap of the faces that lie on each other (the largest distance from the other solid of the points
-// of a face that lie within `within` of it; -1 when no face of the one lies on a face of the other), the same for the edges (-1 when no edge lies on the other)]. The points are taken inside every
+// What two solids share where they touch (D172), measured: [the distance of the solids, the gap of the faces that lie on each other (for one face the largest distance from the other solid
+// of its points that lie within `within` of it, and over all such faces the SMALLEST of these; -1 when no face of the one lies on a face of the other), the same for the edges (-1 when no
+// edge lies on the other)]. The points are taken inside every
 // face (a grid that is not symmetric, so that it does not fall on a line of the face where an edge of the other could lie) and inside every edge, of both solids, and measured against the
 // faces of the other one; a face counts when at least two of its points lie within `within`.
 rust::Vec<double> contact_of(const Shape& a, const Shape& b, double within) {

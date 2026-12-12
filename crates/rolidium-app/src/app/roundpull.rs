@@ -35,10 +35,26 @@ impl RoundPull {
 
 impl App {
     /// The round face of a body that a pull can change: a whole hole or pin, or a round (also one recognised from a converted mesh).
+    /// Asked in every frame by the panels: what the kernel says of the face is worked out on a thread of its own when it is not known yet (`bgask`), and until then the face is
+    /// not taken for round.
     pub(super) fn round_pull_info(&self, body: BodyId, face: u32) -> Option<RoundPull> {
+        self.round_pull_info_with(body, face, false)
+    }
+
+    /// `round_pull_info` that waits for the kernel (a pull that starts now).
+    pub(super) fn round_pull_info_now(&self, body: BodyId, face: u32) -> Option<RoundPull> {
+        self.round_pull_info_with(body, face, true)
+    }
+
+    fn round_pull_info_with(&self, body: BodyId, face: u32, wait: bool) -> Option<RoundPull> {
         if let Some(b) = self.doc.body(body) {
             let s = &b.solid;
-            if let Ok(Some(c)) = s.cylinder_info(FaceId(face)) {
+            let cyl = if wait {
+                s.cylinder_info(FaceId(face)).ok().flatten()
+            } else {
+                self.cylinder_info_soon(s, FaceId(face))?
+            };
+            if let Some(c) = cyl {
                 return Some(RoundPull {
                     r0: c.radius,
                     hole: c.is_hole,

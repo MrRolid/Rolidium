@@ -826,6 +826,9 @@ pub(crate) mod coverage {
         "The path between the profiles turns too sharply for their size: its smallest radius is {} mm and the profiles reach {} mm from their middles, so the wall would cut through itself. Make the tangents (the straight runs along the axes) shorter or longer, or move the profiles further apart",
         "Nothing of the body would be left at this diameter",
         "The operation would leave nothing of the body, so it was not applied",
+        "The calculation in the kernel failed: it gave no body although the bodies do not cover each other whole, so the operation was not applied",
+        "Nothing would be left of the body '{}': the cut takes all of it, so the operation was not applied",
+        "{} A body here has faces made along a helix (a thread or a spring), where the calculation in the kernel fails easily: make the thread as the last operation, or change a size a little so that faces do not lie on each other.",
         "The operation produced a body whose surface is not closed (a face is missing or does not meet its neighbour), so it was not applied",
         "The operation produced a body with a face that cuts through itself (the shape folds over itself here: a smaller distance or radius may work), so it was not applied",
         "The operation produced a body that is turned inside out at a face (the shape passes through itself here: a smaller distance may work), so it was not applied",
@@ -1279,6 +1282,8 @@ pub(crate) mod coverage {
             ("{} triangles are not possible: the sharp edges and the borders of holes cannot be removed (or the surface would fold over); the smallest possible is {}", vec!["500", "1 200"]),
             ("no way worked within {} s; the last one said: {}", vec!["45", "solid_from_polygons: the flat faces do not close (3 edges belong to one face only; the part has details as small as the accuracy)"]),
             ("Deviation from the original: largest {} mm, mean {} mm", vec!["0.0123", "0.00456"]),
+            // a failure on a body with a thread along a helix (D176): the reason of the kernel with the advice after it
+            ("{} A body here has faces made along a helix (a thread or a spring), where the calculation in the kernel fails easily: make the thread as the last operation, or change a size a little so that faces do not lie on each other.", vec!["The calculation in the kernel failed: it gave no body although the bodies do not cover each other whole, so the operation was not applied"]),
         ];
         for (code, file) in EMBEDDED {
             // (the catalogue itself, not the language of the program: tests run side by side)
@@ -1291,6 +1296,12 @@ pub(crate) mod coverage {
                 assert_ne!(out, english, "{code}: not translated: {text}");
                 assert!(!out.contains("{}"), "{code}: {out}");
                 // the reason of the kernel inside the message is translated too
+                if text.starts_with("{} A body here") {
+                    assert!(
+                        !out.contains("gave no body"),
+                        "{code}: the inner reason is English: {out}"
+                    );
+                }
                 if text.starts_with("no way") {
                     assert!(
                         !out.contains("flat faces do not close"),

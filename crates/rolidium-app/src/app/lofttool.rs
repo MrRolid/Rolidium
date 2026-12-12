@@ -275,6 +275,15 @@ impl App {
     }
 
     pub(super) fn loft_outline(&self, p: &LoftRef) -> Vec<Vec3> {
+        self.loft_outline_with(p, true)
+    }
+
+    /// `loft_outline` for drawing in every frame: the outline of a face of a body that is not known yet is worked out on a thread of its own (`bgask`) and drawn when it is there.
+    pub(super) fn loft_outline_drawn(&self, p: &LoftRef) -> Vec<Vec3> {
+        self.loft_outline_with(p, false)
+    }
+
+    fn loft_outline_with(&self, p: &LoftRef, wait: bool) -> Vec<Vec3> {
         match *p {
             LoftRef::EdgeLoop { body, edge } => self
                 .edge_polyline(body, edge)
@@ -300,7 +309,13 @@ impl App {
             LoftRef::Face { body, face } => self
                 .doc
                 .body(body)
-                .and_then(|b| b.solid.face_outline(face, 0.1).ok())
+                .and_then(|b| {
+                    if wait {
+                        b.solid.face_outline(face, 0.1).ok()
+                    } else {
+                        self.face_outline_soon(&b.solid, face, 0.1)
+                    }
+                })
                 .and_then(|l| l.into_iter().next())
                 .unwrap_or_default(),
         }
@@ -603,7 +618,7 @@ impl App {
         }
         let mut thick = Vec::new();
         for p in &self.loft.profiles {
-            for w in self.loft_outline(p).windows(2) {
+            for w in self.loft_outline_drawn(p).windows(2) {
                 thick.extend([w[0], w[1]]);
             }
         }
@@ -620,7 +635,7 @@ impl App {
         }
         let painter = ui.painter().with_clip_rect(rect);
         for (i, p) in self.loft.profiles.iter().enumerate() {
-            let o = self.loft_outline(p);
+            let o = self.loft_outline_drawn(p);
             if o.is_empty() {
                 continue;
             }
@@ -666,7 +681,7 @@ impl App {
                 self.loft
                     .profiles
                     .first()
-                    .and_then(|p| self.loft_outline(p).first().copied())
+                    .and_then(|p| self.loft_outline_drawn(p).first().copied())
                     .and_then(|p| self.project(p, rect))
             } else {
                 None

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Rolid spol. s r.o.
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The panel of the sizes of the face (the Pull tool) closed with its cross comes back when the tool is chosen again (the button, the key P, another tool and back) and when a
-face is selected again (another face between, Esc between): it stays closed only for the same selection in the same tool."""
+"""The panel of the sizes of the face (the Pull tool) closed with its cross comes back when the tool is chosen again (the button, the key P) and when a face is selected again
+(another face between, Esc between, another tool between, which lets go of the face): it stays closed only for the same selection in the same tool."""
 # FIXTURE: box 40 30 20
 # POINTS: top=20,15,20;side=0,15,10;front=20,0,10
 from guitest import *
@@ -47,7 +47,11 @@ p = settle(0.5)
 click(*PULL)
 p = settle(0.6)
 check(p["tool"] == "Pull", f"the Pull tool is on: {p['tool']}")
-check(shown(p), "another tool and back shows the panel")
+# a change of tool lets go of the faces chosen for a pull (D174): back in Pull nothing is selected and no panel is shown until a face is clicked again
+check(not p["selection"] and not shown(p), f"another tool and back lets go of the face: {p['selection']}")
+click(*screen(p, "top"))
+p = settle(0.6)
+check(shown(p), "the face clicked again after another tool shows the panel")
 p = close_panel(p, "after another tool")
 # another face, and the first one again
 click(*screen(p, "side"))

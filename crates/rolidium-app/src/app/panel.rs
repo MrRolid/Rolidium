@@ -240,7 +240,27 @@ impl Target {
     }
 }
 
+/// The refusals of a pull that has nothing to do (the document says them after a pull that was tried).
+const PULL_REFUSALS: [&str; 5] = [
+    "There is nothing to remove here: the shape does not overlap the body",
+    "There is nothing to remove here: the shape does not overlap any body",
+    "There is nothing to remove here: the region does not overlap the mesh",
+    "There is nothing to remove here: the region does not overlap the body",
+    "There is nothing to add here: the new volume lies entirely inside the body",
+];
+
 impl App {
+    /// A refusal of a pull that is still in the status line goes when the target or the mode of the panel changes: it is said only after a pull that was tried, not
+    /// beside a panel that shows the distance 0.
+    fn forget_pull_refusal(&mut self) {
+        if self.status.error && PULL_REFUSALS.iter().any(|r| self.status.text.contains(&tr(r))) {
+            self.status = super::Status {
+                text: String::new(),
+                error: false,
+            };
+        }
+    }
+
     fn dim_target(&self) -> Option<(String, Target, Vec3)> {
         // the Measure tool only looks: its selection is not edited
         if self.tool == Tool::Measure {
@@ -380,7 +400,8 @@ impl App {
                 .and_then(|t| self.doc.body(t))
                 .and_then(|b| {
                     let c = g.centroid.as_dvec3() - sr.plane.normal.normalize() * 1e-3;
-                    b.solid.contains_point(c).ok()
+                    // asked on a thread of its own when not known yet (`bgask`): on a body with a thread along a helix one question took a tenth of a second in every frame
+                    self.contains_point_soon(&b.solid, c)
                 })
                 .unwrap_or(false);
             let opposite = target
@@ -688,6 +709,8 @@ impl App {
         }
         let first = self.dim.key != key;
         if first {
+            // another target: a refusal of a pull of the one before is not about this one (it stood beside a panel at the distance 0 as if the panel had tried it)
+            self.forget_pull_refusal();
             self.dim.key = key.clone();
             self.dim.focus = match &target {
                 Target::Edges { .. } | Target::Region { .. } | Target::Many { .. } => false,
@@ -696,6 +719,14 @@ impl App {
                 }
                 Target::Entity { .. } => true,
             };
+            self.dim.fields = rows
+                .iter()
+                .map(|(r, _)| target.initial(*r, &self.edge_size_text))
+                .collect();
+            self.dim.initial = self.dim.fields.clone();
+        } else if self.dim.fields.len() != rows.len() {
+            // an answer of the kernel that came from its thread (`bgask`: whether a region lies on the material) adds or takes away a row of the same target: the fields
+            // follow the rows (the answer comes a moment after the selection, before anything is typed)
             self.dim.fields = rows
                 .iter()
                 .map(|(r, _)| target.initial(*r, &self.edge_size_text))
@@ -956,6 +987,9 @@ impl App {
         }
         self.edge_chamfer = chamfer;
         self.blend_fit = fit;
+        if mode != self.pull_mode {
+            self.forget_pull_refusal();
+        }
         self.pull_mode = mode;
         self.chamfer_flip = flip;
         self.blend_chain = whole_chain;

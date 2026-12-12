@@ -443,14 +443,63 @@ impl Solid {
             BooleanOp::Common => 2,
         };
         // Merge coplanar neighbours so a wall of a box does not stay split after the operation.
-        finish(native::boolean_op(self.raw(), other.raw(), code, true)?)
+        let r = match native::boolean_op(self.raw(), other.raw(), code, true) {
+            Ok(s) => finish(s),
+            Err(e) => Err(e.into()),
+        };
+        match r {
+            Ok(r) => Ok(r),
+            Err(e) => Err(self.boolean_failure(other, op, e)),
+        }
+    }
+
+    /// What a failed boolean says (D176). A result with no body is "nothing is left" only when it is: the common part of nothing is empty, and a cut leaves nothing only
+    /// when the other body covers this one whole; a merge never leaves nothing. Any other empty result is a failure of the calculation and says so. A failure with a body
+    /// that has faces made along a helix is noted for the advice of the caller (`take_helix_failure`); the kind of the error stays, so the other ways of doing the same
+    /// that the callers try on an error are still tried.
+    fn boolean_failure(&self, other: &Solid, op: BooleanOp, e: KernelError) -> KernelError {
+        if matches!(e, KernelError::Cancelled | KernelError::SplitResult) {
+            return e;
+        }
+        let e = match e {
+            KernelError::InvalidBecause(m) if m == crate::NOTHING_LEFT => match op {
+                BooleanOp::Common => return e,
+                BooleanOp::Cut if self.covered_whole_by(other) => return e,
+                _ => KernelError::InvalidBecause(crate::KERNEL_GAVE_NOTHING),
+            },
+            e => e,
+        };
+        if self.has_helix_faces() || other.has_helix_faces() {
+            crate::note_helix_failure();
+        }
+        e
+    }
+
+    /// True when `other` covers this solid whole (their common part is all of it, to 0.01 %).
+    fn covered_whole_by(&self, other: &Solid) -> bool {
+        let (Ok((alo, ahi)), Ok((blo, bhi))) = (self.bounding_box(), other.bounding_box()) else {
+            return false;
+        };
+        let tol = 1e-6 * (ahi - alo).length().max(1.0);
+        if (alo - blo).min_element() < -tol || (bhi - ahi).min_element() < -tol {
+            return false;
+        }
+        let Ok(va) = self.volume() else { return false };
+        match self.boolean_pieces(other, BooleanOp::Common) {
+            Ok(parts) => {
+                let vc: f64 = parts.iter().filter_map(|p| p.volume().ok()).sum();
+                (vc - va).abs() <= 1e-4 * va.max(1e-9)
+            }
+            Err(_) => false,
+        }
     }
 
     /// A measured gap below this (mm) is no gap at all: a join across it is exact and says nothing (D175).
     pub const EXACT_GAP: f64 = 1e-6;
 
-    /// What this solid and `other` share where they touch, measured (D172): a face lying on a face (with the largest gap between them), only an edge, only a point, or nothing (with
-    /// their distance).
+    /// What this solid and `other` share where they touch, measured (D172): a face lying on a face (with the gap between them: within one face the largest distance of its points
+    /// that lie on the other solid, over all faces that lie on it the smallest of these), only an edge, only a point, or nothing (with their distance). A touch at a point or along a
+    /// line is no face contact (no face has two of its sampled points that close), so no merge with a tolerance is tried for it.
     pub fn contact_with(&self, other: &Solid) -> Result<Contact> {
         let v = native::contact_of(self.raw(), other.raw(), JOIN_GAP)?;
         let (dist, face_gap, edge_gap) = (v[0], v[1], v[2]);
@@ -483,10 +532,35 @@ impl Solid {
                 let vr = r.solid.volume()?;
                 let mut ok = vr <= va + vb + rel && vr >= va.max(vb) - rel;
                 if ok && vr < va + vb - rel {
-                    // they overlap: the volume they share, found on its own, must agree with what the merge implies
-                    if let Ok(c) = self.boolean(tool, BooleanOp::Common) {
-                        let vc = c.solid.volume()?;
-                        ok = (vr - (va + vb - vc)).abs() <= rel;
+                    // they overlap: the merge must be the two less what they share, V(A) + V(B) - V(common), to 0.01 %. The common volume is found on its own, by
+                    // the common part and again by the cut (V(A) - V(A - B)): on faces made along a helix one of these is sometimes wrong. The merge is taken when it
+                    // agrees with either; when the two disagree with each other as well, what they share cannot be found, and the merge is taken as it is (one valid
+                    // solid between the larger body and the sum of the two). When the two agree and the merge does not, the merge lost a part and is refused.
+                    let common = match self.boolean(tool, BooleanOp::Common) {
+                        Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
+                        Ok(c) => c.solid.volume().ok(),
+                        Err(_) => None,
+                    };
+                    let agrees = |vc: f64| (vr - (va + vb - vc)).abs() <= rel;
+                    if !common.is_some_and(agrees) {
+                        // in pieces: the cut may divide the body
+                        let by_cut = match self.boolean_pieces(tool, BooleanOp::Cut) {
+                            Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
+                            Ok(parts) => parts
+                                .iter()
+                                .map(|p| p.volume().ok())
+                                .sum::<Option<f64>>()
+                                .map(|vd| va - vd),
+                            Err(_) => None,
+                        };
+                        ok = match (common, by_cut) {
+                            (_, Some(vc)) if agrees(vc) => true,
+                            (Some(c1), Some(c2)) => (c1 - c2).abs() > rel,
+                            _ => true,
+                        };
+                        if std::env::var_os("ROLIDIUM_COMBINE_LOG").is_some() {
+                            eprintln!("join: the merge {vr:.6} mm3 implies a common volume of {:.6}; the common part gives {common:?}, the cut {by_cut:?}: {}", va + vb - vr, if ok { "taken" } else { "refused" });
+                        }
                     }
                 }
                 if ok {
@@ -2746,8 +2820,18 @@ impl Solid {
         }))
     }
 
-    /// Describes a full cylindrical face; `None` for partial cylinders (fillets) and other faces.
+    /// Describes a full cylindrical face; `None` for partial cylinders (fillets) and other faces. Worked out once for a face (`Solid::answers`): on a body of many freeform faces
+    /// the outline and the eight questions whether a point is inside take a tenth of a second.
     pub fn cylinder_info(&self, face: FaceId) -> Result<Option<CylinderInfo>> {
+        if let Some(c) = self.cylinder_info_known(face) {
+            return Ok(c);
+        }
+        let c = self.cylinder_info_now(face)?;
+        self.keep_cylinder_info(face, c);
+        Ok(c)
+    }
+
+    fn cylinder_info_now(&self, face: FaceId) -> Result<Option<CylinderInfo>> {
         let info = self.face_info(face)?;
         if info.kind != FaceKind::Cylinder {
             return Ok(None);
@@ -2842,7 +2926,8 @@ pub const JOIN_GAP: f64 = 1e-3;
 /// What two solids share where they touch (see [`Solid::contact_with`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Contact {
-    /// A face of the one lies on a face of the other; `gap` is the largest distance between them (0 when they lie exactly on each other).
+    /// A face of the one lies on a face of the other; `gap` is the gap of the closest such pair of faces (within one face the largest distance of its points that lie on the other
+    /// solid; 0 when they lie exactly on each other).
     Face { gap: f64 },
     /// They touch only along an edge.
     Edge,

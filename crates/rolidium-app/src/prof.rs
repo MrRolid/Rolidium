@@ -15,6 +15,22 @@ struct Book {
 
 thread_local! {
     static BOOK: RefCell<Book> = RefCell::new(Book::default());
+    /// The native calls of the window thread: in the last frame, and the most in one frame since `kernel_calls_peak` was read (the window tests: none in a quiet frame).
+    static CALLS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The native calls of the window thread in the last frame.
+pub fn kernel_calls() -> u64 {
+    CALLS.with(|c| c.get().0)
+}
+
+/// The most native calls of the window thread in one frame since the last time this was asked.
+pub fn kernel_calls_peak() -> u64 {
+    CALLS.with(|c| {
+        let (last, peak) = c.get();
+        c.set((last, 0));
+        peak
+    })
 }
 
 pub struct Guard(&'static str, Instant);
@@ -100,6 +116,10 @@ pub fn all_text() -> String {
 /// calculation on another thread holds, and the time running), with the dearest call named.
 pub fn take_kernel() {
     let (calls, wait, run, worst_ms, worst) = rolidium_kernel::take_thread_stats();
+    CALLS.with(|c| {
+        let (_, peak) = c.get();
+        c.set((calls as u64, peak.max(calls as u64)));
+    });
     if calls == 0 {
         return;
     }

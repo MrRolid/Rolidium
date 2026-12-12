@@ -6,6 +6,7 @@ drawn; a path that leaves the plane gives the preview. A new document, an import
 and the path it had (nothing of the old document is seen in the new one)."""
 # FIXTURE: sketch xy 0; arc 0 0 20 10 40 0; line 0 0 40 0; sketch xz 0; line 20 0 20 30
 # POINTS: lens=20,3,0;chord=33,0,0;up=20,0,22
+# SETTINGS: grid_labels=false
 from guitest import *
 
 W = os.environ["ROLIDIUM_WORK"]
@@ -68,6 +69,9 @@ if "confirm_discard" in p["widgets"]:
 check(len(p["sketches"]) == 0, f"the document is empty: {len(p['sketches'])} sketches")
 sw = p["extra"]["sweep"]
 check(p["tool"] == "Select" and not sw["profile"] and not sw["path"] and sw["preview"] == 0, f"a new document has no tool, no profile, no path, no preview: {p['tool']} {sw}")
+# the labels of the grid are off (SETTINGS) and the cursor leaves the view, so that the hint of the snap of the new sketch is not drawn: only what the old document left counts
+move(1100, 600)
+p = settle(0.8)
 shot("05-new-document")
 # the view is empty: a few colours only (the background, the grid, the axes), none of the sketch and of the preview
 colours = color_count("05-new-document", "820x680+200+50")

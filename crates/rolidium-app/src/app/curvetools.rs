@@ -341,7 +341,7 @@ impl App {
         if self.tool == Tool::Sweep {
             if let Some(p) = &self.sweep.profile {
                 let mut t = Vec::new();
-                for w in self.loft_outline(p).windows(2) {
+                for w in self.loft_outline_drawn(p).windows(2) {
                     t.extend([w[0], w[1]]);
                 }
                 out.push(PreviewDraw {

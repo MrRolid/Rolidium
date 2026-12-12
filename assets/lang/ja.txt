@@ -2126,6 +2126,9 @@ The round of {} mm on the end of the face cannot be made again at the diameter {
 This face is only a part of a cylinder of {} mm (it is cut by other faces, or it is an arc that the faces next to it fix): its diameter cannot be changed alone. Move the faces next to it, or change the outline that it was made from => この面は {} mm の円筒の一部にすぎません(他の面で切られているか、隣の面で決まる円弧です)。直径だけを変更することはできません。隣の面を動かすか、元の輪郭を変更してください
 Nothing of the body would be left at this diameter => この直径ではボディが何も残りません
 The operation would leave nothing of the body, so it was not applied => この操作ではボディが何も残らないため、実行されませんでした
+The calculation in the kernel failed: it gave no body although the bodies do not cover each other whole, so the operation was not applied => カーネルでの計算に失敗しました: ボディ同士が全体を覆っていないのにボディが得られなかったため、操作は実行されませんでした
+Nothing would be left of the body '{}': the cut takes all of it, so the operation was not applied => ボディ '{}' は何も残りません: カットがボディ全体を占めるため、操作は実行されませんでした
+{} A body here has faces made along a helix (a thread or a spring), where the calculation in the kernel fails easily: make the thread as the last operation, or change a size a little so that faces do not lie on each other. => {} ここにはらせんに沿って作られた面(ねじやばね)を持つボディがあり、カーネルでの計算が失敗しやすくなっています: ねじを最後の操作として作るか、面が重ならないように寸法を少し変えてください。
 The operation produced a body whose surface is not closed (a face is missing or does not meet its neighbour), so it was not applied => この操作で表面が閉じていないボディができたため(面が欠けているか、隣の面とつながっていません)、実行されませんでした
 The operation produced a body with a face that cuts through itself (the shape folds over itself here: a smaller distance or radius may work), so it was not applied => この操作で自分自身と交差する面を持つボディができたため(ここで形状が折り重なります。距離や半径を小さくするとうまくいくことがあります)、実行されませんでした
 The operation produced a body that is turned inside out at a face (the shape passes through itself here: a smaller distance may work), so it was not applied => この操作で面のところで裏返ったボディができたため(ここで形状が自分自身を通り抜けます。距離を小さくするとうまくいくことがあります)、実行されませんでした
