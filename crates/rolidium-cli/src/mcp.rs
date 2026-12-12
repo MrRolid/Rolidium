@@ -602,6 +602,8 @@ impl Server {
 
     /// Carries out one tool call.
     pub fn call_tool(&mut self, tool: &str, args: &Value) -> Result<ToolOutput, String> {
+        // every call is a job of its own for the kernel (D177): a call before it that was given up after the time limit does not make this one fail
+        rolidium_kernel::job_begin();
         let cmd = spec::find_by_tool(tool).ok_or_else(|| format!("Unknown tool: {tool}"))?;
         if self.live_wanted {
             return Ok(self.call_live(tool, args));

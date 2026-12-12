@@ -119,7 +119,7 @@ impl App {
         let answer = match self.busy {
             Busy::Command => Done::Command(Err(CANCELLED.into())),
             Busy::Meshes => Done::Meshes(Err(CANCELLED.into())),
-            Busy::Export => Done::Export(Err(CANCELLED.into())),
+            // an export is not given up: the old thread could still write the file after the window said that its result is thrown away
             _ => return,
         };
         self.cancel_since = None;
