@@ -141,6 +141,8 @@ pub enum Done {
     Command(Result<(Computed, Vec<MeshEntry>), String>),
     /// The command edits a body that a link made: the command, the link, its name and the name of the body (the person decides).
     Derived(Box<(rolidium_doc::Command, rolidium_doc::LinkId, String, String)>),
+    /// The command was refused with a fix to offer (D178): the message, the label of the button and the command it makes.
+    Offer(Box<(String, String, rolidium_doc::Command)>),
     Meshes(Result<Vec<MeshEntry>, String>),
     Export(Result<(PathBuf, usize), String>),
     MeshStats(u64, Result<usize, String>),
@@ -389,13 +391,20 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
             let mut run_ms = 0.0;
             let command = job.command.clone();
             let ran = job.run();
-            // for the GUI tests (D178): the first command is calculated and then holds its thread before the meshes of the result are made, as a round of the kernel
+            // for the GUI tests (D178): the first round is calculated and then holds its thread before the meshes of the result are made, as a round of the kernel
             // that did not stop at a cancel; the window gives it up, and when it wakes it asks the kernel about the new body on a thread that was given up
             static STUCK_AFTER_DONE: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if let Some(ms) = std::env::var("ROLIDIUM_TEST_STUCK_AFTER_MS")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
+                .filter(|_| {
+                    matches!(
+                        command,
+                        rolidium_doc::Command::FilletEdges { .. }
+                            | rolidium_doc::Command::FilletEdgesFit { .. }
+                    )
+                })
                 .filter(|_| !STUCK_AFTER_DONE.swap(true, std::sync::atomic::Ordering::SeqCst))
             {
                 std::thread::sleep(std::time::Duration::from_millis(ms));
@@ -408,6 +417,25 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
             }) = &ran
             {
                 return Done::Derived(Box::new((command, *link, link_name.clone(), body_name.clone())));
+            }
+            // shapes that nearly lie on a round face: the refusal offers to align them and make the command (D178)
+            if let Err(DocError::NearMiss { text, fix }) = &ran {
+                return Done::Offer(Box::new((
+                    text.clone(),
+                    crate::i18n::tr("Align to the edge"),
+                    (**fix).clone(),
+                )));
+            }
+            // a cut that would take only whole bodies: the refusal offers to delete them (D178)
+            if let Err(DocError::Swallowed { text, bodies, names }) = &ran {
+                return Done::Offer(Box::new((
+                    text.clone(),
+                    crate::i18n::trf("Delete {}", &[names.join(", ")]),
+                    rolidium_doc::Command::DeleteSwallowed {
+                        bodies: bodies.clone(),
+                        join_undo: false,
+                    },
+                )));
             }
             let r = ran.map_err(|e: DocError| e.to_string()).and_then(|c| {
                 run_ms = started.elapsed().as_secs_f64() * 1e3;

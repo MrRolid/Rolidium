@@ -215,6 +215,21 @@ impl App {
         edges: bool,
         entities: bool,
     ) -> Vec<(Obj, f32)> {
+        self.pick_candidates_at(pointer, rect, edges, entities)
+            .into_iter()
+            .map(|(o, d, _)| (o, d))
+            .collect()
+    }
+
+    /// [`Self::pick_candidates`] with the point of a body edge nearest to the pointer (zero for the others): the Pull compares its depth with the sketch
+    /// under the pointer (D178).
+    pub(super) fn pick_candidates_at(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        edges: bool,
+        entities: bool,
+    ) -> Vec<(Obj, f32, Vec3)> {
         const DRAWN_BONUS: f32 = 4.0;
         let near = |pts: &mut dyn Iterator<Item = (Option<Pos2>, Option<Pos2>)>,
                     limit: f32|
@@ -292,7 +307,7 @@ impl App {
         found
             .into_iter()
             .filter(|(_, _, o, p)| !matches!(o, Obj::Edge(..)) || !self.edge_point_hidden(*p, pointer, rect))
-            .map(|(_, d, o, _)| (o, d))
+            .map(|(_, d, o, p)| (o, d, p))
             .collect()
     }
 
@@ -522,6 +537,8 @@ impl App {
             SnapLabel::Endpoint
                 | SnapLabel::Midpoint
                 | SnapLabel::Center
+                | SnapLabel::EdgeCentre
+                | SnapLabel::EdgeRadius
                 | SnapLabel::FaceVertex
                 | SnapLabel::Quadrant
                 | SnapLabel::Intersection
@@ -598,6 +615,25 @@ impl App {
             real3d = Some(p3);
             guides.clear();
         }
+        // the radius of a circle whose centre lies on the axis of a round edge: the exact radius of the edge when the pointer is within 8 px of it (D178; Ctrl turns
+        // off the grid only, this stays)
+        if let Some(sm) = &self.sk {
+            if let (SkTool::Circle, Some(d)) = (sm.tool, sm.drawing.as_ref()) {
+                let r = result.pos.distance(d.start);
+                let centres = self.round_centres(&plane);
+                if let Some(re) = rolidium_doc::align::edge_radius_at(d.start, r, &centres, 8.0 * mpp) {
+                    let dir = (result.pos - d.start).try_normalize().unwrap_or(DVec2::X);
+                    result = Snap {
+                        pos: d.start + dir * re,
+                        label: SnapLabel::EdgeRadius,
+                        horizontal: false,
+                        vertical: false,
+                    };
+                    real3d = None;
+                    guides.clear();
+                }
+            }
+        }
         // reference of the distance fields: the last point snapped to, else the nearest face vertex
         let is_point = matches!(
             result.label,
@@ -608,6 +644,7 @@ impl App {
                 | SnapLabel::Vertex3D
                 | SnapLabel::Mid3D
                 | SnapLabel::Center3D
+                | SnapLabel::EdgeCentre
         );
         if let Some(sm) = &mut self.sk {
             sm.helpers = helpers;
@@ -624,6 +661,44 @@ impl App {
             }
         }
         result
+    }
+
+    /// The exact centres that the axes of the round faces of the visible bodies give in `plane` (axes square to it), with the radii of the cylinders of each
+    /// axis (D178: from the surfaces of the kernel kept with the meshes, no call of the kernel).
+    pub(super) fn round_centres(&self, plane: &PlaneDef) -> Vec<rolidium_doc::align::Centre> {
+        use rolidium_doc::align::RoundAxis;
+        let mut axes: Vec<RoundAxis> = Vec::new();
+        for m in self.meshes.iter() {
+            if !self.doc.body(m.id).is_some_and(|b| b.visible) {
+                continue;
+            }
+            for f in m.faces.iter() {
+                let radius = match f.kind {
+                    FaceKind::Cylinder => Some(f.radius),
+                    FaceKind::Cone | FaceKind::Torus => None,
+                    _ => continue,
+                };
+                if f.normal.length_squared() < 0.5 {
+                    continue;
+                }
+                let a = RoundAxis {
+                    point: f.origin,
+                    axis: f.normal.normalize(),
+                    radius,
+                };
+                if !axes.contains(&a) {
+                    axes.push(a);
+                }
+            }
+        }
+        rolidium_doc::align::centres_in_plane(&axes, plane)
+    }
+
+    /// The exact centre of a round edge near `c` (a centre fitted to the points of its mesh, in the plane): the axis of a round face within 0.05 mm (D178: a
+    /// centre 0.01 mm off made faces that nearly touch).
+    pub(super) fn exact_round_centre(&self, c: DVec2, r: f64, plane: &PlaneDef) -> Option<DVec2> {
+        rolidium_doc::align::snap_circle(c, r, &self.round_centres(plane), rolidium_doc::align::NEAR)
+            .map(|x| x.0)
     }
 
     /// The points of the visible bodies that a sketch on `plane` snaps to as its own points (D175): the centre of every round edge that lies in the plane or whose axis
@@ -696,8 +771,19 @@ impl App {
                                 .iter()
                                 .all(|p| ((p.as_dvec3() - c).length() - r0).abs() < r0 * 0.01 + 1e-3)
                         {
-                            let c = self.onto_round_axis(c, n, 1e-3 * r0.max(1.0));
-                            push(c - n * off(c), SnapKind::Center, &mut out);
+                            // the exact centre: on the axis of the round face of the edge (D178), projected along the normal of the plane
+                            let c2 = plane.to_2d(c - n * off(c));
+                            match self.exact_round_centre(c2, r0, plane) {
+                                Some(e) => {
+                                    if !out.iter().any(|(o, _)| o.distance(e) < 1e-9) {
+                                        out.push((e, SnapKind::EdgeCentre));
+                                    }
+                                }
+                                None => {
+                                    let c = self.onto_round_axis(c, n, 1e-3 * r0.max(1.0));
+                                    push(c - n * off(c), SnapKind::Center, &mut out);
+                                }
+                            }
                             continue;
                         }
                     }
@@ -831,6 +917,14 @@ impl App {
         // points in the sketch plane itself are covered by the ordinary snaps
         if (p3.as_dvec3() - plane.origin).dot(plane.normal).abs() < 1e-4 {
             return None;
+        }
+        // the centre of a round edge whose axis is square to the plane: the exact one, on the axis of its round face (D178: the centre fitted to the points of
+        // the mesh, single precision, was up to a hundredth of a millimetre off and won over every other snap)
+        if label == SnapLabel::Center3D {
+            let c2 = plane.to_2d(p3.as_dvec3());
+            if let Some(e) = self.exact_round_centre(c2, 0.0, plane) {
+                return Some((e, SnapLabel::EdgeCentre, p3));
+            }
         }
         Some((plane.to_2d(p3.as_dvec3()), label, p3))
     }

@@ -135,6 +135,11 @@ impl FileDialog {
         }
     }
 
+    /// The names the dialog lists (the window tests).
+    pub fn listed(&self) -> Vec<String> {
+        self.browser.listed()
+    }
+
     pub fn dir(&self) -> String {
         self.browser.dir.display().to_string()
     }

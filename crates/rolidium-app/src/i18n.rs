@@ -679,6 +679,18 @@ pub(crate) mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
+        // D178: the hints of the Pull (what a drag pulls), the snap labels and fields of the sketch, the sentences of a refusal of faces that nearly touch and of the
+        // advice of a pin pulled to no length (joined by "; ")
+        "Drag pulls the sketch region", "Drag pulls the sketch shape", "Drag pulls the face", "Drag changes the round", "Drag rounds the edge",
+        "edge radius", "dx", "dy", "tangent", "aligned", "extension", "parallel", "perpendicular", "intersection", "quadrant", "symmetric", "equal distance", "edge middle",
+        "circle centre (3D)", "on edge (3D)", "vertex (3D)", "edge midpoint (3D)", "face vertex", "on face edge", "on curve", "endpoint", "midpoint", "center", "grid",
+        "and {} more", "the operation was not made, because faces that nearly touch make the calculation unreliable",
+        "'Align to the edge' moves the shapes onto the exact values and makes the operation",
+        "The plane of the sketch nearly lies on a face of '{}'", "The plane of the sketch was moved onto the face",
+        "The solid would have no length left, so nothing was changed",
+        "a hole into another body is made by pulling a sketch region into it, or with Combine and its option Cut",
+        "Nothing to align: no circle or arc lies less than 0.05 mm off a round face", "Nothing to align: no round face lies less than 0.05 mm off",
+        "'{}' was aligned to the round faces of '{}'", "Align to the edges works in a sketch: press K to start one",
         // the fields of the move of shapes (D168): their names are passed to a helper
         "Turn about X",
         "Turn about Y",

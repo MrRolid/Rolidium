@@ -24,6 +24,9 @@ pub struct FaceMeta {
     pub disc: Option<(u32, f64)>,
     /// An end of a plain cone, frustum or cylinder (a solid of three faces): its diameter. The side follows when it changes.
     pub cap: Option<f64>,
+    /// The exact radius of the surface (cylinder, cone reference, sphere, torus major radius; 0 for others): a circle drawn next to a round edge snaps
+    /// to it (D178).
+    pub radius: f64,
 }
 
 #[derive(Clone)]
@@ -102,6 +105,7 @@ pub fn entry_of(b: &BodyInput, mesh: Mesh) -> Result<MeshEntry, String> {
             cyl_diameter: None,
             disc: None,
             cap: None,
+            radius: info.radius,
         });
     }
     // Hole/pin information for the dimension panel (only cheap candidates are examined).
@@ -248,6 +252,7 @@ fn mesh_body_entry_with(i: &MeshInput) -> (MeshEntry, Vec<u32>) {
             cyl_diameter: None,
             disc: None,
             cap: None,
+            radius: 0.0,
         };
         if let Some(r) = &i.regions {
             if f >= 1 && f <= r.planes.len() {

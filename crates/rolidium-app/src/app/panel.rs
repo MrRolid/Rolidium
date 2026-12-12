@@ -267,6 +267,7 @@ impl App {
             self.status = super::Status {
                 text: String::new(),
                 error: false,
+                action: None,
             };
         }
     }
@@ -517,10 +518,26 @@ impl App {
             self.set_status(tr("Please enter a number"), true);
             return;
         };
+        // D178: a typed radius or diameter within 0.02 mm of the radius of a round edge whose axis passes through the centre is that radius
+        let plane = self
+            .doc
+            .sketches()
+            .iter()
+            .find(|s| s.id == sketch)
+            .map(|s| s.plane);
+        let (new, said) = match (plane, old) {
+            (Some(plane), Entity::Circle { radius: r0, .. }) if !matches!(new, Entity::Circle { radius, .. } if radius == r0) => {
+                self.exact_on_round_edges(new, true, &plane)
+            }
+            _ => (new, None),
+        };
         match self.doc.apply(Command::ReplaceEntity { sketch, entity, new }) {
             Ok(_) => {
                 self.layers_changed = true;
-                self.set_status(tr("Size changed"), false);
+                match said {
+                    Some(t) => self.set_status(t, false),
+                    None => self.set_status(tr("Size changed"), false),
+                }
             }
             Err(e) => self.set_status(
                 trf("{}. The sketch was not changed.", &[tr(&e.to_string())]),

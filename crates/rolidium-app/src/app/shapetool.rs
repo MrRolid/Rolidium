@@ -360,6 +360,7 @@ impl App {
             self.status = Status {
                 text: String::new(),
                 error: false,
+                action: None,
             };
         }
         self.layers_changed = true;

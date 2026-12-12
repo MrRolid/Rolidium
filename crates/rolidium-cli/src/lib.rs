@@ -42,7 +42,7 @@
 //! ```
 
 use rolidium_doc::rolidium_sketch::{DVec2, Entity, PlaneDef};
-use rolidium_doc::{BodyId, Command, Document, PullMode, SketchId, SketchTarget};
+use rolidium_doc::{BodyId, Command, DocError, Document, PullMode, SketchId, SketchTarget};
 use rolidium_kernel::{DVec3, FaceId, FaceKind, Solid};
 use rolidium_render::{BodyDraw, Camera, Frame, Renderer, StandardView};
 use std::io::Write;
@@ -93,6 +93,10 @@ pub enum CliError {
 
 pub struct Runner {
     pub doc: Document,
+    /// D178: the words `align` and `delete-swallowed` of the line (pull-region, combine): shapes that nearly lie on round faces are aligned and the operation made;
+    /// the bodies a cut takes whole are deleted in the same step.
+    align: bool,
+    delete_swallowed: bool,
     /// The X-ray view and the section of the next `render` (see the words of the command).
     render_xray: bool,
     render_clip: Option<[f32; 4]>,
@@ -429,6 +433,8 @@ impl Runner {
             quiet: false,
             target_body: None,
             target_bodies: Vec::new(),
+            align: false,
+            delete_swallowed: false,
             region_labels: regions::RegionLabels::default(),
             stable_regions: false,
             numbers: numbers::Numbers::default(),
@@ -853,7 +859,79 @@ impl Runner {
         r
     }
 
+    /// D178: applies a pull or a merge. Shapes or faces that nearly lie on round faces: with `align` they are aligned and the operation is made (one step), else
+    /// the refusal says how far off they are and that `align` does it. Bodies a cut took whole: with `delete-swallowed` they are deleted in the same step, else
+    /// they are named.
+    fn apply_offered(&mut self, cmd: Command) -> Result<rolidium_doc::Computed, String> {
+        let names = |doc: &Document, ids: &[BodyId]| -> Vec<String> {
+            ids.iter()
+                .filter_map(|i| doc.body(*i))
+                .map(|b| b.name.clone())
+                .collect()
+        };
+        let c = match self.doc.apply(cmd) {
+            Ok(c) => c,
+            Err(DocError::NearMiss { text, fix }) => {
+                if !self.align {
+                    return Err(format!(
+                        "{text}; give `align` to align them and make the operation"
+                    ));
+                }
+                let c = self.doc.apply(*fix).map_err(|e| e.to_string())?;
+                self.say(format!("aligned: {text}"));
+                c
+            }
+            Err(DocError::Swallowed { text, bodies, .. }) => {
+                if !self.delete_swallowed {
+                    return Err(format!("{text}; give `delete-swallowed` to delete them instead"));
+                }
+                let c = self
+                    .doc
+                    .apply(Command::DeleteSwallowed {
+                        bodies,
+                        join_undo: false,
+                    })
+                    .map_err(|e| e.to_string())?;
+                return Ok(c);
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if !c.swallowed.is_empty() {
+            let n = names(&self.doc, &c.swallowed);
+            if self.delete_swallowed {
+                let d = self
+                    .doc
+                    .apply(Command::DeleteSwallowed {
+                        bodies: c.swallowed.clone(),
+                        join_undo: true,
+                    })
+                    .map_err(|e| e.to_string())?;
+                if let Some(t) = d.notice {
+                    self.say(t);
+                }
+            } else {
+                self.say(format!(
+                    "{}; swallowed: {}; give `delete-swallowed` to delete them in the same step",
+                    rolidium_doc::swallowed_text(&n),
+                    n.join(", ")
+                ));
+            }
+        }
+        Ok(c)
+    }
+
     fn run_line_tokens(&mut self, mut tokens: Vec<String>) -> Result<(), String> {
+        // D178: the words that let a pull or a merge align shapes that nearly lie on round faces, and delete the bodies a cut takes whole
+        self.align = false;
+        self.delete_swallowed = false;
+        if matches!(tokens[0].as_str(), "pull-region" | "combine") {
+            let before = tokens.len();
+            tokens.retain(|t| t != "align");
+            self.align = tokens.len() < before;
+            let before = tokens.len();
+            tokens.retain(|t| t != "delete-swallowed");
+            self.delete_swallowed = tokens.len() < before;
+        }
         // `body N` anywhere in the line chooses the body the command works on
         self.target_body = None;
         self.target_bodies.clear();
@@ -1902,8 +1980,7 @@ impl Runner {
                     }
                 }
                 let c = self
-                    .doc
-                    .apply(Command::Combine {
+                    .apply_offered(Command::Combine {
                         tolerance,
                         target,
                         tools,
@@ -1911,10 +1988,9 @@ impl Runner {
                         keep_tools: keep,
                         source_colors: !w.contains(&"target_colors"),
                     })
-                    .map_err(|e| {
+                    .inspect_err(|_| {
                         // the groups that were merged before are undone: a merge is one step that works or leaves the model as it was
                         self.doc = backup.clone();
-                        e.to_string()
                     })?;
                 if let Some(n) = &c.notice {
                     self.say(format!("note: {n}"));
@@ -2118,14 +2194,11 @@ impl Runner {
                         return Err("'regions' needs the labels of the regions".into());
                     }
                     let n = items.len();
-                    let c = self
-                        .doc
-                        .apply(Command::PullMany {
-                            items,
-                            distance: d,
-                            mode: m,
-                        })
-                        .map_err(|e| e.to_string())?;
+                    let c = self.apply_offered(Command::PullMany {
+                        items,
+                        distance: d,
+                        mode: m,
+                    })?;
                     self.say(format!("pull-region: {n} regions by {d} mm in one step"));
                     self.say_split(&c.split);
                     if let Some(n) = c.notice.clone() {
@@ -2137,15 +2210,12 @@ impl Runner {
                 let region = self.region_index(num(1)? as usize)?;
                 let d = num(2)?;
                 let t = std::time::Instant::now();
-                let c = self
-                    .doc
-                    .apply(Command::PullRegion {
-                        sketch: id,
-                        region,
-                        distance: d,
-                        mode: mode(3)?,
-                    })
-                    .map_err(|e| e.to_string())?;
+                let c = self.apply_offered(Command::PullRegion {
+                    sketch: id,
+                    region,
+                    distance: d,
+                    mode: mode(3)?,
+                })?;
                 let ms = t.elapsed().as_secs_f64() * 1e3;
                 let vol: f64 = self
                     .doc

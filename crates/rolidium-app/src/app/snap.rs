@@ -270,6 +270,7 @@ mod tests {
             cyl_diameter: None,
             disc: None,
             cap: None,
+            radius: 0.0,
         }
     }
 

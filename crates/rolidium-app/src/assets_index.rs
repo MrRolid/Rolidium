@@ -66,6 +66,10 @@ pub static ICONS: &[(&str, &str)] = &[
     ),
     ("settings", include_str!("../../../assets/icons/settings.svg")),
     ("trim", include_str!("../../../assets/icons/trim.svg")),
+    (
+        "align_edges",
+        include_str!("../../../assets/icons/align_edges.svg"),
+    ),
     ("shell", include_str!("../../../assets/icons/shell.svg")),
     ("text", include_str!("../../../assets/icons/text.svg")),
     ("hole", include_str!("../../../assets/icons/hole.svg")),
@@ -169,6 +173,10 @@ pub static HELP_ART: &[(&str, &str)] = &[
     ),
     ("settings", include_str!("../../../assets/help/settings.svg")),
     ("trim", include_str!("../../../assets/help/trim.svg")),
+    (
+        "align_edges",
+        include_str!("../../../assets/help/align_edges.svg"),
+    ),
     ("shell", include_str!("../../../assets/help/shell.svg")),
     ("text", include_str!("../../../assets/help/text.svg")),
     ("hole", include_str!("../../../assets/help/hole.svg")),

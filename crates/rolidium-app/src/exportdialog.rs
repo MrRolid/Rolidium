@@ -173,14 +173,15 @@ impl ExportDialog {
         if !self.open {
             return DialogAction::None;
         }
-        if self.browser.is_none() {
-            self.browser = Some(Browser::new(
-                ctx,
-                &self.dir,
-                &["stl"],
-                "STL files (*.stl)",
-                recent,
-            ));
+        // the files of the chosen type (D178: an export to 3MF listed the STL files only); the folder is read whenever the dialog opens
+        let (exts, label): (&[&str], &str) = if self.three_mf {
+            (&["3mf"], "3MF files (*.3mf)")
+        } else {
+            (&["stl"], "STL files (*.stl)")
+        };
+        match &mut self.browser {
+            None => self.browser = Some(Browser::new(ctx, &self.dir, exts, label, recent)),
+            Some(b) => b.set_types(ctx, exts, label),
         }
         let mut action = DialogAction::None;
         self.rects.clear();
@@ -367,10 +368,33 @@ impl ExportDialog {
             self.open = false;
         }
         if !self.open {
-            self.browser = None;
+            // the folder the dialog was in is where it opens next time (D178: it went back to the folder of the start of the program, without the file just
+            // exported)
+            if let Some(b) = self.browser.take() {
+                self.dir = b.dir.display().to_string();
+            }
             self.confirm = false;
         }
         action
+    }
+
+    /// The folder to open in: the last folder of an export (also of a STEP export), when it still exists.
+    pub fn start_in(&mut self, dir: &str) {
+        if self.browser.is_none() && !dir.is_empty() && Path::new(dir).is_dir() {
+            self.dir = dir.to_string();
+        }
+    }
+
+    /// The names the dialog lists (the window tests).
+    pub fn listed(&self) -> Vec<String> {
+        self.browser.as_ref().map(|b| b.listed()).unwrap_or_default()
+    }
+
+    /// An export ended: the list shows the new file when the dialog is open.
+    pub fn refresh(&mut self, ctx: &egui::Context) {
+        if let Some(b) = &mut self.browser {
+            b.refresh(ctx);
+        }
     }
 }
 

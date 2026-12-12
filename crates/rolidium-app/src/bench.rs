@@ -45,6 +45,7 @@ pub fn million_triangle_entry() -> MeshEntry {
         cyl_diameter: None,
         disc: None,
         cap: None,
+        radius: 0.0,
     };
     MeshEntry {
         id: 1,

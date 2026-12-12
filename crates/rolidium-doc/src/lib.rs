@@ -7,6 +7,7 @@
 
 use rolidium_kernel::{BooleanOp, DVec3, FaceId, History, KernelError, Profile, ProfileSegment, Solid};
 
+pub mod align;
 mod anchor;
 mod bodyfeat;
 mod curves;
@@ -76,6 +77,17 @@ pub enum DocError {
     PathInProfilePlane,
     #[error("The model was changed while the operation was running, so the result was discarded")]
     Stale,
+    /// D178: a shape of a sketch or a face of a body nearly lies on a face of another body (more than 0.000001 and less than 0.05 mm off); `fix` aligns it and
+    /// makes the operation (one step of Undo).
+    #[error("{text}")]
+    NearMiss { text: String, fix: Box<Command> },
+    /// D178: a cut that would take whole bodies and nothing else: refused; the window offers to delete them.
+    #[error("{text}")]
+    Swallowed {
+        text: String,
+        bodies: Vec<BodyId>,
+        names: Vec<String>,
+    },
     #[error("Internal error while computing the operation; the model was not changed ({0})")]
     Panic(String),
 }
@@ -179,6 +191,65 @@ pub(crate) enum CutOutcome {
     Cut,
     /// The body fell into parts: the new bodies of the smaller parts.
     Split(Vec<BodyId>),
+    /// The body lies wholly inside the tool (D178): nothing would be left of it, so it is left as it is (the window offers to delete it).
+    Swallowed,
+}
+
+thread_local! {
+    /// The bodies that a cut of the command running on this thread left whole because they lay wholly inside its tool (D178, see [`CutOutcome::Swallowed`]).
+    static SWALLOWED: std::cell::RefCell<Vec<BodyId>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn note_swallowed(id: BodyId) {
+    SWALLOWED.with(|s| {
+        let mut s = s.borrow_mut();
+        if !s.contains(&id) {
+            s.push(id);
+        }
+    });
+}
+
+/// A cut that removed nothing because every body it met lay wholly inside it (D178): refused, naming them, with the offer to delete them.
+fn swallowed_refusal(st: &State) -> Result<(), DocError> {
+    let ids: Vec<BodyId> = SWALLOWED.with(|s| s.borrow().clone());
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = st
+        .bodies
+        .iter()
+        .filter(|b| ids.contains(&b.id))
+        .map(|b| b.name.clone())
+        .collect();
+    let quoted: Vec<String> = names.iter().map(|n| format!("'{n}'")).collect();
+    Err(DocError::Swallowed {
+        text: format!(
+            "Nothing would be left of {}: the cut takes all of it, so the operation was not applied",
+            if names.len() == 1 {
+                format!("the body {}", quoted[0])
+            } else {
+                format!("the bodies {}", quoted.join(", "))
+            }
+        ),
+        bodies: ids,
+        names,
+    })
+}
+
+/// The text of the status line for the bodies a cut left whole because they lay inside it (D178).
+pub fn swallowed_text(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|n| format!("'{n}'")).collect();
+    if names.len() == 1 {
+        format!(
+            "The body {} lies wholly inside the cut and was left as it is",
+            quoted[0]
+        )
+    } else {
+        format!(
+            "The bodies {} lie wholly inside the cut and were left as they are",
+            quoted.join(", ")
+        )
+    }
 }
 
 /// Cuts `tool` (of volume `tool_volume`) out of the body at `pos`. A cut that divides the body leaves its parts as separate bodies (D174); `next` is the id of the next new body.
@@ -221,12 +292,11 @@ pub(crate) fn cut_body(
             *next += made.len() as u64;
             Ok(CutOutcome::Split(made))
         }
-        // the cut covers the whole body (`Solid::boolean` says so only then): the body is named, as a cut through several bodies may meet it only on its way (D176)
-        Err(KernelError::InvalidBecause(m)) if m == rolidium_kernel::NOTHING_LEFT => Err(KernelError::Invalid(format!(
-            "Nothing would be left of the body '{}': the cut takes all of it, so the operation was not applied",
-            st.bodies[pos].name
-        ))
-        .into()),
+        // the cut covers the whole body (`Solid::boolean` says so only then): the body stays as it is and the caller names it (D176, D178: a cut through several
+        // bodies is made on the others)
+        Err(KernelError::InvalidBecause(m)) if m == rolidium_kernel::NOTHING_LEFT => {
+            Ok(CutOutcome::Swallowed)
+        }
         Err(e) => Err(e.into()),
     }
 }
@@ -257,6 +327,10 @@ pub(crate) fn cut_visible_bodies(
         let id = b.id;
         match cut_body(st, i, tool, tool_volume, next)? {
             CutOutcome::Nothing => continue, // only touches: nothing removed
+            CutOutcome::Swallowed => {
+                note_swallowed(id);
+                continue;
+            }
             CutOutcome::Cut => {}
             CutOutcome::Split(made) => split.push((id, made)),
         }
@@ -588,6 +662,29 @@ pub enum SketchTarget {
 
 #[derive(Debug, Clone)]
 pub enum Command {
+    /// D178: the circles and arcs of a sketch (all, or the given shapes) moved onto the round faces of the visible bodies they nearly lie on (less than 0.05 mm off: the
+    /// centre onto the axis, the radius to the radius of a face of that axis) and its plane onto a flat face less than 0.05 mm off; then, when given, a command made
+    /// with the sketch. One step of Undo.
+    AlignSketch {
+        sketch: SketchId,
+        entities: Vec<rolidium_sketch::EntityId>,
+        /// The bodies to align to (empty: every visible body). The fix of a refused operation aligns to the bodies it found nearly touched (a body made from
+        /// a shape drawn off the axis has its own axis there, which is not the one meant).
+        bodies: Vec<BodyId>,
+        then: Option<Box<Command>>,
+    },
+    /// D178: a body moved and its round faces resized onto the round faces of `target` that they nearly lie on; then, when given, a command. One step of Undo.
+    AlignBody {
+        body: BodyId,
+        target: BodyId,
+        then: Option<Box<Command>>,
+    },
+    /// D178: the bodies that a cut took whole (they lay inside its tool and were left as they were), deleted after it: Undo takes back the cut and the delete together.
+    DeleteSwallowed {
+        bodies: Vec<BodyId>,
+        /// One step of Undo with the cut before it (false: the cut was refused, the delete is a step of its own).
+        join_undo: bool,
+    },
     AddBox {
         name: String,
         min: DVec3,
@@ -1089,6 +1186,10 @@ pub struct Computed {
     pub split: Vec<(BodyId, Vec<BodyId>)>,
     /// The bodies a cut took material from, in the order they were cut (D177: a cut from a sketch goes through every visible body in its way; the status line names them).
     pub cut_from: Vec<BodyId>,
+    /// The bodies that lay wholly inside a cut (D178): they were left as they are (the cut went through the others); the window offers to delete them.
+    pub swallowed: Vec<BodyId>,
+    /// One step of Undo with the step before it (D178: the bodies a cut took whole, deleted after the cut).
+    pub join_undo: bool,
     base_revision: u64,
 }
 
@@ -1548,6 +1649,78 @@ fn apply_tool_with(
     Ok((bid, Some(r.history), None))
 }
 
+/// D178: the shapes of the border of a region and the plane of its sketch that nearly lie on the faces of the visible bodies its volume (pulled by `distance`)
+/// comes near: more than 0.000001 and less than 0.05 mm off. A flat face counts where a point of the border of the region, moved onto it, lies on it.
+fn region_near_misses(st: &State, idx: usize, reg: &Region, distance: f64) -> Vec<align::NearMiss> {
+    let plane = st.sketches[idx].plane;
+    let d = if distance.abs() > 1e-6 { distance } else { 1.0 };
+    let Ok(tool) = Solid::extrude_profile(&region_profile(reg), plane.origin, plane.normal, plane.x_dir, d)
+    else {
+        return Vec::new();
+    };
+    let bodies: Vec<BodyId> = st
+        .bodies
+        .iter()
+        .filter(|b| b.visible && tool.may_be_within(&b.solid, align::NEAR))
+        .map(|b| b.id)
+        .collect();
+    let mut out: Vec<align::NearMiss> = align::sketch_near_misses(st, idx, &reg.border_entities, &bodies)
+        .into_iter()
+        .filter(|m| m.shifted <= align::SAME)
+        .collect();
+    // the plane: only where the region lies over the face that is a little off
+    let n = plane.normal.normalize();
+    let pts: Vec<rolidium_sketch::DVec2> = reg
+        .outer
+        .polyline(5.0)
+        .into_iter()
+        .step_by(1usize.max(reg.outer.polyline(5.0).len() / 8))
+        .collect();
+    for b in st.bodies.iter().filter(|b| bodies.contains(&b.id)) {
+        for f in b.solid.faces() {
+            let Ok(i) = b.solid.face_info(f) else { continue };
+            if i.kind != rolidium_kernel::FaceKind::Plane || i.normal.normalize().dot(n).abs() < 1.0 - 1e-9 {
+                continue;
+            }
+            let off = (i.origin - plane.origin).dot(n);
+            if off.abs() <= align::SAME || off.abs() >= align::NEAR {
+                continue;
+            }
+            let on_face = pts.iter().any(|p| {
+                let q = plane.to_3d(*p) + n * off;
+                !b.solid.point_is_outside(q) && b.solid.contains_point(q).is_ok_and(|inside| !inside)
+            });
+            if on_face {
+                out.push(align::NearMiss {
+                    what: format!("The plane of the sketch nearly lies on a face of '{}'", b.name),
+                    shape: "plane".into(),
+                    body: b.name.clone(),
+                    body_id: b.id,
+                    moved: 0.0,
+                    resized: 0.0,
+                    shifted: off.abs(),
+                });
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// What an alignment of a sketch did (D178).
+pub fn align_text(shapes: usize, plane: bool) -> String {
+    match (shapes, plane) {
+        (0, false) => {
+            "Nothing to align: no circle or arc lies less than 0.05 mm off a round face".to_string()
+        }
+        (n, false) => format!("Shapes aligned to the edges: {n}"),
+        (0, true) => "The plane of the sketch was moved onto the face".to_string(),
+        (n, true) => {
+            format!("Shapes aligned to the edges: {n}; the plane of the sketch was moved onto the face")
+        }
+    }
+}
+
 pub fn region_profile(r: &Region) -> Profile {
     let mut loops = vec![contour_loop_smooth(&r.outer, &r.smooth)];
     loops.extend(r.holes.iter().map(|h| contour_loop_smooth(h, &r.smooth)));
@@ -1651,6 +1824,34 @@ impl Job {
 impl Job {
     /// Pulls several faces and sketch regions one after another, each by its own distance (`distances[i]` for `items[i]`), all or nothing. With `name_failures` a refusal
     /// says which of the items it was and why.
+    /// D178: the first sketch region of `items` whose shapes nearly lie on round faces of the bodies it reaches, as the refusal that offers to align it (one
+    /// sketch at a time: the fix aligns it and makes the command again, where the next one is looked at).
+    fn regions_near_miss(&self, st: &State, items: &[(PullItem, f64)]) -> Option<DocError> {
+        for (it, distance) in items {
+            let PullItem::Region { sketch, region } = it else {
+                continue;
+            };
+            let Some(idx) = st.sketches.iter().position(|s| s.id == *sketch) else {
+                continue;
+            };
+            let regions = st.sketches[idx].sketch.regions();
+            let Some(reg) = regions.get(*region) else { continue };
+            let near = region_near_misses(st, idx, reg, *distance);
+            if !near.is_empty() {
+                return Some(DocError::NearMiss {
+                    text: align::near_miss_text(&near),
+                    fix: Box::new(Command::AlignSketch {
+                        sketch: *sketch,
+                        entities: reg.border_entities.clone(),
+                        bodies: align::NearMiss::bodies(&near),
+                        then: Some(Box::new(self.command.clone())),
+                    }),
+                });
+            }
+        }
+        None
+    }
+
     fn pull_many(
         &self,
         st: State,
@@ -1864,6 +2065,17 @@ impl Job {
         }
     }
 
+    /// A command computed on a state that an earlier part of the same step made (an alignment before it, D178): one step of Undo.
+    fn then_on(&self, st: State, command: Command) -> Result<Computed, DocError> {
+        let sub = Job {
+            command,
+            base: Arc::new(st),
+            base_revision: self.base_revision,
+            next_id: self.next_id,
+        };
+        sub.compute_command()
+    }
+
     fn done(&self, state: State, label: &str) -> Computed {
         Computed {
             state,
@@ -1876,6 +2088,8 @@ impl Job {
             notice: None,
             split: Vec::new(),
             cut_from: Vec::new(),
+            swallowed: Vec::new(),
+            join_undo: false,
             base_revision: self.base_revision,
         }
     }
@@ -1884,7 +2098,14 @@ impl Job {
     /// (a hand edit) is refused (see [`DocError::Derived`]) unless it is a command of the links themselves.
     fn compute(&self) -> Result<Computed, DocError> {
         TOOL_LOG.with(|l| l.borrow_mut().clear());
+        SWALLOWED.with(|s| s.borrow_mut().clear());
         let mut c = self.compute_command()?;
+        // the bodies a cut left whole because they lay inside it (D178), only those that are still there
+        c.swallowed = SWALLOWED
+            .with(|s| std::mem::take(&mut *s.borrow_mut()))
+            .into_iter()
+            .filter(|id| c.state.bodies.iter().any(|b| b.id == *id))
+            .collect();
         let log: Vec<(BodyId, Solid, BooleanOp)> = TOOL_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
         // a pull of a face of a body that patterns cut from or add to: the pull is made on the body as it was before the pattern, and the pattern is made
         // again (the holes keep their distances to the edges)
@@ -2171,6 +2392,103 @@ impl Job {
     fn compute_command(&self) -> Result<Computed, DocError> {
         let mut st: State = (*self.base).clone();
         match &self.command {
+            Command::AlignSketch {
+                sketch,
+                entities,
+                bodies,
+                then,
+            } => {
+                let idx = st
+                    .sketches
+                    .iter()
+                    .position(|s| s.id == *sketch)
+                    .ok_or(DocError::NoSuchSketch)?;
+                let (n, plane) = align::align_sketch_in(&mut st, idx, entities, bodies);
+                let text = align_text(n, plane);
+                match then {
+                    None => {
+                        let mut c = self.done(st, "Align to the edges");
+                        c.notice = Some(text);
+                        Ok(c)
+                    }
+                    Some(cmd) => {
+                        let mut c = self.then_on(st, (**cmd).clone())?;
+                        c.notice = Some(match c.notice.take() {
+                            Some(t) => format!("{text}. {t}"),
+                            None => text,
+                        });
+                        Ok(c)
+                    }
+                }
+            }
+            Command::AlignBody { body, target, then } => {
+                let tool = st
+                    .bodies
+                    .iter()
+                    .position(|b| b.id == *body)
+                    .ok_or(DocError::NoSuchBody)?;
+                let tgt = st
+                    .bodies
+                    .iter()
+                    .find(|b| b.id == *target)
+                    .ok_or(DocError::NoSuchBody)?;
+                let (tgt_solid, tgt_name) = (tgt.solid.clone(), tgt.name.clone());
+                let text = match align::align_body(&st.bodies[tool].solid, &tgt_solid)? {
+                    Some(s) => {
+                        st.bodies[tool].solid = s;
+                        format!(
+                            "'{}' was aligned to the round faces of '{}'",
+                            st.bodies[tool].name, tgt_name
+                        )
+                    }
+                    None => "Nothing to align: no round face lies less than 0.05 mm off".to_string(),
+                };
+                match then {
+                    None => {
+                        let mut c = self.done(st, "Align to the faces");
+                        c.notice = Some(text);
+                        Ok(c)
+                    }
+                    Some(cmd) => {
+                        let mut c = self.then_on(st, (**cmd).clone())?;
+                        c.notice = Some(match c.notice.take() {
+                            Some(t) => format!("{text}. {t}"),
+                            None => text,
+                        });
+                        Ok(c)
+                    }
+                }
+            }
+            Command::DeleteSwallowed { bodies, join_undo } => {
+                let names: Vec<String> = st
+                    .bodies
+                    .iter()
+                    .filter(|b| bodies.contains(&b.id))
+                    .map(|b| format!("'{}'", b.name))
+                    .collect();
+                if names.is_empty() {
+                    return Err(DocError::NoSuchBody);
+                }
+                st.bodies.retain(|b| !bodies.contains(&b.id));
+                for s in st
+                    .sketches
+                    .iter_mut()
+                    .filter(|s| s.target.is_some_and(|t| bodies.contains(&t)))
+                {
+                    s.target = None;
+                }
+                let mut c = self.done(st, "Delete body");
+                c.notice = Some(if *join_undo {
+                    format!(
+                        "Deleted also {} (Ctrl+Z brings back the cut and the body)",
+                        names.join(", ")
+                    )
+                } else {
+                    format!("Deleted {} (Ctrl+Z brings it back)", names.join(", "))
+                });
+                c.join_undo = *join_undo;
+                Ok(c)
+            }
             Command::AddBox { name, min, max } => {
                 let solid = Solid::cuboid(*min, *max)?;
                 st.body_counter += 1;
@@ -2285,8 +2603,18 @@ impl Job {
                 items,
                 distance,
                 mode,
-            } => self.pull_many(st, items, &vec![*distance; items.len()], *mode, false),
+            } => {
+                let each: Vec<(PullItem, f64)> = items.iter().map(|it| (*it, *distance)).collect();
+                if let Some(e) = self.regions_near_miss(&st, &each) {
+                    return Err(e);
+                }
+                self.pull_many(st, items, &vec![*distance; items.len()], *mode, false)
+            }
             Command::PullEach { items, mode } => {
+                // the regions pulled "up to" a target too (D178: the pull up to a tube of a circle off its axis lost volume)
+                if let Some(e) = self.regions_near_miss(&st, items) {
+                    return Err(e);
+                }
                 let (its, ds): (Vec<PullItem>, Vec<f64>) = items.iter().cloned().unzip();
                 self.pull_many(st, &its, &ds, *mode, true)
             }
@@ -2696,6 +3024,19 @@ impl Job {
                 if !distance.is_finite() || distance.abs() < 1e-6 {
                     return Err(KernelError::ZeroDistance.into());
                 }
+                // D178: a circle drawn a hundredth of a millimetre off a round face makes faces that nearly touch: not made blindly, the fix is offered
+                let near = region_near_misses(&st, idx, reg, *distance);
+                if !near.is_empty() {
+                    return Err(DocError::NearMiss {
+                        text: align::near_miss_text(&near),
+                        fix: Box::new(Command::AlignSketch {
+                            sketch: *sketch,
+                            entities: reg.border_entities.clone(),
+                            bodies: align::NearMiss::bodies(&near),
+                            then: Some(Box::new(self.command.clone())),
+                        }),
+                    });
+                }
                 let tool =
                     Solid::extrude_profile(&profile, plane.origin, plane.normal, plane.x_dir, *distance)?;
                 let mut c;
@@ -2709,6 +3050,10 @@ impl Job {
                 } else {
                     None
                 };
+                if pre_cut.is_none() {
+                    // D178: the pocket met only bodies lying wholly inside it
+                    swallowed_refusal(&st)?;
+                }
                 match target {
                     _ if *mode == PullMode::New => {
                         // a body of its own, whatever it touches
@@ -2749,6 +3094,7 @@ impl Job {
                             turned = found.is_some();
                         }
                         let Some((first, n)) = found else {
+                            swallowed_refusal(&st)?;
                             return Err(KernelError::Invalid(
                                 "There is nothing to remove here: the shape does not overlap any body".into(),
                             )
@@ -2858,6 +3204,7 @@ impl Job {
                             let mut next = self.next_id;
                             match cut_body(&mut st, bpos, &tool, tool_volume, &mut next)? {
                                 CutOutcome::Nothing => {}
+                                CutOutcome::Swallowed => note_swallowed(bid),
                                 CutOutcome::Cut => {
                                     log_tool(bid, &tool, BooleanOp::Cut);
                                     cut_done = true;
@@ -2886,6 +3233,10 @@ impl Job {
                                 )?;
                                 first_cut = first_cut.or(others);
                                 cut_done |= others.is_some();
+                            }
+                            // a cut that met only bodies lying wholly inside it (also in Auto: it must not turn into adding to them)
+                            if !cut_done {
+                                swallowed_refusal(&st)?;
                             }
                             if !cut_done && *mode != PullMode::Auto {
                                 return Err(KernelError::Invalid(
@@ -3174,6 +3525,36 @@ impl Job {
                         .find(|b| b.id == *t)
                         .ok_or(DocError::NoSuchBody)?;
                     tool_solids.push((*t, tb.solid.clone()));
+                }
+                // D178: round faces of a tool that nearly lie on round faces of the target (a hundredth of a millimetre off) make the result unreliable: not made
+                // blindly; the fix moves the simpler body of the two (fewer faces: the one drawn by hand) onto the other one. A merge with a tolerance asked for is
+                // made as asked.
+                if *tolerance <= 0.0 {
+                    let tb = &st.bodies[tpos];
+                    for (tid, ts) in &tool_solids {
+                        let name = st
+                            .bodies
+                            .iter()
+                            .find(|b| b.id == *tid)
+                            .map(|b| b.name.clone())
+                            .unwrap_or_default();
+                        let near = align::body_near_misses(ts, &name, &tb.solid, &tb.name);
+                        if !near.is_empty() {
+                            let (moved, onto) = if ts.face_count() <= tb.solid.face_count() {
+                                (*tid, *target)
+                            } else {
+                                (*target, *tid)
+                            };
+                            return Err(DocError::NearMiss {
+                                text: align::near_miss_text(&near),
+                                fix: Box::new(Command::AlignBody {
+                                    body: moved,
+                                    target: onto,
+                                    then: Some(Box::new(self.command.clone())),
+                                }),
+                            });
+                        }
+                    }
                 }
                 let bop = match op {
                     CombineOp::Merge => BooleanOp::Fuse,
@@ -5709,6 +6090,9 @@ impl Document {
             .unwrap_or(0);
         self.undo
             .push((std::mem::replace(&mut self.current, Arc::new(c.state)), c.label));
+        if c.join_undo {
+            self.merge_undo_steps(2);
+        }
         self.redo.clear();
         self.next_id = self.next_id.max(max_id + 1);
         self.revision += 1;

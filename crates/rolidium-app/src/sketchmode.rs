@@ -118,6 +118,10 @@ pub enum SnapLabel {
     Quadrant,
     /// The nearest point of a curve of the sketch.
     OnCurve,
+    /// The exact centre of a round edge of a body (D178).
+    EdgeCentre,
+    /// The radius of a round edge whose axis passes through the centre of the circle (D178).
+    EdgeRadius,
 }
 
 impl SnapLabel {
@@ -145,6 +149,9 @@ impl SnapLabel {
             SnapLabel::EdgeMiddle => "edge middle",
             SnapLabel::Quadrant => "quadrant",
             SnapLabel::OnCurve => "on curve",
+            // in the style of the other labels (lower case, D178)
+            SnapLabel::EdgeCentre => "center",
+            SnapLabel::EdgeRadius => "edge radius",
         }
     }
 }
@@ -238,6 +245,7 @@ pub fn curve_snap(
             SnapKind::Endpoint => SnapLabel::Endpoint,
             SnapKind::Midpoint => SnapLabel::Midpoint,
             SnapKind::Center => SnapLabel::Center,
+            SnapKind::EdgeCentre => SnapLabel::EdgeCentre,
         };
         consider(&mut best, r_pt, raw, *p, l);
     }
@@ -403,6 +411,7 @@ impl SketchMode {
                 SnapKind::Endpoint => SnapLabel::Endpoint,
                 SnapKind::Midpoint => SnapLabel::Midpoint,
                 SnapKind::Center => SnapLabel::Center,
+                SnapKind::EdgeCentre => SnapLabel::EdgeCentre,
             };
             consider(p.distance(raw), *p, l);
         }

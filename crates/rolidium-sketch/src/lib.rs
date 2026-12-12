@@ -57,6 +57,8 @@ pub enum SnapKind {
     Endpoint,
     Midpoint,
     Center,
+    /// The exact centre of a round edge of a body (on its axis, also projected from another height, D178).
+    EdgeCentre,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]

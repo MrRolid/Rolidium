@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Rolid spol. s r.o.
 # SPDX-License-Identifier: AGPL-3.0-only
-"""A round that does not stop at a cancel (simulated: the first command is calculated and then holds its thread, as a round of the kernel ran on for seconds):
+"""A round that does not stop at a cancel (simulated: the first round is calculated and then holds its thread, as a round of the kernel ran on for seconds):
 Cancel gives it up; when it wakes, its thread goes on with the meshes of the rounded body on a thread that was given up, whose calls of the kernel are all
 refused, and ends. The window runs on, the late result is thrown away, the model is unchanged and the next round is made. (The end of the program by an
 exception of the native side, "point_in_solid: cancelled", is reproduced by the kernel test abandon_round.rs.) D178."""
@@ -23,8 +23,7 @@ key("a", ctrl=True)
 type_text("5")
 key("Return")
 p = wait_for(lambda q: "limit_cancel" in q["widgets"], "the offer to cancel after the limit of 1 s", 10)
-p = settle(0.5)  # the first frame of a window measures it
-click(*screen(p, "limit_cancel"))
+click(*steady("limit_cancel"))  # the first frame of a window measures it: the button is clicked where it stays
 p = wait_for(lambda q: not q["busy"], "the round is given up", 5)
 check("thrown away" in p["status"], f"the status line says the old calculation ends in the background: {p['status']}")
 check(close(p["bodies"][0]["volume"], v0, 0.01), f"the model is unchanged: {p['bodies']}")

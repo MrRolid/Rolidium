@@ -2489,6 +2489,8 @@ impl App {
             });
         self.analysis.panel_open = header.body_response.is_some();
         self.probe_widget("analysis_header", header.header_response.rect);
+        // the memory the analysis needs, from measurements (D178)
+        header.header_response.on_hover_text(tr("The strength analysis needs memory: a small part about 0.7 GB (24,000 elements), a fine mesh of a large part much more (about 830,000 nodes took 15.7 GB at the peak), so 32 GB of memory are recommended for such meshes"));
     }
 
     /// The summary of the result: one framed block at the top of the part Analysis with everything that matters, always in the same order (the verdict in large letters and its

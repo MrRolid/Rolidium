@@ -261,6 +261,24 @@ impl Browser {
         self.reveal(ctx);
     }
 
+    /// The names listed now (folders and the files the filter lets through), in the order shown; empty while the folder is read (D178: the window tests).
+    pub fn listed(&self) -> Vec<String> {
+        if !matches!(self.load, Load::Ready) {
+            return Vec::new();
+        }
+        self.rows.iter().map(|&i| self.entries[i].name.clone()).collect()
+    }
+
+    /// Another filter of the file types (an export that changes between STL and 3MF): the folder is read again.
+    pub fn set_types(&mut self, ctx: &egui::Context, exts: &[&str], type_label: &str) {
+        let exts: Vec<String> = exts.iter().map(|s| s.to_string()).collect();
+        if exts != self.exts {
+            self.exts = exts;
+            self.type_label = type_label.to_string();
+            self.refresh(ctx);
+        }
+    }
+
     pub fn refresh(&mut self, ctx: &egui::Context) {
         self.places = places::collect(&[]);
         self.tree.clear();

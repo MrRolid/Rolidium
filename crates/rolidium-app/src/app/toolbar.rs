@@ -21,6 +21,7 @@ enum Tb {
     Spline,
     Shapes,
     Offset,
+    AlignEdges,
 }
 
 struct Item {
@@ -156,6 +157,20 @@ impl App {
                         Some("Offset works in a sketch: press K to start one")
                     },
                 });
+                // Align to the edges (D178): the circles and arcs of the selected shapes, or of the whole sketch, onto the round edges of the bodies within 0.05 mm
+                items.push(Item {
+                    act: Tb::AlignEdges,
+                    id: "align_edges",
+                    label: "Align to the edges",
+                    key: "",
+                    group: 1,
+                    selected: false,
+                    why: if in_sketch {
+                        None
+                    } else {
+                        Some("Align to the edges works in a sketch: press K to start one")
+                    },
+                });
             }
             if t == SkTool::Line {
                 // the 3D switch of the Line tool: points are not tied to the sketch plane
@@ -231,6 +246,35 @@ impl App {
         items
     }
 
+    /// D178: the circles and arcs of the selected shapes of the sketch (of the whole sketch when none is selected) move onto the round edges of the bodies
+    /// that they lie less than 0.05 mm off (the centre onto the axis, the radius to the radius of the edge); the status line says how many changed.
+    pub(super) fn align_to_edges(&mut self) {
+        let Some(sk) = self.sk.as_ref().and_then(|s| s.sketch) else {
+            self.set_status(tr("Draw a shape first: the sketch has nothing to align"), true);
+            return;
+        };
+        if !self.idle() {
+            return;
+        }
+        let mut ents: Vec<rolidium_doc::rolidium_sketch::EntityId> = self
+            .entity_multi
+            .iter()
+            .filter(|(s, _)| *s == sk)
+            .map(|(_, e)| *e)
+            .collect();
+        if let Some((s, e)) = self.entity_sel {
+            if s == sk && !ents.contains(&e) {
+                ents.push(e);
+            }
+        }
+        self.submit(rolidium_doc::Command::AlignSketch {
+            sketch: sk,
+            entities: ents,
+            bodies: Vec::new(),
+            then: None,
+        });
+    }
+
     fn toolbar_click(&mut self, act: Tb) {
         self.reopen_dim_panel();
         match act {
@@ -257,6 +301,7 @@ impl App {
             Tb::Spline => self.toggle_spline(),
             Tb::Shapes => self.toggle_shapes(),
             Tb::Offset => self.toggle_offset(),
+            Tb::AlignEdges => self.align_to_edges(),
             Tb::Line3d => {
                 self.line3.on = !self.line3.on;
                 if !self.line3.on {

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Rolid spol. s r.o.
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The names of the axes in the view (D169): at the end of each coloured line of an axis that is seen, its direction with the sign (X+, Y-, Z+). The lines of
-//! the grid plane go on without end, so their seen ends are where they leave the picture (or the horizon); the blue line goes up from the origin.
+//! the grid plane go on without end, so their seen ends are where they leave the picture (or the horizon); the blue line goes up and down from the origin.
 
 use super::*;
 
@@ -63,12 +63,15 @@ impl App {
             lines.push((o, u * s, far, col(x_col)));
             lines.push((o, v * s, far, col(y_col)));
         }
-        lines.push((
-            Vec3::ZERO,
-            Vec3::Z,
-            self.camera.distance * 0.35,
-            egui::Color32::from_rgb(77, 115, 242),
-        ));
+        // the Z axis in both directions, as it is drawn (D178)
+        for s in [1.0f32, -1.0] {
+            lines.push((
+                Vec3::ZERO,
+                Vec3::Z * s,
+                self.camera.distance * 0.35,
+                egui::Color32::from_rgb(77, 115, 242),
+            ));
+        }
         let mut placed: Vec<Pos2> = Vec::new();
         for (o, d, t_max, c) in lines {
             let Some(text) = name(d) else { continue };

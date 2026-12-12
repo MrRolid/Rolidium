@@ -460,6 +460,19 @@
     "animation": null
   },
   {
+    "id": "align_edges",
+    "title": "Align to the edges",
+    "shortcut": "",
+    "text": "In a sketch: the circles and arcs that lie less than 0.05 mm off a round edge of a body (the centre off its axis, the radius off its radius) are put on it exactly. With shapes selected only those, otherwise the whole sketch. The status line says how many shapes changed.",
+    "tips": [
+      "A circle drawn with the mouse at a round edge takes its exact centre and radius by itself; this tool mends shapes drawn before, or typed by hand.",
+      "Faces that nearly touch (a few thousandths of a millimetre apart) make the calculation unreliable: a pull, a merge or Combine is then not made, and the status line offers Align to the edge.",
+      "One Undo takes the change back."
+    ],
+    "illustration": "align_edges.svg",
+    "animation": null
+  },
+  {
     "id": "offset",
     "title": "Offset",
     "shortcut": "",
@@ -541,7 +554,8 @@
     "text": "Opens the settings: language, and the soft tone played when an operation fails.",
     "tips": [
       "Language changes at once, no restart needed.",
-      "Other languages are plain text files in the lang folder that you can edit."
+      "Other languages are plain text files in the lang folder that you can edit.",
+      "The view needs free memory on the graphics card: about 100 MB at 1920 x 1080 with smoothing (4x), 40 MB without it; about 170 MB at 2560 x 1440 with smoothing, 60 MB without it; and more for a large model. When the card has too little, the program lowers the smoothing and then the resolution of the drawing by itself and says so in the status line; here you choose them and try the chosen quality again."
     ],
     "illustration": "settings.svg",
     "animation": null

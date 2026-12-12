@@ -281,6 +281,8 @@ pub(crate) const SKETCH_CLICK_PX: f32 = 4.0;
 struct Status {
     text: String,
     error: bool,
+    /// A button after the message (D178): its label and the command it makes ("Align to the edge", "Delete also Body 3"). Any new message takes it away.
+    action: Option<(String, rolidium_doc::Command)>,
 }
 
 struct PendingPull {
@@ -380,6 +382,8 @@ pub struct App {
     region_sel: Option<(SketchId, usize)>,
     hover_id: u32,
     hover_region: Option<(SketchId, usize)>,
+    /// The face under the pointer in 3D mode (for the hint of the Pull: what a drag pulls, D178).
+    pull_hover_face: Option<(BodyId, u32)>,
     pull: Option<PullState>,
     preview: Option<PreviewDraw>,
     preview_changed: bool,
@@ -715,8 +719,15 @@ pub struct App {
 
 /// A notice of a command that is information, not an error (no red, no tone): a join that needed a tolerance (D175).
 fn notice_is_info(n: &str) -> bool {
-    n.split("; ")
-        .all(|p| p.starts_with("Joined with a tolerance of "))
+    n.split("; ").all(|p| {
+        p.starts_with("Joined with a tolerance of ")
+            || p.starts_with("Shapes aligned to the edges")
+            || p.starts_with("The plane of the sketch was moved onto the face")
+            || p.starts_with("Deleted also ")
+            || p.starts_with("Deleted ")
+            || p.contains(" was aligned to the round faces of ")
+            || p.starts_with("Nothing to align")
+    })
 }
 
 /// The colour of the hints of snapping in a sketch (markers, guide lines, labels): purple, with a dark edge under it, readable on a light face and on the dark
@@ -794,6 +805,7 @@ impl App {
             region_sel: None,
             hover_id: ID_NONE,
             hover_region: None,
+            pull_hover_face: None,
             pull: None,
             preview: None,
             preview_changed: false,
@@ -818,6 +830,7 @@ impl App {
             status: Status {
                 text: tr("Ready"),
                 error: false,
+                action: None,
             },
             adapter,
             adapter_software,
@@ -1107,7 +1120,24 @@ impl App {
                 crate::sound::play_error(self.settings.volume);
             }
         }
-        self.status = Status { text, error };
+        self.status = Status {
+            text,
+            error,
+            action: None,
+        };
+    }
+
+    /// A message with a button that makes a command (D178): "Align to the edge" after a refusal of shapes that nearly lie on a round face, "Delete also …"
+    /// after a cut that left bodies lying wholly inside it.
+    fn set_status_offer(
+        &mut self,
+        text: impl Into<String>,
+        error: bool,
+        button: String,
+        command: rolidium_doc::Command,
+    ) {
+        self.set_status(text, error);
+        self.status.action = Some((button, command));
     }
 
     /// An error-coloured message without the tone (used for live previews that may fail often).
@@ -1115,6 +1145,7 @@ impl App {
         self.status = Status {
             text: tr(&text.into()),
             error: true,
+            action: None,
         };
     }
 
@@ -1290,6 +1321,7 @@ impl App {
                     let notice = computed.notice.clone();
                     let split = computed.split.clone();
                     let cut_from = computed.cut_from.clone();
+                    let swallowed = computed.swallowed.clone();
                     // a pull that did not make a body of its own says what it did to the body it touched ("Added to Body 1": the person looks for a second body to combine)
                     let before = touched.and_then(|id| {
                         let b = self.doc.bodies().iter().find(|b| b.id == id)?;
@@ -1376,6 +1408,25 @@ impl App {
                         }
                         Err(e) => self.set_status(e.to_string(), true),
                     }
+                    // the bodies that lay wholly inside a cut were left as they are: named, with the offer to delete them in the same step of Undo (D178)
+                    let names: Vec<String> = swallowed
+                        .iter()
+                        .filter_map(|id| self.doc.body(*id))
+                        .map(|b| b.name.clone())
+                        .collect();
+                    if !names.is_empty() {
+                        let text = rolidium_doc::swallowed_text(&names);
+                        let button = trf("Delete also {}", &[names.join(", ")]);
+                        self.set_status_offer(
+                            text,
+                            false,
+                            button,
+                            rolidium_doc::Command::DeleteSwallowed {
+                                bodies: swallowed,
+                                join_undo: true,
+                            },
+                        );
+                    }
                     self.pending = None;
                     self.busy = Busy::No;
                     self.release_preview_hold();
@@ -1397,6 +1448,18 @@ impl App {
                     self.busy = Busy::No;
                     self.release_preview_hold();
                     self.derived_ask = Some((cmd, link, link_name, body_name));
+                }
+                Done::Offer(b) => {
+                    let (text, button, command) = *b;
+                    self.fill_pending = false;
+                    self.reselect_blend = None;
+                    self.pending = None;
+                    self.busy = Busy::No;
+                    self.release_preview_hold();
+                    self.after_unlink = None;
+                    self.select_copies = None;
+                    self.history_push(history::HistKind::Error, "", &text);
+                    self.set_status_offer(text, true, button, command);
                 }
                 Done::Command(Err(msg)) => {
                     self.busy = Busy::No;
@@ -1462,6 +1525,7 @@ impl App {
                 }
                 Done::Export(Ok((path, tris))) => {
                     self.busy = Busy::No;
+                    self.export.refresh(&self.egui_ctx);
                     self.set_status(format!("Exported {} ({tris} triangles)", path.display()), false);
                 }
                 Done::Export(Err(msg)) => {
@@ -2102,6 +2166,61 @@ impl App {
             }
         }
         layers
+    }
+
+    /// D178: a body edge is the object under the pointer: when a sketch region under the pointer, or a sketch shape near it, lies in a plane that is not behind the
+    /// point of the edge (within 0.01 mm along the ray), the sketch wins: `Some(None)` gives the region under the pointer, `Some(Some(region))` the smallest region
+    /// the shape near the pointer bounds; `None` keeps the edge.
+    fn sketch_before_edge(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        o: Vec3,
+        d: Vec3,
+        face: Option<(BodyId, u32)>,
+    ) -> Option<Option<(SketchId, usize)>> {
+        let cands = self.pick_candidates_at(pointer, rect, true, true);
+        let (_, _, ept) = cands.iter().find(|(c, _, _)| matches!(c, Obj::Edge(..)))?;
+        let (od, dd) = (o.as_dvec3(), d.as_dvec3().normalize_or_zero());
+        let t_edge = (ept.as_dvec3() - od).dot(dd);
+        let margin = 0.01_f64.max(t_edge.abs() * 1e-6);
+        let in_front = |plane: &PlaneDef| plane.ray_hit(od, dd).is_some_and(|(_, t)| t <= t_edge + margin);
+        if let Some((sid, _)) = self.pick_region(o, d, face) {
+            if self
+                .doc
+                .sketches()
+                .iter()
+                .find(|s| s.id == sid)
+                .is_some_and(|s| in_front(&s.plane))
+            {
+                return Some(None);
+            }
+        }
+        for (c, _, _) in &cands {
+            if let Obj::Entity(sid, eid) = c {
+                if !self
+                    .doc
+                    .sketches()
+                    .iter()
+                    .find(|s| s.id == *sid)
+                    .is_some_and(|s| in_front(&s.plane))
+                {
+                    continue;
+                }
+                let smallest = self.regions.iter().filter(|r| r.id == *sid).find_map(|sr| {
+                    sr.regions
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| r.border_entities.contains(eid))
+                        .min_by(|a, b| a.1.area().abs().total_cmp(&b.1.area().abs()))
+                        .map(|(i, _)| (sr.id, i))
+                });
+                if smallest.is_some() {
+                    return Some(smallest);
+                }
+            }
+        }
+        None
     }
 
     /// Nearest region under a ray; a body face that is clearly in front of it wins.
@@ -2830,6 +2949,7 @@ impl App {
             self.export.name = offer.clone();
         }
         self.export.offered = offer;
+        self.export.start_in(&self.settings.export_dir);
         self.export.open = true;
     }
 
@@ -3193,6 +3313,69 @@ impl App {
     }
 
     /// Finishes the current drawing with the shape under the mouse and the typed values.
+    /// D178: a circle whose radius was typed within 0.02 mm of the radius of a round edge whose axis passes through its centre gets the exact radius of the
+    /// edge; an arc whose centre and radius come within 0.05 mm of a round edge (drawn through points on it) is put on it exactly. The text says what was taken.
+    pub(super) fn exact_on_round_edges(
+        &self,
+        e: Entity,
+        typed: bool,
+        plane: &PlaneDef,
+    ) -> (Entity, Option<String>) {
+        use rolidium_doc::align;
+        let centres = self.round_centres(plane);
+        let mm = |v: f64| format!("{}", (v * 1e4).round() / 1e4);
+        match e {
+            Entity::Circle { center, radius } if typed => {
+                match align::edge_radius_at(center, radius, &centres, align::TYPED) {
+                    Some(re) if (re - radius).abs() > align::SAME => (
+                        Entity::Circle { center, radius: re },
+                        Some(trf(
+                            "The radius of the edge was taken: {} mm (typed {} mm)",
+                            &[mm(re), mm(radius)],
+                        )),
+                    ),
+                    _ => (e, None),
+                }
+            }
+            Entity::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => {
+                let tol = if typed { align::TYPED } else { align::NEAR };
+                let Some((c, r)) = align::snap_circle(center, radius, &centres, tol) else {
+                    return (e, None);
+                };
+                let on_face = centres.iter().any(|x| x.at == c && x.radii.contains(&r));
+                if !on_face || (c.distance(center) <= align::SAME && (r - radius).abs() <= align::SAME) {
+                    return (e, None);
+                }
+                // the ends stay where they were put (on the edge they are on its circle already), seen from the exact centre
+                let at = |t: f64| center + DVec2::new(t.cos(), t.sin()) * radius;
+                let ang = |p: DVec2| (p - c).y.atan2((p - c).x);
+                let s0 = ang(at(start));
+                let mut w = ang(at(start + sweep)) - s0;
+                while w - sweep > std::f64::consts::PI {
+                    w -= std::f64::consts::TAU;
+                }
+                while sweep - w > std::f64::consts::PI {
+                    w += std::f64::consts::TAU;
+                }
+                (
+                    Entity::Arc {
+                        center: c,
+                        radius: r,
+                        start: s0,
+                        sweep: w,
+                    },
+                    Some(trf("The arc was put on the round edge: radius {} mm", &[mm(r)])),
+                )
+            }
+            _ => (e, None),
+        }
+    }
+
     fn finish_drawing(&mut self) {
         let Some(sm) = &self.sk else { return };
         let Some(mouse) = sm.snap.map(|s| s.pos) else {
@@ -3214,6 +3397,14 @@ impl App {
             }
             return;
         }
+        // D178: the exact sizes of a round edge (a typed radius within 0.02 mm of it, an arc drawn round it)
+        let typed = sm
+            .drawing
+            .as_ref()
+            .and_then(|d| d.fields.first())
+            .is_some_and(|f| !f.text.trim().is_empty());
+        let plane = sm.plane;
+        let (e, said) = self.exact_on_round_edges(e, typed, &plane);
         // the copies that the right button made are drawn with the circle, as one step
         let mut all = vec![e];
         if tool == SkTool::Circle {
@@ -3256,6 +3447,9 @@ impl App {
                     .end_point();
                     sm.begin(end); // chain: the next arc or line continues from here
                 }
+            }
+            if let Some(t) = said {
+                self.set_status(t, false);
             }
         }
     }
@@ -4593,6 +4787,22 @@ impl App {
                 }
             }
         }
+        let mut shape_region: Option<(SketchId, usize)> = None;
+        // D178: what is nearer the camera wins. A body edge near the pointer gives way to a sketch region or shape lying in a plane in front of it or through it
+        // (a circle drawn over the edge of the face it lies on): a drag there pulls the region and starts no round.
+        if region_tool
+            && self.sk.is_none()
+            && self.pull.is_none()
+            && matches!(self.hover_obj, Some(Obj::Edge(..)))
+        {
+            if let (Some((o, d)), Some(p)) = (ray, pick_pointer) {
+                if let Some(r) = self.sketch_before_edge(p, rect, o, d, hovered_face) {
+                    self.hover_obj = None;
+                    shape_region = r;
+                }
+            }
+        }
+        self.pull_hover_face = hovered_face;
         {
             let ms = t_pointer.elapsed().as_secs_f32() * 1000.0;
             self.work_ms[2] = self.work_ms[2] * 0.9 + ms * 0.1;
@@ -4634,6 +4844,10 @@ impl App {
             };
             if self.hover_obj.is_some() {
                 self.hover_region = None;
+            }
+            // the pointer on a shape of a sketch in front of a body edge: the region the shape bounds (D178)
+            if self.hover_region.is_none() && self.pull.is_none() {
+                self.hover_region = shape_region;
             }
             if self.hover_region.is_some() || self.hover_obj.is_some() {
                 hovered_face = None;
@@ -5342,6 +5556,7 @@ impl App {
                     self.status = Status {
                         text: tr("Choose a tool first: L line, R rectangle, C circle"),
                         error: false,
+                        action: None,
                     };
                 }
             }
@@ -5610,14 +5825,16 @@ impl App {
                 .ref_point
                 .and_then(|r| self.project(plane.to_3d(r).as_vec3(), rect))
             {
-                painter.circle_stroke(rp, 8.0, Stroke::new(2.0, crate::theme::rgb(255, 150, 60)));
+                // in the colours and the font of the other hints of snapping, translated (D178: it was orange and English)
+                painter.circle_stroke(rp, 8.0, Stroke::new(4.5, SNAP_HALO));
+                painter.circle_stroke(rp, 8.0, Stroke::new(2.0, SNAP_PURPLE));
                 crate::viewlabel::text(
                     &painter,
                     rp + Vec2::new(10.0, -16.0),
                     egui::Align2::LEFT_BOTTOM,
-                    tr("reference"),
-                    egui::FontId::proportional(12.0),
-                    crate::theme::rgb(255, 150, 60),
+                    tr("reference point"),
+                    egui::FontId::proportional(13.0),
+                    SNAP_TEXT,
                 );
             }
         }
@@ -5809,9 +6026,9 @@ impl App {
                     painter.text(
                         r.left_center() + Vec2::new(6.0, 0.0),
                         egui::Align2::LEFT_CENTER,
-                        *label,
+                        tr(label),
                         font.clone(),
-                        crate::theme::rgb(255, 150, 60),
+                        SNAP_TEXT,
                     );
                     let txt = match typed.map(|p| p.fields[i].as_str()) {
                         Some(t) if !t.is_empty() => t.to_string(),
@@ -6434,7 +6651,26 @@ impl App {
             (None, Tool::Helix) => tr("Helix: click the axis (a cylindrical face, a straight edge or line, or a point), then set the values and press Create."),
             (None, Tool::Move) => tr("Move: click a body (Ctrl+click adds more), then drag an arrow to move or a ring to rotate; type a number and Enter for an exact value."),
             (None, Tool::Pull) => {
-                tr("Pull: drag a flat face or a sketch region (out adds, in removes). Or select one and type a distance. U pulls up to a target.")
+                // what a drag here pulls (D178)
+                let what = if self.hover_region.is_some() {
+                    Some("Drag pulls the sketch region")
+                } else if matches!(self.hover_obj, Some(Obj::Edge(..))) {
+                    Some("Drag rounds the edge")
+                } else if matches!(self.hover_obj, Some(Obj::Entity(..))) {
+                    Some("Drag pulls the sketch shape")
+                } else if let Some((b, f)) = self.pull_hover_face {
+                    Some(if self.is_blend_face(b, f) {
+                        "Drag changes the round"
+                    } else {
+                        "Drag pulls the face"
+                    })
+                } else {
+                    None
+                };
+                match what {
+                    Some(w) => format!("{}. {}", tr(w), tr("Or select one and type a distance. U pulls up to a target.")),
+                    None => tr("Pull: drag a flat face or a sketch region (out adds, in removes). Or select one and type a distance. U pulls up to a target."),
+                }
             }
         }
     }
@@ -6601,6 +6837,15 @@ impl eframe::App for App {
                         } else {
                             Color32::from_gray(200)
                         };
+                        // the button of the message comes first: a long message is cut at the end and must not hide it (D178)
+                        if let Some((label, cmd)) = self.status.action.clone() {
+                            let b = ui.add_enabled(self.idle(), egui::Button::new(egui::RichText::new(&label).strong()));
+                            self.probe_widget("status_action", b.rect);
+                            if b.clicked() {
+                                self.status.action = None;
+                                self.submit(cmd);
+                            }
+                        }
                         ui.add(egui::Label::new(egui::RichText::new(&self.status.text).color(c)).truncate());
                         if !self.idle() {
                             ui.spinner();

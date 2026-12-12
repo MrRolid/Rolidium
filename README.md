@@ -61,7 +61,12 @@ outside the folder, except the settings (`%APPDATA%\rolidium`) and the log and a
 * Windows 10 or 11, 64-bit.
 * Linux x86-64 with **glibc 2.35 or newer** and libstdc++ 12 or newer: Ubuntu 22.04 and later, Debian 12 and later, Linux Mint 21 and later, Fedora 36 and later. Older systems (Debian 11, Ubuntu 20.04, RHEL 9) do not run it.
 * A graphics card with DirectX 12 (Windows), Vulkan or OpenGL 3.3 (Linux), and its driver. Without one, Rolidium draws by software, which works but is slow.
-* Memory: a small model needs little; a document with hundreds of bodies needs hundreds of MB (the router demo: about 400 MB).
+* Free memory on the graphics card for the view: about 100 MB at 1920 x 1080 with smoothing (4x anti-aliasing) and 40 MB without it; about 170 MB at
+  2560 x 1440 with smoothing and 60 MB without it; plus the model. When the card has too little, Rolidium lowers the smoothing and then the resolution of the
+  drawing by itself and says so in the status line (Settings choose them and try the chosen quality again).
+* Memory: a small model needs little; a document with hundreds of bodies needs hundreds of MB (the router demo: about 400 MB). The strength analysis of a
+  small part needs about 0.7 GB (24,000 elements); a fine mesh of a large part needs much more (about 830,000 nodes took 15.7 GB at the peak), so 32 GB
+  of memory are recommended for such meshes.
 
 **A new, unsigned program.** Rolidium is new and its Windows program is not signed with a certificate. Windows SmartScreen may say "Windows protected your PC"
 (choose *More info*, then *Run anyway*), and some antivirus programs may block or quarantine `rolidium.exe` as unknown. It is a false alarm: the

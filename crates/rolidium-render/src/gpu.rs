@@ -1486,11 +1486,12 @@ impl Renderer {
             0,
             bytemuck::cast_slice(&[self.result_scale, 0.0, 0.0, 0.0]),
         );
+        // the Z axis in both directions, as the X and Y axes of the grid (D178: it went up from the origin only)
         let zlen = frame.camera.distance * 0.35;
         queue.write_buffer(
             &self.zaxis_buf,
             0,
-            bytemuck::cast_slice(&[[0.0f32, 0.0, 0.0], [0.0, 0.0, zlen]]),
+            bytemuck::cast_slice(&[[0.0f32, 0.0, -zlen], [0.0, 0.0, zlen]]),
         );
 
         let t = self.target.as_ref().expect("target");

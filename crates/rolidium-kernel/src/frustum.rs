@@ -98,7 +98,8 @@ impl Solid {
         let min = 1e-6;
         if !(height.is_finite() && height > min) {
             return Err(KernelError::Invalid(
-                "The solid would have no length left, so nothing was changed".into(),
+                // D178: pulling the end of a pin into another body is not how a hole is made: the advice says how
+                "The solid would have no length left, so nothing was changed; a hole into another body is made by pulling a sketch region into it, or with Combine and its option Cut".into(),
             ));
         }
         if !(r_base.is_finite() && r_top.is_finite() && r_base > min && r_top > min) {
