@@ -1775,7 +1775,10 @@ impl Job {
 fn calculation_failed(e: &KernelError) -> bool {
     match e {
         KernelError::Native(_) | KernelError::InvalidResult => true,
-        KernelError::InvalidBecause(m) => *m != rolidium_kernel::NOTHING_LEFT,
+        // an empty result or an open surface; a face that cuts through itself or a body turned inside out come from the size asked and have their own advice
+        KernelError::InvalidBecause(m) => {
+            [rolidium_kernel::KERNEL_GAVE_NOTHING, rolidium_kernel::NOT_CLOSED].contains(m)
+        }
         KernelError::Invalid(m) => [
             "failed in the kernel",
             "the result of the operation is not reliable",
@@ -1800,10 +1803,23 @@ impl Job {
         });
         let _ = rolidium_kernel::take_helix_failure();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.compute()));
-        let helix = rolidium_kernel::take_helix_failure();
+        let flagged = rolidium_kernel::take_helix_failure();
+        // whether a body of the calculation has faces made along a helix: a boolean that failed with one says so; for Combine, whose result may only be found
+        // untrustworthy (no error of the kernel), the bodies it names are asked, only now that a calculation failed (the answer is kept with the body). Other
+        // bodies of the document do not count: the advice would be wrong for a failure between two plain bodies beside a thread.
+        let helix = || {
+            flagged
+                || match &self.command {
+                    Command::Combine { target, tools, .. } => std::iter::once(target)
+                        .chain(tools.iter())
+                        .filter_map(|id| self.base.bodies.iter().find(|b| b.id == *id))
+                        .any(|b| b.solid.has_helix_faces()),
+                    _ => false,
+                }
+        };
         match r {
             // a calculation failed on a body with faces made along a helix (a thread, a spring: D176): the reason is said with the advice
-            Ok(Err(DocError::Kernel(e))) if helix && calculation_failed(&e) => Err(DocError::Kernel(
+            Ok(Err(DocError::Kernel(e))) if calculation_failed(&e) && helix() => Err(DocError::Kernel(
                 KernelError::Invalid(rolidium_kernel::HELIX_ADVICE.replacen("{}", &e.to_string(), 1)),
             )),
             Ok(r) => r,
@@ -5781,10 +5797,12 @@ pub fn explain_combine(
         };
     }
     // they touch or overlap: how much do they share?
-    let shared = a
-        .boolean_pieces(b, BooleanOp::Common)
-        .ok()
-        .map(|v| v.iter().filter_map(|s| s.volume().ok()).sum::<f64>());
+    // a common part with no body is no failure: they share nothing (D176: two cylinders end to end were said to fail in the kernel)
+    let shared = match a.boolean_pieces(b, BooleanOp::Common) {
+        Ok(v) => Some(v.iter().filter_map(|s| s.volume().ok()).sum::<f64>()),
+        Err(KernelError::InvalidBecause(m)) if m == rolidium_kernel::NOTHING_LEFT => Some(0.0),
+        Err(_) => None,
+    };
     let scale = a.volume().unwrap_or(0.0).min(b.volume().unwrap_or(0.0)).max(1e-9);
     match shared {
         Some(v) if v <= 1e-7 * scale => match op {
