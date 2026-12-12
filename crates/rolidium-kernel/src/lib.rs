@@ -163,7 +163,8 @@ pub static CHECK_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 
 /// How many threads Open CASCADE may use inside one operation (0: its default, one per core; 1: no parallel mode).
 pub(crate) fn set_native_threads(n: usize) {
-    native::set_threads(n.min(256) as i32);
+    // an error of the pool of the kernel leaves the number as it was
+    let _ = native::set_threads(n.min(256) as i32);
 }
 
 /// The largest tolerance (mm) that a boolean operation may use without being asked (D134): faces that are 0.05 mm apart are taken as one, more than that is a gap that the person has to agree to fill.
@@ -251,14 +252,17 @@ pub fn job_begin() {
 /// The thread of that job finishes the native call it is in and every native call after it fails as cancelled, so its result never comes; the algorithm it runs is told to
 /// stop at its next check. The jobs after it do not wait for it: they take a new lock of the native calls. The caller throws its result away.
 pub fn abandon_running() {
-    native::abandon_running();
+    if let Err(e) = native::abandon_running() {
+        eprintln!("abandon_running: {e}");
+    }
 }
 
 /// What the calling thread spent in native calls since the last ask: (calls, ms waiting for the lock, ms running, the dearest call in ms and its name).
 pub fn take_thread_stats() -> (u32, f64, f64, f64, String) {
-    let worst = native::take_thread_worst();
-    let v = native::take_thread_stats();
-    (v[0] as u32, v[1], v[2], v[3], worst)
+    let worst = native::take_thread_worst().unwrap_or_default();
+    let v = native::take_thread_stats().unwrap_or_default();
+    let at = |i: usize| v.get(i).copied().unwrap_or(0.0);
+    (at(0) as u32, at(1), at(2), at(3), worst)
 }
 
 pub fn cancel_requested() -> bool {
@@ -1005,7 +1009,7 @@ impl Solid {
         if let Some(v) = self.answers.inside.lock().ok().and_then(|m| m.get(&key).copied()) {
             return Ok(v);
         }
-        let v = native::point_in_solid(&self.shape, p.to_array());
+        let v = native::point_in_solid(&self.shape, p.to_array())?;
         if let Ok(mut m) = self.answers.inside.lock() {
             if m.len() >= INSIDE_KEPT {
                 m.clear();
@@ -1033,7 +1037,10 @@ impl Solid {
         {
             return v;
         }
-        let v = native::point_outside(&self.shape, p.to_array());
+        // an error (a job that was given up, D178) is no answer: not outside, and not kept
+        let Ok(v) = native::point_outside(&self.shape, p.to_array()) else {
+            return false;
+        };
         if let Ok(mut m) = self.answers.outside.lock() {
             if m.len() >= INSIDE_KEPT {
                 m.clear();
@@ -1057,7 +1064,7 @@ impl Solid {
     /// Native validity check plus "exactly one solid" check.
     /// The largest tolerance of an edge or a vertex of the solid (mm). A normal solid has 1e-7; a merge with a fuzzy value can leave larger ones, which the tests of the merges look at.
     pub fn max_tolerance(&self) -> f64 {
-        native::max_tolerance(&self.shape)
+        native::max_tolerance(&self.shape).unwrap_or(f64::INFINITY)
     }
 
     /// The same solid with the tolerances of its edges and vertices limited to `limit` mm, when it is still valid so (a merge with a tolerance leaves them as large as the gap it closed); None when it is not.
@@ -1068,7 +1075,7 @@ impl Solid {
     }
 
     pub fn is_valid(&self) -> bool {
-        native::check_shape(&self.shape) && native::solid_count(&self.shape) == 1
+        native::check_shape(&self.shape).unwrap_or(false) && native::solid_count(&self.shape).ok() == Some(1)
     }
 
     /// [`Self::validated`] plus: the body must enclose a positive volume (a solid that came out inside out, or empty, is
@@ -1089,12 +1096,12 @@ impl Solid {
         if native::cancel_requested() {
             return Err(KernelError::Cancelled);
         }
-        if native::solid_count(&self.shape) > 1 {
+        if native::solid_count(&self.shape)? > 1 {
             return Err(KernelError::SplitResult);
         }
-        if !native::check_shape(&self.shape) || native::solid_count(&self.shape) != 1 {
+        if !native::check_shape(&self.shape)? || native::solid_count(&self.shape)? != 1 {
             // what is wrong with it, where the check of the kernel says it
-            return Err(match native::check_reason(&self.shape) {
+            return Err(match native::check_reason(&self.shape)? {
                 1 => KernelError::InvalidBecause(NOTHING_LEFT),
                 2 => KernelError::InvalidBecause(NOT_CLOSED),
                 3 => KernelError::InvalidBecause(CUTS_ITSELF),
@@ -1529,7 +1536,7 @@ impl Solid {
     }
     /// One STEP file holding all the given solids.
     pub fn write_step_many(solids: &[Solid]) -> Result<Vec<u8>> {
-        let mut w = native::new_step_writer();
+        let mut w = native::new_step_writer()?;
         for s in solids {
             native::step_writer_add(w.pin_mut(), &s.shape)?;
         }
@@ -1537,7 +1544,7 @@ impl Solid {
     }
     /// Like [`Self::write_step_many`], with the name of every solid written into the file.
     pub fn write_step_named(solids: &[(Solid, String)]) -> Result<Vec<u8>> {
-        let mut w = native::new_step_writer();
+        let mut w = native::new_step_writer()?;
         for (s, name) in solids {
             native::step_writer_add_named(w.pin_mut(), &s.shape, name)?;
         }
@@ -1554,7 +1561,7 @@ impl Solid {
     /// second part of the result; a file without any solid is an error.
     pub fn read_step_all(data: &[u8]) -> Result<(Vec<Solid>, Vec<String>)> {
         let shape = native::read_step(data)?;
-        let n = native::solid_count(&shape);
+        let n = native::solid_count(&shape)?;
         if n == 0 {
             return Err(KernelError::Invalid(
                 "The STEP file contains no solid bodies (only surfaces or curves)".into(),
@@ -1563,7 +1570,7 @@ impl Solid {
         let (mut ok, mut skipped) = (Vec::new(), Vec::new());
         for i in 0..n {
             let one = Solid::from_shape(native::solid_at(&shape, i)?);
-            if native::check_shape(&one.shape) {
+            if native::check_shape(&one.shape).unwrap_or(false) {
                 ok.push(one);
             } else {
                 skipped.push(format!("solid {} of the file is not valid", i + 1));
@@ -1577,7 +1584,7 @@ impl Solid {
     pub fn read_step_all_named(data: &[u8]) -> Result<(Vec<(Solid, String)>, Vec<String>)> {
         let names = native::read_step_names(data).unwrap_or_default();
         let shape = native::read_step(data)?;
-        let n = native::solid_count(&shape);
+        let n = native::solid_count(&shape)?;
         if n == 0 {
             return Err(KernelError::Invalid(
                 "The STEP file contains no solid bodies (only surfaces or curves)".into(),
@@ -1586,7 +1593,7 @@ impl Solid {
         let (mut ok, mut skipped) = (Vec::new(), Vec::new());
         for i in 0..n {
             let one = Solid::from_shape(native::solid_at(&shape, i)?);
-            if native::check_shape(&one.shape) {
+            if native::check_shape(&one.shape).unwrap_or(false) {
                 ok.push((one, names.get(i as usize).cloned().unwrap_or_default()));
             } else {
                 skipped.push(format!("solid {} of the file is not valid", i + 1));
@@ -1642,7 +1649,7 @@ pub(crate) fn finish_loose(r: native::OpResult) -> Result<OpResult> {
         return Err(KernelError::Cancelled);
     }
     let solid = Solid::from_shape(r.shape);
-    if native::solid_count(&solid.shape) != 1 {
+    if native::solid_count(&solid.shape)? != 1 {
         return Err(KernelError::SplitResult);
     }
     Ok(OpResult {

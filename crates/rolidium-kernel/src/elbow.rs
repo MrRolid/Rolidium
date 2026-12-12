@@ -195,14 +195,14 @@ impl Solid {
                 let reach_out = reach(&fa, ca, -inward)?.max(reach(&fb, cb, -inward_b)?);
                 // the second profile as the first one carried along the bend: the turn by theta about the axis of the bend that takes the centre of the first to the second one
                 let carried = matrix(turn, cb - turn * ca);
-                let arc_same = same_size && native::face_matches_moved(&fa, &fb, carried);
+                let arc_same = same_size && native::face_matches_moved(&fa, &fb, carried).unwrap_or(false);
                 // the mirror image in the plane of the mitre lies on the axis of the second profile as far from P as the first one: moved along that axis to the second profile
                 let mut mirrored = mirror(point, k);
                 let shift = eb * (u - s);
                 mirrored[3] += shift.x;
                 mirrored[7] += shift.y;
                 mirrored[11] += shift.z;
-                let mitre_same = same_size && native::face_matches_moved(&fa, &fb, mirrored);
+                let mitre_same = same_size && native::face_matches_moved(&fa, &fb, mirrored).unwrap_or(false);
                 meet = Some(Meeting {
                     point,
                     d: [s, u],

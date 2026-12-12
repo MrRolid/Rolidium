@@ -74,7 +74,7 @@ pub mod ffi {
         include!("bridge.h");
 
         type Shape;
-        fn solid_count(shape: &Shape) -> u32;
+        fn solid_count(shape: &Shape) -> Result<u32>;
 
         fn make_box(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> Result<SharedPtr<Shape>>;
         fn make_cylinder(
@@ -94,9 +94,15 @@ pub mod ffi {
         fn make_planar_face(plane: [f64; 9], profile: &[f64]) -> Result<SharedPtr<Shape>>;
         fn revolve(shape: &Shape, point: [f64; 3], dir: [f64; 3], angle: f64) -> Result<SharedPtr<Shape>>;
         fn face_frame(face: &Shape) -> Result<Vec<f64>>;
-        fn face_matches_turned(a: &Shape, b: &Shape, point: [f64; 3], dir: [f64; 3], angle: f64) -> bool;
+        fn face_matches_turned(
+            a: &Shape,
+            b: &Shape,
+            point: [f64; 3],
+            dir: [f64; 3],
+            angle: f64,
+        ) -> Result<bool>;
         /// Whether `a` moved (or mirrored) by the 3x4 matrix `m` (rows) lies on `b`.
-        fn face_matches_moved(a: &Shape, b: &Shape, m: [f64; 12]) -> bool;
+        fn face_matches_moved(a: &Shape, b: &Shape, m: [f64; 12]) -> Result<bool>;
         /// A copy of the shape moved (or mirrored) by the 3x4 matrix `m` (rows).
         fn moved_copy(shape: &Shape, m: [f64; 12]) -> Result<SharedPtr<Shape>>;
         /// The largest value of (q . d) over the points q of a flat face.
@@ -120,7 +126,7 @@ pub mod ffi {
         fn compound_append(acc: &Shape, s: &Shape, first: bool) -> Result<SharedPtr<Shape>>;
         fn mirror_shape(shape: &Shape, point: [f64; 3], normal: [f64; 3]) -> Result<OpResult>;
         fn scale_shape(shape: &Shape, centre: [f64; 3], f: [f64; 3]) -> Result<OpResult>;
-        fn surface_problems() -> Vec<u32>;
+        fn surface_problems() -> Result<Vec<u32>>;
         fn solid_from_surfaces(
             pts: &[f64],
             point_tol: &[f64],
@@ -149,9 +155,9 @@ pub mod ffi {
         ) -> Result<SharedPtr<Shape>>;
         fn prism(shape: &Shape, v: [f64; 3]) -> Result<SharedPtr<Shape>>;
 
-        fn point_in_solid(shape: &Shape, p: [f64; 3]) -> bool;
-        fn point_outside(shape: &Shape, p: [f64; 3]) -> bool;
-        fn max_tolerance(shape: &Shape) -> f64;
+        fn point_in_solid(shape: &Shape, p: [f64; 3]) -> Result<bool>;
+        fn point_outside(shape: &Shape, p: [f64; 3]) -> Result<bool>;
+        fn max_tolerance(shape: &Shape) -> Result<f64>;
         fn limit_tolerance(shape: &Shape, limit: f64) -> Result<SharedPtr<Shape>>;
         fn solid_at(shape: &Shape, index: u32) -> Result<SharedPtr<Shape>>;
         fn face_count(shape: &Shape) -> u32;
@@ -188,7 +194,7 @@ pub mod ffi {
         ) -> Result<OpResult>;
         fn chamfer_edges(shape: &Shape, edges: &[u32], distance: f64) -> Result<OpResult>;
         type Sewer;
-        fn new_sewer(tolerance: f64) -> UniquePtr<Sewer>;
+        fn new_sewer(tolerance: f64) -> Result<UniquePtr<Sewer>>;
         fn sewer_add(sewer: Pin<&mut Sewer>, shape: &Shape) -> Result<()>;
         fn sewer_finish(sewer: Pin<&mut Sewer>) -> Result<SharedPtr<Shape>>;
 
@@ -201,8 +207,8 @@ pub mod ffi {
             min_size: f64,
             fine: &[u8],
         ) -> Result<MeshData>;
-        fn check_shape(shape: &Shape) -> bool;
-        fn check_reason(shape: &Shape) -> i32;
+        fn check_shape(shape: &Shape) -> Result<bool>;
+        fn check_reason(shape: &Shape) -> Result<i32>;
         fn progress_fraction() -> f64;
         fn loft_points(pts: &[f64], per: usize, tips: [f64; 8]) -> Result<SharedPtr<Shape>>;
         fn offset_solid(shape: &Shape, distance: f64, arcs: bool) -> Result<SharedPtr<Shape>>;
@@ -226,7 +232,7 @@ pub mod ffi {
         fn edge_face(shape: &Shape, index: u32) -> Result<SharedPtr<Shape>>;
         fn edge_ends(shape: &Shape, index: u32) -> Result<Vec<f64>>;
         fn edge_geom(shape: &Shape, index: u32) -> Result<Vec<f64>>;
-        fn has_self_intersections(shape: &Shape) -> bool;
+        fn has_self_intersections(shape: &Shape) -> Result<bool>;
         fn shape_distance(
             a: &Shape,
             ka: [u32; 2],
@@ -236,7 +242,7 @@ pub mod ffi {
             pb: [f64; 3],
         ) -> Result<Vec<f64>>;
         fn set_cancel(on: bool);
-        fn abandon_running();
+        fn abandon_running() -> Result<()>;
         fn job_begin();
         fn volume_of(shape: &Shape) -> Result<f64>;
         fn shape_diag(shape: &Shape) -> Result<String>;
@@ -246,19 +252,19 @@ pub mod ffi {
         fn pair_shared(a: &Shape, b: &Shape) -> Result<f64>;
         fn bounds_of(shape: &Shape) -> Result<Vec<f64>>;
         fn face_scales(shape: &Shape) -> Result<Vec<f64>>;
-        fn take_stages() -> String;
-        fn set_threads(n: i32);
+        fn take_stages() -> Result<String>;
+        fn set_threads(n: i32) -> Result<()>;
         fn set_mesh_serial(on: bool);
         fn set_fuzzy(v: f64);
         fn set_glue(v: i32);
-        fn journal_path(path: &str);
-        fn journal_line(line: &str, context: bool);
+        fn journal_path(path: &str) -> Result<()>;
+        fn journal_line(line: &str, context: bool) -> Result<()>;
         fn crash_count() -> i32;
         fn provoke_fault(kind: i32) -> Result<()>;
         fn shared_keys(shape: &Shape) -> Result<Vec<u64>>;
         fn cancel_requested() -> bool;
-        fn take_thread_stats() -> Vec<f64>;
-        fn take_thread_worst() -> String;
+        fn take_thread_stats() -> Result<Vec<f64>>;
+        fn take_thread_worst() -> Result<String>;
         fn make_path(data: &[f64]) -> Result<SharedPtr<Shape>>;
         fn edges_wire(shape: &Shape, edges: &[u32]) -> Result<SharedPtr<Shape>>;
         fn path_info(path: &Shape) -> Result<Vec<f64>>;
@@ -273,11 +279,11 @@ pub mod ffi {
             rounded: bool,
         ) -> Result<SharedPtr<Shape>>;
         type Loft;
-        fn new_loft(ruled: bool) -> UniquePtr<Loft>;
+        fn new_loft(ruled: bool) -> Result<UniquePtr<Loft>>;
         fn loft_add(l: Pin<&mut Loft>, face: &Shape) -> Result<()>;
         fn loft_finish(l: Pin<&mut Loft>) -> Result<SharedPtr<Shape>>;
         type StepWriter;
-        fn new_step_writer() -> UniquePtr<StepWriter>;
+        fn new_step_writer() -> Result<UniquePtr<StepWriter>>;
         fn step_writer_add(w: Pin<&mut StepWriter>, shape: &Shape) -> Result<()>;
         fn step_writer_add_named(w: Pin<&mut StepWriter>, shape: &Shape, name: &str) -> Result<()>;
         fn read_step_names(data: &[u8]) -> Result<Vec<String>>;

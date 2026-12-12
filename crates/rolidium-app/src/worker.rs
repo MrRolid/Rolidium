@@ -162,6 +162,8 @@ pub struct Worker {
     ctx: eframe::egui::Context,
     /// Answers given without the thread (the cancel of a job that was given up).
     injected: std::collections::VecDeque<(Done, f32)>,
+    /// How many late answers of jobs that were given up came and were thrown away (for the probe of the window tests, D178).
+    pub late_answers: u32,
 }
 
 /// The entry of a body for a mesh made for the current zoom (`pixel_mm` per pixel), with at most `max_triangles` triangles.
@@ -387,6 +389,17 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
             let mut run_ms = 0.0;
             let command = job.command.clone();
             let ran = job.run();
+            // for the GUI tests (D178): the first command is calculated and then holds its thread before the meshes of the result are made, as a round of the kernel
+            // that did not stop at a cancel; the window gives it up, and when it wakes it asks the kernel about the new body on a thread that was given up
+            static STUCK_AFTER_DONE: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if let Some(ms) = std::env::var("ROLIDIUM_TEST_STUCK_AFTER_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|_| !STUCK_AFTER_DONE.swap(true, std::sync::atomic::Ordering::SeqCst))
+            {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
             if let Err(DocError::Derived {
                 link,
                 link_name,
@@ -811,6 +824,7 @@ impl Worker {
             current,
             ctx,
             injected: Default::default(),
+            late_answers: 0,
         }
     }
 
@@ -854,6 +868,7 @@ impl Worker {
             if gen == 0 || gen == self.gen {
                 return Some((done, ms));
             }
+            self.late_answers += 1;
             log(&format!(
                 "a job that was given up after a cancel ended after {:.1} s; its result is thrown away",
                 ms / 1000.0

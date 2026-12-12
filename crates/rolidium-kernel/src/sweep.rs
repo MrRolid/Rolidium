@@ -403,7 +403,7 @@ impl Solid {
                 }
                 hi - lo > pitch * (1.0 + 1e-6)
             }
-            _ => native::has_self_intersections(solid.raw()),
+            _ => native::has_self_intersections(solid.raw()).unwrap_or(true),
         };
         if std::env::var_os("ROLIDIUM_TIMING").is_some() {
             eprintln!(

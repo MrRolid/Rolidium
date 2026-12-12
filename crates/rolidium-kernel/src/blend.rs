@@ -185,7 +185,7 @@ impl Solid {
         if !after.is_valid() {
             return Err(bad("the result is not a valid solid"));
         }
-        if native::has_self_intersections(after.raw()) {
+        if native::has_self_intersections(after.raw())? {
             return Err(bad("its surfaces cut through each other"));
         }
         let (a, b) = (self.props()?, after.props()?);

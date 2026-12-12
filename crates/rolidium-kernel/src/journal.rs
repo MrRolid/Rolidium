@@ -7,7 +7,7 @@ use crate::occt::ffi;
 
 /// The file the lines are appended to (the log of the program). Without it nothing is written.
 pub fn set_file(path: &std::path::Path) {
-    ffi::journal_path(&path.to_string_lossy());
+    let _ = ffi::journal_path(&path.to_string_lossy());
 }
 
 /// One line before an operation: `kernel <op> <detail>`.
@@ -15,7 +15,8 @@ pub fn note(op: &str, detail: impl FnOnce() -> String) {
     let d = detail();
     let id = std::thread::current();
     let line = format!("kernel {op} [{:?}] {d}", id.id());
-    ffi::journal_line(&line, true);
+    // a line that could not be written (a full disk) does not stop the operation
+    let _ = ffi::journal_line(&line, true);
 }
 
 /// How many times a fault inside the kernel was caught and turned into an error since the start.

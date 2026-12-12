@@ -28,7 +28,11 @@ pub fn record(name: &str, ms: f64) {
 /// The stages of this thread since the last call, the same name added up, in the order of first use. Clears them.
 pub fn take() -> Vec<(String, f64)> {
     let mut all: Vec<(String, f64)> = Vec::new();
-    for part in native::take_stages().split(';').filter(|p| !p.is_empty()) {
+    for part in native::take_stages()
+        .unwrap_or_default()
+        .split(';')
+        .filter(|p| !p.is_empty())
+    {
         if let Some((n, v)) = part.rsplit_once(':') {
             all.push((n.to_string(), v.parse().unwrap_or(0.0)));
         }

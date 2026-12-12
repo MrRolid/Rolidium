@@ -54,3 +54,23 @@ fn the_journal_is_written_before_a_heavy_operation() {
         "{text}"
     );
 }
+
+/// D178: an exception that leaves the native side outside a guard (an error of Open CASCADE, an exception of no known kind, no memory) is caught at the
+/// border of the bridge and becomes an error of the call; the program goes on.
+#[test]
+fn an_exception_outside_a_guard_becomes_an_error_at_the_border() {
+    let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    for (kind, says) in [
+        (10, "a test failure outside a guard"),
+        (11, "unknown native error"),
+        (12, "not enough memory"),
+    ] {
+        let e = journal::provoke_fault(kind)
+            .map(|_| ())
+            .expect_err(&format!("the exception of kind {kind} must become an error"))
+            .to_string();
+        assert!(e.contains(says), "kind {kind}: {e}");
+        let b = Solid::cuboid(DVec3::ZERO, DVec3::new(10.0, 20.0, 30.0)).unwrap();
+        assert!((b.volume().unwrap() - 6000.0).abs() < 1e-6);
+    }
+}

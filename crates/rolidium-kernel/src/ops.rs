@@ -346,7 +346,7 @@ impl Solid {
     /// The faces (by their number in the `SurfaceSpec`) of the last `from_surfaces` on this thread that did not come out as the mesh says: the area more than a tenth off, or the face could
     /// not be made. A conversion that failed takes them out of its round faces and tries again.
     pub fn surface_problems() -> Vec<u32> {
-        native::surface_problems()
+        native::surface_problems().unwrap_or_default()
     }
 
     /// A solid made of faces on analytic surfaces (planes, cylinders, cones, spheres, tori) with shared edges that are lines, circles or ellipses: a mesh of a
@@ -875,10 +875,12 @@ impl Solid {
     fn fully_contains(&self, other: &Solid) -> bool {
         let Ok(m) = other.display_mesh() else { return false };
         let step = (m.positions.len() / 40).max(1);
-        m.positions
-            .iter()
-            .step_by(step)
-            .all(|p| !native::point_outside(&self.shape, p.as_dvec3().to_array()))
+        m.positions.iter().step_by(step).all(|p| {
+            matches!(
+                native::point_outside(&self.shape, p.as_dvec3().to_array()),
+                Ok(false)
+            )
+        })
     }
 
     /// Like [`Self::boolean`], but a result in several pieces is returned as several solids.
@@ -889,7 +891,7 @@ impl Solid {
             BooleanOp::Common => 2,
         };
         let r = native::boolean_op(self.raw(), other.raw(), code, true)?;
-        let n = native::solid_count(&r.shape);
+        let n = native::solid_count(&r.shape)?;
         if n <= 1 {
             return Ok(vec![Solid::from_shape(r.shape).validated()?]);
         }
@@ -1670,7 +1672,7 @@ impl Solid {
 
     /// Sews separate faces (each given as a one-face solid-less shape source) into a solid.
     pub fn sew_faces_of(sources: &[(&Solid, FaceId)], tolerance: f64) -> Result<Solid> {
-        let mut sewer = native::new_sewer(tolerance);
+        let mut sewer = native::new_sewer(tolerance)?;
         for (s, f) in sources {
             let face = native::face_shape(s.raw(), f.0)?;
             native::sewer_add(sewer.pin_mut(), &face)?;
@@ -1850,7 +1852,7 @@ impl Solid {
             let plane = [q[0].x, q[0].y, q[0].z, nn.x, nn.y, nn.z, x.x, x.y, x.z];
             native::make_planar_face(plane, &Profile { loops: vec![segs] }.encode()).ok()
         };
-        let mut sewer = native::new_sewer(1e-7);
+        let mut sewer = native::new_sewer(1e-7).ok()?;
         let mut add = |f: Option<cxx::SharedPtr<native::Shape>>| -> Option<()> {
             native::sewer_add(sewer.pin_mut(), &*f?).ok()
         };
@@ -1881,7 +1883,7 @@ impl Solid {
                 return Ok(s);
             }
         }
-        let mut l = native::new_loft(ruled);
+        let mut l = native::new_loft(ruled)?;
         let mut holes: Vec<usize> = Vec::new();
         for i in inputs {
             let face = Solid::profile_face(i)?;
@@ -2498,6 +2500,7 @@ impl TangentPlan {
                     let centre = ca + u * r1;
                     if reach_a < r1 * (1.0 - 1e-9)
                         && native::face_matches_turned(&fa, &fb, centre.to_array(), w.to_array(), theta)
+                            .unwrap_or(false)
                     {
                         way = Some(TangentWay::Arc {
                             centre,
@@ -2680,8 +2683,9 @@ pub(crate) fn clone_input<'a>(i: &LoftInput<'a>) -> LoftInput<'a> {
 
 impl Solid {
     /// Whether a face of the solid cuts through another one (the check of the kernel; slow on big bodies).
+    /// An error of the check (a job that was given up) counts as cutting itself: the answer is used to refuse a result.
     pub fn cuts_itself(&self) -> bool {
-        native::has_self_intersections(self.raw())
+        native::has_self_intersections(self.raw()).unwrap_or(true)
     }
 }
 

@@ -9,9 +9,33 @@
 #include "rust/cxx.h"
 
 #include <BRepBuilderAPI_Sewing.hxx>
+#include <Standard_Failure.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Wire.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <exception>
+#include <new>
+
+// D178: what turns an exception of the native side into an error of a Rust `Result` at the border (every function of the bridge that can
+// throw is declared with a `Result` in occt.rs). The default of cxx catches only `std::exception`: an error of Open CASCADE thrown outside
+// a guard, or anything else, would end the program in `std::terminate`. Here every kind is caught, so no exception ever crosses the border.
+namespace rust {
+namespace behavior {
+template <typename Try, typename Fail>
+static void trycatch(Try&& func, Fail&& fail) noexcept try {
+    func();
+} catch (const std::bad_alloc&) {
+    fail("not enough memory for the native calculation");
+} catch (const std::exception& e) {
+    fail(e.what());
+} catch (const Standard_Failure& e) {
+    const char* m = e.GetMessageString();
+    fail(m != nullptr && *m != 0 ? m : "Open CASCADE error");
+} catch (...) {
+    fail("unknown native error");
+}
+}  // namespace behavior
+}  // namespace rust
 
 namespace rol {
 
@@ -51,8 +75,8 @@ bool point_outside(const Shape& sh, std::array<double, 3> p);
 double max_tolerance(const Shape& sh);
 std::shared_ptr<Shape> limit_tolerance(const Shape& sh, double limit);
 std::shared_ptr<Shape> solid_at(const Shape& shape, uint32_t index);
-uint32_t face_count(const Shape& shape);
-uint32_t edge_count(const Shape& shape);
+uint32_t face_count(const Shape& shape) noexcept;
+uint32_t edge_count(const Shape& shape) noexcept;
 FaceInfo face_info(const Shape& shape, uint32_t index);
 EdgeInfo edge_info(const Shape& shape, uint32_t index);
 std::shared_ptr<Shape> face_shape(const Shape& shape, uint32_t index);
@@ -89,9 +113,9 @@ rust::Vec<double> edge_ends(const Shape& shape, uint32_t index);
 rust::Vec<double> edge_geom(const Shape& shape, uint32_t index);
 bool has_self_intersections(const Shape& shape);
 rust::Vec<double> shape_distance(const Shape& a, std::array<uint32_t, 2> ka, std::array<double, 3> pa, const Shape& b, std::array<uint32_t, 2> kb, std::array<double, 3> pb);
-void set_cancel(bool on);
+void set_cancel(bool on) noexcept;
 void abandon_running();
-void job_begin();
+void job_begin() noexcept;
 double volume_of(const Shape& shape);
 rust::String shape_diag(const Shape& shape);
 double solid_distance(const Shape& a, const Shape& b);
@@ -102,15 +126,15 @@ rust::Vec<double> bounds_of(const Shape& shape);
 rust::Vec<double> face_scales(const Shape& shape);
 rust::String take_stages();
 void set_threads(int32_t n);
-void set_mesh_serial(bool on);
-void set_fuzzy(double v);
-void set_glue(int32_t v);
+void set_mesh_serial(bool on) noexcept;
+void set_fuzzy(double v) noexcept;
+void set_glue(int32_t v) noexcept;
 void journal_path(rust::Str path);
 void journal_line(rust::Str line, bool context);
-int32_t crash_count();
+int32_t crash_count() noexcept;
 void provoke_fault(int32_t kind);
 rust::Vec<uint64_t> shared_keys(const Shape& shape);
-bool cancel_requested();
+bool cancel_requested() noexcept;
 rust::Vec<double> take_thread_stats();
 rust::String take_thread_worst();
 std::shared_ptr<Shape> make_path(rust::Slice<const double> data);
@@ -146,7 +170,7 @@ MeshData mesh_shape_private(const Shape& shape, double linear, double angular);
 MeshData mesh_shape_regions(const Shape& shape, double linear, double angular, double min_size, rust::Slice<const uint8_t> fine);
 bool check_shape(const Shape& shape);
 int32_t check_reason(const Shape& shape);
-double progress_fraction();
+double progress_fraction() noexcept;
 std::shared_ptr<Shape> loft_points(rust::Slice<const double> pts, size_t per, std::array<double, 8> tips);
 std::shared_ptr<Shape> offset_solid(const Shape& shape, double distance, bool arcs);
 rust::Vec<double> points_to_surface(const Shape& shape, rust::Slice<const double> pts);

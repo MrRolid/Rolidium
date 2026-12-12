@@ -44,7 +44,14 @@ static void fail(RnMesh* out, const char* what, int code) {
 // tris: 9 numbers per triangle (outward, counter-clockwise); local: 4 numbers per place (x, y, z, size); returns 0 when it worked
 int rn_mesh(const double* tris, int ntri, double maxh, double grading, const double* local, int nlocal, int optsteps, RnMesh* out) {
     std::memset(out, 0, sizeof *out);
-    std::lock_guard<std::mutex> guard(g_lock);
+    // the lock too: an error of the lock (std::system_error) must not cross the boundary either (D178)
+    std::unique_lock<std::mutex> guard(g_lock, std::defer_lock);
+    try {
+        guard.lock();
+    } catch (...) {
+        fail(out, "the mesher could not be locked", 1);
+        return 1;
+    }
     std::streambuf* old_out = std::cout.rdbuf(nullptr);
     std::streambuf* old_err = std::cerr.rdbuf(nullptr);
     int status = 1;

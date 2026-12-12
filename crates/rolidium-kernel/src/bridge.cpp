@@ -1662,8 +1662,8 @@ std::shared_ptr<Shape> solid_at(const Shape& s, uint32_t index) {
     });
 }
 
-uint32_t face_count(const Shape& s) { return (uint32_t)s.faces.Extent(); }
-uint32_t edge_count(const Shape& s) { return (uint32_t)s.edges.Extent(); }
+uint32_t face_count(const Shape& s) noexcept { return (uint32_t)s.faces.Extent(); }
+uint32_t edge_count(const Shape& s) noexcept { return (uint32_t)s.edges.Extent(); }
 
 FaceInfo face_info(const Shape& sh, uint32_t index) {
     return guarded("face_info", [&] {
@@ -3140,7 +3140,7 @@ rust::String take_stages() {
     return rust::String(s);
 }
 
-void set_cancel(bool on) { g_cancel.store(on); }
+void set_cancel(bool on) noexcept { g_cancel.store(on); }
 
 // D177: the job that runs now is given up (the window stopped waiting for it). Its thread finishes the native call it is in and every call after it fails as cancelled;
 // the algorithm it runs is told to stop at its next check; the calls of the jobs after it take a new lock and a new pool, so they do not wait for it.
@@ -3158,8 +3158,8 @@ void abandon_running() {
     g_hit.store(false);
 }
 
-void job_begin() { t_epoch = g_epoch.load(); }
-bool cancel_requested() { return g_cancel.load(); }
+void job_begin() noexcept { t_epoch = g_epoch.load(); }
+bool cancel_requested() noexcept { return g_cancel.load(); }
 
 rust::Vec<double> take_thread_stats() {
     rust::Vec<double> v;
@@ -3205,7 +3205,7 @@ rust::Vec<double> shape_distance(const Shape& a, std::array<uint32_t, 2> ka, std
 
 // Why a shape is not a valid solid, as a number for the message: 0 nothing is wrong, 1 nothing is left (no solid), 2 the surface is not closed, 3 a face or its outline cuts through itself,
 // 4 a face is turned the wrong way (a body inside out), 5 something else.
-double progress_fraction() { return progress_fraction_now(); }
+double progress_fraction() noexcept { return progress_fraction_now(); }
 
 int32_t check_reason(const Shape& sh) {
     try {
@@ -3775,10 +3775,15 @@ void journal_line(rust::Str line, bool context) {
     if (context) std::snprintf(t_context, sizeof t_context, "%s", l.c_str());
     journal_append(l);
 }
-int32_t crash_count() { return g_crashes.load(); }
+int32_t crash_count() noexcept { return g_crashes.load(); }
 static volatile int g_sink = 0;
 // Only for the tests: a deliberate fault inside a guarded call (0 a null write, 1 an endless recursion, 2 a division by zero, 3 an abort).
 void provoke_fault(int32_t kind) {
+    // 10, 11, 12: an exception thrown outside a guard (an error of Open CASCADE, an exception of no known kind, no memory): the border of the bridge (the
+    // `trycatch` of bridge.h) turns each into an error of the call (D178)
+    if (kind == 10) throw Standard_Failure("a test failure outside a guard");
+    if (kind == 11) throw 42;
+    if (kind == 12) throw std::bad_alloc();
     guarded("provoke_fault", [&] {
         volatile int* nothing = nullptr;
         volatile int zero = 0;
@@ -3801,9 +3806,9 @@ void provoke_fault(int32_t kind) {
     });
 }
 
-void set_mesh_serial(bool on) { t_mesh_serial = on; }
-void set_fuzzy(double v) { t_fuzzy = v; }
-void set_glue(int32_t v) { t_glue = v; }
+void set_mesh_serial(bool on) noexcept { t_mesh_serial = on; }
+void set_fuzzy(double v) noexcept { t_fuzzy = v; }
+void set_glue(int32_t v) noexcept { t_glue = v; }
 
 void set_threads(int32_t n) {
     g_threads.store(n);
