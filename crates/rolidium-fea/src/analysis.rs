@@ -1506,16 +1506,17 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         eprintln!("wall rays: {:.2} s", t_walls.elapsed().as_secs_f64());
     }
     let thin = walls.iter().filter(|t| **t < 2.0 * setup.size).count();
+    // the number of elements through the wall, place by place (the row of the summary and the layer of the view); its thinnest wall is also the one of the warning
+    // (D179: the warning told the thinnest of the rays, the row the thinnest by area, two numbers for one wall)
+    let wall = crate::walls::wall_map(surface, &mesh);
     if !walls.is_empty() && thin as f64 > 0.02 * walls.len() as f64 {
         warnings.push(format!(
             "The wall of the body is thinner than two elements of {} mm at about {:.0} % of the surface (the thinnest {:.2} mm): bending is stiffer in the result than in the part, and the stress there is not to be trusted; ask for smaller elements",
             crate::mm(setup.size),
             100.0 * thin as f64 / walls.len() as f64,
-            walls[0]
+            wall.thinnest
         ));
     }
-    // the number of elements through the wall, place by place (the row of the summary and the layer of the view)
-    let wall = crate::walls::wall_map(surface, &mesh);
     if std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
         eprintln!("wall map: {:.2} s", t_walls.elapsed().as_secs_f64());
     }

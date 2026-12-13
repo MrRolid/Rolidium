@@ -1583,7 +1583,8 @@ which are loose (their elements and centre) and the view marks them. "The body c
 weak one got finer ones, so the stress, the singular places and the thinnest wall differed between steel and a plastic on the same body. Both safeties (without and
 with the left-out places) are given whenever the peak is in a left-out place and the second is lower, in every material, and the verdict and the loads at yield
 and at break follow the lower one. The safety across the layers is the strength of the joints over the traction on the plane of the layer (its tension and its shear,
-not the von Mises stress), also without and with the left-out places. The thinnest wall is measured on the surface of the body, not on the boundary of the mesh.
+not the von Mises stress), also without and with the left-out places. The thinnest wall is measured on the surface of the body, not on the boundary of the mesh, and
+the warning about thin walls tells the same number as the row of the summary (it told the thinnest of its few hundred rays, a second number for one wall).
 
 **The end of the process.** A cancelled mesh that runs on in a thread of the program of the command line or of the server used the memory of the mesher after its
 global objects were destroyed at the end (SIGSEGV now and then). Those programs now mesh in a child process as the window does, and the end of the process waits a few

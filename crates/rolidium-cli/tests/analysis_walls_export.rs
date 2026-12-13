@@ -51,6 +51,10 @@ fn the_summary_counts_the_elements_through_the_thinnest_wall_and_the_field_is_ex
         coarse.contains("fewer than two") && coarse.contains("the wall is 3.00 mm thick there"),
         "{coarse}"
     );
+    // the warning about the thin walls tells the same thinnest wall as the row (D179: it told the thinnest of its rays, another number)
+    if coarse.contains("The wall of the body is thinner") {
+        assert!(coarse.contains("(the thinnest 3.00 mm)"), "{coarse}");
+    }
     // smaller elements: about three, no warning in the row; and the field as two files
     let fine = plate(&mut s, 1.0, json!({"export": "plate.vtk"}));
     let n = through(&fine);
