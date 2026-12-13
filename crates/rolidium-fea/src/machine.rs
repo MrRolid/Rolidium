@@ -10,14 +10,26 @@ pub fn cores() -> (usize, usize) {
     (physical, logical)
 }
 
-/// The memory that is free for a new calculation (MB): what the system says it can give without swapping. None when the system does not say.
+/// The memory that is free for a new calculation (MB): what the system says it can give without swapping, and on Linux no more than the limit of the memory of the
+/// group of processes the program runs in leaves (a container, a limited service: the limit ends the program, not the size of the machine). None when the system does not say.
 pub fn available_memory_mb() -> Option<f64> {
+    // for the tests of the refusals (D179): the free memory the calculation is told
+    if let Some(mb) = std::env::var("ROLIDIUM_TEST_FREE_MB")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        return Some(mb);
+    }
     #[cfg(target_os = "linux")]
     {
         let t = std::fs::read_to_string("/proc/meminfo").ok()?;
         let line = t.lines().find(|l| l.starts_with("MemAvailable:"))?;
         let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
-        Some(kb / 1024.0)
+        let system = kb / 1024.0;
+        Some(match group_left_mb() {
+            Some(g) => system.min(g),
+            None => system,
+        })
     }
     #[cfg(windows)]
     {
@@ -65,6 +77,52 @@ pub fn load() -> Option<f64> {
     {
         let t = std::fs::read_to_string("/proc/loadavg").ok()?;
         t.split_whitespace().next()?.parse().ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// What the limit of the memory of the group of processes (cgroup v2) leaves to its processes, in MB: the limits of the group and of the groups above it, less what the group
+/// holds. None without a limit.
+#[cfg(target_os = "linux")]
+fn group_left_mb() -> Option<f64> {
+    let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let path = own
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))?
+        .trim()
+        .to_string();
+    let mut dir = std::path::PathBuf::from("/sys/fs/cgroup").join(path.trim_start_matches('/'));
+    let mut left: Option<f64> = None;
+    loop {
+        let read = |name: &str| -> Option<f64> {
+            std::fs::read_to_string(dir.join(name))
+                .ok()?
+                .trim()
+                .parse::<f64>()
+                .ok()
+        };
+        if let (Some(max), Some(used)) = (read("memory.max"), read("memory.current")) {
+            let l = ((max - used) / (1024.0 * 1024.0)).max(0.0);
+            left = Some(left.map_or(l, |x: f64| x.min(l)));
+        }
+        if dir == std::path::Path::new("/sys/fs/cgroup") || !dir.pop() {
+            break;
+        }
+    }
+    left
+}
+
+/// The memory that this process holds now (MB), None when the system does not say (only Linux says it here; elsewhere the check after the estimate from the nodes counts the factor alone).
+pub fn resident_memory_mb() -> Option<f64> {
+    #[cfg(target_os = "linux")]
+    {
+        let t = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = t.lines().find(|l| l.starts_with("VmRSS:"))?;
+        let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb / 1024.0)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -151,9 +209,37 @@ pub struct Estimate {
 /// How many times more elements the rounds of the check have than the first mesh (the bracket: 1, 1.18, 1.45, 2.9 times; the tunnel model: 1, 1.09, 1.46): the rounds that the check makes at most.
 pub const ROUND_GROWTH: [f64; 4] = [1.0, 1.2, 1.5, 2.0];
 
-/// The memory of a calculation with `elements` elements, in MB (28 to 40 KB per element, measured: 31 000 elements 1.2 GB, 112 000 4.4 GB, 139 000 5.7 GB).
+/// The share of the free memory that a calculation may take: a calculation whose estimate (from the nodes of its mesh) is larger is not started (D179).
+pub const MEMORY_SHARE: f64 = 0.5;
+
+/// The nodes of a mesh of ten-node elements per element (the mesher: 1.51 to 1.61 measured on the bracket and on a body with a thread).
+pub const NODES_PER_ELEMENT: f64 = 1.56;
+
+/// The memory of a calculation of a mesh of `nodes` nodes, in MB (D179): 150 MB, 5.5 KB per node (the mesh, the matrix, the stress) and the factor of the matrix, eight bytes
+/// for each of its numbers, of which there are about 5.5 n^1.5 (the factor grows faster than the mesh: the bracket of the examples, measured: 28 000 nodes 29 million numbers
+/// and 0.5 GB at the peak, 59 000 nodes 73 million and 1.07 GB, 218 000 nodes 559 million and 5.65 GB, 379 000 nodes 1 193 million).
+pub fn memory_for_nodes_mb(nodes: usize) -> f64 {
+    let n = nodes as f64;
+    150.0 + 0.0055 * n + 8.0 * 5.5 * n.powf(1.5) / 1.0e6
+}
+
+/// The most nodes whose calculation fits in `memory_mb` (the inverse of `memory_for_nodes_mb`).
+pub fn nodes_for_memory(memory_mb: f64) -> usize {
+    let (mut lo, mut hi) = (0usize, 1usize << 34);
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if memory_for_nodes_mb(mid) <= memory_mb {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// The memory of a calculation with `elements` elements, in MB (`memory_for_nodes_mb` of the nodes of such a mesh).
 pub fn memory_mb(elements: usize) -> f64 {
-    150.0 + 0.040 * elements as f64
+    memory_for_nodes_mb((elements as f64 * NODES_PER_ELEMENT) as usize)
 }
 
 /// The time of one mesh with `elements` elements on `threads` threads of the factorisation, in seconds: the mesher (one thread), the matrix and the stress, and the factorisation that grows with the elements to the power
@@ -184,6 +270,20 @@ pub fn estimate(elements: usize, threads: usize) -> Estimate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_memory_follows_the_measured_peaks() {
+        // the bracket of the examples (D179): nodes and the peak of the memory in MB
+        for (nodes, peak) in [(28_123, 495.0), (59_244, 1072.0), (217_732, 5648.0)] {
+            let m = memory_for_nodes_mb(nodes);
+            assert!(
+                (m / peak - 1.0).abs() < 0.1,
+                "{nodes} nodes: {m:.0} MB against {peak} MB"
+            );
+        }
+        let n = nodes_for_memory(4000.0);
+        assert!(memory_for_nodes_mb(n) <= 4000.0 && memory_for_nodes_mb(n + 1) > 4000.0);
+    }
 
     #[test]
     fn the_estimate_grows_with_the_elements() {

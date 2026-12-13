@@ -392,9 +392,17 @@ pub struct SolveTimes {
 #[derive(Debug)]
 pub enum SolveError {
     Stopped,
-    /// The matrix is not positive definite (the body can move as a whole) or the memory is out.
+    /// The matrix is not positive definite (`NOT_POSITIVE`), or the thread of the factorisation ended without a result.
     Failed(String),
+    /// The factor of the matrix (`numbers` of them) with what the process holds needs `need_mb`, more than the limit (D179).
+    Memory {
+        numbers: usize,
+        need_mb: f64,
+    },
 }
+
+/// What `SolveError::Failed` says when the factorisation found the matrix not positive definite.
+pub const NOT_POSITIVE: &str = "not positive definite";
 
 /// Solves `mat x = rhs` (the lower triangle of a symmetric positive definite matrix) by the Cholesky factorisation with the order of the unknowns `order` (the unknown that comes `i`-th; None: the default of the
 /// library). The work is done on a thread; `stop` is asked every 50 ms and a `true` lets the thread go and returns `Stopped`.
@@ -406,6 +414,7 @@ pub fn solve_spd(
     n: usize,
     rhs: Vec<f64>,
     order: OrderJob,
+    limit_mb: Option<f64>,
     stop: &dyn Fn() -> bool,
 ) -> Result<(Vec<f64>, SolveTimes), SolveError> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -413,7 +422,7 @@ pub fn solve_spd(
         .name("rolidium-factorisation".into())
         .stack_size(64 << 20)
         .spawn(move || {
-            let _ = tx.send(factor_and_solve(triplets, n, rhs, order));
+            let _ = tx.send(factor_and_solve(triplets, n, rhs, order, limit_mb));
         })
         .map_err(|e| SolveError::Failed(e.to_string()))?;
     loop {
@@ -438,6 +447,7 @@ fn factor_and_solve(
     n: usize,
     rhs: Vec<f64>,
     order: OrderJob,
+    limit_mb: Option<f64>,
 ) -> Result<(Vec<f64>, SolveTimes), SolveError> {
     // the matrix is made from its entries here, on the thread that can be left (it takes seconds for a big mesh)
     let t_build = std::time::Instant::now();
@@ -480,6 +490,17 @@ fn factor_and_solve(
     let symbolic = factorize_symbolic_cholesky(mat.symbolic(), Side::Lower, ordering, Default::default())
         .map_err(|e| SolveError::Failed(format!("{e:?}")))?;
     let symbolic_s = t0.elapsed().as_secs_f64();
+    // the size of the factor is known now, before it is made: with what the process holds it must stay within the limit (the estimate from the nodes was checked before; this is exact)
+    if let Some(limit) = limit_mb {
+        let held = crate::machine::resident_memory_mb().unwrap_or(0.0);
+        let need = held + symbolic.len_val() as f64 * 8.0 / 1.0e6;
+        if need > limit {
+            return Err(SolveError::Memory {
+                numbers: symbolic.len_val(),
+                need_mb: need,
+            });
+        }
+    }
     let t1 = std::time::Instant::now();
     let mut values = vec![0.0f64; symbolic.len_val()];
     let threads_wanted = threads_for_factorisation(n);
@@ -514,12 +535,16 @@ fn factor_and_solve(
                     par_info = Some(info);
                     done = true;
                 }
-                Err(_) => return Err(SolveError::Failed("not positive definite".into())),
+                Err(_) => return Err(SolveError::Failed(NOT_POSITIVE.into())),
             }
         }
     }
-    let mut buffer =
-        dyn_stack::MemBuffer::new(symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default()));
+    // the scratch of the factorisation of the library only when the library factorises (it was made also when our own layer had done it: memory for nothing)
+    let mut buffer = dyn_stack::MemBuffer::new(if done {
+        dyn_stack::StackReq::EMPTY
+    } else {
+        symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default())
+    });
     let llt = if done {
         faer::sparse::linalg::cholesky::LltRef::new(&symbolic, &values)
     } else {
@@ -533,7 +558,7 @@ fn factor_and_solve(
                 dyn_stack::MemStack::new(&mut buffer),
                 Default::default(),
             )
-            .map_err(|_| SolveError::Failed("not positive definite".into()))?
+            .map_err(|_| SolveError::Failed(NOT_POSITIVE.into()))?
     };
     let factor_s = t1.elapsed().as_secs_f64();
     let t2 = std::time::Instant::now();

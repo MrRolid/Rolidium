@@ -160,7 +160,7 @@ pub fn values() -> BTreeMap<String, f64> {
         put(&mut m, "S-06.J", ip);
         (a, i, ip)
     };
-    // S-07: the sections of the problem SSLL102
+    // S-07 (RLD-VER-001): the sections of the problem
     let (hy, hz) = (0.2, 0.1);
     let (a_r, iy_r, iz_r) = rectangle(hy, hz);
     let j_r_source = 0.45776e-4;

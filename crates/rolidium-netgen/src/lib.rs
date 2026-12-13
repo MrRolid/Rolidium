@@ -51,6 +51,74 @@ pub struct Tets {
     pub tets: Vec<[u32; 4]>,
 }
 
+/// The meshes that run on threads of this process now (a cancelled one runs on: the library cannot be stopped).
+static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The code that the program ends with, when it ended by [`exit`] (else `i32::MIN`: not known).
+static EXIT_CODE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MIN);
+static GUARD: std::sync::Once = std::sync::Once::new();
+
+extern "C" {
+    fn atexit(f: extern "C" fn()) -> c_int;
+    fn _exit(code: c_int) -> !;
+}
+
+/// The end of the process while a mesh runs on a thread (D179). The library keeps its memory in global objects that are destroyed at the end of the process; a mesh that
+/// was cancelled runs on and used that memory after it was freed (SIGSEGV at the end, about one run in ten of a test of the server). This runs before those destructors
+/// (it is registered after them, at the first mesh): it waits for the meshes, a few seconds when the program said its code (`exit`), else until they end (a test whose
+/// code is not known waits rather than lie about it), and then ends the process without the destructors if a mesh still runs.
+extern "C" fn wait_for_meshes() {
+    use std::sync::atomic::Ordering;
+    let code = EXIT_CODE.load(Ordering::SeqCst);
+    let limit = if code == i32::MIN {
+        std::time::Duration::from_secs(600)
+    } else {
+        std::time::Duration::from_secs(3)
+    };
+    let start = std::time::Instant::now();
+    while RUNNING.load(Ordering::SeqCst) > 0 && start.elapsed() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if RUNNING.load(Ordering::SeqCst) > 0 {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        // SAFETY: ends the process at once, without the destructors of the library that the running mesh still uses
+        unsafe { _exit(if code == i32::MIN { 1 } else { code }) };
+    }
+}
+
+/// The meshes that run on threads of this process now.
+pub fn running() -> usize {
+    RUNNING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Ends the program with `code` (as `std::process::exit`), so that the end can be made without the destructors of the library when a cancelled mesh still runs (`wait_for_meshes`).
+pub fn exit(code: i32) -> ! {
+    EXIT_CODE.store(code, std::sync::atomic::Ordering::SeqCst);
+    std::process::exit(code)
+}
+
+struct Running;
+
+impl Running {
+    fn begin() -> Running {
+        GUARD.call_once(|| {
+            // SAFETY: registers a plain function without arguments
+            unsafe {
+                atexit(wait_for_meshes);
+            }
+        });
+        RUNNING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Fills the body whose surface is `triangles` (three corners each, outward, counter-clockwise) with tetrahedra of about `maxh`; `local` are places where the elements must be smaller: (x, y, z, size).
 /// `grading` (0.1 to 1) says how quickly the size may grow away from them. Only one mesh is made at a time in the process.
 pub fn mesh_surface(
@@ -62,6 +130,7 @@ pub fn mesh_surface(
     if triangles.is_empty() {
         return Err(NetgenError::Failed("The surface has no triangles".into()));
     }
+    let _running = Running::begin();
     let flat: Vec<f64> = triangles.iter().flatten().flatten().copied().collect();
     let loc: Vec<f64> = local.iter().flatten().copied().collect();
     let mut out = RnMesh {

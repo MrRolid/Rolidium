@@ -95,9 +95,89 @@ pub fn curvature_sizes(surface: &SurfaceMesh, size: f64) -> Vec<[f64; 4]> {
     out
 }
 
+/// A face narrower than the elements gets elements of its width, but not smaller than the size of the elements over this.
+pub const NARROW_LOWEST: f64 = 3.0;
+
+/// The width of every face of the surface: twice its area over the length of its edges (the width of a band; a disc gets half its radius). Faces are numbered as in `face_of_tri`.
+pub fn face_widths(surface: &SurfaceMesh) -> HashMap<u32, f64> {
+    let mut area: HashMap<u32, f64> = HashMap::new();
+    let mut open: HashMap<[u64; 6], (u32, f64)> = HashMap::new();
+    let mut rim: HashMap<u32, f64> = HashMap::new();
+    for t in 0..surface.triangles.len() {
+        let p = surface.tri(t);
+        let f = surface.face_of_tri[t];
+        *area.entry(f).or_insert(0.0) += 0.5 * len(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+        for e in 0..3 {
+            let (a, b) = (p[e], p[(e + 1) % 3]);
+            let (a, b) = if a < b { (a, b) } else { (b, a) };
+            let k = [
+                a[0].to_bits(),
+                a[1].to_bits(),
+                a[2].to_bits(),
+                b[0].to_bits(),
+                b[1].to_bits(),
+                b[2].to_bits(),
+            ];
+            match open.remove(&k) {
+                Some((g, l)) if g != f => {
+                    *rim.entry(f).or_insert(0.0) += l;
+                    *rim.entry(g).or_insert(0.0) += l;
+                }
+                Some(_) => {}
+                None => {
+                    open.insert(k, (f, len(sub(b, a))));
+                }
+            }
+        }
+    }
+    area.into_iter()
+        .filter_map(|(f, a)| rim.get(&f).filter(|r| **r > 0.0).map(|r| (f, 2.0 * a / r)))
+        .collect()
+}
+
+/// Places where the elements have to be smaller because a face of the body is narrower than `size` (a flank of a thread, a narrow band): its points get elements of its width
+/// (`face_widths`), but not smaller than `size` over `NARROW_LOWEST` (D179: the mesher ended its process on the narrow faces of a thread with elements wider than them).
+pub fn narrow_face_sizes(surface: &SurfaceMesh, size: f64) -> Vec<[f64; 4]> {
+    let widths = face_widths(surface);
+    let min_h = size / NARROW_LOWEST;
+    let mut best: HashMap<[i64; 3], (f64, V3)> = HashMap::new();
+    for t in 0..surface.triangles.len() {
+        let Some(width) = widths.get(&surface.face_of_tri[t]) else {
+            continue;
+        };
+        let h = width.max(min_h);
+        if h >= size {
+            continue;
+        }
+        let p = surface.tri(t);
+        let at = [
+            (p[0][0] + p[1][0] + p[2][0]) / 3.0,
+            (p[0][1] + p[1][1] + p[2][1]) / 3.0,
+            (p[0][2] + p[1][2] + p[2][2]) / 3.0,
+        ];
+        let k = [
+            (at[0] / h).floor() as i64,
+            (at[1] / h).floor() as i64,
+            (at[2] / h).floor() as i64,
+        ];
+        let e = best.entry(k).or_insert((h, at));
+        if h < e.0 {
+            *e = (h, at);
+        }
+    }
+    let mut out: Vec<[f64; 4]> = best.into_values().map(|(h, p)| [p[0], p[1], p[2], h]).collect();
+    out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    if out.len() > 6000 {
+        out.sort_by(|a, b| a[3].total_cmp(&b[3]));
+        out.truncate(6000);
+    }
+    out
+}
+
 /// What decides how many elements the mesher makes of a surface, for the forecast: the area of the surface in units of the square of the local size of the elements (smaller than `size` where the surface is
-/// curved, the same rule as `curvature_sizes`).
-pub fn local_sizes(surface: &SurfaceMesh, size: f64) -> (Vec<f64>, Vec<f64>) {
+/// curved and, when `narrow` (the surface was prepared for the mesher: `prepare::Prepared::narrow`), on a face narrower than the elements, the same rules as `curvature_sizes`
+/// and `narrow_face_sizes`).
+pub fn local_sizes(surface: &SurfaceMesh, size: f64, narrow: bool) -> (Vec<f64>, Vec<f64>) {
     let (lo, hi) = surface.bounds();
     let scale = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]).max(1e-9);
     let key = |p: V3| -> [i64; 3] {
@@ -149,18 +229,29 @@ pub fn local_sizes(surface: &SurfaceMesh, size: f64) -> (Vec<f64>, Vec<f64>) {
         h[a] = h[a].min(local);
         h[b] = h[b].min(local);
     }
+    // the faces narrower than the elements (the same rule as `narrow_face_sizes`)
+    let widths = if narrow {
+        face_widths(surface)
+    } else {
+        HashMap::new()
+    };
+    for t in 0..n {
+        if let Some(w) = widths.get(&surface.face_of_tri[t]) {
+            h[t] = h[t].min(w.max(size / NARROW_LOWEST));
+        }
+    }
     (area, h)
 }
 
 /// How many tetrahedra the mesher makes of a body with elements of about `size` (the first mesh, before any refinement). The body is `volume` mm3 of regular elements (about 3.8 per h^3) and, near the surface,
 /// elements that are smaller where the surface is curved and where the wall is thin (the local size is the thickness over 1.2, but not below a sixth of `size`): a layer of two sizes beside the surface counts
 /// with its local size. Fitted on the examples of the program and on a thin-walled model (the elements of the first mesh within 1.3 times, docs/SIMULATION.md).
-pub fn estimate_elements(surface: &SurfaceMesh, volume: f64, size: f64) -> usize {
+pub fn estimate_elements(surface: &SurfaceMesh, volume: f64, size: f64, narrow: bool) -> usize {
     const PER_CUBE: f64 = 3.8;
     const THICKNESS_OVER: f64 = 1.2;
     const LAYER: f64 = 2.0;
     const LOWEST: f64 = 1.0 / 6.0;
-    let (area, curved) = local_sizes(surface, size);
+    let (area, curved) = local_sizes(surface, size, narrow);
     let total: f64 = area.iter().sum();
     let samples = crate::singular::thickness_by_triangle(surface, 400);
     let covered: f64 = samples.iter().map(|(t, _)| area[*t]).sum();
@@ -177,8 +268,8 @@ pub fn estimate_elements(surface: &SurfaceMesh, volume: f64, size: f64) -> usize
     (PER_CUBE * (volume.abs() / size.powi(3) + extra)).max(500.0) as usize
 }
 
-pub fn surface_load(surface: &SurfaceMesh, size: f64) -> f64 {
-    let (a, h) = local_sizes(surface, size);
+pub fn surface_load(surface: &SurfaceMesh, size: f64, narrow: bool) -> f64 {
+    let (a, h) = local_sizes(surface, size, narrow);
     a.iter().zip(&h).map(|(a, h)| a / (h * h)).sum()
 }
 
@@ -189,6 +280,27 @@ static WORKER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::ne
 /// once. Without it (the tests of the library) the mesh generator runs on a thread of this process.
 pub fn set_mesh_worker(program: std::path::PathBuf) {
     let _ = WORKER.set(program);
+}
+
+/// When the program was started as the process that only meshes (`rolidium_netgen::WORKER_ARG` and two files), does that and gives the code to end with; else names this
+/// program as the mesh worker (`set_mesh_worker`) and gives None. For the programs of the command line and of the server (D179: their meshes ran on a thread, and a cancelled one
+/// ran on into the end of the process).
+pub fn worker_or_set(args: &[String]) -> Option<i32> {
+    if args.first().map(String::as_str) == Some(rolidium_netgen::WORKER_ARG) && args.len() == 3 {
+        return Some(rolidium_netgen::worker_main(
+            std::path::Path::new(&args[1]),
+            std::path::Path::new(&args[2]),
+        ));
+    }
+    if let Ok(me) = std::env::current_exe() {
+        set_mesh_worker(me);
+    }
+    None
+}
+
+/// Ends the program with `code` (`rolidium_netgen::exit`: a mesh that still runs on a thread of the process does not make the end fail).
+pub fn exit(code: i32) -> ! {
+    rolidium_netgen::exit(code)
 }
 
 /// The program named by `set_mesh_worker`, if any (`ROLIDIUM_MESH_IN_PROCESS` turns the separate process off).
@@ -295,11 +407,23 @@ pub fn mesh_body_netgen(
         ));
     }
     let t_all = std::time::Instant::now();
-    let tris: Vec<[[f64; 3]; 3]> = (0..surface.triangles.len()).map(|t| surface.tri(t)).collect();
-    let mut local = curvature_sizes(surface, size);
+    // the mesher gets a surface without long thin triangles and without triangles far smaller than the elements when it has such small ones (`prepare`); the elements are
+    // placed on the faces of the body by the surface of the kernel (`quadratic` below)
+    let (fit, prepared) = crate::prepare::for_mesher(surface, size);
+    // (what the preparation found and did, for the log: the triangles before and after, the long and thin and the small ones before and after, how far the surface moved)
+    crate::log(&format!("analysis: the surface for the mesher: {prepared:?}"));
+    if std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
+        eprintln!("mesh: {prepared:?}");
+    }
+    let tris: Vec<[[f64; 3]; 3]> = (0..fit.triangles.len()).map(|t| fit.tri(t)).collect();
+    let mut local = curvature_sizes(&fit, size);
+    if prepared.narrow() {
+        local.extend(narrow_face_sizes(&fit, size));
+    }
     local.extend_from_slice(extra);
+
     if let Some(file) = std::env::var_os("ROLIDIUM_FEA_DUMP") {
-        dump_surface(surface, std::path::Path::new(&file));
+        dump_surface(&fit, std::path::Path::new(&file));
     }
     crate::log(&format!(
         "analysis: meshing starts: a surface of {} triangles, elements of {} mm, {} places with smaller ones, {}",

@@ -1348,12 +1348,13 @@ fn report_text(
         let q = a.safety_across_at;
         let _ = writeln!(
             t,
-            "Across the layers of printing (the joints between the layers have {}% of the strength of the material; tension across them and shear along them together): safety factor {:.2} at ({:.1}, {:.1}, {:.1}). Along the layers: {:.2}. {} decides.",
+            "Across the layers of printing (the joints between the layers have {}% of the strength of the material; tension across them and shear along them together, not the von Mises stress): safety factor {:.2} at ({:.1}, {:.1}, {:.1}) without the places left out, {:.2} with them. Along the layers: {:.2}. {} decides.",
             (setup.print.as_ref().unwrap().factor * 100.0).round(),
             sz,
             q[0], q[1], q[2],
-            a.safety,
-            if sz < a.safety { "The strength across the layers" } else { "The strength along the layers" }
+            crate::verdict::across_safety(a).unwrap_or(sz),
+            crate::verdict::verdict_safety(a),
+            if crate::verdict::across_safety(a).unwrap_or(sz) < crate::verdict::verdict_safety(a) { "The strength across the layers" } else { "The strength along the layers" }
         );
     } else if setup.print.is_some() {
         let _ = writeln!(
@@ -1545,6 +1546,9 @@ pub fn automatic_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
 /// Said after the warning about thin walls when the size of the elements was chosen by the program.
 pub const AUTO_SIZE_NOTE: &str = "The size of the elements was chosen by the program: it takes the thin walls into account but is limited so that the calculation stays within minutes and within the memory (about 40 000 regular elements); a smaller size in the field of the size (the forecast under it says the time and the memory) resolves the walls";
 
+/// The share of the free memory that a calculation may take (D179; the rest stays for the program and the machine).
+pub const MEMORY_SHARE: f64 = rolidium_fea::machine::MEMORY_SHARE;
+
 /// What a calculation of a body with elements of `size` is expected to cost (D134), told before it starts.
 #[derive(Debug, Clone)]
 pub struct Forecast {
@@ -1560,16 +1564,19 @@ pub struct Forecast {
 
 pub fn forecast(solid: &rolidium_kernel::Solid, size: f64) -> Result<Forecast, String> {
     let volume = solid.volume().map_err(|e| e.to_string())?.abs();
-    let surface = surface_of(solid, size)?;
-    let elements = rolidium_fea::netgen_mesh::estimate_elements(&surface, volume, size);
+    // the surface that the mesher gets (the narrow faces and the small triangles as the mesher sees them)
+    let (surface, prepared) = rolidium_fea::prepare::for_mesher(&surface_of(solid, size)?, size);
+    let narrow = prepared.narrow();
+    let elements = rolidium_fea::netgen_mesh::estimate_elements(&surface, volume, size, narrow);
     let threads = rolidium_fea::solve::automatic_threads(0, elements * 5);
     let estimate = rolidium_fea::machine::estimate(elements, threads);
     let free_mb = rolidium_fea::machine::available_memory_mb();
-    // the first mesh must fit (with a third more for the window that holds the result); the finer ones of the check stop where the memory is used up (`solve_settled_with`)
-    let need = estimate.memory_first_mb * 1.3;
-    let too_big = free_mb.is_some_and(|f| need > 0.9 * f);
+    // the first mesh must fit in half of the free memory (the rule of the calculation itself, which checks the real mesh: `rolidium_fea::analysis`); the finer ones of the check
+    // stop where the memory is used up (`solve_settled_with`)
+    let need = estimate.memory_first_mb;
+    let too_big = free_mb.is_some_and(|f| need > MEMORY_SHARE * f);
     let suggested_size = if too_big {
-        free_mb.map(|f| size_for_memory(&surface, volume, size, 0.5 * f / 1.3))
+        free_mb.map(|f| size_for_memory(&surface, narrow, volume, size, 0.9 * MEMORY_SHARE * f))
     } else {
         None
     };
@@ -1584,11 +1591,13 @@ pub fn forecast(solid: &rolidium_kernel::Solid, size: f64) -> Result<Forecast, S
 }
 
 /// The size of elements for which the first mesh fits in `memory_mb` (found from the estimate of the elements, a few steps).
-fn size_for_memory(surface: &SurfaceMesh, volume: f64, from: f64, memory_mb: f64) -> f64 {
-    let wanted = ((memory_mb - 150.0) / 0.040).max(2000.0);
+fn size_for_memory(surface: &SurfaceMesh, narrow: bool, volume: f64, from: f64, memory_mb: f64) -> f64 {
+    let wanted = (rolidium_fea::machine::nodes_for_memory(memory_mb) as f64
+        / rolidium_fea::machine::NODES_PER_ELEMENT)
+        .max(2000.0);
     let mut h = from;
     for _ in 0..6 {
-        let n = rolidium_fea::netgen_mesh::estimate_elements(surface, volume, h) as f64;
+        let n = rolidium_fea::netgen_mesh::estimate_elements(surface, volume, h, narrow) as f64;
         if n <= wanted * 1.02 && n >= wanted * 0.8 {
             break;
         }
@@ -1643,7 +1652,7 @@ impl Forecast {
     pub fn refusal_args(&self) -> Vec<String> {
         vec![
             rolidium_fea::mm(self.size),
-            memory_text(self.estimate.memory_first_mb * 1.3),
+            memory_text(self.estimate.memory_first_mb),
             self.estimate.elements.to_string(),
             memory_text(self.free_mb.unwrap_or(0.0)),
             rolidium_fea::mm(self.suggested_size.unwrap_or(self.size)),
@@ -1671,8 +1680,6 @@ pub const SETTLED_STRESS: f64 = 0.05;
 pub const SETTLED_CLIMB: f64 = 0.02;
 /// The most rounds of a finer mesh that the check of the settling makes (D123).
 pub const MAX_ROUNDS: usize = 3;
-/// The safety above which the check of the settling is cut short (D134).
-pub const RESERVE_SAFETY: f64 = 30.0;
 
 /// The text of what `solve_settled` tells while it works (`mesh|<size>`, `round|<round>|<of>|<places>`), put together by `say` (the window gives a function that translates: the pattern with `{}` for the values).
 pub fn progress_text(code: &str, say: &dyn Fn(&str, &[String]) -> String) -> String {
@@ -1913,8 +1920,6 @@ pub enum Ended {
     /// Only one mesh was asked for.
     #[default]
     Quick,
-    /// The safety is large: no finer mesh was made (or the last two agreed within the looser limits of a large reserve).
-    Reserve,
     /// The finer meshes agree.
     Agreed,
     /// The error of the stress is small everywhere.
@@ -1936,9 +1941,6 @@ impl Ended {
     pub fn text(self) -> &'static str {
         match self {
             Ended::Quick => "Only one mesh was made",
-            Ended::Reserve => {
-                "No more rounds: the safety is large, a finer mesh would not change the verdict"
-            }
             Ended::Agreed => "No more rounds: the finer meshes agree",
             Ended::NoHints => "No more rounds: the error of the stress is small everywhere",
             Ended::Elements => {
@@ -2035,6 +2037,13 @@ pub fn solve_settled_with(
     if options.resume.is_none() && std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none() {
         if let Ok(f) = forecast(solid, size) {
             if f.too_big {
+                // kept as a refusal, so that the window says it in its language and offers the size that fits
+                let _ = rolidium_fea::refusal::refuse(rolidium_fea::refusal::Refusal {
+                    pattern: REFUSAL_PATTERN,
+                    values: f.refusal_args(),
+                    suggested_size: f.suggested_size,
+                    parts: Vec::new(),
+                });
                 return Err(f.refusal());
             }
         }
@@ -2078,22 +2087,10 @@ pub fn solve_settled_with(
     let mut refine_out: Vec<[f64; 4]> = Vec::new();
     let mut ended = if quick { Ended::Quick } else { Ended::Rounds };
     let mut wasted_s = 0.0f64;
-    // a part with a large reserve is not made finer for nothing (D134): where the stress is a few percent of the yield strength, an error of tens of percent of the mesh changes nothing about the verdict
-    let reserve_skip = levels[0].1.safety >= RESERVE_SAFETY && levels.len() == 1 && !quick;
-    if reserve_skip {
-        ended = Ended::Reserve;
-        settled_flag = Some(true);
-        text.push_str(&format!(
-            "MESH {} mm: {} elements, stress {:.2} MPa, largest movement {:.4} mm\nSETTLING: The result is SETTLED by the reserve: the safety {:.1} is above {RESERVE_SAFETY:.0}, so even a stress that is 50 % larger (more than the mesh can be wrong by) leaves a reserve of {:.0}; no finer mesh was made (it would take minutes and change nothing about the verdict).\n",
-            rolidium_fea::mm(levels[0].0),
-            levels[0].1.stats.elements,
-            believed(&levels[0].1),
-            levels[0].1.max_displacement,
-            levels[0].1.safety,
-            levels[0].1.safety / 1.5
-        ));
-    }
-    if !quick && !reserve_skip {
+    // D179: the meshes do not depend on the material. The check was cut short when the safety was 30 or more (D134), so a strong material kept the first mesh and a weak one got
+    // the finer ones: the same body gave another stress, another thinnest wall and another verdict of the singular places in steel and in a plastic. The rounds follow the
+    // error of the stress only (the same in every material but for the Poisson ratio).
+    if !quick {
         let mut verdict: Option<String> = None;
         // the places that are finer, from every round (a place that was finer stays so)
         let mut refine: Vec<[f64; 4]> = options
@@ -2175,25 +2172,6 @@ pub fn solve_settled_with(
                     verdict = Some(format!("The check with a finer mesh could not be made ({e}); the result is NOT SETTLED (not checked). Try another `size`."));
                     settled_flag = Some(false);
                     ended = Ended::Failed;
-                    break;
-                }
-            }
-            // a part with a large reserve: a change of a few percent from one round to the next is enough
-            {
-                let n = levels.len();
-                let (prev, cur) = (&levels[n - 2].1, &levels[n - 1].1);
-                let ds = (believed(cur) - believed(prev)).abs() / believed(cur).max(1e-12);
-                let dm =
-                    (cur.max_displacement - prev.max_displacement).abs() / cur.max_displacement.max(1e-12);
-                if cur.safety >= RESERVE_SAFETY && ds <= 0.10 && dm <= 0.05 {
-                    settled_flag = Some(true);
-                    ended = Ended::Reserve;
-                    verdict = Some(format!(
-                        "The result is SETTLED by the reserve: the safety {:.1} is above {RESERVE_SAFETY:.0} and the last two meshes differ by {:.1} % in the stress and {:.1} % in the movement; more rounds would take minutes and change nothing about the verdict.",
-                        cur.safety,
-                        ds * 100.0,
-                        dm * 100.0
-                    ));
                     break;
                 }
             }
@@ -2425,6 +2403,16 @@ fn analyze_tail(
                 m / 1024.0
             ))
         ));
+        // D179: the real numbers of the first mesh next to the forecast (the forecast of a body with a thread was wrong by far)
+        if let Some((_, a, _)) = settled.levels.first() {
+            text.push_str(&format!(
+                "The first mesh made: {} elements, {} nodes, about {} of memory by its nodes (the forecast said about {} elements)\n",
+                a.stats.elements,
+                a.stats.nodes,
+                rolidium_fea::refusal::memory_text(rolidium_fea::machine::memory_for_nodes_mb(a.stats.nodes)),
+                f.estimate.elements
+            ));
+        }
     }
     text.push_str(&settled.text);
     if let Ok(mut g) = LAST_RESULT.lock() {

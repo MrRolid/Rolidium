@@ -136,6 +136,7 @@ pub const NOTE_OTHER_MATERIAL: &str =
 pub const NOTE_THIN_WALL: &str = "Thin wall: under two elements across at about {} % of the surface. The stress there is not to be trusted; ask for smaller elements";
 pub const NOTE_SLOPE: &str = "The stress that is believed is read next to a place that is left out, where the stress of the part itself rises towards it: read it as a guide";
 pub const NOTE_NO_WIDTH: &str = "A force on an edge or at a point has no width that the elements can show: its place is left out. Give the force the width of the real contact";
+pub const NOTE_ACROSS: &str = "The safety across the layers is the strength of the joints between the layers ({} % of the yield strength: {}) over the stress across them, not over the von Mises stress: the stress on the plane of a layer (square to the direction of printing {}), its tension square to the layer and its shear along it together, sqrt((tension / S)^2 + (shear / (0.577 S))^2). Without the places left out and with them, by the same rule as the safety";
 pub const NOTE_PRINTED: &str =
     "A printed part is weaker than the solid material: the numbers are an estimate, test a print";
 
@@ -235,8 +236,14 @@ pub fn summary(
         rows.push(Row {
             key: "safety_across",
             label: Line::plain(LABEL_SAFETY_ACROSS),
-            value: Line::new("{}", &[format!("{across:.2}")]),
-            tone: safety_tone(across),
+            value: match verdict::both_across(a) {
+                Some((without, with)) => Line::new(
+                    VALUE_TWO_SAFETIES,
+                    &[format!("{without:.2}"), format!("{with:.2}")],
+                ),
+                None => Line::new("{}", &[format!("{across:.2}")]),
+            },
+            tone: safety_tone(verdict::across_safety(a).unwrap_or(across)),
             sentence: None,
         });
     }
@@ -379,6 +386,25 @@ pub fn summary(
     }
     if m.printed {
         notes.push(Line::plain(NOTE_PRINTED));
+    }
+    if let (Some(p), Some(_)) = (&setup.print, a.safety_across_layers) {
+        let l = (p.axis[0].powi(2) + p.axis[1].powi(2) + p.axis[2].powi(2))
+            .sqrt()
+            .max(1e-12);
+        let axis = format!(
+            "({:.2}, {:.2}, {:.2})",
+            p.axis[0] / l,
+            p.axis[1] / l,
+            p.axis[2] / l
+        );
+        notes.push(Line::new(
+            NOTE_ACROSS,
+            &[
+                format!("{:.0}", p.factor * 100.0),
+                stress_text(p.factor * m.yield_strength),
+                axis,
+            ],
+        ));
     }
     Summary {
         state: v.state,

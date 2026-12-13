@@ -231,8 +231,12 @@ pub struct Analysis {
     pub safety_ultimate: f64,
     /// Yield strength over the largest von Mises stress of all, the singular places included (the same as `safety` when the largest stress is not in one).
     pub safety_with_singular: f64,
-    /// For a printed part: the strength across the layers over the largest tension across them (None when nothing pulls across the layers).
+    /// For a printed part: the strength of the joints between the layers (`PrintSetup::factor` of the yield strength) over what acts across them, away from the places that are
+    /// left out: the stress across the layers (the traction on the plane of a layer: its normal part in tension and its shear part, combined as sqrt((sn/S)^2 + (tau/(0.577 S))^2)).
+    /// None when nothing acts across the layers.
     pub safety_across_layers: Option<f64>,
+    /// The same with the places that are left out (the same rule as `safety` and `safety_with_singular`).
+    pub safety_across_with_singular: Option<f64>,
     /// Where the part is nearest to failing across the layers.
     pub safety_across_at: V3,
     /// The places where the stress is not to be believed (largest first), for the view and the text: what makes them singular, where the stress of the calculation is largest there.
@@ -708,6 +712,8 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         g.as_ref().filter(|c| c.0 == k).map(|c| (*c.1).clone())
     });
     let mesh_reused = cached.is_some();
+    // the error of the mesh generator when the lattice mesh is used instead
+    let mut lattice_after: Option<String> = None;
     let mesh = if let Some(m) = cached {
         m
     } else if std::env::var_os("ROLIDIUM_LATTICE_MESH").is_some() {
@@ -716,10 +722,25 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         let m = match crate::netgen_mesh::mesh_body_netgen(surface, setup.size, &setup.refine, stop) {
             Ok(m) => m,
             Err(FeaError::Cancelled) => return Err(FeaError::Cancelled),
-            // what Netgen cannot mesh (a surface with a gap, a sliver of a wall) the lattice may still do
+            // what Netgen cannot mesh (a surface with a gap, a sliver of a wall) the lattice may still do; it is used only when it fits in the memory (below)
             Err(e) => {
-                let mut m = mesh_body(surface, setup.size, stop)?;
-                m.notes.push(format!("The mesh generator Netgen did not mesh this surface ({e}); the simpler lattice mesh is used"));
+                let e = e.to_string();
+                let mut m = match mesh_body(surface, setup.size, stop) {
+                    Ok(m) => m,
+                    Err(FeaError::Cancelled) => return Err(FeaError::Cancelled),
+                    Err(l) => {
+                        return Err(crate::refusal::refuse(crate::refusal::Refusal {
+                            pattern: crate::refusal::MESH_FAILED,
+                            values: vec![format!("{e}; {l}")],
+                            ..Default::default()
+                        }))
+                    }
+                };
+                m.notes.push(crate::refusal::fill(
+                    crate::refusal::LATTICE_NOTE,
+                    std::slice::from_ref(&e),
+                ));
+                lattice_after = Some(e);
                 m
             }
         };
@@ -762,6 +783,110 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     let held_nodes = (0..n_nodes)
         .filter(|i| held[3 * i] || held[3 * i + 1] || held[3 * i + 2])
         .count();
+    let held_node: Vec<bool> = (0..n_nodes)
+        .map(|i| held[3 * i] || held[3 * i + 1] || held[3 * i + 2])
+        .collect();
+    // D179: the memory of the calculation from the real nodes of the mesh, before the matrix is made; a calculation that would take more than half of the free memory is not
+    // started (the lattice mesh of the fallback too: it is used only when it fits)
+    let free_mb = crate::machine::available_memory_mb();
+    if let Some(free) = free_mb.filter(|_| std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none()) {
+        let need = crate::machine::memory_for_nodes_mb(n_nodes);
+        if need > crate::machine::MEMORY_SHARE * free {
+            let fits =
+                crate::refusal::size_that_fits(setup.size, n_nodes, crate::machine::MEMORY_SHARE * free, 1.0);
+            let mut values = vec![
+                crate::mm(setup.size),
+                n_nodes.to_string(),
+                crate::refusal::memory_text(need),
+                crate::refusal::memory_text(free),
+                crate::mm(fits),
+            ];
+            let pattern = match &lattice_after {
+                Some(e) => {
+                    values.insert(0, e.clone());
+                    crate::refusal::LATTICE_MEMORY
+                }
+                None => crate::refusal::MEMORY,
+            };
+            return Err(crate::refusal::refuse(crate::refusal::Refusal {
+                pattern,
+                values,
+                suggested_size: Some(fits),
+                parts: Vec::new(),
+            }));
+        }
+    }
+    // D179: a mesh that falls apart into parts (elements that touch the others only at an edge or a corner, a piece cut off): a part that no support holds moves freely and
+    // the system cannot be solved; said with the parts, which the window shows
+    let parts = crate::refusal::mesh_parts(&mesh, &held_node);
+    if parts.len() > 1 {
+        let loose: Vec<(usize, &crate::refusal::MeshPart)> =
+            parts.iter().enumerate().filter(|(_, p)| !p.held).collect();
+        if !loose.is_empty() {
+            let named: Vec<String> = loose
+                .iter()
+                .take(5)
+                .map(|(i, p)| {
+                    format!(
+                        "{} ({} el., {} {} {})",
+                        i + 1,
+                        p.elements,
+                        crate::mm(p.centre[0]),
+                        crate::mm(p.centre[1]),
+                        crate::mm(p.centre[2])
+                    )
+                })
+                .collect();
+            return Err(crate::refusal::refuse(crate::refusal::Refusal {
+                pattern: crate::refusal::PARTS,
+                values: vec![
+                    parts.len().to_string(),
+                    parts[0].elements.to_string(),
+                    loose.len().to_string(),
+                    named.join(", ") + if loose.len() > 5 { ", ..." } else { "" },
+                ],
+                suggested_size: None,
+                parts,
+            }));
+        }
+    }
+    // D179: the supports must stop every movement of the body as a whole (every part of it), before the system is solved
+    {
+        let (part_of, count) = crate::mesh::parts(&mesh);
+        let mut nodes_of: Vec<Vec<usize>> = vec![Vec::new(); count.len()];
+        let mut seen = vec![false; n_nodes];
+        for (e, t) in mesh.tets.iter().enumerate() {
+            for &n in t {
+                if !seen[n as usize] {
+                    seen[n as usize] = true;
+                    nodes_of[part_of[e] as usize].push(n as usize);
+                }
+            }
+        }
+        let mut free: Vec<usize> = Vec::new();
+        for nodes in &nodes_of {
+            for m in crate::refusal::free_movements(&mesh.nodes, &held, nodes) {
+                if !free.contains(&m) {
+                    free.push(m);
+                }
+            }
+        }
+        if !free.is_empty() {
+            free.sort_unstable();
+            return Err(crate::refusal::refuse(crate::refusal::Refusal {
+                pattern: crate::refusal::RIGID,
+                values: vec![
+                    held_nodes.to_string(),
+                    n_nodes.to_string(),
+                    free.iter()
+                        .map(|&m| crate::refusal::MOVEMENTS[m])
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ],
+                ..Default::default()
+            }));
+        }
+    }
     // the forces
     let mut force = vec![0.0f64; ndof];
     let mut applied = [0.0; 3];
@@ -1148,13 +1273,50 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             }
         })
     };
-    let (solution, times) = crate::solve::solve_spd(triplets, nfree, rhs, order, stop).map_err(|e| match e {
-        crate::solve::SolveError::Stopped => FeaError::Cancelled,
-        crate::solve::SolveError::Failed(_) => FeaError::Invalid(format!(
-            "The body can move as a whole or the system cannot be solved: the supports hold {held_nodes} nodes of the mesh of {n_nodes} (a fixed face holds the body in all directions; a face that only slides holds it in the directions that it takes away). If the held face is narrower than the elements of {} mm, ask for smaller elements",
-            crate::mm(setup.size)
-        )),
-    })?;
+    let factor_limit_mb = free_mb
+        .filter(|_| std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none())
+        .map(|f| crate::machine::MEMORY_SHARE * f);
+    let (solution, times) = crate::solve::solve_spd(triplets, nfree, rhs, order, factor_limit_mb, stop)
+        .map_err(|e| match e {
+            crate::solve::SolveError::Stopped => FeaError::Cancelled,
+            // the factor of the matrix is larger than the estimate from the nodes said: not made
+            crate::solve::SolveError::Memory { numbers, need_mb } => {
+                let free = free_mb.unwrap_or(0.0);
+                let scale = need_mb / crate::machine::memory_for_nodes_mb(n_nodes);
+                let fits = crate::refusal::size_that_fits(
+                    setup.size,
+                    n_nodes,
+                    crate::machine::MEMORY_SHARE * free,
+                    scale,
+                );
+                crate::refusal::refuse(crate::refusal::Refusal {
+                    pattern: crate::refusal::FACTOR_MEMORY,
+                    values: vec![
+                        n_nodes.to_string(),
+                        format!("{:.0}", numbers as f64 / 1.0e6),
+                        crate::refusal::memory_text(need_mb),
+                        crate::refusal::memory_text(free),
+                        crate::mm(fits),
+                    ],
+                    suggested_size: Some(fits),
+                    parts: Vec::new(),
+                })
+            }
+            // the supports hold the body (checked above): a factorisation that failed is a matter of the numbers
+            crate::solve::SolveError::Failed(why) if why == crate::solve::NOT_POSITIVE => {
+                crate::refusal::refuse(crate::refusal::Refusal {
+                    pattern: crate::refusal::NUMERIC,
+                    values: vec![held_nodes.to_string(), n_nodes.to_string()],
+                    ..Default::default()
+                })
+            }
+            crate::solve::SolveError::Failed(why) => crate::refusal::refuse(crate::refusal::Refusal {
+                pattern: crate::refusal::STOPPED,
+                values: vec![why],
+                suggested_size: None,
+                parts: Vec::new(),
+            }),
+        })?;
     let solve_s = t2.elapsed().as_secs_f64();
     let mut u = vec![0.0f64; ndof];
     for i in 0..ndof {
@@ -1279,6 +1441,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         f64::INFINITY
     };
     let mut safety_across = None;
+    let mut safety_across_with = None;
     let mut across_at = [0.0; 3];
     if let Some(p) = &setup.print {
         let a = {
@@ -1292,11 +1455,9 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         // across the layers the part is held by the joints between them: they bear a tension square to them and a shear along them together (a quadratic interaction, the strength of the
         // joint in shear taken as 0.577 of its strength in tension), and the strength of the joint is `factor` of the strength of the material
         let strength = p.factor * setup.material.yield_strength;
-        let mut worst = 0.0f64;
+        // the same rule as the safety along the layers (D179): the worst place away from the places that are left out, and the worst of all of them
+        let (mut worst, mut worst_all) = (0.0f64, 0.0f64);
         for (i, s) in stress.iter().enumerate().take(n_nodes) {
-            if !outside(mesh.nodes[i]) {
-                continue;
-            }
             let t = [
                 s[0] * a[0] + s[5] * a[1] + s[4] * a[2],
                 s[5] * a[0] + s[1] * a[1] + s[3] * a[2],
@@ -1305,13 +1466,15 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             let sn = dot(a, t);
             let tau = len(sub(t, [a[0] * sn, a[1] * sn, a[2] * sn]));
             let ratio = ((sn.max(0.0) / strength).powi(2) + (tau / (0.577 * strength)).powi(2)).sqrt();
-            if ratio > worst {
+            worst_all = worst_all.max(ratio);
+            if outside(mesh.nodes[i]) && ratio > worst {
                 worst = ratio;
                 across_at = mesh.nodes[i];
             }
         }
         if worst > 1e-9 {
             safety_across = Some(1.0 / worst);
+            safety_across_with = Some(1.0 / worst_all.max(worst));
         }
     }
     if peak_is_singular {
@@ -1401,6 +1564,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         },
         safety_with_singular,
         safety_across_layers: safety_across,
+        safety_across_with_singular: safety_across_with,
         safety_across_at: across_at,
         singular,
         reaction,

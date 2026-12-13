@@ -679,6 +679,17 @@ pub(crate) mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
+        // D179: the refusals of a strength calculation (rolidium_fea::refusal: constants given to `trf` by the panel) and the movements that nothing stops
+        rolidium_fea::refusal::MEMORY,
+        rolidium_fea::refusal::LATTICE_MEMORY,
+        rolidium_fea::refusal::FACTOR_MEMORY,
+        rolidium_fea::refusal::PARTS,
+        rolidium_fea::refusal::RIGID,
+        rolidium_fea::refusal::NUMERIC,
+        rolidium_fea::refusal::STOPPED,
+        rolidium_fea::refusal::MESH_FAILED,
+        rolidium_fea::refusal::LATTICE_NOTE,
+        "the movement along X", "the movement along Y", "the movement along Z", "the turn about X", "the turn about Y", "the turn about Z",
         // D178: the hints of the Pull (what a drag pulls), the snap labels and fields of the sketch, the sentences of a refusal of faces that nearly touch and of the
         // advice of a pin pulled to no length (joined by "; ")
         "Drag pulls the sketch region", "Drag pulls the sketch shape", "Drag pulls the face", "Drag changes the round", "Drag rounds the edge",
@@ -708,7 +719,7 @@ pub(crate) mod coverage {
         "Elastic range: the part returns to its original shape after the load is taken off", "Yield strength exceeded: the part is permanently deformed", "Ultimate strength exceeded: the part probably breaks",
         "Yield at {} times the load given ({}), break at {} times ({})", "Yield at {} times the load given, break at {} times",
         "Above the yield strength the calculation is linear (the material is taken as elastic): the numbers are only a guide",
-        "Only one mesh was made", "No more rounds: the safety is large, a finer mesh would not change the verdict", "No more rounds: the finer meshes agree", "No more rounds: the error of the stress is small everywhere",
+        "Only one mesh was made", "No more rounds: the finer meshes agree", "No more rounds: the error of the stress is small everywhere",
         "The rounds ended: a finer mesh would have too many elements (more than 150 000)", "The rounds ended: a finer mesh would not fit in the free memory", "The rounds ended: the time for the check is used up",
         "The rounds ended: a finer mesh could not be made", "The rounds ended: the most that the check makes (three finer meshes) were made",
         "The size of the elements was chosen by the program: it takes the thin walls into account but is limited so that the calculation stays within minutes and within the memory (about 40 000 regular elements); a smaller size in the field of the size (the forecast under it says the time and the memory) resolves the walls",

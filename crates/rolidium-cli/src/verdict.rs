@@ -79,13 +79,24 @@ pub fn times_text(x: f64) -> String {
 }
 
 /// The verdict of a result. `settled` is what the check of the settling found (`Some(true)` settled, `Some(false)` not settled, `None` not checked).
-/// The two safeties, (without the places that are left out, with them), when the stress that is believed is read next to a place that is left
-/// out and the stress of the part itself rises towards it (`believed_at_zone_edge`) and the places left out give a lower safety. There the
-/// stress that is believed is too low (a plate bent at its support: 276 MPa believed, 375 MPa by hand, 365 MPa with the place); until it is read
-/// better, both are told and the verdict follows the lower one. `None` otherwise.
+/// The two safeties, (without the places that are left out, with them), whenever the places that are left out give a lower safety (D179: every material, every
+/// mesh; it was told only when the stress that is believed was read next to such a place, so the same body showed two safeties in steel and one in a plastic). The
+/// verdict and the multiples of the load follow the lower one. `None` when the largest stress is not in a place that is left out.
 pub fn both_safeties(a: &Analysis) -> Option<(f64, f64)> {
-    (a.believed_at_zone_edge && a.peak_is_singular && a.safety_with_singular < a.safety)
-        .then_some((a.safety, a.safety_with_singular))
+    (a.peak_is_singular && a.safety_with_singular < a.safety).then_some((a.safety, a.safety_with_singular))
+}
+
+/// The two safeties across the layers of printing (without the places that are left out, with them), by the same rule as [`both_safeties`].
+pub fn both_across(a: &Analysis) -> Option<(f64, f64)> {
+    match (a.safety_across_layers, a.safety_across_with_singular) {
+        (Some(without), Some(with)) if with < without => Some((without, with)),
+        _ => None,
+    }
+}
+
+/// The safety across the layers that counts: the lower one of [`both_across`], or the one there is.
+pub fn across_safety(a: &Analysis) -> Option<f64> {
+    both_across(a).map(|(_, with)| with).or(a.safety_across_layers)
 }
 
 /// The safety the verdict follows: the lower one of [`both_safeties`], or the safety.

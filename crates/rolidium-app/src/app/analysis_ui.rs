@@ -386,6 +386,8 @@ pub struct AnalysisUi {
     repair_offer: Option<BodyId>,
     pub(super) shown: Option<Shown>,
     error: Option<String>,
+    /// Why the last calculation was refused, with the size to offer and the parts of the mesh to show (D179).
+    pub(super) refusal: Option<rolidium_fea::refusal::Refusal>,
     /// The setup that was last written into the document.
     written: Option<Saved>,
     // the view (analysis_view.rs)
@@ -462,6 +464,7 @@ impl Default for AnalysisUi {
             summary_lines: Vec::new(),
             summary_rect: None,
             report_note: None,
+            refusal: None,
             mark_probe: Vec::new(),
             sent_serial: 0,
             next_serial: 0,
@@ -638,6 +641,7 @@ impl App {
             self.analysis.aim = None;
             self.layers_changed = true;
             self.analysis.error = None;
+            self.analysis.refusal = None;
             self.analysis.saved = self
                 .doc
                 .extras
@@ -817,6 +821,21 @@ impl App {
                     self.analysis.saved.size = rolidium_fea::mm(s);
                 }
             }
+        } else if let Some((nodes, elements)) = self.analysis.shown.as_ref().and_then(|s| {
+            // D179: once the mesh is made, its real numbers replace the forecast (the forecast of a body with a thread was wrong by far)
+            let (sz, a, _) = s.settled.levels.first()?;
+            ((sz - f.size).abs() < 1e-9 && s.body_name == body.name)
+                .then_some((a.stats.nodes, a.stats.elements))
+        }) {
+            ui.weak(trf(
+                "The first mesh: {} elements, {} nodes, about {} of memory by its nodes (the forecast said about {} elements)",
+                &[
+                    elements.to_string(),
+                    nodes.to_string(),
+                    rolidium_fea::refusal::memory_text(rolidium_fea::machine::memory_for_nodes_mb(nodes)),
+                    f.estimate.elements.to_string(),
+                ],
+            ));
         } else {
             ui.weak(text);
         }
@@ -828,6 +847,7 @@ impl App {
             return;
         }
         self.analysis.error = None;
+        self.analysis.refusal = None;
         self.analysis.repair_offer = None;
         let sf = match self.analysis.saved.setup_file() {
             Ok(s) => s,
@@ -1167,6 +1187,16 @@ impl App {
                         None => e,
                     });
                     self.analysis.repair_offer = Some(body);
+                } else if let Some(r) = rolidium_fea::refusal::refusal_for(&e) {
+                    // said in the language of the program, with the size that fits and the parts of the mesh in the view
+                    // a value may be a list of texts (the movements that nothing stops): each is translated
+                    let values: Vec<String> = r
+                        .values
+                        .iter()
+                        .map(|v| v.split(", ").map(tr).collect::<Vec<_>>().join(", "))
+                        .collect();
+                    self.analysis.error = Some(trf(r.pattern, &values));
+                    self.analysis.refusal = Some(r);
                 } else {
                     self.analysis.error = Some(e);
                 }
@@ -2045,6 +2075,9 @@ impl App {
             })).collect::<Vec<_>>(),
             "hover_value": a.hover_value,
             "show_marks": a.show_marks,
+            "refusal_parts": a.refusal.as_ref().map_or(0, |r| r.parts.len()),
+            "refusal_size": a.refusal.as_ref().and_then(|r| r.suggested_size),
+            "size_field": a.saved.size,
             "show_walls": a.show_walls,
             "singular": result.map_or(0, |(_, an, _)| an.singular.len()),
             "safety_across": result.and_then(|(_, an, _)| an.safety_across_layers),
@@ -2466,6 +2499,15 @@ impl App {
                 });
                 if let Some(e) = self.analysis.error.clone() {
                     ui.colored_label(crate::theme::rgb(240, 120, 110), tr(&e));
+                    if let Some(size) = self.analysis.refusal.as_ref().and_then(|r| r.suggested_size) {
+                        let b = ui.button(trf("Use elements of {} mm", &[rolidium_fea::mm(size)]));
+                        self.probe_widget("analysis_use_size", b.rect);
+                        if b.clicked() {
+                            self.analysis.saved.size = rolidium_fea::mm(size);
+                            self.analysis.error = None;
+                            self.analysis.refusal = None;
+                        }
+                    }
                     // the check of the body before the analysis found a fault: the repair is one click
                     if let Some(body) = self.analysis.repair_offer {
                         let r = ui.button(tr("Repair the body"));
@@ -2489,8 +2531,8 @@ impl App {
             });
         self.analysis.panel_open = header.body_response.is_some();
         self.probe_widget("analysis_header", header.header_response.rect);
-        // the memory the analysis needs, from measurements (D178)
-        header.header_response.on_hover_text(tr("The strength analysis needs memory: a small part about 0.7 GB (24,000 elements), a fine mesh of a large part much more (about 830,000 nodes took 15.7 GB at the peak), so 32 GB of memory are recommended for such meshes"));
+        // the memory the analysis needs, from measurements and the estimate of the memory by the nodes (D179: `machine::memory_for_nodes_mb`)
+        header.header_response.on_hover_text(tr("The strength analysis needs memory by the nodes of its mesh: measured about 0.5 GB for 28,000 nodes, 3.3 GB for 130,000 and 5.6 GB for 220,000; estimated about 10 GB for 330,000 and 32 GB for 750,000. A calculation that needs more than half of the free memory is not started, and the size of the elements that fits is offered: 16 GB of memory are enough for about 200,000 nodes, 32 GB for about 400,000"));
     }
 
     /// The summary of the result: one framed block at the top of the part Analysis with everything that matters, always in the same order (the verdict in large letters and its

@@ -10,8 +10,8 @@
 
 Release candidate with the strength analysis: [0.5.0-rc.1](https://github.com/MrRolid/Rolidium/releases/tag/v0.5.0-rc.1).
 
-Rolidium works in the spirit of DesignSpark Mechanical and SpaceClaim. Today it models parts
-and exports STL and STEP (3D printing, input for manufacturing); CAM for CNC machines (toolpaths for milling) and output for laser cutting will come later.
+Rolidium is a direct modeling CAD: you push and pull faces instead of editing a feature history.
+Today it models parts and exports STL and STEP (3D printing, input for manufacturing); CAM for CNC machines (toolpaths for milling) and output for laser cutting will come later.
 Written in Rust on the Open CASCADE geometry kernel, with an egui/wgpu interface. Free and open source under the AGPL-3.0.
 
 Web: [rolidium.com](https://rolidium.com) · Support forum: [rolidium.com/forum](https://rolidium.com/forum) · Download: [rolidium.com/download](https://rolidium.com/download)
@@ -64,9 +64,10 @@ outside the folder, except the settings (`%APPDATA%\rolidium`) and the log and a
 * Free memory on the graphics card for the view: about 100 MB at 1920 x 1080 with smoothing (4x anti-aliasing) and 40 MB without it; about 170 MB at
   2560 x 1440 with smoothing and 60 MB without it; plus the model. When the card has too little, Rolidium lowers the smoothing and then the resolution of the
   drawing by itself and says so in the status line (Settings choose them and try the chosen quality again).
-* Memory: a small model needs little; a document with hundreds of bodies needs hundreds of MB (the router demo: about 400 MB). The strength analysis of a
-  small part needs about 0.7 GB (24,000 elements); a fine mesh of a large part needs much more (about 830,000 nodes took 15.7 GB at the peak), so 32 GB
-  of memory are recommended for such meshes.
+* Memory: a small model needs little; a document with hundreds of bodies needs hundreds of MB (the router demo: about 400 MB). The strength analysis needs memory by
+  the nodes of its mesh: measured about 0.5 GB for 28,000 nodes, 3.3 GB for 130,000 and 5.6 GB for 220,000; estimated about 10 GB for 330,000 and 32 GB
+  for 750,000 (the factor of the matrix grows faster than the nodes). A calculation that needs more than half of the free memory is not started, and the size of
+  the elements that fits is offered: 16 GB of memory are enough for about 200,000 nodes, 32 GB for about 400,000.
 
 **A new, unsigned program.** Rolidium is new and its Windows program is not signed with a certificate. Windows SmartScreen may say "Windows protected your PC"
 (choose *More info*, then *Run anyway*), and some antivirus programs may block or quarantine `rolidium.exe` as unknown. It is a false alarm: the
@@ -349,7 +350,6 @@ Rolidium is free software licensed under the **GNU Affero General Public License
   `THIRD-PARTY-LICENSES.txt`, shipped with the program, and in [`assets/legal/`](assets/legal).
 * Rolidium makes use of facilities provided by the Open CASCADE Technology software.
 * The name Rolidium and the logo are not covered by the AGPL; see [TRADEMARKS.md](TRADEMARKS.md).
-* DesignSpark Mechanical and SpaceClaim are trademarks of their respective owners. Rolidium is not affiliated with them.
 
 Developed by Martin Vorel.
 Published by Rolid spol. s r.o., connect@rolid.com.

@@ -380,7 +380,7 @@ carried out while a job runs (the answer says so). The test `an_analysis_runs_in
 
 The peak of the bend rises slowly with the mesh (a fillet of 4 mm in a wall of 5 mm, steep through the thickness): 15.40, 16.08, 16.20, 16.90 MPa from 34 000 to 230 000 elements, so a result at 20 000 to 30 000 elements is a few percent below the limit; the check says SETTLED when the last two meshes agree, and the number is not a bound.
 
-**The hose adapter** (PLA, #8 held, 100 N +X on #25, 2.55 mm): 112 887 to 140 372 elements, 3.2 to 3.4 MPa; the safety of the first mesh is above 30 in aluminium (82 in the person's run), so the check is cut short (SETTLED by the reserve); the warning of the thin walls (25 % of the surface under two elements, the thinnest 0.80 mm) says that the automatic size is limited by the time and tells the size.
+**The hose adapter** (PLA, #8 held, 100 N +X on #25, 2.55 mm): 112 887 to 140 372 elements, 3.2 to 3.4 MPa; the safety of the first mesh is above 30 in aluminium (82 in the person's run), so the check was cut short (SETTLED by the reserve; since D179 the rounds no longer depend on the safety); the warning of the thin walls (25 % of the surface under two elements, the thinnest 0.80 mm) says that the automatic size is limited by the time and tells the size.
 
 **Threads** (`rolidium cli analyze-bench`, the bracket, a machine of 20 cores with a load of 25 to 33: the times are those of a busy machine; the numbers of the results are the same on all the threads, 14.55 and 16.72 MPa):
 

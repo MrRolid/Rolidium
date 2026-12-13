@@ -140,7 +140,7 @@ fn main() -> eframe::Result {
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let Some(code) = command_line_mode(&args) {
-            std::process::exit(code);
+            rolidium_fea::netgen_mesh::exit(code);
         }
     }
     logging::init();

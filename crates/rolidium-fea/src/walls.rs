@@ -201,7 +201,29 @@ pub fn wall_map(surface: &SurfaceMesh, mesh: &TetMesh) -> WallMap {
         thickness.push(t as f32);
         through.push((t / size) as f32);
     }
-    let thinnest = weighted_low(&thickness, &areas, 0.02);
+    // the thinnest wall is measured on the surface of the body, not on the boundary of the mesh (D179): the same body gives the same number whatever mesh the calculation made
+    // (the meshes of the check differ with the material when the error of the stress does; 1.42 and 1.21 mm were told for one body in steel and in a plastic)
+    let thinnest = {
+        let m = surface.triangles.len();
+        let mut th = Vec::with_capacity(m);
+        let mut ar = Vec::with_capacity(m);
+        for t in 0..m {
+            let p = surface.tri(t);
+            let nrm = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+            let l = len(nrm);
+            let size = (len(sub(p[1], p[0])) + len(sub(p[2], p[1])) + len(sub(p[0], p[2]))) / 3.0;
+            if l <= 0.0 || size <= 0.0 {
+                continue;
+            }
+            let d = mul(nrm, -1.0 / l);
+            let c = [0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0);
+            let start = [0, 1, 2].map(|k| c[k] + d[k] * 1e-6 * diag);
+            let t = grid.hit(start, d, 1e-9 * diag).map_or(diag, |t| t + 1e-6 * diag);
+            th.push(t as f32);
+            ar.push(0.5 * l);
+        }
+        weighted_low(&th, &ar, 0.02)
+    };
     let fewest = weighted_low(&through, &areas, 0.02);
     let total: f64 = areas.iter().sum();
     let coarse: f64 = areas

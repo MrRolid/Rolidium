@@ -767,6 +767,44 @@ impl App {
             }
         }
         self.analysis.mark_probe = mark_probe;
+        // D179: the parts of a mesh that falls apart, each in a colour of its own with its number (the held ones green); the message says which are not held
+        if let Some(r) = &self.analysis.refusal {
+            const LOOSE: [[u8; 3]; 5] = [
+                [235, 70, 70],
+                [245, 160, 40],
+                [200, 80, 220],
+                [60, 160, 245],
+                [240, 220, 60],
+            ];
+            for (i, part) in r.parts.iter().enumerate().take(40) {
+                let c = Vec3::new(
+                    part.centre[0] as f32,
+                    part.centre[1] as f32,
+                    part.centre[2] as f32,
+                );
+                let Some(s) = self.project(c, rect) else {
+                    continue;
+                };
+                let edge = self.project(c + Vec3::new(part.radius as f32, 0.0, 0.0), rect);
+                let radius = edge.map_or(10.0, |e| (e - s).length()).clamp(9.0, 60.0);
+                let rgb = if part.held {
+                    [90, 200, 110]
+                } else {
+                    LOOSE[i % LOOSE.len()]
+                };
+                let colour = crate::theme::rgb(rgb[0], rgb[1], rgb[2]);
+                painter.circle_stroke(s, radius, egui::Stroke::new(2.5, colour));
+                place_text(
+                    &painter,
+                    &mut taken,
+                    rect,
+                    s + Vec2::new(radius, -radius),
+                    &format!("{}", i + 1),
+                    &egui::FontId::proportional(15.0),
+                    colour,
+                );
+            }
+        }
         // the texts of the arrows
         if self.analysis.show_marks {
             let labels = self.analysis.labels.borrow().clone();

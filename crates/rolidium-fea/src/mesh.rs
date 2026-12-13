@@ -583,6 +583,65 @@ pub fn closest_point(surface: &SurfaceMesh, p: V3) -> V3 {
     best.0
 }
 
+/// The parts of a mesh that hold together: elements that share a face (three corners) belong to the same part. Elements that touch only at an edge or a corner
+/// turn round it freely and are parts of their own: the system of such a mesh cannot be solved when a part is not held (D179).
+/// The answer is the part of every element (numbered from 0, the largest part first) and the number of the elements in every part.
+pub fn parts(mesh: &TetMesh) -> (Vec<u32>, Vec<usize>) {
+    let n = mesh.tets.len();
+    let mut up: Vec<u32> = (0..n as u32).collect();
+    fn root(up: &mut [u32], mut i: u32) -> u32 {
+        while up[i as usize] != i {
+            let next = up[up[i as usize] as usize];
+            up[i as usize] = next;
+            i = next;
+        }
+        i
+    }
+    let mut faces: HashMap<[u32; 3], u32> = HashMap::with_capacity(n * 2);
+    for (e, t) in mesh.tets.iter().enumerate() {
+        for f in TET_FACES {
+            let mut k = [t[f[0]], t[f[1]], t[f[2]]];
+            k.sort_unstable();
+            match faces.remove(&k) {
+                Some(other) => {
+                    let (a, b) = (root(&mut up, e as u32), root(&mut up, other));
+                    if a != b {
+                        up[a as usize] = b;
+                    }
+                }
+                None => {
+                    faces.insert(k, e as u32);
+                }
+            }
+        }
+    }
+    let mut label: HashMap<u32, u32> = HashMap::new();
+    let mut part = vec![0u32; n];
+    let mut count: Vec<usize> = Vec::new();
+    for e in 0..n {
+        let r = root(&mut up, e as u32);
+        let next = label.len() as u32;
+        let l = *label.entry(r).or_insert(next);
+        if l as usize == count.len() {
+            count.push(0);
+        }
+        part[e] = l;
+        count[l as usize] += 1;
+    }
+    // the largest part first
+    let mut order: Vec<usize> = (0..count.len()).collect();
+    order.sort_by_key(|&p| std::cmp::Reverse(count[p]));
+    let mut new_of = vec![0u32; count.len()];
+    for (new, &old) in order.iter().enumerate() {
+        new_of[old] = new as u32;
+    }
+    for p in &mut part {
+        *p = new_of[*p as usize];
+    }
+    let count = order.iter().map(|&o| count[o]).collect();
+    (part, count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,5 +700,21 @@ mod tests {
                 assert!((centre[2] - 10.0).abs() < 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn a_mesh_of_two_bodies_has_two_parts_the_larger_first() {
+        let mut a = mesh_body(&box_surface(20.0, 10.0, 10.0), 5.0, &|| false).unwrap();
+        let b = mesh_body(&box_surface(10.0, 10.0, 10.0), 5.0, &|| false).unwrap();
+        let (na, ta) = (a.nodes.len() as u32, a.tets.len());
+        // the smaller box beside the larger one, 5 mm away, with its own nodes
+        a.nodes.extend(b.nodes.iter().map(|p| [p[0] + 25.0, p[1], p[2]]));
+        a.tets.extend(b.tets.iter().map(|t| t.map(|i| i + na)));
+        let (part, count) = parts(&a);
+        assert_eq!(count, vec![ta, b.tets.len()]);
+        assert!(part[..ta].iter().all(|&p| p == 0) && part[ta..].iter().all(|&p| p == 1));
+        // one body: one part
+        let (_, one) = parts(&b);
+        assert_eq!(one, vec![b.tets.len()]);
     }
 }
