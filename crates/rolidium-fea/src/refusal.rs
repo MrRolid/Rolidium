@@ -8,9 +8,9 @@ use crate::mesh::{FeaError, TetMesh};
 use crate::surface::V3;
 
 /// The mesh does not fit in the memory (the values: the size of the elements, the nodes, the memory needed, the memory free, the size that fits).
-pub const MEMORY: &str = "The mesh of elements of {} mm has {} nodes: the calculation needs about {} of memory and the machine has {} free (a calculation may take half of it), so it was not started. Elements of {} mm or more fit";
+pub const MEMORY: &str = "The mesh of elements of {} mm has {} nodes: the calculation needs about {} of memory and the machine has {} free (the need with 15 % added and 1 GB left to the system must fit), so it was not started. Elements of {} mm or more fit";
 /// The same for the simpler lattice mesh made when the mesh generator failed (the values: the error of the mesh generator, then as `MEMORY`).
-pub const LATTICE_MEMORY: &str = "The meshing failed ({}). The simpler lattice mesh of elements of {} mm has {} nodes: the calculation needs about {} of memory and the machine has {} free (a calculation may take half of it), so it was not started. Use elements of {} mm or more, or simplify the body (for example without the thread)";
+pub const LATTICE_MEMORY: &str = "The meshing failed ({}). The simpler lattice mesh of elements of {} mm has {} nodes: the calculation needs about {} of memory and the machine has {} free (the need with 15 % added and 1 GB left to the system must fit), so it was not started. Use elements of {} mm or more, or simplify the body (for example without the thread)";
 /// The factor of the matrix does not fit (the values: the nodes, the numbers of the factor in millions, the memory needed, the memory free, the size that fits).
 pub const FACTOR_MEMORY: &str = "The mesh has {} nodes and the factor of its matrix {} million numbers: the calculation needs about {} of memory and the machine has {} free, so it was not finished. Elements of {} mm or more fit";
 /// The mesh falls apart (the values: the parts, the elements of the largest, the parts that are not held, what they are).
@@ -19,6 +19,11 @@ pub const PARTS: &str = "The mesh falls apart into {} parts that do not hold tog
 pub const RIGID: &str = "The body can move as a whole: the supports hold {} nodes of the mesh of {} and nothing stops {} (a fixed face holds the body in all directions; a face that only slides holds it in the directions that it takes away)";
 /// The supports hold the body, yet the factorisation failed (the values: the held nodes, the nodes).
 pub const NUMERIC: &str = "The system of the calculation cannot be solved although the supports hold the body ({} nodes of the mesh of {} are held): the mesh has elements that are too flat, or the numbers lost their precision. Other elements (smaller, or a little larger) or a simpler body (for example without the thread) help";
+/// The warning that goes with "Calculate anyway" (D181).
+pub const ANYWAY_WARNING: &str = "The calculation does not fit in the free memory: the computer may slow down very much while other programs are moved to the swap, or the system may end the program. Save the document first";
+/// The estimate is larger than the physical memory of the machine: nothing to start anyway (the values: the memory needed, the physical memory).
+pub const NEVER_NOTE: &str = "The calculation needs about {} and the machine has {} of memory in all: it cannot be calculated here with these elements";
+
 /// The thread of the factorisation ended without a result (the values: what it said).
 pub const STOPPED: &str =
     "The calculation stopped without a result ({}): the memory may have run out. Use larger elements";
@@ -54,6 +59,10 @@ pub struct Refusal {
     pub values: Vec<String>,
     pub suggested_size: Option<f64>,
     pub parts: Vec<MeshPart>,
+    /// A refusal for the memory: the memory needed and the memory free (MB).
+    pub memory: Option<(f64, f64)>,
+    /// The calculation does not fit in the free memory but its estimate is below the physical memory: "Calculate anyway" may start it (D181).
+    pub anyway: bool,
 }
 
 impl Refusal {
@@ -104,7 +113,7 @@ pub fn memory_text(mb: f64) -> String {
 
 /// The size of the elements at which a mesh of `nodes` nodes made with elements of `size` would need `fits_mb`, rounded up to two digits. The nodes grow with the cube of one
 /// over the size in a block but slower where faces narrower than the elements keep their own size (a body with a thread: the power 1.85 between two sizes): the
-/// power 1.8 is taken, so that the size told fits.
+/// power 1.8 is taken, so that the size offered is never refused again (D181: it errs to the larger size; `fits_mb` is `machine::usable_memory_mb` of the free memory).
 pub fn size_that_fits(size: f64, nodes: usize, fits_mb: f64, scale: f64) -> f64 {
     let ok = crate::machine::nodes_for_memory(fits_mb / scale.max(1.0)).max(1000) as f64;
     let h = size * (nodes as f64 / ok).powf(1.0 / 1.8).max(1.0) * 1.05;

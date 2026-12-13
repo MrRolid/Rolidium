@@ -239,6 +239,11 @@ pub struct Analysis {
     pub safety_across_with_singular: Option<f64>,
     /// Where the part is nearest to failing across the layers.
     pub safety_across_at: V3,
+    /// The strength of the joints between the layers in tension (MPa: `PrintSetup::factor` of the yield strength); 0 when the part is not printed (D181).
+    pub layer_strength: f64,
+    /// The ultimate strength over the yield strength of the material: the load at break over the load at yield, along the layers and across them alike (the joints have the
+    /// same share of both strengths, D181).
+    pub ultimate_over_yield: f64,
     /// The places where the stress is not to be believed (largest first), for the view and the text: what makes them singular, where the stress of the calculation is largest there.
     pub singular: Vec<SingularPlace>,
     /// The sum of the forces that hold the part and the sum of the forces that act on it, to see that they are equal.
@@ -786,14 +791,28 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
     let held_node: Vec<bool> = (0..n_nodes)
         .map(|i| held[3 * i] || held[3 * i + 1] || held[3 * i + 2])
         .collect();
-    // D179: the memory of the calculation from the real nodes of the mesh, before the matrix is made; a calculation that would take more than half of the free memory is not
-    // started (the lattice mesh of the fallback too: it is used only when it fits)
+    // D179, D181: the memory of the calculation from the real nodes of the mesh, before the matrix is made: the estimate with its margin and the reserve of the system must fit
+    // in the free memory (`machine::fits_in_memory`); "Calculate anyway" lets a mesh below the physical memory through (the lattice mesh of the fallback too: it is used only
+    // when it fits)
     let free_mb = crate::machine::available_memory_mb();
-    if let Some(free) = free_mb.filter(|_| std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none()) {
+    let total_mb = crate::machine::total_memory_mb();
+    let anyway = crate::machine::memory_anyway();
+    let checked = std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none();
+    if let Some(free) = free_mb.filter(|_| checked) {
         let need = crate::machine::memory_for_nodes_mb(n_nodes);
-        if need > crate::machine::MEMORY_SHARE * free {
-            let fits =
-                crate::refusal::size_that_fits(setup.size, n_nodes, crate::machine::MEMORY_SHARE * free, 1.0);
+        let call = crate::machine::memory_call(need, free, total_mb);
+        let go = match call {
+            crate::machine::MemoryCall::Fits => true,
+            crate::machine::MemoryCall::Anyway => anyway,
+            crate::machine::MemoryCall::Never => false,
+        };
+        if !go {
+            let fits = crate::refusal::size_that_fits(
+                setup.size,
+                n_nodes,
+                crate::machine::usable_memory_mb(free),
+                1.0,
+            );
             let mut values = vec![
                 crate::mm(setup.size),
                 n_nodes.to_string(),
@@ -813,6 +832,8 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                 values,
                 suggested_size: Some(fits),
                 parts: Vec::new(),
+                memory: Some((need, free)),
+                anyway: call == crate::machine::MemoryCall::Anyway,
             }));
         }
     }
@@ -845,8 +866,8 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                     loose.len().to_string(),
                     named.join(", ") + if loose.len() > 5 { ", ..." } else { "" },
                 ],
-                suggested_size: None,
                 parts,
+                ..Default::default()
             }));
         }
     }
@@ -1273,9 +1294,14 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             }
         })
     };
-    let factor_limit_mb = free_mb
-        .filter(|_| std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none())
-        .map(|f| crate::machine::MEMORY_SHARE * f);
+    // the factor must fit by the same rule; started anyway, it must fit in the physical memory
+    let factor_limit_mb = free_mb.filter(|_| checked).map(|f| {
+        if anyway {
+            total_mb.unwrap_or(f64::INFINITY)
+        } else {
+            crate::machine::usable_memory_mb(f)
+        }
+    });
     let (solution, times) = crate::solve::solve_spd(triplets, nfree, rhs, order, factor_limit_mb, stop)
         .map_err(|e| match e {
             crate::solve::SolveError::Stopped => FeaError::Cancelled,
@@ -1286,7 +1312,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                 let fits = crate::refusal::size_that_fits(
                     setup.size,
                     n_nodes,
-                    crate::machine::MEMORY_SHARE * free,
+                    crate::machine::usable_memory_mb(free),
                     scale,
                 );
                 crate::refusal::refuse(crate::refusal::Refusal {
@@ -1300,6 +1326,8 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
                     ],
                     suggested_size: Some(fits),
                     parts: Vec::new(),
+                    memory: Some((need_mb, free)),
+                    anyway: !anyway && total_mb.is_none_or(|t| need_mb < t),
                 })
             }
             // the supports hold the body (checked above): a factorisation that failed is a matter of the numbers
@@ -1313,8 +1341,7 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
             crate::solve::SolveError::Failed(why) => crate::refusal::refuse(crate::refusal::Refusal {
                 pattern: crate::refusal::STOPPED,
                 values: vec![why],
-                suggested_size: None,
-                parts: Vec::new(),
+                ..Default::default()
             }),
         })?;
     let solve_s = t2.elapsed().as_secs_f64();
@@ -1567,6 +1594,11 @@ pub fn analyze(surface: &SurfaceMesh, setup: &Setup, stop: &dyn Fn() -> bool) ->
         safety_across_layers: safety_across,
         safety_across_with_singular: safety_across_with,
         safety_across_at: across_at,
+        layer_strength: setup
+            .print
+            .as_ref()
+            .map_or(0.0, |p| p.factor * setup.material.yield_strength),
+        ultimate_over_yield: setup.material.ultimate / setup.material.yield_strength.max(1e-12),
         singular,
         reaction,
         applied,

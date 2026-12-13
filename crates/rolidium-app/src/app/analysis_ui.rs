@@ -755,7 +755,7 @@ impl App {
     }
 
     fn analysis_start(&mut self) {
-        self.analysis_start_with(None);
+        self.analysis_start_with(None, false);
     }
 
     /// The line under the size: how many elements, how long and how much memory the calculation is expected to need, and a button for a coarser size when it would not fit in the memory.
@@ -808,18 +808,53 @@ impl App {
             return;
         };
         let text = trf(rolidium_cli::analyze::FORECAST_PATTERN, &f.args());
-        if f.too_big {
+        // D181: one line of the memory of the first mesh before the calculation
+        if let Some(m) = f.memory_args() {
+            ui.weak(trf(rolidium_cli::analyze::MEMORY_LINE, &m));
+        }
+        // the refusal of a calculation that was asked for says the same with its buttons under the button Calculate: said once
+        let refused = self.analysis.refusal.as_ref().is_some_and(|r| r.memory.is_some());
+        if f.too_big && refused {
+            // (said under the button Calculate)
+        } else if f.too_big {
             ui.colored_label(
                 crate::theme::rgb(255, 120, 90),
                 trf(rolidium_cli::analyze::REFUSAL_PATTERN, &f.refusal_args()),
             );
-            if let Some(s) = f.suggested_size {
-                if ui
-                    .button(trf("Use elements of {} mm", &[rolidium_fea::mm(s)]))
-                    .clicked()
-                {
-                    self.analysis.saved.size = rolidium_fea::mm(s);
+            ui.horizontal_wrapped(|ui| {
+                if let Some(s) = f.suggested_size {
+                    let b = ui.button(trf("Use elements of {} mm", &[rolidium_fea::mm(s)]));
+                    self.probe_widget("analysis_forecast_size", b.rect);
+                    if b.clicked() {
+                        self.analysis.saved.size = rolidium_fea::mm(s);
+                    }
                 }
+                if f.anyway {
+                    let b = ui.add_enabled(
+                        self.analysis.job.is_none(),
+                        egui::Button::new(tr("Calculate anyway")),
+                    );
+                    self.probe_widget("analysis_forecast_anyway", b.rect);
+                    if b.on_hover_text(tr(rolidium_fea::refusal::ANYWAY_WARNING))
+                        .clicked()
+                    {
+                        self.analysis_start_with(None, true);
+                    }
+                }
+            });
+            if f.anyway {
+                ui.colored_label(
+                    crate::theme::rgb(255, 190, 70),
+                    tr(rolidium_fea::refusal::ANYWAY_WARNING),
+                );
+            } else if let Some(total) = f.total_mb {
+                ui.weak(trf(
+                    rolidium_fea::refusal::NEVER_NOTE,
+                    &[
+                        rolidium_fea::refusal::memory_text(f.estimate.memory_first_mb),
+                        rolidium_fea::refusal::memory_text(total),
+                    ],
+                ));
             }
         } else if let Some((nodes, elements)) = self.analysis.shown.as_ref().and_then(|s| {
             // D179: once the mesh is made, its real numbers replace the forecast (the forecast of a body with a thread was wrong by far)
@@ -842,7 +877,7 @@ impl App {
     }
 
     /// Starts the calculation; `resume` is the result of an earlier check of the settling to go on from ("Refine further").
-    fn analysis_start_with(&mut self, resume: Option<Settled>) {
+    fn analysis_start_with(&mut self, resume: Option<Settled>, anyway: bool) {
         if self.analysis.job.is_some() {
             return;
         }
@@ -929,7 +964,11 @@ impl App {
                     eprintln!("test: a library ends the program inside the analysis");
                     std::process::abort();
                 }
-                let options = rolidium_cli::analyze::SettleOptions { limit_s, resume };
+                let options = rolidium_cli::analyze::SettleOptions {
+                    limit_s,
+                    resume,
+                    anyway,
+                };
                 let size = match size_given {
                     Some(s) => Ok(s),
                     None => rolidium_cli::analyze::automatic_size(&solid)
@@ -1172,6 +1211,18 @@ impl App {
                 let body = self.analysis.job.as_ref().map(|j| j.body).unwrap_or_default();
                 self.analysis.job = None;
                 self.analysis.shown = None;
+                // D181: the status line says that the calculation did not run and why (it said "Calculating ..." on)
+                if !e.contains("Cancelled") {
+                    let memory = rolidium_fea::refusal::refusal_for(&e).is_some_and(|r| r.memory.is_some());
+                    self.set_status(
+                        if memory {
+                            "The strength analysis was not run: it would not fit in the free memory (see the panel Analysis)"
+                        } else {
+                            "The strength analysis did not run to the end: the panel Analysis says why"
+                        },
+                        true,
+                    );
+                }
                 if e.contains("Cancelled") {
                     self.set_status("The strength analysis was cancelled", false);
                 } else if e.starts_with(rolidium_cli::analyze::BODY_CHECK) {
@@ -2056,7 +2107,7 @@ impl App {
             "settled": a.shown.as_ref().and_then(|s| s.settled.settled),
             "verdict": a.shown.as_ref().and_then(|s| s.settled.levels.last().map(|(_, an, setup)| {
                 let v = rolidium_cli::verdict::verdict(an, setup, s.settled.settled);
-                json!({"accuracy": v.accuracy, "state": v.state_line(), "yield_at": v.yield_at, "break_at": v.break_at, "load_n": v.load_n, "warning": rolidium_cli::verdict::DISCLAIMER, "ended": s.settled.ended.text()})
+                json!({"accuracy": v.accuracy, "state": v.state_line(), "yield_at": v.yield_at, "break_at": v.break_at, "load_n": v.load_n, "warning": rolidium_cli::verdict::DISCLAIMER, "ended": s.settled.ended.sentence()})
             })),
             "has_image": a.view.is_some(),
             "has_view": a.view.is_some(),
@@ -2077,6 +2128,7 @@ impl App {
             "show_marks": a.show_marks,
             "refusal_parts": a.refusal.as_ref().map_or(0, |r| r.parts.len()),
             "refusal_size": a.refusal.as_ref().and_then(|r| r.suggested_size),
+            "refusal_anyway": a.refusal.as_ref().is_some_and(|r| r.anyway),
             "size_field": a.saved.size,
             "show_walls": a.show_walls,
             "singular": result.map_or(0, |(_, an, _)| an.singular.len()),
@@ -2499,14 +2551,30 @@ impl App {
                 });
                 if let Some(e) = self.analysis.error.clone() {
                     ui.colored_label(crate::theme::rgb(240, 120, 110), tr(&e));
-                    if let Some(size) = self.analysis.refusal.as_ref().and_then(|r| r.suggested_size) {
-                        let b = ui.button(trf("Use elements of {} mm", &[rolidium_fea::mm(size)]));
-                        self.probe_widget("analysis_use_size", b.rect);
-                        if b.clicked() {
-                            self.analysis.saved.size = rolidium_fea::mm(size);
-                            self.analysis.error = None;
-                            self.analysis.refusal = None;
+                    let anyway = self.analysis.refusal.as_ref().is_some_and(|r| r.anyway);
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(size) = self.analysis.refusal.as_ref().and_then(|r| r.suggested_size) {
+                            let b = ui.button(trf("Use elements of {} mm", &[rolidium_fea::mm(size)]));
+                            self.probe_widget("analysis_use_size", b.rect);
+                            if b.clicked() {
+                                self.analysis.saved.size = rolidium_fea::mm(size);
+                                self.analysis.error = None;
+                                self.analysis.refusal = None;
+                            }
                         }
+                        // D181: what does not fit in the free memory but fits in the machine can be calculated anyway, with the warning
+                        if anyway {
+                            let b = ui.add_enabled(!busy, egui::Button::new(tr("Calculate anyway")));
+                            self.probe_widget("analysis_anyway", b.rect);
+                            if b.on_hover_text(tr(rolidium_fea::refusal::ANYWAY_WARNING)).clicked() {
+                                self.analysis.error = None;
+                                self.analysis.refusal = None;
+                                self.analysis_start_with(None, true);
+                            }
+                        }
+                    });
+                    if anyway {
+                        ui.colored_label(crate::theme::rgb(255, 190, 70), tr(rolidium_fea::refusal::ANYWAY_WARNING));
                     }
                     // the check of the body before the analysis found a fault: the repair is one click
                     if let Some(body) = self.analysis.repair_offer {
@@ -2526,13 +2594,13 @@ impl App {
                 }
                 if std::mem::take(&mut self.analysis.refine_more) {
                     let prev = self.analysis.shown.as_ref().map(|s| s.settled.clone());
-                    self.analysis_start_with(prev.filter(|p| !p.levels.is_empty()));
+                    self.analysis_start_with(prev.filter(|p| !p.levels.is_empty()), false);
                 }
             });
         self.analysis.panel_open = header.body_response.is_some();
         self.probe_widget("analysis_header", header.header_response.rect);
-        // the memory the analysis needs, from measurements and the estimate of the memory by the nodes (D179: `machine::memory_for_nodes_mb`)
-        header.header_response.on_hover_text(tr("The strength analysis needs memory by the nodes of its mesh: measured about 0.5 GB for 28,000 nodes, 3.3 GB for 130,000 and 5.6 GB for 220,000; estimated about 10 GB for 330,000 and 32 GB for 750,000. A calculation that needs more than half of the free memory is not started, and the size of the elements that fits is offered: 16 GB of memory are enough for about 200,000 nodes, 32 GB for about 400,000"));
+        // the memory the analysis needs, from measurements and the estimate of the memory by the nodes (D179: `machine::memory_for_nodes_mb`), and the rule of D181 (`machine::fits_in_memory`)
+        header.header_response.on_hover_text(tr("The strength analysis needs memory by the nodes of its mesh: measured about 0.5 GB for 28,000 nodes, 3.3 GB for 130,000 and 5.6 GB for 220,000; estimated about 10 GB for 330,000 and 32 GB for 750,000. A calculation starts when its need with 15 % added and 1 GB left to the system fits in the free memory (the swap is not counted): 16 GB free are enough for about 390,000 nodes, 32 GB for about 660,000. Otherwise the size of the elements that fits is offered, and a calculation below the physical memory of the machine can be started anyway"));
     }
 
     /// The summary of the result: one framed block at the top of the part Analysis with everything that matters, always in the same order (the verdict in large letters and its
@@ -3062,12 +3130,18 @@ impl App {
                 }
                 // the static test: the yield at the limit load, the ultimate load 1.5 times the limit load
                 {
-                    let ok = a.safety >= 1.0 && a.safety_ultimate >= 1.0;
+                    // D181: by the safety that decides (across the layers of a printed part when the joints are weaker)
+                    let d = rolidium_cli::verdict::deciding(a);
+                    let ok = d.safety >= 1.0 && d.reserve >= 1.0;
                     ui.colored_label(
                         if ok { crate::theme::rgb(120, 220, 130) } else { crate::theme::rgb(240, 200, 110) },
                         trf(
-                            "Limit load: yield safety {}; ultimate load ({} times): reserve factor {}",
-                            &[format!("{:.2}", a.safety), format!("{:.1}", a.ultimate_factor), format!("{:.2}", a.safety_ultimate)],
+                            if d.decides == rolidium_cli::verdict::Decides::Across {
+                                "Limit load: safety across the layers {}; ultimate load ({} times): reserve factor across the layers {}"
+                            } else {
+                                "Limit load: yield safety {}; ultimate load ({} times): reserve factor {}"
+                            },
+                            &[format!("{:.2}", d.safety), format!("{:.1}", a.ultimate_factor), format!("{:.2}", d.reserve)],
                         ),
                     )
                     .on_hover_text(tr("The loads that are set are the limit loads: at them nothing may yield (the yield strength over the stress, 1 or more). At 1.5 times them, the ultimate load, the part must not break (the ultimate strength over 1.5 times the stress, 1 or more). The calculation is linear: above the yield the real stress is lower than the one counted"));
@@ -3125,7 +3199,7 @@ impl App {
                     ));
                 }
                 // why the rounds ended, and where the time went (a finer mesh that failed is not in the list above)
-                ui.weak(tr(s.settled.ended.text()));
+                ui.weak(trf(s.settled.ended.text(), &s.settled.ended.values()));
                 {
                     let listed: f64 = s
                         .settled

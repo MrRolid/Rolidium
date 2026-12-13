@@ -254,7 +254,7 @@ machine (5.6 s in the release build); the largest movement 0.223 mm at the top o
 | the same bar printed so that the layers lie along the pull: the safety across the layers | far above the safety along | 150.6 against 23.3 | - |
 | a force of 100 N at a point of the end with no width | the peak is not believed | the place is listed (a force at a point), the warning is given, the deflection is that of the beam (within 6 %) | - |
 
-### Speed of the solution (the bracket of the examples, the factorisation is 80 % of the time; a computer with a load of 20 on 20 cores, so the times are the times of a busy machine; gandalf was not measured)
+### Speed of the solution (the bracket of the examples, the factorisation is 80 % of the time; a computer with a load of 20 on 20 cores, so the times are the times of a busy machine; the computer of the person was not measured)
 
 | elements | unknowns | before (approximate minimum degree, 4 threads): time, memory | after (METIS, threads by the load): time, memory |
 |---|---|---|---|

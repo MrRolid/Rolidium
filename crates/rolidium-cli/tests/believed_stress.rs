@@ -265,6 +265,7 @@ fn the_series_of_the_bracket_until_it_settles() {
         &SettleOptions {
             limit_s: Some(7200.0),
             resume: None,
+            anyway: false,
         },
         &|_| {},
         &|| false,
@@ -286,6 +287,7 @@ fn the_series_of_the_bracket_until_it_settles() {
             &SettleOptions {
                 limit_s: Some(7200.0),
                 resume: Some(settled.clone()),
+                anyway: false,
             },
             &|_| {},
             &|| false,

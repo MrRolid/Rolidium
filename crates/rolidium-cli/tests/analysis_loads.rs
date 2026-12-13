@@ -638,3 +638,71 @@ fn connected_faces_on_the_same_side_stop_where_the_surface_turns_away() {
     let bottom = face_near(&surface, &index, [0.0, -15.0, -19.9]);
     assert!(!same.contains(&bottom), "the opposite side is not taken");
 }
+
+/// A bar of PLA printed upwards and pulled along the axis of printing (D181): the joints between the layers are weaker than the material, so their safety decides the mark,
+/// the loads at yield and at break, the static test and the verdict, and every place says that it is the safety across the layers.
+#[test]
+fn the_safety_across_the_layers_decides_the_mark_the_loads_and_the_static_test() {
+    let solid = bar(10.0, 10.0, 40.0);
+    let size = 3.0;
+    let surface = surface_of(&solid, size).unwrap();
+    let index = SurfaceIndex::new(&surface, size);
+    let at = |p: [f64; 3]| face_near(&surface, &index, p);
+    let pla = by_name("PLA").unwrap();
+    let setup = Setup {
+        material: pla.clone(),
+        size,
+        supports: vec![Support {
+            face: at([5.0, 5.0, 0.0]),
+            x: true,
+            y: true,
+            z: true,
+        }],
+        loads: vec![Load::Force {
+            face: at([5.0, 5.0, 40.0]),
+            force: [0.0, 0.0, 100.0],
+        }],
+        print: Some(PrintSetup {
+            axis: [0.0, 0.0, 1.0],
+            factor: 0.5,
+        }),
+        refine: Vec::new(),
+    };
+    let a = analyze(&surface, &setup, &|| false).unwrap();
+    let across = a.safety_across_layers.unwrap();
+    assert!(across < 0.6 * a.safety, "across {across}, along {}", a.safety);
+    let d = rolidium_cli::verdict::deciding(&a);
+    assert_eq!(d.decides, rolidium_cli::verdict::Decides::Across);
+    assert_eq!(d.verdict_decides, rolidium_cli::verdict::Decides::Across);
+    assert_eq!(d.safety, across);
+    // the stress across the layers is the strength of the joints over the safety: 1 MPa on the section of 100 mm2
+    assert!((a.layer_strength - 0.5 * pla.yield_strength).abs() < 1e-9);
+    assert!((d.stress - 1.0).abs() < 0.1, "{}", d.stress);
+    // the mark says the safety that decides and that it is across the layers
+    let (pattern, values) = rolidium_cli::verdict::mark(&a);
+    assert_eq!(pattern, rolidium_cli::verdict::MARK_SAFETY_ACROSS);
+    assert_eq!(values[0], format!("{across:.2}"));
+    // the loads at yield and at break: the joints yield at the safety across the layers and break at it times the ultimate over the yield strength
+    let v = rolidium_cli::verdict::verdict(&a, &setup, Some(true));
+    let with = rolidium_cli::verdict::across_safety(&a).unwrap();
+    assert!((v.yield_at - with).abs() < 1e-9, "{} {with}", v.yield_at);
+    assert!(
+        (v.break_at - with * pla.ultimate / pla.yield_strength).abs() < 1e-9,
+        "{}",
+        v.break_at
+    );
+    let (pattern, args) = v.multiples();
+    assert_eq!(pattern, rolidium_cli::verdict::MULTIPLES_ACROSS);
+    assert_eq!(args[1], rolidium_cli::verdict::force_text(with * 100.0));
+    // the reserve factor at the ultimate load across the layers
+    assert!((d.reserve - across * pla.ultimate / pla.yield_strength / a.ultimate_factor).abs() < 1e-9);
+    // the summary: the row of the loads says it is across the layers
+    let s = rolidium_cli::summary::summary(&a, &setup, Some(true), None, None);
+    let load = s.rows.iter().find(|r| r.key == "load").unwrap();
+    assert_eq!(load.value.pattern, rolidium_cli::summary::VALUE_LOAD_ACROSS);
+    // the text of the command line and of the MCP
+    let t = rolidium_cli::analyze::report_with(&a, &setup, "Bar", size, Some(true));
+    assert!(t.contains("Smallest safety factor that decides"), "{t}");
+    assert!(t.contains("across the layers of printing, which decide"), "{t}");
+    assert!(t.contains(&format!("reserve factor {:.2}", d.reserve)), "{t}");
+}

@@ -725,7 +725,7 @@ body is never touched; one uniform buffer of 16 numbers, `set_blit_params`); the
 (size, grid, logo, effects, the sequence of PNG pictures) show only when the pointer is in the top left corner, so they are not in the video. The pictures of the sequence are drawn offscreen (without the effects of
 the background and the caption); ffmpeg is not part of the program. See `docs/MCP-LIVE.md`.
 
-**Software drawing, measured (window test t84).** The virtual display of the tests draws with the processor (llvmpipe, 20 threads); the machine was loaded by other programs (load average about 20). At 1280 x 720, in the recording mode, with the camera orbiting and a scripted agent making 18 calls (6 bodies, their colours and captions): **11.6 frames per second**, the work of the window **1.7 ms per frame** (the rest of a frame is the time llvmpipe needs to fill the picture), and the gradient and the shadow off by themselves (the option is greyed out on software drawing). This is the only machine measured: the old computer of the person (4 cores, a passive Radeon, perhaps without Vulkan) was not available, and "gandalf" is not a machine that this one can reach; run the window test t84 there to see its number.
+**Software drawing, measured (window test t84).** The virtual display of the tests draws with the processor (llvmpipe, 20 threads); the machine was loaded by other programs (load average about 20). At 1280 x 720, in the recording mode, with the camera orbiting and a scripted agent making 18 calls (6 bodies, their colours and captions): **11.6 frames per second**, the work of the window **1.7 ms per frame** (the rest of a frame is the time llvmpipe needs to fill the picture), and the gradient and the shadow off by themselves (the option is greyed out on software drawing). This is the only machine measured: the old computer of the person (4 cores, a passive Radeon, perhaps without Vulkan) was not available, and that computer cannot be reached from here; run the window test t84 there to see its number.
 
 ## D88. The history and the replay (0.4.0)
 
@@ -1067,7 +1067,7 @@ the peak that is believed is at the bend of the bracket (at (7.4, -18.1, 5.3) mm
 58 000 elements took 53 s in the solution with the approximate minimum degree of the library and 30 s with METIS, the memory 2.3 GB against 1.8 GB. A nested dissection by coordinates that I wrote first was worse than the library's own ordering (it is kept for the measurement, `ROLIDIUM_FEA_ORDER=nd`).
 The threads: on this computer, which has a load of 20 on its 20 cores, the factorisation took 10 s on one thread, 13 s on four, 26 s on eight and 67 s on sixteen, so the number of threads follows the load average (one when fewer than four cores are free, else half of the free ones up to eight;
 `ROLIDIUM_FEA_THREADS`); on a quiet computer more threads should help, which was not measured. The factorisation runs on a thread that the caller can leave: **Cancel works in the middle of the solution** (the thread finishes by itself and frees its memory).
-Measured (docs/SIMULATION.md, the table of the time): 50 000 elements in about 49 s on a loaded computer, under the 60 s that were asked for (not measured on gandalf).
+Measured (docs/SIMULATION.md, the table of the time): 50 000 elements in about 49 s on a loaded computer, under the 60 s that were asked for (not measured on the computer of the person).
 
 ## D124. The Hole tool and the Spline tool of the window (0.4.3, 0.5)
 
@@ -1590,3 +1590,64 @@ the warning about thin walls tells the same number as the row of the summary (it
 global objects were destroyed at the end (SIGSEGV now and then). Those programs now mesh in a child process as the window does, and the end of the process waits a few
 seconds for a mesh that still runs and then ends without the destructors.
 
+
+## D180. The plan of the versions 0.5.0-rc.3, 0.5.1 and 0.5.3
+
+The order after 0.5.0-rc.2 is written in [ROADMAP.md](ROADMAP.md), in three sections after "The next series after 0.5.0":
+[0.5.0-rc.3: fixes only](ROADMAP.md#050-rc3-fixes-only), [0.5.1: the import of meshes](ROADMAP.md#051-the-import-of-meshes) and
+[0.5.3: the look of the view](ROADMAP.md#053-the-look-of-the-view).
+
+**rc.3 takes fixes only:** a candidate that gains functions has to be tried again from the start, so the faults found in rc.2 (the cut from a sketch on a face of the
+body, the bodies left whole on the path of a cut, faces that nearly coincide, the names of new bodies and the numbers of the analysis in the language, the first mesh in
+the output of `rolidium analyze`, the list of the meshes) and the guard of the memory checked on real machines go in, and nothing else.
+
+**0.5.1 is the import of meshes**, because a mesh is how most parts arrive: first a round of tests of the import of STL and 3MF and of the conversion (rc.1), aimed at what
+fails today, then the improved importer, the measurement of a mesh by [design/mesh-measurement.md](design/mesh-measurement.md) and four tools of the MCP (`mesh_regions`,
+`mesh_section`, `mesh_measure`, `mesh_deviation`) with which an agent measures, describes, draws again and compares; the agent says what it rounds. The map of the
+thickness of the walls is one function with the thinnest wall of the analysis, so that the two cannot disagree. The families of simulations follow from 0.5.2, one per
+version, 0.5.3 excepted.
+
+**0.5.3 is the look of the view**, from textbook methods only (Cook-Torrance with GGX, light from an environment generated in code, filmic tone mapping): no code or
+pictures of other programs. The technical look stays one click away, the highlight never drowns a selection, a hint or a text, and the guard of the memory of the graphics
+card (D177) holds; a picture for presentation is drawn once, without path tracing.
+
+## D181. The guard of the memory of the analysis by the rule of a margin and a reserve; the safety across the layers decides the derived numbers (0.5.0-rc.2)
+
+**The rule.** D179 started a calculation only when its estimate was under half of the free memory. The estimate itself was right (a measurement on a real machine took about 8 % more than
+told), the rule was not: meshes that needed well under two thirds of the free memory were refused. The rule is now
+`estimate x 1.15 + 1 GB <= free` (`machine::fits_in_memory`, the two constants `MEMORY_MARGIN` and `MEMORY_RESERVE_MB` with their reasons in one place): the 15 %
+cover the error of the estimate (within 10 % on the measured peaks, a body with a thread 10 % above it) and what it does not count, the gigabyte is left to the system
+and the window. The free memory is what the system can give without the swap: `MemAvailable` on Linux (it counts the caches that can be dropped) and the limit of the
+control group, the available physical memory on Windows.
+
+**Only the first mesh decides whether a calculation starts.** Before the meshing the forecast of the first mesh is judged (it was never the finest round, but the panel
+showed the memory of the finest one beside it; the panel now has one line "Memory: needs about X, Y free" of the first mesh). Before every finer round of the check its
+estimate is judged by the same rule; one that does not fit ends the rounds with the sentence of the memory (what it needs with the margin and the reserve, what is free),
+and the result of the meshes that are there stays. A finer mesh that turns out larger than its estimate ends the rounds the same way instead of failing them. With no finer
+mesh made the result is "not checked", not "not settled".
+
+**Calculate anyway.** A first mesh that does not fit by the rule but whose estimate is below the physical memory of the machine is refused with the numbers, the size that
+fits and a button "Calculate anyway" with the warning that the machine may slow down much or the system may end the program (the MCP: `anyway`). It holds for the first
+mesh only; the factor of the matrix is then held to the physical memory. Above the physical memory there is no such button.
+
+**The size offered.** After the meshing the size is worked out from the real nodes of the first mesh (the nodes are taken to fall with the size to the power 1.8, slower
+than the cube of a block: a body with a thread measured 1.85, so the size offered errs to the larger side) and the same rule. Before the meshing the estimate of the
+elements was measured against the mesher: a block 0.86 to 1.38 times the estimate from one size to the next (the mesher fits its elements to the box), the bodies of the
+examples and of the demos 0.2 to 1.26 times, a body with a thread 0.94 to 1.40 times; at one size the estimate of that body was 0.63 of the one at a size 3 % smaller, because
+the narrow faces and the walls cross the size there. The estimate now takes the largest of the sizes 1, 0.95 and 0.9 times the size (scaled by the cube), and 25 % more on
+bodies with faces narrower than the elements (that body then 0.75 to 1.12 times). The size offered before the meshing leaves room for 1.4 times the nodes of the estimate
+(`OFFER_MARGIN`), so the mesh it gives is not refused after the meshing. A body whose first mesh had about twice the nodes told was reported
+and not available here; it is to be checked again in rc.3.
+
+**The status line** says that the calculation did not run and why (the memory, or the panel says why) instead of keeping "Calculating the strength of the body".
+
+**The safety across the layers decides the numbers made from the safety.** The report said "the strength across the layers decides", but the mark in the view, the loads
+at yield and at break, the static test (the limit and the ultimate load, the reserve factor) and the verdict followed the safety along the layers, although the safety across
+them was half of it. One function (`verdict::deciding`) gives the lower of the two, each by
+its rule of the left-out places as before: without them for the mark and the static test, with them for the verdict and the multiples of the load. Across the layers the
+load at yield is the strength of the joints over the stress across them and the load at break the strength of the joints at break (the same share of the ultimate
+strength). The mark, the rows of the summary, the static test, the text of the command line and of the MCP and the report say
+that it is the safety across the layers.
+
+**The comment of `prepare::MAX_ASPECT`** says what the code does: a target of the operations, not a bound that is kept (a worst ratio over 270 000 was left on a body with
+a thread in D179).

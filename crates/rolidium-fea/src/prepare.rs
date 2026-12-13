@@ -12,7 +12,12 @@
 use crate::surface::{closest_on_triangle, cross, dot, len, sub, SurfaceMesh, V3};
 use std::collections::HashMap;
 
-/// The largest ratio of the longest side to the smallest height of a triangle given to the mesh generator.
+/// The ratio of the longest side to the smallest height above which a triangle counts as long and thin, and the ratio the operations aim at: a thin triangle above it
+/// is worked on (its short edge collapsed, its long edge flipped or split), and a collapse is refused when a triangle round it would end above both this ratio and
+/// its ratio before (so a collapse makes no triangle worse than it was, or than this ratio). It is a target,
+/// not a bound that is kept: a surface with no triangle far smaller than the elements is given as it is with all its thin triangles, and on a prepared surface a thin
+/// triangle stays where no operation is allowed (an edge or a corner of the body, a move over the tolerance, the rounds used up). The worst ratio after the preparation
+/// (`Prepared::worst_after`) was over 270 000 on a body with a thread (D179); `thin_after` counts what is left above this ratio.
 pub const MAX_ASPECT: f64 = 20.0;
 /// An edge shorter than the size of the elements over this is collapsed.
 pub const SMALL_OVER: f64 = 12.0;

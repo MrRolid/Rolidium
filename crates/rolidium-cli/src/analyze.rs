@@ -809,11 +809,13 @@ pub fn picture_notes(
         ]
     };
     let mut out = Vec::new();
-    if let Some((x, y)) = project(displaced(believed_at(a))) {
+    // the mark of the safety that decides (D181: across the layers of a printed part when the joints are weaker)
+    if let Some((x, y)) = project(displaced(crate::verdict::deciding(a).at)) {
+        let (pattern, values) = crate::verdict::mark(a);
         out.push(Note::MinSafety {
             x,
             y,
-            text: format!("Smallest safety {:.2} ({:.1} MPa)", a.safety, believed(a)),
+            text: crate::verdict::fill(pattern, &values),
         });
     }
     for (i, p) in a.singular.iter().enumerate() {
@@ -1306,6 +1308,16 @@ fn report_text(
         "Smallest safety factor (yield / largest stress that can be believed): {:.2} at ({:.1}, {:.1}, {:.1})",
         a.safety, q[0], q[1], q[2]
     );
+    // D181: across the layers of a printed part the joints may be weaker: then their safety decides the mark, the loads at yield and at break and the static test
+    let deciding = crate::verdict::deciding(a);
+    if deciding.decides == crate::verdict::Decides::Across {
+        let c = deciding.at;
+        let _ = writeln!(
+            t,
+            "Smallest safety factor that decides: {:.2} across the layers of printing (the strength of the joints {:.1} MPa over the stress across them {:.1} MPa) at ({:.1}, {:.1}, {:.1}); the loads at yield and at break and the static test follow it",
+            deciding.safety, a.layer_strength, deciding.stress, c[0], c[1], c[2]
+        );
+    }
     if a.believed_at_zone_edge {
         let _ = writeln!(
             t,
@@ -1319,7 +1331,24 @@ fn report_text(
             );
         }
     }
-    let _ = writeln!(
+    if deciding.decides == crate::verdict::Decides::Across {
+        let _ = writeln!(
+            t,
+            "Static test (the loads are the limit loads), across the layers of printing, which decide: the strength of the joints {:.1} MPa over the stress across them gives {:.2} at the limit load (1 or more: no joint yields); at the ultimate load, {:.1} times the limit load, the strength of the joints at break {:.1} MPa over {:.1} times the stress gives the reserve factor {:.2} (1 or more: the joints carry it without breaking{})",
+            a.layer_strength,
+            deciding.safety,
+            a.ultimate_factor,
+            a.layer_strength * a.ultimate_over_yield,
+            a.ultimate_factor,
+            deciding.reserve,
+            if deciding.safety < 1.0 && deciding.reserve >= 1.0 {
+                "; but they yield before the ultimate load: the linear stress above the yield is larger than the real one"
+            } else {
+                ""
+            }
+        );
+    } else {
+        let _ = writeln!(
         t,
         "Static test (the loads are the limit loads): the yield strength {:.0} MPa over the largest stress gives {:.2} at the limit load (1 or more: nothing yields); at the ultimate load, {:.1} times the limit load, the ultimate strength {:.0} MPa over {:.1} times the stress gives the reserve factor {:.2} (1 or more: the part carries it without breaking{})",
         setup.material.yield_strength,
@@ -1334,6 +1363,7 @@ fn report_text(
             ""
         }
     );
+    }
     if let Some(q) = &a.mesh.quality {
         let _ = writeln!(
             t,
@@ -1546,17 +1576,18 @@ pub fn automatic_size(solid: &rolidium_kernel::Solid) -> Result<f64, String> {
 /// Said after the warning about thin walls when the size of the elements was chosen by the program.
 pub const AUTO_SIZE_NOTE: &str = "The size of the elements was chosen by the program: it takes the thin walls into account but is limited so that the calculation stays within minutes and within the memory (about 40 000 regular elements); a smaller size in the field of the size (the forecast under it says the time and the memory) resolves the walls";
 
-/// The share of the free memory that a calculation may take (D179; the rest stays for the program and the machine).
-pub const MEMORY_SHARE: f64 = rolidium_fea::machine::MEMORY_SHARE;
-
 /// What a calculation of a body with elements of `size` is expected to cost (D134), told before it starts.
 #[derive(Debug, Clone)]
 pub struct Forecast {
     pub size: f64,
     pub estimate: rolidium_fea::machine::Estimate,
     pub free_mb: Option<f64>,
-    /// The memory does not suffice: the calculation is not started (the machine would swap or the program would be killed).
+    /// The physical memory of the machine (D181).
+    pub total_mb: Option<f64>,
+    /// The memory does not suffice for the first mesh (D181: `machine::fits_in_memory`): the calculation is not started unless the person starts it anyway.
     pub too_big: bool,
+    /// It does not fit, but the estimate is below the physical memory: "Calculate anyway" is offered.
+    pub anyway: bool,
     /// A size that fits (for a calculation that is too big).
     pub suggested_size: Option<f64>,
     pub volume: f64,
@@ -1571,12 +1602,22 @@ pub fn forecast(solid: &rolidium_kernel::Solid, size: f64) -> Result<Forecast, S
     let threads = rolidium_fea::solve::automatic_threads(0, elements * 5);
     let estimate = rolidium_fea::machine::estimate(elements, threads);
     let free_mb = rolidium_fea::machine::available_memory_mb();
-    // the first mesh must fit in half of the free memory (the rule of the calculation itself, which checks the real mesh: `rolidium_fea::analysis`); the finer ones of the check
-    // stop where the memory is used up (`solve_settled_with`)
+    let total_mb = rolidium_fea::machine::total_memory_mb();
+    // D181: only the first mesh decides whether the calculation starts (the rule of the calculation itself, which checks the real mesh again: `rolidium_fea::analysis`); every
+    // finer round of the check is judged before it is made and the rounds end when it does not fit (`solve_settled_with`)
     let need = estimate.memory_first_mb;
-    let too_big = free_mb.is_some_and(|f| need > MEMORY_SHARE * f);
+    let call = free_mb.map(|f| rolidium_fea::machine::memory_call(need, f, total_mb));
+    let too_big = call.is_some_and(|c| c != rolidium_fea::machine::MemoryCall::Fits);
     let suggested_size = if too_big {
-        free_mb.map(|f| size_for_memory(&surface, narrow, volume, size, 0.9 * MEMORY_SHARE * f))
+        free_mb.map(|f| {
+            size_for_memory(
+                &surface,
+                narrow,
+                volume,
+                size,
+                rolidium_fea::machine::usable_memory_mb(f),
+            )
+        })
     } else {
         None
     };
@@ -1584,15 +1625,22 @@ pub fn forecast(solid: &rolidium_kernel::Solid, size: f64) -> Result<Forecast, S
         size,
         estimate,
         free_mb,
+        total_mb,
         too_big,
+        anyway: call == Some(rolidium_fea::machine::MemoryCall::Anyway),
         suggested_size,
         volume,
     })
 }
 
-/// The size of elements for which the first mesh fits in `memory_mb` (found from the estimate of the elements, a few steps).
+/// How many times more nodes the real first mesh may have than the estimate before the meshing tells (D181, measured: a block 1.38 times at one size and 0.86 at the
+/// next, a body with a thread 1.12 with the margin of the narrow faces): the size offered before the meshing leaves this room, so that the mesh it gives is not refused.
+pub const OFFER_MARGIN: f64 = 1.4;
+
+/// The size of elements for which the first mesh fits in `memory_mb` even with `OFFER_MARGIN` times the nodes of the estimate (found from the estimate of the elements, a few steps).
 fn size_for_memory(surface: &SurfaceMesh, narrow: bool, volume: f64, from: f64, memory_mb: f64) -> f64 {
     let wanted = (rolidium_fea::machine::nodes_for_memory(memory_mb) as f64
+        / OFFER_MARGIN
         / rolidium_fea::machine::NODES_PER_ELEMENT)
         .max(2000.0);
     let mut h = from;
@@ -1603,14 +1651,25 @@ fn size_for_memory(surface: &SurfaceMesh, narrow: bool, volume: f64, from: f64, 
         }
         h *= (n / wanted).powf(1.0 / 2.2);
     }
-    h
+    // never more than wanted (the steps may end above it), rounded up to two digits like the size offered after the meshing
+    for _ in 0..20 {
+        if rolidium_fea::netgen_mesh::estimate_elements(surface, volume, h, narrow) as f64 <= wanted * 1.02 {
+            break;
+        }
+        h *= 1.05;
+    }
+    let digits = 10f64.powf(h.log10().floor() - 1.0);
+    (h / digits).ceil() * digits
 }
+
+/// The pattern of the line of the memory before a calculation (D181): the memory the first mesh needs and the memory that is free.
+pub const MEMORY_LINE: &str = "Memory: needs about {}, {} free";
 
 /// The pattern of the line that tells what a calculation is expected to cost (the window translates the pattern; `{}` are the values).
 pub const FORECAST_PATTERN: &str =
     "About {} elements in the first mesh, up to {} with the finer ones, about {} in all, about {} of memory";
 /// The pattern of the refusal of a calculation that does not fit in the memory.
-pub const REFUSAL_PATTERN: &str = "The calculation with elements of {} mm needs about {} of memory ({} elements) and the machine has {} free: it was not started. Elements of {} mm or more fit";
+pub const REFUSAL_PATTERN: &str = "The calculation with elements of {} mm needs about {} of memory for its first mesh ({} elements) and the machine has {} free (the need with 15 % added and 1 GB left to the system must fit): it was not started. Elements of {} mm or more fit";
 
 fn fill(pattern: &str, args: &[String]) -> String {
     let mut out = String::new();
@@ -1667,6 +1726,15 @@ impl Forecast {
     /// The refusal for a calculation that does not fit in the memory.
     pub fn refusal(&self) -> String {
         fill(REFUSAL_PATTERN, &self.refusal_args())
+    }
+
+    /// The values of `MEMORY_LINE` (None when the free memory is not known).
+    pub fn memory_args(&self) -> Option<Vec<String>> {
+        let free = self.free_mb?;
+        Some(vec![
+            memory_text(self.estimate.memory_first_mb),
+            memory_text(free),
+        ])
     }
 }
 
@@ -1912,6 +1980,8 @@ pub fn setup_from_saved(v: &serde_json::Value) -> Result<SetupFile, String> {
 pub struct SettleOptions {
     pub limit_s: Option<f64>,
     pub resume: Option<Settled>,
+    /// "Calculate anyway" (D181): the first mesh is calculated even when it does not fit in the free memory, as long as its estimate is below the physical memory.
+    pub anyway: bool,
 }
 
 /// Why the check of the settling ended where it did (the window says it in words, the list of the meshes of the panel and the text of the answer).
@@ -1926,8 +1996,8 @@ pub enum Ended {
     NoHints,
     /// A finer mesh would have too many elements.
     Elements,
-    /// A finer mesh would not fit in the free memory.
-    Memory,
+    /// A finer mesh would not fit in the free memory (D181: what it would need and what is free, MB).
+    Memory { need_mb: u32, free_mb: u32 },
     /// The time of the check is used up.
     Time,
     /// A finer mesh could not be made.
@@ -1946,11 +2016,28 @@ impl Ended {
             Ended::Elements => {
                 "The rounds ended: a finer mesh would have too many elements (more than 150 000)"
             }
-            Ended::Memory => "The rounds ended: a finer mesh would not fit in the free memory",
+            Ended::Memory { .. } => {
+                "The rounds ended: a further refinement would not fit in the memory (needs about {} with 15 % added and 1 GB for the system, {} free); the result of the meshes made stays"
+            }
             Ended::Time => "The rounds ended: the time for the check is used up",
             Ended::Failed => "The rounds ended: a finer mesh could not be made",
             Ended::Rounds => "The rounds ended: the most that the check makes (three finer meshes) were made",
         }
+    }
+
+    /// The values of `text` (only `Memory` has them).
+    pub fn values(self) -> Vec<String> {
+        match self {
+            Ended::Memory { need_mb, free_mb } => {
+                vec![memory_text(need_mb as f64), memory_text(free_mb as f64)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `text` with its values.
+    pub fn sentence(self) -> String {
+        fill(self.text(), &self.values())
     }
 }
 
@@ -2020,6 +2107,33 @@ pub fn check_body(solid: &rolidium_kernel::Solid) -> Result<(), String> {
     check_body_parts(solid).map_err(|(pattern, values)| fill(pattern, &values))
 }
 
+/// What a calculation whose estimate is `need_mb` needs of the free memory by the rule of D181 (the estimate with its margin and the reserve of the system): the number the
+/// sentence of the end of the rounds says, so that it is compared with the free memory as it is.
+fn with_reserve(need_mb: f64) -> f64 {
+    need_mb * rolidium_fea::machine::MEMORY_MARGIN + rolidium_fea::machine::MEMORY_RESERVE_MB
+}
+
+/// The end of the rounds of the check for the memory (D181): the sentence of `ended` goes after what the rounds said so far; with no finer mesh made the result is not checked
+/// (not "not settled": nothing was compared).
+fn end_for_memory(
+    verdict: &mut Option<String>,
+    settled_flag: &mut Option<bool>,
+    levels: &[(f64, Analysis, Setup)],
+    ended: Ended,
+) {
+    let sentence = ended.sentence();
+    *verdict = Some(match verdict.take() {
+        Some(v) => format!("{v} {sentence}."),
+        None => format!(
+            "{sentence}. The result with {} elements is not checked by a finer mesh.",
+            levels.last().map_or(0, |l| l.1.stats.elements)
+        ),
+    });
+    if levels.len() == 1 {
+        *settled_flag = None;
+    }
+}
+
 /// `solve_settled` with the options: the time that the check has, and the result of an earlier check to go on from.
 pub fn solve_settled_with(
     sf: &SetupFile,
@@ -2036,13 +2150,16 @@ pub fn solve_settled_with(
     }
     if options.resume.is_none() && std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none() {
         if let Ok(f) = forecast(solid, size) {
-            if f.too_big {
-                // kept as a refusal, so that the window says it in its language and offers the size that fits
+            // D181: "Calculate anyway" starts what is below the physical memory
+            if f.too_big && !(options.anyway && f.anyway) {
+                // kept as a refusal, so that the window says it in its language and offers the size that fits (and "Calculate anyway" when the machine has the memory at all)
                 let _ = rolidium_fea::refusal::refuse(rolidium_fea::refusal::Refusal {
                     pattern: REFUSAL_PATTERN,
                     values: f.refusal_args(),
                     suggested_size: f.suggested_size,
-                    parts: Vec::new(),
+                    memory: f.free_mb.map(|free| (f.estimate.memory_first_mb, free)),
+                    anyway: f.anyway,
+                    ..Default::default()
                 });
                 return Err(f.refusal());
             }
@@ -2061,7 +2178,10 @@ pub fn solve_settled_with(
             break (a, s, sz);
         }
         progress(&format!("mesh|{size:.2}"));
-        match solve_at(sf, solid, size, &[], stop) {
+        // "Calculate anyway" holds for the first mesh only: the finer ones of the check must fit (D181)
+        match rolidium_fea::machine::with_memory_anyway(options.anyway, || {
+            solve_at(sf, solid, size, &[], stop)
+        }) {
             Ok(r) => break (r.0, r.1, size),
             // a mesh that cannot be solved (slivers on a thin wall that the elements are too big for) is made again with smaller elements when the size was chosen by the program
             Err(e) if sf.size.is_none() && tries < 2 && e.contains("cannot be solved") => {
@@ -2122,20 +2242,17 @@ pub fn solve_settled_with(
                 ended = Ended::Elements;
                 break;
             }
-            // the memory: the finer mesh must fit in what the machine has free now (D142): the check stops, the result of the meshes that are there stays
+            // the memory: the finer mesh must fit in what the machine has free now by the rule of the first one (D142, D181): the rounds end, the result of the meshes that are
+            // there stays (it is no refusal)
             if std::env::var_os("ROLIDIUM_NO_MEMORY_CHECK").is_none() {
                 if let Some(free) = rolidium_fea::machine::available_memory_mb() {
-                    let need = rolidium_fea::machine::memory_mb(expected as usize) * 1.15;
-                    if need > 0.85 * free {
-                        verdict = Some(format!(
-                            "The check with a finer mesh was not made: it would have about {} elements and need about {} of memory, and the machine has {} free. The result with {} elements is NOT SETTLED (not checked); give `size` a bigger value, or close other programs and use \"Refine further\".",
-                            expected as usize,
-                            memory_text(need),
-                            memory_text(free),
-                            last.stats.elements
-                        ));
-                        settled_flag = Some(false);
-                        ended = Ended::Memory;
+                    let need = rolidium_fea::machine::memory_mb(expected as usize);
+                    if !rolidium_fea::machine::fits_in_memory(need, free) {
+                        ended = Ended::Memory {
+                            need_mb: with_reserve(need) as u32,
+                            free_mb: free as u32,
+                        };
+                        end_for_memory(&mut verdict, &mut settled_flag, &levels, ended);
                         break;
                     }
                 }
@@ -2167,6 +2284,19 @@ pub fn solve_settled_with(
                     rolidium_fea::machine::release_memory();
                 }
                 Err(e) if e.contains("Cancelled") => return Err(e),
+                // the real finer mesh did not fit (it had more nodes than the estimate said): the rounds end as above, the result stays
+                Err(e) if rolidium_fea::refusal::refusal_for(&e).is_some_and(|r| r.memory.is_some()) => {
+                    wasted_s += attempt.elapsed().as_secs_f64();
+                    let (need, free) = rolidium_fea::refusal::refusal_for(&e)
+                        .and_then(|r| r.memory)
+                        .unwrap_or_default();
+                    ended = Ended::Memory {
+                        need_mb: with_reserve(need) as u32,
+                        free_mb: free as u32,
+                    };
+                    end_for_memory(&mut verdict, &mut settled_flag, &levels, ended);
+                    break;
+                }
                 Err(e) => {
                     wasted_s += attempt.elapsed().as_secs_f64();
                     verdict = Some(format!("The check with a finer mesh could not be made ({e}); the result is NOT SETTLED (not checked). Try another `size`."));
@@ -2269,7 +2399,7 @@ pub fn solve_settled_with(
         .map(|l| l.1.stats.mesh_s + l.1.stats.assemble_s + l.1.stats.solve_s + l.1.stats.recover_s)
         .sum();
     let total_s = started.elapsed().as_secs_f64();
-    text.push_str(&format!("ROUNDS: {}\n", ended.text()));
+    text.push_str(&format!("ROUNDS: {}\n", ended.sentence()));
     text.push_str(&format!(
         "TIME: {total_s:.0} s in all: the {} meshes {listed:.0} s{}, the rest {:.0} s (the forecast, the surface of the body, the faces of the setup)\n",
         levels.len(),
@@ -2356,6 +2486,7 @@ fn analyze_tail(
             .and_then(|v| v.as_f64())
             .filter(|v| *v > 0.0),
         resume: None,
+        anyway: args.get("anyway").and_then(|v| v.as_bool()).unwrap_or(false),
     };
     let settled = solve_settled_with(
         sf,
@@ -2378,7 +2509,15 @@ fn analyze_tail(
             }
         },
         &|| rolidium_kernel::cancel_requested() || CANCEL.load(std::sync::atomic::Ordering::SeqCst),
-    )?;
+    )
+    .map_err(|e| {
+        // D181: a calculation that did not fit in the free memory but fits in the machine can be started anyway
+        if rolidium_fea::refusal::refusal_for(&e).is_some_and(|r| r.anyway) {
+            format!("{e}. It can be started anyway with `anyway` true: the machine may slow down much while other programs are moved to the swap, or the system may end the program")
+        } else {
+            e
+        }
+    })?;
     // the summary first: the verdict, the safety, the stress, the movement, the accuracy, the load at yield and at break, the material, the notes and the warning
     let mut text = match settled.levels.last() {
         Some((_, a, s)) => crate::summary::summary(

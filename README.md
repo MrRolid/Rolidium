@@ -66,8 +66,9 @@ outside the folder, except the settings (`%APPDATA%\rolidium`) and the log and a
   drawing by itself and says so in the status line (Settings choose them and try the chosen quality again).
 * Memory: a small model needs little; a document with hundreds of bodies needs hundreds of MB (the router demo: about 400 MB). The strength analysis needs memory by
   the nodes of its mesh: measured about 0.5 GB for 28,000 nodes, 3.3 GB for 130,000 and 5.6 GB for 220,000; estimated about 10 GB for 330,000 and 32 GB
-  for 750,000 (the factor of the matrix grows faster than the nodes). A calculation that needs more than half of the free memory is not started, and the size of
-  the elements that fits is offered: 16 GB of memory are enough for about 200,000 nodes, 32 GB for about 400,000.
+  for 750,000 (the factor of the matrix grows faster than the nodes). A calculation starts when its need with 15 % added and 1 GB left to the system fits in
+  the free memory (the swap is not counted): 16 GB free are enough for about 390,000 nodes, 32 GB for about 660,000. Otherwise the size of the elements that
+  fits is offered, and a calculation below the physical memory can be started anyway (the machine may then slow down much).
 
 **A new, unsigned program.** Rolidium is new and its Windows program is not signed with a certificate. Windows SmartScreen may say "Windows protected your PC"
 (choose *More info*, then *Run anyway*), and some antivirus programs may block or quarantine `rolidium.exe` as unknown. It is a false alarm: the

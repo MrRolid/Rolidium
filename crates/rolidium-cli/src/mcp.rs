@@ -1133,9 +1133,10 @@ Try a smaller or simpler operation (fewer turns, a coarser shape) or start the s
                     text: format!(
                         "The map of the stress of the last analysis: von Mises up to {:.1} MPa, smallest safety {}",
                         crate::analyze::believed_stress(&a),
-                        match crate::verdict::both_safeties(&a) {
-                            Some((without, with)) => format!("{with:.2} with the places that are left out, {without:.2} without them (the stress rises towards them)"),
-                            None => format!("{:.2}", a.safety),
+                        match (crate::verdict::deciding(&a), crate::verdict::both_safeties(&a)) {
+                            (d, _) if d.decides == crate::verdict::Decides::Across => format!("{:.2} across the layers of printing", d.safety),
+                            (_, Some((without, with))) => format!("{with:.2} with the places that are left out, {without:.2} without them (the stress rises towards them)"),
+                            (_, None) => format!("{:.2}", a.safety),
                         }
                     ),
                     image: Some(png),

@@ -511,22 +511,14 @@ impl App {
             best.1
         };
         let mut markers = Vec::new();
-        let q = if a.peak_is_singular {
-            a.max_von_mises_away_at
-        } else {
-            a.max_von_mises_at
-        };
+        // the mark of the safety that decides (D181): across the layers of a printed part when the joints are weaker, and it says so
+        let deciding = rolidium_cli::verdict::deciding(a);
+        let (pattern, values) = rolidium_cli::verdict::mark(a);
         markers.push(Marker {
-            vertex: nearest(q),
+            vertex: nearest(deciding.at),
             kind: MarkerKind::MinSafety,
-            text: trf(
-                "Smallest safety {} ({} MPa)",
-                &[
-                    format!("{:.2}", a.safety),
-                    format!("{:.1}", rolidium_cli::analyze::believed_stress(a)),
-                ],
-            ),
-            advice: if a.believed_at_zone_edge {
+            text: trf(pattern, &values),
+            advice: if a.believed_at_zone_edge && deciding.decides == rolidium_cli::verdict::Decides::Along {
                 tr("This number is taken at the edge of the place where the stress is not believed (about half a wall thickness from the end of the support or the sharp edge): the stress rises towards that place, so the number grows a little with the width that is left out. Read it as a guide")
             } else {
                 String::new()

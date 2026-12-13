@@ -19,9 +19,35 @@ The release candidate of 0.5.0, to be tried before the release. It contains ever
 - **Units:** a force in N, kN or MN and a pressure in Pa, kPa or MPa in the window and in the MCP (`force_unit`, `pressure_unit`); the field of the force is wide enough for nine digits; the material is shown with its full name and its values; the panel lists every mesh, why the rounds ended and where the time went; "Select connected faces" takes the same side only (`same_side`); the arrows of a load on many faces are few and spread, with cone heads; a merge of many bodies that is refused names the pairs that have a gap and how big; the largest stress that can be believed says when it lies at the edge of the zone that is left out.
 - The documents of the verification (`docs/verification/RLD-VER-001-en.md`, `VERIFICATION_TESTS.md`) are in the repository as they came; the automatic suite by them is for the next version.
 
-## [Unreleased] - 0.5.0-rc.2
+## [0.5.0-rc.2] - release candidate (2026-12-13)
 
-(The builds after the candidate; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`.)
+The second release candidate of 0.5.0; the notes of the release are `dist/release-notes-0.5.0-rc.2.md`. The plan after it is in [docs/ROADMAP.md](docs/ROADMAP.md): rc.3 takes fixes only, 0.5.1 is the import of meshes, 0.5.3 the look of the view (D180).
+
+### The guard of the memory of the analysis; the safety across the layers decides (D181)
+- **A calculation starts when it fits:** the estimate with 15 % added and 1 GB left to the system must fit in the free memory (what the system can give without the swap: `MemAvailable` and the limit of the control group on Linux, the available physical memory on Windows), instead of half of the free memory, which refused calculations that fitted with gigabytes to spare. Only the first mesh decides; the panel has one line "Memory: needs about X, Y free".
+- **The rounds of the check** judge every finer round before it is made; one that does not fit ends the rounds with the memory it needs and the memory free, and the result stays (with no finer mesh made it is "not checked").
+- **Calculate anyway:** a first mesh that does not fit in the free memory but is below the physical memory can be started with a warning (the panel, the MCP parameter `anyway`); above the physical memory it is not offered.
+- **The size offered** after the meshing comes from the real nodes, before the meshing it leaves room for 1.4 times the nodes of the estimate; the estimate no longer jumps down where narrow faces cross the size of the elements and errs high on bodies with faces narrower than the elements.
+- **The status line** says that the calculation did not run and why instead of "Calculating ...".
+- **A printed part whose joints between the layers are weaker:** the mark in the view, the loads at yield and at break (the break from the strength of the joints), the static test and its reserve factor and the verdict follow the lower safety and say that it is the one across the layers, in the window, the summary, the report, the command line and the MCP.
+
+### The surface for the mesher, the memory, truthful refusals (D179)
+- **A body with a thread is meshed:** a surface with triangles far smaller than the elements is made fit for the mesher before the meshing (short edges collapsed, thin triangles flipped or split, the edges and corners of the body kept); faces narrower than the elements get elements of their width.
+- **The memory is told from the real nodes** of the mesh before the solution and a calculation that does not fit is not started, with the size that fits; the meshing, the memory, the parts of a mesh that fall apart, a body that the supports do not hold and a system that cannot be solved have their own messages; the loose parts are marked in the view.
+- **The same numbers in every material:** the check of the settling no longer stops early for a large safety; both safeties (without and with the left-out places) are told in every material; the safety across the layers is the strength of the joints over the traction on the plane of a layer; the thinnest wall is measured on the surface of the body, and the warning tells the same number as the row.
+- The command-line and server programs mesh in a child process and end cleanly with a cancelled mesh.
+
+### Snapping to round edges, near misses, exceptions of the kernel (D177, D178)
+- **Circles and arcs at a round edge** take its exact centre and radius (also from another height); a typed radius within 0.02 mm of such an edge becomes its radius.
+- **Shapes that nearly lie on a round face** (more than 0.000001 and less than 0.05 mm off) are refused with what nearly touches and by how much, with "Align to the edge"; a sketch tool aligns shapes to the edges; script and MCP: `align`.
+- **A cut whose tool holds a whole body** cuts the others and offers "Delete also ..."; in Pull what is nearer the camera wins, and the status line says what a drag pulls.
+- **No exception of the native side ends the program:** every call of the bridge that can throw returns its error; a cancelled job of the kernel is given up without holding the window, also in the MCP (every call is a job of its own).
+- A stuck cancel of a defeature is given up, a lack of memory on the graphics card lowers the smoothing and the resolution, Select only selects, Remove works through visible bodies.
+
+### Threads, planes and pulls (D174 to D176)
+- **A body with a thread costs the window no calls of the kernel** while nothing changes (what the panels ask is kept with the body or asked in the background).
+- **The origin and the axes of every sketch plane follow one rule**; the tool Sketch plane offers the planes of faces; one notch of the wheel is one proposal; the grid is labelled along its axes; Ctrl turns the grid off for the moment.
+- **Auto, Up to and the mouse pull a region beside a body** the way the volume really goes (a tip beside a pin pulled down along it is a rib); the colour of the preview follows the pull.
 
 ### Kinds of join in the Loft: elbows and a live preview (D173)
 - **The kind of join of two profiles** takes the place of "Ends: Directly / Tangent": **Directly** (as before), **Arc elbow** (a straight run, a circular arc and a straight run, with the field **Bend radius**: the largest the room allows at first; the faces are exact, a round profile gives cylinders and a part of a torus), **Mitre elbow** (each profile pulled along its axis up to the plane that halves the angle between the axes) and **Smooth transition** (the tangent join of before: axes that pass each other, parallel axes, different profiles). The kind that suits the profiles is chosen first: on one axis Directly, the same profiles whose axes meet the Arc elbow, anything else the Smooth transition. Hollow profiles give hollow elbows with the hole through them.

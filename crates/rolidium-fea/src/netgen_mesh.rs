@@ -251,22 +251,47 @@ pub fn estimate_elements(surface: &SurfaceMesh, volume: f64, size: f64, narrow: 
     const THICKNESS_OVER: f64 = 1.2;
     const LAYER: f64 = 2.0;
     const LOWEST: f64 = 1.0 / 6.0;
-    let (area, curved) = local_sizes(surface, size, narrow);
-    let total: f64 = area.iter().sum();
     let samples = crate::singular::thickness_by_triangle(surface, 400);
-    let covered: f64 = samples.iter().map(|(t, _)| area[*t]).sum();
-    let mut extra = 0.0;
-    if covered > 0.0 {
-        for (t, thickness) in &samples {
-            let local = curved[*t]
-                .min((thickness / THICKNESS_OVER).max(size * LOWEST))
-                .max(size * LOWEST);
-            let depth = (thickness / 2.0).min(LAYER * size);
-            extra += (area[*t] / covered * total) * depth * (1.0 / local.powi(3) - 1.0 / size.powi(3));
+    // the estimate at one size of the elements
+    let at = |h: f64| -> f64 {
+        let (area, curved) = local_sizes(surface, h, narrow);
+        let total: f64 = area.iter().sum();
+        let covered: f64 = samples.iter().map(|(t, _)| area[*t]).sum();
+        let mut extra = 0.0;
+        if covered > 0.0 {
+            for (t, thickness) in &samples {
+                let local = curved[*t]
+                    .min((thickness / THICKNESS_OVER).max(h * LOWEST))
+                    .max(h * LOWEST);
+                let depth = (thickness / 2.0).min(LAYER * h);
+                extra += (area[*t] / covered * total) * depth * (1.0 / local.powi(3) - 1.0 / h.powi(3));
+            }
         }
+        if std::env::var_os("ROLIDIUM_ESTIMATE_DEBUG").is_some() {
+            eprintln!(
+                "estimate: size {h:.3} base {:.0} extra {:.0} surface {:.0} narrow {narrow}",
+                volume.abs() / h.powi(3),
+                extra,
+                surface_load(surface, h, narrow)
+            );
+        }
+        PER_CUBE * (volume.abs() / h.powi(3) + extra)
+    };
+    // D181: the estimate jumps with the size where faces and walls cross the size of the elements (a body with a thread: the estimate at one size was 0.63 of the one at
+    // a size 3 % smaller, and the mesh had 1.3 times it), so it is taken as the largest of the estimates at the size and at 5 and 10 % smaller sizes, each scaled to the size
+    // by the cube; on a body with faces narrower than the elements the mesher makes more than that (up to 1.2 times), so 25 % are added there: the forecast errs high
+    let mut n = at(size);
+    for k in [0.95, 0.9] {
+        n = n.max(at(size * k) * k * k * k);
     }
-    (PER_CUBE * (volume.abs() / size.powi(3) + extra)).max(500.0) as usize
+    if narrow {
+        n *= NARROW_MARGIN;
+    }
+    n.max(500.0) as usize
 }
+
+/// What the estimate of the elements of a body with faces narrower than the elements is raised by (D181, see `estimate_elements`).
+pub const NARROW_MARGIN: f64 = 1.25;
 
 pub fn surface_load(surface: &SurfaceMesh, size: f64, narrow: bool) -> f64 {
     let (a, h) = local_sizes(surface, size, narrow);

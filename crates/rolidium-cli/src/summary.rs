@@ -127,6 +127,11 @@ pub const ACC_NOT_SETTLED_BY: &str =
 pub const ACC_NOT_CHECKED: &str = "not checked (no finer mesh was made to compare)";
 pub const VALUE_LOAD: &str = "{} times the load given ({}) and {} times ({})";
 pub const VALUE_LOAD_NO_FORCE: &str = "{} times the load given and {} times";
+/// The same when the strength across the layers of printing decides (D181).
+pub const VALUE_LOAD_ACROSS: &str =
+    "{} times the load given ({}) and {} times ({}), across the layers of printing";
+pub const VALUE_LOAD_ACROSS_NO_FORCE: &str =
+    "{} times the load given and {} times, across the layers of printing";
 pub const VALUE_MATERIAL: &str = "{}: E {} MPa, yield strength {} MPa, ultimate strength {} MPa";
 
 pub const NOTE_LEFT_OUT: &str = "Places left out of the stress that is believed: {} (the end of a support, a sharp inner edge, a force with no width). The real part may be stressed more there; with them the calculation gives {} MPa";
@@ -298,10 +303,11 @@ pub fn summary(
     rows.push(Row {
         key: "load",
         label: Line::plain(LABEL_LOAD),
-        value: if args.len() == 4 {
-            Line::new(VALUE_LOAD, &args)
-        } else {
-            Line::new(VALUE_LOAD_NO_FORCE, &args)
+        value: match (args.len() == 4, v.decides == verdict::Decides::Across) {
+            (true, false) => Line::new(VALUE_LOAD, &args),
+            (false, false) => Line::new(VALUE_LOAD_NO_FORCE, &args),
+            (true, true) => Line::new(VALUE_LOAD_ACROSS, &args),
+            (false, true) => Line::new(VALUE_LOAD_ACROSS_NO_FORCE, &args),
         },
         tone: Tone::Plain,
         sentence: Some(Line::new(pattern, &args)),

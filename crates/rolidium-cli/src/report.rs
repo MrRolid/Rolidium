@@ -48,6 +48,8 @@ pub struct Mark {
 
 pub const SCALE_TITLE: &str = "von Mises, MPa";
 pub const MARK_SAFETY: &str = "Smallest safety {} ({} MPa)";
+/// The mark when the strength across the layers of printing decides (D181).
+pub const MARK_SAFETY_ACROSS: &str = "Smallest safety {} across the layers ({} MPa across them)";
 
 /// What a report says, in the words of the language of the program.
 #[derive(Debug, Clone)]
@@ -507,13 +509,10 @@ pub fn standard_pictures(a: &Analysis, say: Say) -> Vec<Picture> {
                             x,
                             y,
                             safety: true,
-                            text: Some(say(
-                                MARK_SAFETY,
-                                &[
-                                    format!("{:.2}", a.safety),
-                                    format!("{:.1}", crate::analyze::believed_stress(a)),
-                                ],
-                            )),
+                            text: Some({
+                                let (pattern, values) = crate::verdict::mark(a);
+                                say(pattern, &values)
+                            }),
                         }
                     }
                     Note::Singular { x, y, text } => {

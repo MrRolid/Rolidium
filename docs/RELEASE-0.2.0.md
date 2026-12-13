@@ -1,7 +1,7 @@
 # Rolidium 0.2.0: the first public release
 
 Rolidium is a free, open-source **direct-modeling CAD program** for mechanical parts. Instead of editing a feature tree you draw a sketch, pull it into a
-solid, push and pull faces, round edges and combine bodies, in the spirit of DesignSpark Mechanical and SpaceClaim. Today it models parts and exports STL
+solid, push and pull faces, round edges and combine bodies. Today it models parts and exports STL
 and STEP (3D printing, input for manufacturing); CAM for CNC machines (toolpaths for milling) and output for laser cutting will come later and are not part of this version. It is written in
 Rust on the Open CASCADE geometry kernel and runs on Linux and Windows.
 

@@ -321,7 +321,43 @@ network only through a VPN or an SSH tunnel.
 4. **A nonlinear solver** (the total Lagrangian formulation with Newton and load steps): the large deflections of a wing tip, then the plasticity up to failure (J2, a hardening curve), then the static contact (a bolt in a hole, a snap fit, a press fit). 40 to 65 days.
 5. **Explicit dynamics with contact** (a drop test of a print), the materials that depend on the rate of strain, the erosion of elements (an impact on a laminated glass). 50 to 80 days; the results are qualitative and say so.
 6. **The mesh that is not made again in every round** and a faster mesh: Netgen makes the whole mesh again for every round of the check (25 to 77 s of 326 s for the tunnel model on a busy machine); a local refinement of a mesh that exists, or a mesh with a size field made once, would cut the time to a half. The parallel factorisation by the subtrees is done (D135); the preconditioned conjugate gradients for the largest sizes were not compared.
-7. **The merge of many bodies** (77 bodies took 104 s and were refused after tolerances up to 0.25 mm: D139) by a tree of the groups that touch, **the faces of the analysis in the setup of the MCP by the numbers that last**, and a 100 000 element calculation on gandalf with the table of the threads.
+7. **The merge of many bodies** (77 bodies took 104 s and were refused after tolerances up to 0.25 mm: D139) by a tree of the groups that touch, **the faces of the analysis in the setup of the MCP by the numbers that last**, and a 100 000 element calculation on a faster computer with the table of the threads.
+
+## 0.5.0-rc.3: fixes only
+
+Only fixes of faults go into rc.3, no new functions (D180):
+
+* A cut whose sketch lies in the plane of a face of the body (a circle on the top face cut downwards) fails with "a body turned inside out"; the tool of the cut starts slightly above the plane of the sketch when that plane lies on a face of the body.
+* Bodies left whole on the path of a cut: the offer "Delete also ..." for every such body.
+* Faces of one body that nearly coincide (two faces of radius 22.5 with axes 0.0099 mm apart): a repair of the faces of a body.
+* The flicker of the window after maximising, if it comes back.
+* The names of new bodies in the language of the interface (Ring, Cylinder, Extrusion).
+* Numbers in the messages of the analysis formatted by the language (a decimal comma in Czech).
+* The line of the first mesh in the output of `rolidium analyze`.
+* The list of computed meshes says how many places were refined in each round (today every round shows the same element size).
+* The guard of the memory of the analysis (D181) checked on real machines: 16 and 32 GB, with part of the memory in the swap, with "Calculate anyway".
+* The results of a round of tests of Pull and of cuts by the author.
+
+## 0.5.1: the import of meshes
+
+0.5.1-rc.1 is a round of tests of the import of STL and 3MF and of the conversion to a body, aimed at the shapes that fail today (see [After 0.3.2](#after-032): cylinders, spheres and tori are found, but the faces do not sew); 0.5.1 brings the improved importer (D180).
+
+With it comes the measurement of a mesh by [design/mesh-measurement.md](design/mesh-measurement.md) and four tools of the MCP, so that an agent can measure a mesh, describe the part and draw it again with the tools of the program:
+
+* `mesh_regions`: the regions of the mesh with their kind, their sizes and the scatter of the fit;
+* `mesh_section`: the outline of the mesh in a plane as lines and arcs;
+* `mesh_measure`: a distance or an angle between regions;
+* `mesh_deviation`: the distance of the mesh from a body: the mean, the largest, the share within a tolerance and where it does not fit.
+
+The agent says which sizes it rounds and why; free shapes stay with the importer and the simplification of the mesh. The families of simulations of [The next series after 0.5.0](#the-next-series-after-050-the-plan-d132-d133) follow from 0.5.2, one family per version, 0.5.3 excepted.
+
+## 0.5.3: the look of the view
+
+From textbook methods only (the Cook-Torrance model with the GGX distribution, light from a surrounding environment, filmic tone mapping); no code or assets taken from other programs, no downloaded environment pictures: the environment is generated in code.
+
+1. A realistic look of the view as the default, with a switch to today's technical look (flat shading, strong edges) in the toolbar and in Settings: a highlight from the main light, a soft light from a generated environment (lighter sky above, darker ground below), tone mapping that rolls off bright highlights instead of clipping them, a slight brightening at grazing angles. Edges stay visible but lighter. The highlight must never drown the colour of a selection, the hints of snapping or text in the view. No shadows and no ambient occlusion in the working view. It keeps to the guard of the memory of the graphics card (D177): a few MB more, and the fall back to a smaller resolution keeps working.
+2. Material presets for the look: matte PLA, glossier PETG, steel, aluminium; a body with a material from the strength analysis takes its look from it.
+3. A picture for presentation (a button and a tool of the MCP): a resolution above the window, smoothing by supersampling, a soft shadow on a ground plane, ambient occlusion, an optional transparent background, saved as PNG. It is drawn once, so it costs only at that moment. No path tracing.
 
 ## After 0.3.2
 

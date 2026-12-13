@@ -10,8 +10,9 @@ pub fn cores() -> (usize, usize) {
     (physical, logical)
 }
 
-/// The memory that is free for a new calculation (MB): what the system says it can give without swapping, and on Linux no more than the limit of the memory of the
-/// group of processes the program runs in leaves (a container, a limited service: the limit ends the program, not the size of the machine). None when the system does not say.
+/// The memory that is free for a new calculation (MB): what the system says it can give without swapping (D181: on Linux `MemAvailable`, which counts the free memory and the
+/// caches that the system can drop; on Windows the available physical memory; the swap and the page file are not counted), and on Linux no more than the limit of the memory
+/// of the group of processes the program runs in leaves (a container, a limited service: the limit ends the program, not the size of the machine). None when the system does not say.
 pub fn available_memory_mb() -> Option<f64> {
     // for the tests of the refusals (D179): the free memory the calculation is told
     if let Some(mb) = std::env::var("ROLIDIUM_TEST_FREE_MB")
@@ -33,37 +34,37 @@ pub fn available_memory_mb() -> Option<f64> {
     }
     #[cfg(windows)]
     {
-        #[repr(C)]
-        struct MemoryStatus {
-            length: u32,
-            load: u32,
-            total_phys: u64,
-            avail_phys: u64,
-            total_page: u64,
-            avail_page: u64,
-            total_virtual: u64,
-            avail_virtual: u64,
-            avail_extended: u64,
-        }
-        extern "system" {
-            fn GlobalMemoryStatusEx(buffer: *mut MemoryStatus) -> i32;
-        }
-        let mut m = MemoryStatus {
-            length: std::mem::size_of::<MemoryStatus>() as u32,
-            load: 0,
-            total_phys: 0,
-            avail_phys: 0,
-            total_page: 0,
-            avail_page: 0,
-            total_virtual: 0,
-            avail_virtual: 0,
-            avail_extended: 0,
-        };
-        // SAFETY: the structure has the layout that the function documents and its length is set
-        if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 {
-            return Some(m.avail_phys as f64 / (1024.0 * 1024.0));
-        }
+        windows_memory().map(|(_, available)| available)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
         None
+    }
+}
+
+/// The physical memory of the machine (MB), on Linux no more than the limit of the memory of the group of processes the program runs in; None when the system does not say.
+/// The swap is not counted (D181): a calculation that lives in the swap takes hours.
+pub fn total_memory_mb() -> Option<f64> {
+    if let Some(mb) = std::env::var("ROLIDIUM_TEST_TOTAL_MB")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        return Some(mb);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let t = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let line = t.lines().find(|l| l.starts_with("MemTotal:"))?;
+        let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        let system = kb / 1024.0;
+        Some(match group_limit_mb() {
+            Some(g) => system.min(g),
+            None => system,
+        })
+    }
+    #[cfg(windows)]
+    {
+        windows_memory().map(|(total, _)| total)
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
@@ -82,6 +83,69 @@ pub fn load() -> Option<f64> {
     {
         None
     }
+}
+
+/// The physical memory of the machine and the part of it that is available (MB), from the system (Windows: the available physical memory, without the page file).
+#[cfg(windows)]
+fn windows_memory() -> Option<(f64, f64)> {
+    #[repr(C)]
+    struct MemoryStatus {
+        length: u32,
+        load: u32,
+        total_phys: u64,
+        avail_phys: u64,
+        total_page: u64,
+        avail_page: u64,
+        total_virtual: u64,
+        avail_virtual: u64,
+        avail_extended: u64,
+    }
+    extern "system" {
+        fn GlobalMemoryStatusEx(buffer: *mut MemoryStatus) -> i32;
+    }
+    let mut m = MemoryStatus {
+        length: std::mem::size_of::<MemoryStatus>() as u32,
+        load: 0,
+        total_phys: 0,
+        avail_phys: 0,
+        total_page: 0,
+        avail_page: 0,
+        total_virtual: 0,
+        avail_virtual: 0,
+        avail_extended: 0,
+    };
+    // SAFETY: the structure has the layout that the function documents and its length is set
+    if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 {
+        let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
+        return Some((mb(m.total_phys), mb(m.avail_phys)));
+    }
+    None
+}
+
+/// The smallest limit of the memory of the group of processes and of the groups above it (cgroup v2), in MB; None without a limit.
+#[cfg(target_os = "linux")]
+fn group_limit_mb() -> Option<f64> {
+    let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let path = own
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))?
+        .trim()
+        .to_string();
+    let mut dir = std::path::PathBuf::from("/sys/fs/cgroup").join(path.trim_start_matches('/'));
+    let mut limit: Option<f64> = None;
+    loop {
+        if let Some(max) = std::fs::read_to_string(dir.join("memory.max"))
+            .ok()
+            .and_then(|t| t.trim().parse::<f64>().ok())
+        {
+            let l = max / (1024.0 * 1024.0);
+            limit = Some(limit.map_or(l, |x: f64| x.min(l)));
+        }
+        if dir == std::path::Path::new("/sys/fs/cgroup") || !dir.pop() {
+            break;
+        }
+    }
+    limit
 }
 
 /// What the limit of the memory of the group of processes (cgroup v2) leaves to its processes, in MB: the limits of the group and of the groups above it, less what the group
@@ -209,8 +273,63 @@ pub struct Estimate {
 /// How many times more elements the rounds of the check have than the first mesh (the bracket: 1, 1.18, 1.45, 2.9 times; the tunnel model: 1, 1.09, 1.46): the rounds that the check makes at most.
 pub const ROUND_GROWTH: [f64; 4] = [1.0, 1.2, 1.5, 2.0];
 
-/// The share of the free memory that a calculation may take: a calculation whose estimate (from the nodes of its mesh) is larger is not started (D179).
-pub const MEMORY_SHARE: f64 = 0.5;
+/// The margin on the estimate of the memory (D181): the estimate from the nodes was within 10 % of the measured peaks (`memory_for_nodes_mb`; a body with a thread measured
+/// 10 % above it), so 15 % covers that error and the pieces of the program that the estimate does not count (the mesh of the view, the surface, the buffers of the mesher).
+pub const MEMORY_MARGIN: f64 = 1.15;
+/// The memory that stays free for the system and the rest of the program, MB (D181): a calculation that leaves less than a gigabyte makes the window and the other
+/// programs swap. It is a fixed amount and not a share of the free memory: half of the free memory (the rule of D179) refused calculations that fitted with gigabytes to spare.
+pub const MEMORY_RESERVE_MB: f64 = 1024.0;
+
+/// Whether a calculation whose estimate is `need_mb` may start with `free_mb` free (D181): the estimate times `MEMORY_MARGIN` and `MEMORY_RESERVE_MB` must fit in the free memory.
+pub fn fits_in_memory(need_mb: f64, free_mb: f64) -> bool {
+    need_mb * MEMORY_MARGIN + MEMORY_RESERVE_MB <= free_mb
+}
+
+/// The largest estimate that fits in `free_mb` by `fits_in_memory` (0 when even the reserve does not fit).
+pub fn usable_memory_mb(free_mb: f64) -> f64 {
+    ((free_mb - MEMORY_RESERVE_MB) / MEMORY_MARGIN).max(0.0)
+}
+
+/// What is decided about the memory of a calculation before it starts (D181).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryCall {
+    /// It fits by `fits_in_memory`: it starts.
+    Fits,
+    /// It does not fit, but the estimate is below the physical memory of the machine: it is not started, and the person may start it anyway (the machine may slow down
+    /// much as other programs are swapped out, or the system may end the program).
+    Anyway,
+    /// The estimate is larger than the physical memory of the machine (or than the limit of its group of processes): it cannot be calculated here.
+    Never,
+}
+
+/// The decision about a calculation whose estimate is `need_mb`, with `free_mb` free and `total_mb` of physical memory (None: not known, then "anyway" is offered).
+pub fn memory_call(need_mb: f64, free_mb: f64, total_mb: Option<f64>) -> MemoryCall {
+    if fits_in_memory(need_mb, free_mb) {
+        MemoryCall::Fits
+    } else if total_mb.is_none_or(|t| need_mb < t) {
+        MemoryCall::Anyway
+    } else {
+        MemoryCall::Never
+    }
+}
+
+thread_local! {
+    static ANYWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with the checks of the memory of the calculations on this thread relaxed to the physical memory of the machine (D181: "Calculate anyway" of the panel and of the
+/// MCP): a mesh whose estimate is below the physical memory is calculated even when it does not fit in the free memory.
+pub fn with_memory_anyway<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let before = ANYWAY.with(|a| a.replace(on));
+    let r = f();
+    ANYWAY.with(|a| a.set(before));
+    r
+}
+
+/// Whether the calculation on this thread was started with "Calculate anyway" (`with_memory_anyway`).
+pub fn memory_anyway() -> bool {
+    ANYWAY.with(|a| a.get())
+}
 
 /// The nodes of a mesh of ten-node elements per element (the mesher: 1.51 to 1.61 measured on the bracket and on a body with a thread).
 pub const NODES_PER_ELEMENT: f64 = 1.56;
@@ -283,6 +402,41 @@ mod tests {
         }
         let n = nodes_for_memory(4000.0);
         assert!(memory_for_nodes_mb(n) <= 4000.0 && memory_for_nodes_mb(n + 1) > 4000.0);
+    }
+
+    #[test]
+    fn the_rule_of_the_memory_starts_what_fits_and_offers_the_rest() {
+        let gb = 1024.0;
+        // calculations that the rule of D179 (half of the free memory) refused and that fit: 5.8 GB with 10.4 GB free, 7.5 GB with 13.8 GB free
+        assert_eq!(
+            memory_call(5.8 * gb, 10.4 * gb, Some(33.6 * gb)),
+            MemoryCall::Fits
+        );
+        assert_eq!(
+            memory_call(7.5 * gb, 13.8 * gb, Some(33.6 * gb)),
+            MemoryCall::Fits
+        );
+        // 10 GB with 10.6 GB free does not fit, but it is below the physical memory: "Calculate anyway"
+        assert_eq!(
+            memory_call(10.0 * gb, 10.6 * gb, Some(33.6 * gb)),
+            MemoryCall::Anyway
+        );
+        // 40 GB on a machine of 33.6 GB: never
+        assert_eq!(
+            memory_call(40.0 * gb, 30.0 * gb, Some(33.6 * gb)),
+            MemoryCall::Never
+        );
+        // the physical memory not known: anyway is offered
+        assert_eq!(memory_call(40.0 * gb, 30.0 * gb, None), MemoryCall::Anyway);
+        // the border: the estimate times the margin and the reserve
+        let free = 9.0 * gb;
+        let at = usable_memory_mb(free);
+        assert!(fits_in_memory(at, free) && !fits_in_memory(at + 1.0, free));
+        assert_eq!(usable_memory_mb(500.0), 0.0);
+        // anyway is kept to its thread and ends with it
+        assert!(!memory_anyway());
+        assert!(with_memory_anyway(true, memory_anyway));
+        assert!(!memory_anyway());
     }
 
     #[test]

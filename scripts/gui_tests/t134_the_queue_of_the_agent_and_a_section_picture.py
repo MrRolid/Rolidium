@@ -69,7 +69,7 @@ check(time.time() - t0 < 2.0 and "running: 'analyze'" in q and "waiting: 3 call(
 agent.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 102}}) + "\n")
 agent.p.stdin.flush()
 got = answers([100, 101, 103])
-check(got[100].startswith("RESULT:"), "the long call is answered")
+check(got[100].startswith("RESULT:"), f"the long call is answered: {got[100][:400]!r}")
 check(102 not in got, "there is no answer for the call that was given up")
 p = settle(1.0)
 names = [b["name"] for b in p["bodies"]]
