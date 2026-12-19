@@ -87,6 +87,31 @@ extern "C" fn wait_for_meshes() {
     }
 }
 
+/// The processes of the mesh generator (`mesh_surface_isolated`) that run now, and the flag that tells them to end (the program ends).
+static WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static END_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WORKER_GUARD: std::sync::Once = std::sync::Once::new();
+
+/// Ends the processes of the mesh generator that still run and waits (at most two seconds) until each of them is ended and its end collected (R3-1). Called at the end of the program
+/// (`exit`, and at the end of the process by itself): a mesh of a cancelled or given-up calculation is not left running without its program.
+pub fn end_workers() {
+    use std::sync::atomic::Ordering;
+    END_WORKERS.store(true, Ordering::SeqCst);
+    let start = std::time::Instant::now();
+    while WORKERS.load(Ordering::SeqCst) > 0 && start.elapsed() < std::time::Duration::from_secs(2) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+extern "C" fn end_workers_at_exit() {
+    end_workers();
+}
+
+/// The processes of the mesh generator that run now.
+pub fn workers() -> usize {
+    WORKERS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// The meshes that run on threads of this process now.
 pub fn running() -> usize {
     RUNNING.load(std::sync::atomic::Ordering::SeqCst)
@@ -95,6 +120,7 @@ pub fn running() -> usize {
 /// Ends the program with `code` (as `std::process::exit`), so that the end can be made without the destructors of the library when a cancelled mesh still runs (`wait_for_meshes`).
 pub fn exit(code: i32) -> ! {
     EXIT_CODE.store(code, std::sync::atomic::Ordering::SeqCst);
+    end_workers();
     std::process::exit(code)
 }
 
@@ -406,6 +432,22 @@ pub fn mesh_surface_isolated(
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| NetgenError::NotStarted(e.to_string()))?;
+    // R3-1: the process is counted while it runs, and its end is always collected (`wait`) before this returns, also when it is cancelled, when it cannot be watched and when
+    // the program ends (`end_workers`); an end that is never collected stays in the table of the system as "<defunct>" for as long as the program runs
+    WORKER_GUARD.call_once(|| {
+        // SAFETY: registers a plain function without arguments
+        unsafe {
+            atexit(end_workers_at_exit);
+        }
+    });
+    struct Counted;
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            WORKERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    WORKERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let _counted = Counted;
     // what the process says on stderr (the names of the steps): read on a thread so that the pipe never fills
     let said = child.stderr.take().map(|mut e| {
         std::thread::spawn(move || {
@@ -418,7 +460,7 @@ pub fn mesh_surface_isolated(
         match child.try_wait() {
             Ok(Some(s)) => break s,
             Ok(None) => {
-                if stop() {
+                if stop() || END_WORKERS.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(NetgenError::Cancelled);
@@ -426,9 +468,11 @@ pub fn mesh_surface_isolated(
                 std::thread::sleep(std::time::Duration::from_millis(15));
             }
             Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
                 return Err(NetgenError::Failed(format!(
                     "The mesh generator could not be watched: {e}"
-                )))
+                )));
             }
         }
     };

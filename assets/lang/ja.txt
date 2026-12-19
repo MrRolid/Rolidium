@@ -1805,7 +1805,6 @@ The pressure presses on the marked faces (a negative number pulls) => 圧力は�
 The strength analysis is done => 強度解析が完了しました
 The strength analysis was cancelled => 強度解析を取り消しました
 auto => 自動
-elements => 要素
 The material is not in the list => その材料は一覧にありません
 The body of the analysis is not in the document => 解析のボディがドキュメントにありません
 The size of the body is not known => ボディの大きさがわかりません
@@ -2452,3 +2451,23 @@ Across the layers of printing: the joints yield at {} times the load given and b
 {} times the load given ({}) and {} times ({}), across the layers of printing => 与えた荷重の {} 倍（{}）と {} 倍（{}）、積層を横切る方向
 {} times the load given and {} times, across the layers of printing => 与えた荷重の {} 倍と {} 倍、積層を横切る方向
 Limit load: safety across the layers {}; ultimate load ({} times): reserve factor across the layers {} => 制限荷重：積層を横切る方向の安全率 {}；終極荷重（{}倍）：積層を横切る方向の余裕係数 {}
+
+# ---- the names of new bodies (R3-1) ----
+New body name: Box => 直方体
+New body name: Plate => 板
+New body name: Disc => 円板
+New body name: Cylinder => 円柱
+New body name: Ring => リング
+New body name: Tube => 管
+New body name: Cone => 円錐
+New body name: Sphere => 球
+New body name: Torus => トーラス
+New body name: Extrusion => 押し出し
+New body name: Body => ボディ
+New body name: mirror => ミラー
+
+# ---- the list of the meshes calculated (R3-1) ----
+{} mm: {} elements, {} MPa => {} mm: 要素 {} 個, {} MPa
+{} mm, finer at {} places: {} elements, {} MPa => {} mm, {} か所を細分化: 要素 {} 個, {} MPa
+{}. {} mm, {} elements, {} MPa, {} s => {}. {} mm, 要素 {} 個, {} MPa, {} s
+{}. {} mm, finer at {} places, {} elements, {} MPa, {} s => {}. {} mm, {} か所を細分化, 要素 {} 個, {} MPa, {} s

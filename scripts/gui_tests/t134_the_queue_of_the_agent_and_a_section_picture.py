@@ -8,6 +8,7 @@ A batch is one call of the window. A snapshot with the section on is taken from 
 # POINTS: top=40,7,9
 # ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t134.sock
 from guitest import *
+import re
 import socket
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -33,7 +34,9 @@ s.close()
 print("the answer to a bridge of another build:", answer)
 check(answer.get("hello") == "refused" and "different builds" in answer.get("why", "") and "start a new one" in answer["why"], "a bridge of another build is refused with what to do")
 
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": CH})
+# a short time limit of a call (5 s and the grace of 10 s): the analysis below always becomes a job, as it does on a busy machine with the usual limit (R3-1: the test failed
+# there, because it expected the result of the analysis as the answer of the call)
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": CH}, extra=["--timeout", "5"])
 agent.ok("set_pace", seconds=0)
 wait_for(lambda q: q["live"]["status"] == "Connected", "the agent of this build is connected", 90)
 
@@ -69,7 +72,20 @@ check(time.time() - t0 < 2.0 and "running: 'analyze'" in q and "waiting: 3 call(
 agent.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 102}}) + "\n")
 agent.p.stdin.flush()
 got = answers([100, 101, 103])
-check(got[100].startswith("RESULT:"), f"the long call is answered: {got[100][:400]!r}")
+result = got[100]
+job = re.search(r"goes on as job (\d+)", result)
+if job:
+    # the calls behind the job waited until it ended (they are answered above); its answer is kept until job_status asks for it
+    print("the analysis went on as job", job.group(1))
+    t0 = time.time()
+    while time.time() - t0 < 600:
+        result, err, _ = agent.call("job_status")
+        if not result.startswith("running"):
+            break
+        time.sleep(2)
+check(job is not None, f"the analysis over the time limit of a call became a job: {got[100][:200]!r}")
+# (job_status gives "done: job N 'analyze' took T s" and then the answer of the call)
+check(result.startswith("RESULT:") or (job is not None and result.startswith("done: job") and "\nRESULT:" in result), f"the long call is answered: {result[:400]!r}")
 check(102 not in got, "there is no answer for the call that was given up")
 p = settle(1.0)
 names = [b["name"] for b in p["bodies"]]

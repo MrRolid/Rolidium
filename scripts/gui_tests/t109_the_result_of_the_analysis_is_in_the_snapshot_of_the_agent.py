@@ -7,6 +7,7 @@ cuts the result like a body; the agent's `analyze` without arguments calculates 
 # POINTS: plate=40,-20,5;wall=2.5,-20,45
 # ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t109.sock
 from guitest import *
+import re
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
 
@@ -69,6 +70,16 @@ text, err, png = agent.call("snapshot_view", width=800, height=450)
 open(f"{SHOTS}/t109-snapshot-section.png", "wb").write(png)
 print("shot", f"{SHOTS}/t109-snapshot-section.png")
 text, err, png = agent.call("analyze")
+job = re.search(r"goes on as job (\d+)", text)
+if job:
+    # a loaded machine: the calculation went over the time limit of a call; its answer is kept until job_status asks for it (R3-1)
+    print("the analysis went on as job", job.group(1))
+    t0 = time.time()
+    while time.time() - t0 < 600:
+        text, err, _ = agent.call("job_status")
+        if not text.startswith("running"):
+            break
+        time.sleep(2)
 check(not err and "Smallest safety factor" in text and "Singular places" in text, f"analyze of the saved setup tells the place of the smallest safety and the singular places: {text[:300]}")
 agent.close()
 finish()

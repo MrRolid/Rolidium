@@ -206,6 +206,57 @@ pub fn trf(text: &str, args: &[String]) -> String {
     out
 }
 
+/// Whether the language `code` writes a decimal comma ("10,1 GB").
+fn decimal_comma(code: &str) -> bool {
+    matches!(code, "cs" | "sk" | "de" | "es" | "fr")
+}
+
+/// A value of a message with the decimal mark of `code` (R3-1): "10.1 GB" is "10,1 GB" in Czech. Only a value that is a number, alone or followed by a unit or words without
+/// digits ("0.8", "10.1 GB", "1.5e-4 mm"), is changed; a name, a list or a point "(1.5, 2)" stays as it is.
+fn number_in(code: &str, value: &str) -> String {
+    if !decimal_comma(code) {
+        return value.to_string();
+    }
+    let (head, rest) = value.split_at(value.find(' ').unwrap_or(value.len()));
+    let number = head.contains('.')
+        && head
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
+        && head.parse::<f64>().is_ok()
+        && !rest.chars().any(|c| c.is_ascii_digit());
+    if number {
+        format!("{}{rest}", head.replace('.', ","))
+    } else {
+        value.to_string()
+    }
+}
+
+/// `number_in` for the language of the program.
+pub fn local_number(value: &str) -> String {
+    let code = state().read().unwrap_or_else(|e| e.into_inner()).code.clone();
+    number_in(&code, value)
+}
+
+/// `trf` with the numbers among the values written with the decimal mark of the language (`local_number`): the texts of the strength analysis (R3-1).
+pub fn trf_num(text: &str, args: &[String]) -> String {
+    let args: Vec<String> = args.iter().map(|a| local_number(a)).collect();
+    trf(text, &args)
+}
+
+/// The word `english` of the name of a new body ("Cylinder", "Extrusion", "Body") in the language of the program (R3-1; `rolidium_doc::set_name_words`). The key is
+/// "New body name: <word>", because the same English word is a kind of a face elsewhere (the adjective of a cylindrical face); without a translation the word stays English.
+pub fn body_name_word(english: &str) -> String {
+    let key = format!("{NEW_BODY_NAME}{english}");
+    let t = tr(&key);
+    if t == key {
+        english.to_string()
+    } else {
+        t
+    }
+}
+
+const NEW_BODY_NAME: &str = "New body name: ";
+
 /// Which form of a counted noun a language uses for the number `n` (0 is the first form). The forms of a text are written in the language file one after the other, separated by " | ":
 /// English, German and Spanish have two (one, other), French two (0 and 1, other), Czech three (1, 2 to 4, 0 and 5 or more), Japanese one (written twice, so that the text is a counted text like the others).
 pub fn plural_form(code: &str, n: usize) -> usize {
@@ -679,6 +730,9 @@ pub(crate) mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
+        // R3-1: the rows of the list of the meshes calculated
+        rolidium_cli::analyze::MESH_ROW,
+        rolidium_cli::analyze::MESH_ROW_FINER,
         // D179: the refusals of a strength calculation (rolidium_fea::refusal: constants given to `trf` by the panel) and the movements that nothing stops
         rolidium_fea::refusal::MEMORY,
         rolidium_fea::refusal::LATTICE_MEMORY,
@@ -951,6 +1005,12 @@ pub(crate) mod coverage {
             }
         }
         keys.extend(EXTRA.iter().map(|s| s.to_string()));
+        // R3-1: the words of the names of new bodies
+        keys.extend(
+            rolidium_doc::NAME_WORDS
+                .iter()
+                .map(|w| format!("{NEW_BODY_NAME}{w}")),
+        );
         // the texts of the summary of a result and of its report: every `pub const NAME: &str = "..."` of the two files of the command-line crate (the window translates them)
         for file in ["summary.rs", "report.rs"] {
             let text = std::fs::read_to_string(root().join("crates/rolidium-cli/src").join(file)).unwrap();
@@ -1348,6 +1408,48 @@ pub(crate) mod coverage {
                 for v in vals.iter().filter(|v| v.len() < 12) {
                     assert!(out.contains(v.as_str()), "{code}: the value {v} is lost: {out}");
                 }
+            }
+        }
+    }
+
+    /// R3-1: a number among the values of a message has the decimal comma in Czech, German, Spanish and French; a name, a list or a point does not change.
+    #[test]
+    fn numbers_take_the_decimal_mark_of_the_language() {
+        assert_eq!(number_in("cs", "10.1 GB"), "10,1 GB");
+        assert_eq!(number_in("cs", "0.8"), "0,8");
+        assert_eq!(number_in("de", "-1.5e-4 mm"), "-1,5e-4 mm");
+        assert_eq!(number_in("cs", "120 MB"), "120 MB");
+        assert_eq!(number_in("cs", "Box 2.5"), "Box 2.5");
+        assert_eq!(number_in("cs", "(1.5, 2.0)"), "(1.5, 2.0)");
+        assert_eq!(number_in("cs", "2.5 x 3.0"), "2.5 x 3.0");
+        assert_eq!(number_in("cs", "0.5.0"), "0.5.0");
+        assert_eq!(number_in("en", "10.1 GB"), "10.1 GB");
+        assert_eq!(number_in("ja", "10.1 GB"), "10.1 GB");
+        // the line of the memory before a calculation, as the Czech file says it
+        let cs = Catalog::parse(include_str!("../../../assets/lang/cs.txt"));
+        let args: Vec<String> = ["7.6 GB", "10.1 GB"].iter().map(|v| number_in("cs", v)).collect();
+        let t = cs.translate(rolidium_cli::analyze::MEMORY_LINE);
+        let mut out = String::new();
+        for (i, piece) in t.split("{}").enumerate() {
+            if i > 0 {
+                out.push_str(&args[i - 1]);
+            }
+            out.push_str(piece);
+        }
+        assert!(
+            out.contains("7,6 GB") && out.contains("10,1 GB") && !out.contains('.') && out != t,
+            "{out}"
+        );
+    }
+
+    /// R3-1: every language names new bodies in its own words.
+    #[test]
+    fn the_names_of_new_bodies_are_in_every_language() {
+        for (code, file) in EMBEDDED {
+            let cat = Catalog::parse(file);
+            for w in rolidium_doc::NAME_WORDS {
+                let key = format!("{NEW_BODY_NAME}{w}");
+                assert!(cat.has(&key), "{code}: no name for '{w}'");
             }
         }
     }

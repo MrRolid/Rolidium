@@ -224,6 +224,8 @@ fn main() -> eframe::Result {
     i18n::set_language(&settings.language);
     // the report that an agent asks for through the live window is in the language of the window
     rolidium_cli::summary::set_translator(i18n::trf);
+    // R3-1: new bodies are named in the language of the window (the command line and the server keep English names)
+    rolidium_doc::set_name_words(i18n::body_name_word);
     let backend = graphics::chosen_backend(&args, &settings.backend);
     if let Some(i) = args.iter().position(|a| a == "--diagnose") {
         let path = args

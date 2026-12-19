@@ -251,7 +251,21 @@ fn start_window() -> std::io::Result<()> {
         // a window program of its own, no console of the client
         cmd.creation_flags(0x0000_0008 | 0x0800_0000);
     }
-    cmd.spawn().map(|_| ())
+    spawn_reaped(&mut cmd).map(|_| ())
+}
+
+/// Starts `cmd` and collects its end on a thread of its own (R3-1). The bridge of the live MCP started the window and dropped it: when the person closed the window, its end
+/// was never collected and it stayed in the table of the system as "[rolidium] <defunct>" for as long as the bridge ran (one for every window it had started). The program is
+/// not ended when the bridge ends. Gives the number of the process.
+pub fn spawn_reaped(cmd: &mut std::process::Command) -> std::io::Result<u32> {
+    let mut child = cmd.spawn()?;
+    let id = child.id();
+    std::thread::Builder::new()
+        .name("rolidium-reap".into())
+        .spawn(move || {
+            let _ = child.wait();
+        })?;
+    Ok(id)
 }
 
 /// The text the window and `rolidium mcp-config` show for connecting an AI client to the live window: the command for Claude Code and the JSON for Claude Desktop, with the
@@ -278,4 +292,47 @@ pub fn registration(root: &str) -> (String, String) {
     }))
     .unwrap_or_default();
     (code, json)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The state of the process `pid` by the table of the system ('Z': it ended and nobody collected its end), None when it is gone.
+    #[cfg(target_os = "linux")]
+    fn state(pid: u32) -> Option<char> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // "pid (name) S ...": the state follows the name in brackets
+        stat.rsplit_once(") ")?.1.chars().next()
+    }
+
+    /// R3-1: a program started by the bridge (the window) that ends is collected, it does not stay as "<defunct>" while the bridge runs.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_started_program_that_ends_does_not_stay_defunct() {
+        let exe = std::env::current_exe().unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            // the test program itself, asked only for the list of its tests: it ends at once
+            ids.push(
+                super::spawn_reaped(
+                    std::process::Command::new(&exe)
+                        .arg("--list")
+                        .stdout(std::process::Stdio::null()),
+                )
+                .unwrap(),
+            );
+        }
+        let start = std::time::Instant::now();
+        while ids.iter().any(|&id| state(id).is_some())
+            && start.elapsed() < std::time::Duration::from_secs(20)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        for id in ids {
+            assert_eq!(
+                state(id),
+                None,
+                "the process {id} is still in the table of the system"
+            );
+        }
+    }
 }

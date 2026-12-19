@@ -7,13 +7,15 @@ import base64, json, os, subprocess, sys, threading, time
 
 
 class Mcp:
-    def __init__(self, binary, root, live=True, env=None, timeout=600):
+    def __init__(self, binary, root, live=True, env=None, timeout=600, extra=None):
         e = dict(os.environ)
         if env:
             e.update(env)
         args = [binary, "mcp", "--root", root]
         if live:
             args.insert(2, "--live")
+        # more options of the server (`--timeout 5`: a long call becomes a job sooner)
+        args += list(extra or [])
         self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=e, text=True, bufsize=1)
         self.next_id = 1
         self.timeout = timeout

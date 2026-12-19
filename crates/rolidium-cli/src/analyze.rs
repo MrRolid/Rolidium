@@ -1662,6 +1662,23 @@ fn size_for_memory(surface: &SurfaceMesh, narrow: bool, volume: f64, from: f64, 
     (h / digits).ceil() * digits
 }
 
+/// The line of the first mesh made, with its real numbers next to the forecast (D179); the answer of the MCP and the output of `rolidium analyze` (R3-1) have it, the window says
+/// the same in its panel.
+pub fn first_mesh_line(a: &Analysis, f: &Forecast) -> String {
+    format!(
+        "The first mesh made: {} elements, {} nodes, about {} of memory by its nodes (the forecast said about {} elements)\n",
+        a.stats.elements,
+        a.stats.nodes,
+        rolidium_fea::refusal::memory_text(rolidium_fea::machine::memory_for_nodes_mb(a.stats.nodes)),
+        f.estimate.elements
+    )
+}
+
+/// A row of the list of the meshes calculated in the window: the number, the size of the elements, the elements, the stress, the seconds; and of a finer mesh, with the places
+/// where it is finer (R3-1: every round has the same size of the elements, so the list did not show that the mesh changed).
+pub const MESH_ROW: &str = "{}. {} mm, {} elements, {} MPa, {} s";
+pub const MESH_ROW_FINER: &str = "{}. {} mm, finer at {} places, {} elements, {} MPa, {} s";
+
 /// The pattern of the line of the memory before a calculation (D181): the memory the first mesh needs and the memory that is free.
 pub const MEMORY_LINE: &str = "Memory: needs about {}, {} free";
 
@@ -2544,13 +2561,7 @@ fn analyze_tail(
         ));
         // D179: the real numbers of the first mesh next to the forecast (the forecast of a body with a thread was wrong by far)
         if let Some((_, a, _)) = settled.levels.first() {
-            text.push_str(&format!(
-                "The first mesh made: {} elements, {} nodes, about {} of memory by its nodes (the forecast said about {} elements)\n",
-                a.stats.elements,
-                a.stats.nodes,
-                rolidium_fea::refusal::memory_text(rolidium_fea::machine::memory_for_nodes_mb(a.stats.nodes)),
-                f.estimate.elements
-            ));
+            text.push_str(&first_mesh_line(a, &f));
         }
     }
     text.push_str(&settled.text);
@@ -2896,6 +2907,10 @@ pub fn run_setup_report(
     };
     let (a, setup) = solve_at(&sf, &body.solid, size, &[], &rolidium_kernel::cancel_requested)?;
     let mut text = report(&a, &setup, &body.name, size);
+    // R3-1: the line of the first mesh, as the window and the MCP say it
+    if let Ok(f) = forecast(&body.solid, size) {
+        text.push_str(&first_mesh_line(&a, &f));
+    }
     if let Some((name, view, w, h)) = &sf.image {
         let rgba = stress_image(&a, view, *w, *h);
         let path = base.join(name);
@@ -2953,6 +2968,10 @@ fn run_setup_settled(
     let r = solve_settled(&sf, &solid, size, false, &|m| eprintln!("  ... {m}"), &|| false)?;
     let (sz, a, s) = r.levels.last().ok_or("no result")?;
     let mut t = r.text.clone();
+    // R3-1: the line of the first mesh, as the window and the MCP say it
+    if let (Some((_, first, _)), Ok(f)) = (r.levels.first(), forecast(&solid, size)) {
+        t.push_str(&first_mesh_line(first, &f));
+    }
     t.push_str(&report_with(a, s, "Body", *sz, r.settled));
     if let Some(p) = report_path {
         let body = &runner.doc.bodies()[sf.body.max(1) - 1];

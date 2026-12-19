@@ -325,18 +325,22 @@ network only through a VPN or an SSH tunnel.
 
 ## 0.5.0-rc.3: fixes only
 
-Only fixes of faults go into rc.3, no new functions (D180):
+Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECISIONS.md) took the small things of rc.2 that do not concern Pull and cuts:
 
-* A cut whose sketch lies in the plane of a face of the body (a circle on the top face cut downwards) fails with "a body turned inside out"; the tool of the cut starts slightly above the plane of the sketch when that plane lies on a face of the body.
-* Bodies left whole on the path of a cut: the offer "Delete also ..." for every such body.
-* Faces of one body that nearly coincide (two faces of radius 22.5 with axes 0.0099 mm apart): a repair of the faces of a body.
-* The flicker of the window after maximising, if it comes back.
-* The names of new bodies in the language of the interface (Ring, Cylinder, Extrusion).
-* Numbers in the messages of the analysis formatted by the language (a decimal comma in Czech).
-* The line of the first mesh in the output of `rolidium analyze`.
-* The list of computed meshes says how many places were refined in each round (today every round shows the same element size).
-* The guard of the memory of the analysis (D181) checked on real machines: 16 and 32 GB, with part of the memory in the swap, with "Calculate anyway".
-* The results of a round of tests of Pull and of cuts by the author.
+- [ ] A cut whose sketch lies in the plane of a face of the body (a circle on the top face cut downwards) fails with "a body turned inside out"; the tool of the cut starts slightly above the plane of the sketch when that plane lies on a face of the body. *Stays: a step of Pull and cuts.*
+- [ ] Bodies left whole on the path of a cut: the offer "Delete also ..." for every such body. *Stays: a step of Pull and cuts.*
+- [ ] Faces of one body that nearly coincide (two faces of radius 22.5 with axes 0.0099 mm apart): a repair of the faces of a body. *Stays: it comes with the cuts and the Pull that make such faces.*
+- [ ] The flicker of the window after maximising, if it comes back. *Stays: not seen again.*
+- [x] The names of new bodies in the language of the interface (Ring, Cylinder, Extrusion): the window names a new body in its language (a cylinder is "Zylinder" in German), the command line and the server keep English names, and a name a body has (given, or in a file) does not change (R3-1).
+- [x] Numbers in the messages of the analysis formatted by the language (a decimal comma in Czech): the lines of the memory and of the first mesh, the refusals, the summary, the list of the meshes, the marks and the scale of the view, the hint of the pointer; a point of three numbers is written "(1,5; 2,0; 3,0)" in Czech, German, Spanish and French. The answers of the MCP and the command line keep the decimal point, and so does the report (a document with tables of numbers) (R3-1).
+- [x] The line of the first mesh in the output of `rolidium analyze` (the same line as the MCP: the elements, the nodes, the memory by the nodes and the forecast) (R3-1).
+- [x] The list of computed meshes says how many places were refined in each round ("2. 3.00 mm, finer at 222 places, 3330 elements, ...") (R3-1).
+- [ ] The guard of the memory of the analysis (D181) checked on real machines: 16 and 32 GB, with part of the memory in the swap, with "Calculate anyway". *Stays: the machines of the author.*
+- [ ] The results of a round of tests of Pull and of cuts by the author. *Stays: the step of Pull and cuts.*
+- [x] Defunct processes "[rolidium] <defunct>" after a few analyses: the bridge of the live MCP started the window and never collected its end, so every window it had started and the person closed stayed in the table of the system for as long as the bridge ran. Every program the bridge or the window starts now has its end collected; the processes of the mesh generator are collected also when a call cannot be watched and are ended with the program (a window closed while a mesh is made). Also found: after an analysis of the agent was cancelled in the live window, every later analysis of the agent was cancelled at its first mesh (the cancel stayed set) (R3-1).
+- [x] The window test t77 (labels of a circle that overlap): the name of the Z axis seen end-on in the plan view of a sketch lay on the field of a distance; an axis within 20 degrees of the direction of the view gets no name (R3-1).
+- [x] The window test t134 (an analysis of 0.8 mm under load runs over the limit of a call and goes on as a job): the test waits for the answer of the job; it runs with a short limit, so that this way is always taken (R3-1).
+- [ ] The helix matrix (`crates/rolidium-kernel/tests/helix_matrix.rs`) passes 723 of 1056 cases, rc.1 passed 813; exactly 90 cases that passed in rc.1 fail. Cause: the check of the volume of a freeform body by its triangles (D162, 197e724), not the bodies; the merge, the cut and the common part of every case are the same shapes as in rc.1. 75 cases: the common part of a wire of 2 mm and the cylinder is thin, its fine triangles (a 4000th of the size) hold 0.4 to 1 % less than its integral, which the merge and the cut confirm to 0.01 %, and they replace the right integral. 15 cases (coned springs: 12 right-handed of a wire of 2 mm, 3 of a wire of 3 mm and a pitch of 12 mm): the reverse, the common part is now right by its triangles, but the merge and the cut are measured by an integral that is 2.6 to 19 mm³ off (2 to 56 % of the common part), which is under the 0.5 % of their own volume, so the check lets it pass. Two small fixes were tried and left out: allowing the error of the triangles (area times deviation) made the merge of the skin and ribs of a wing fail (D162 test), and deciding small differences by triangles four times finer made the measurement of such a body 10 to 16 times slower (0.6 s to 6.3 s, 1.3 s to 21.8 s). It stays for a step about the measurement of volumes: an exact measure of a thin swept body (finer integration of the faces of the sweep, or triangles whose error is bounded on curved faces only), with the matrix and the D162 tests as the yardstick (R3-1).
 
 ## 0.5.1: the import of meshes
 

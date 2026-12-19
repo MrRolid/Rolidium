@@ -202,6 +202,65 @@ def focus_app_window():
         sync()
 
 
+def app_window():
+    """The window of the program: the last child of the root window (no window manager runs in Xvfb)."""
+    x11.XDefaultRootWindow.restype = ctypes.c_ulong
+    root = x11.XDefaultRootWindow(D)
+    r, p = ctypes.c_ulong(), ctypes.c_ulong()
+    kids = ctypes.POINTER(ctypes.c_ulong)()
+    n = ctypes.c_uint()
+    x11.XQueryTree(D, ctypes.c_ulong(root), ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n))
+    return kids[n.value - 1] if n.value else None
+
+
+def close_app_window():
+    """Asks the window to close, as the close button of a window manager does (WM_DELETE_WINDOW)."""
+
+    class ClientMessage(ctypes.Structure):
+        _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int), ("display", ctypes.c_void_p), ("window", ctypes.c_ulong),
+                    ("message_type", ctypes.c_ulong), ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
+
+    class Event(ctypes.Union):
+        _fields_ = [("xclient", ClientMessage), ("pad", ctypes.c_long * 24)]
+
+    win = app_window()
+    x11.XInternAtom.restype = ctypes.c_ulong
+    ev = Event()
+    ev.xclient.type = 33  # ClientMessage
+    ev.xclient.window = win
+    ev.xclient.message_type = x11.XInternAtom(D, b"WM_PROTOCOLS", 0)
+    ev.xclient.format = 32
+    ev.xclient.data[0] = x11.XInternAtom(D, b"WM_DELETE_WINDOW", 0)
+    x11.XSendEvent(D, ctypes.c_ulong(win), 0, 0, ctypes.byref(ev))
+    x11.XFlush(D)
+
+
+def app_pid():
+    """The number of the process of the program (the window of the test)."""
+    out = subprocess.run(["pgrep", "-xf", os.environ["ROLIDIUM_APP_BIN"] + " " + os.environ["ROLIDIUM_MODEL"]], capture_output=True, text=True).stdout.split()
+    return int(out[0]) if out else None
+
+
+def children_of(pid):
+    """The children of the process `pid`: (number, state, command line); the state 'Z' is a child that ended and whose end was not collected."""
+    out = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            stat = open(f"/proc/{d}/stat").read()
+        except OSError:
+            continue
+        rest = stat.rsplit(") ", 1)[1].split()
+        if int(rest[1]) == pid:
+            try:
+                cmd = open(f"/proc/{d}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
+            except OSError:
+                cmd = ""
+            out.append((int(d), rest[0], cmd))
+    return out
+
+
 def resize_app_window(w, h):
     """No window manager runs in Xvfb: a maximised window is the window made as large as the screen (at its top left corner)."""
     x11.XDefaultRootWindow.restype = ctypes.c_ulong

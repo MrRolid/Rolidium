@@ -1651,3 +1651,56 @@ that it is the safety across the layers.
 
 **The comment of `prepare::MAX_ASPECT`** says what the code does: a target of the operations, not a bound that is kept (a worst ratio over 270 000 was left on a body with
 a thread in D179).
+
+## R3-1. Small fixes of rc.2 that do not concern Pull and cuts (0.5.0-rc.3)
+
+The first step of rc.3 (D180: fixes only). Pull, cuts and the repair of the faces of a body are a step of their own.
+
+**Defunct processes.** Three processes "[rolidium] <defunct>" stayed on the machine of the author after a few analyses, with no window open. A process that ended stays
+in the table of the system until its parent collects its end (`wait`), so the parent was alive: the bridge of the live MCP (`rolidium mcp --live`), which the AI client keeps
+running. When no window was open, the bridge started one (`rolidium --live`) and dropped it; when the person closed that window, nobody collected its end. Reproduced with the
+package of rc.2: every window started by the bridge and closed stayed defunct under it. Now every program that the bridge or the window starts (the window, the opener of a
+folder or of a web page) has its end collected on a thread of its own. The processes of the mesh generator (D179) were collected when they ended and when the calculation was
+cancelled, but not when they could not be watched (`try_wait` failed), and the end of the program left a running one without its parent: they are now counted, collected on
+every way out, and ended at the end of the program (`rolidium_netgen::end_workers`, called by `exit` and at the end of the process), so a window closed while a mesh is made
+leaves no mesh process behind. Tests: the server makes five calculations (two run, two are cancelled while their mesh is made, one is refused for the memory before it starts:
+that one makes no mesh process) and has no child left after each; the bridge collects a program it started; the window test t184 does the same through the agent of the live
+window and closes the window while a mesh is made.
+
+While writing the window test, a fault of rc.2 came out: a cancelled analysis of the agent in the live window left the cancel of the kernel and of the analysis set, and every
+later analysis of the agent was cancelled at its first mesh. A cancel belongs to the call that was running; every call of the agent now starts with both cleared (the
+document is at rest then, so no work of the window is running).
+
+**Names of new bodies in the language of the window.** The document names a new body by its shape or by the tool that made it ("Box", "Cylinder", "Tube", "Extrusion",
+"Body 3", "... mirror"). The window gives the document its translation of these words (`rolidium_doc::set_name_words`, the keys "New body name: <word>" in the language
+files, because the same English word is already the key of a kind of a face, translated as an adjective). The command line and the server keep the English names, which
+the agents and the scripts use. The name is given once: a body keeps it when the language changes, and the names in a file are not changed when it is opened in another
+language.
+
+**Numbers in the messages of the analysis.** The window writes the numbers among the values of the messages of the analysis with the decimal mark of the language
+(`i18n::trf_num`: a comma in Czech, German, Spanish and French): only a value that is a number, alone or with a unit after it ("10.1 GB", "0.8"), is changed, never a name or
+a list. The panel (the forecast, the memory, the first mesh, the refusals, the summary, the list of the meshes), the marks, the scale and the hint of the pointer in the view use
+it. A point of three numbers is written with semicolons in those four languages ("(1,5; 2,0; 3,0)"). The answers of the MCP, the output of the command line and the report
+keep the decimal point: the report is a document with tables of numbers that are not messages, and a half-changed report would be worse than one rule.
+
+**The line of the first mesh in `rolidium analyze`.** The output has the same line as the answer of the MCP (`analyze::first_mesh_line`): the elements, the nodes and the
+memory by the nodes of the first mesh, and the elements of the forecast.
+
+**The places of a finer mesh.** Every round of the check of the settling has the same size of the elements and a finer mesh at the places where the error was large, so the
+list of the meshes in the panel showed the same size in every row. A finer mesh says at how many places it is finer, the number that the progress, the answer of the MCP and
+the report give (the places are kept from round to round).
+
+**Window tests.** t77: the name of the Z axis lay on the field of a distance of a circle in the plan view of a sketch. The Z axis is drawn in both directions since D178, and
+in the perspective of the plan view its end runs towards the middle of the picture; an axis seen within 20 degrees of the direction of the view gets no name (like a line seen
+as a dot). t134: an analysis of 0.8 mm took 36 s in release and over 40 s in debug under load, so the call went on as a job and the test failed on the answer; the test now
+runs with a limit of a call of 5 s (the client of the examples takes more options of the server), checks that the call goes on as a job and waits for its answer by
+`job_status`.
+
+**The helix matrix (not changed).** 723 of 1056 cases pass, rc.1 passed 813; exactly 90 that passed in rc.1 fail (each failing case run with the code of rc.1). The bodies
+are the same: the cause is the check of a freeform volume by its triangles from D162 (197e724), shown by the same cases with the code before it. In 75 cases the common
+part of a wire of 2 mm and the cylinder is thin; its integral agrees with the merge and the cut to 0.01 %, but its fine triangles hold 0.4 to 1 % less, the difference is over
+the 0.2 % of the check, and the triangles replace the right number. In 15 cases (coned springs) it is the reverse: the common part is now right, and the merge
+and the cut carry an error of 2.6 to 19 mm³ (2 to 56 % of the common part) that is under 0.5 % of their own volume. Tried and left out: refuting the integral only by more than the triangles
+may be off (their curved area times their deviation) passed the 75 but made the merge of the skin of a wing with its ribs fail; deciding differences under 2 % by
+triangles four times finer passed the same 75 and made the measurement of such a body 10 to 16 times slower. Neither is small and harmless, so the code stays and the cause
+is in the roadmap; a measure that is exact on thin swept bodies belongs to a step of its own.

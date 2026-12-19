@@ -1448,14 +1448,46 @@ fn remap_features(features: &mut Vec<Feature>, history: &History) {
     features.retain(|f| !f.faces.is_empty());
 }
 
+static NAME_WORD: std::sync::OnceLock<fn(&str) -> String> = std::sync::OnceLock::new();
+
+/// The words of the names of new bodies in the language of the program (R3-1): the window gives its translation ("Cylinder" is "Zylinder" in German); without one (the command line,
+/// the server) they stay English. A name once given is the name of the body: a document opened in another language keeps it.
+pub fn set_name_words(f: fn(&str) -> String) {
+    let _ = NAME_WORD.set(f);
+}
+
+/// The word `english` of a name of a new body ("Box", "Extrusion", "Body", "mirror") in the language of the program.
+pub(crate) fn name_word(english: &str) -> String {
+    NAME_WORD
+        .get()
+        .map_or_else(|| english.to_string(), |f| f(english))
+}
+
+/// The English words of the names of new bodies (`name_word`): the window translates each of them.
+pub const NAME_WORDS: &[&str] = &[
+    "Box",
+    "Plate",
+    "Disc",
+    "Cylinder",
+    "Ring",
+    "Tube",
+    "Cone",
+    "Sphere",
+    "Torus",
+    "Extrusion",
+    "Body",
+    "mirror",
+];
+
 /// The name of a body that has none given: what the shape is (a box, a plate, a cylinder, a tube, a cone, a sphere, a torus) or else what made it (`tool`), and a number
-/// only where the name is already taken ("Cylinder", "Cylinder 2").
+/// only where the name is already taken ("Cylinder", "Cylinder 2"), in the language of the program (`name_word`).
 pub(crate) fn auto_name(st: &State, solid: &Solid, tool: &str) -> String {
     // a shape that is none of the known ones and has no better word than "Body" is numbered as before (Body 1, Body 2)
     if tool == "Body" && shape_name(solid).is_none() {
-        return format!("Body {}", st.body_counter);
+        return format!("{} {}", name_word("Body"), st.body_counter);
     }
-    let base = shape_name(solid).unwrap_or(tool);
+    let base = name_word(shape_name(solid).unwrap_or(tool));
+    let base = base.as_str();
     let taken = |n: &str| st.bodies.iter().any(|b| b.name == n);
     if !taken(base) {
         return base.to_string();
@@ -3802,7 +3834,7 @@ impl Job {
                         st.body_counter += 1;
                         st.bodies.push(Body {
                             id: self.next_id + k as u64,
-                            name: format!("Body {}", st.body_counter),
+                            name: format!("{} {}", name_word("Body"), st.body_counter),
                             solid: p,
                             color,
                             visible: true,
@@ -4881,7 +4913,7 @@ impl Job {
                                 p.origin.to_array(),
                                 p.normal.to_array(),
                             );
-                            name = format!("{name} mirror");
+                            name = format!("{name} {}", name_word("mirror"));
                         } else {
                             if axis.length() > 1e-9 && angle.abs() > 1e-12 {
                                 rolidium_mesh::transform::rotate(
@@ -5125,7 +5157,7 @@ impl Job {
                             first.get_or_insert(id);
                             let mut b = st.meshes[mp].clone();
                             b.id = id;
-                            b.name = format!("{} mirror", b.name);
+                            b.name = format!("{} {}", b.name, name_word("mirror"));
                             b.mesh = Arc::new(m);
                             st.meshes.push(b);
                         } else {
@@ -5163,7 +5195,7 @@ impl Job {
                         st.face_colors.extend(carried);
                         st.bodies.push(Body {
                             id,
-                            name: format!("{} mirror", src.name),
+                            name: format!("{} {}", src.name, name_word("mirror")),
                             solid: r.solid,
                             color: src.color,
                             visible: true,

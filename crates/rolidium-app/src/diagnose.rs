@@ -848,7 +848,8 @@ pub fn open_path(target: &Path) {
     let cmd = "open";
     #[cfg(all(unix, not(target_os = "macos")))]
     let cmd = "xdg-open";
-    let _ = std::process::Command::new(cmd).arg(target).spawn();
+    // (its end is collected on a thread, so that no ended opener stays in the table of the system while the window runs: R3-1)
+    let _ = rolidium_cli::live::spawn_reaped(std::process::Command::new(cmd).arg(target));
 }
 
 #[cfg(test)]

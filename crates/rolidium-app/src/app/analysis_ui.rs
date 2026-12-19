@@ -7,7 +7,8 @@
 //! and the tool `analyze` of the MCP uses the same setup when it is given none.
 
 use super::*;
-use crate::i18n::{tr, trf, trn};
+// R3-1: the numbers of the texts of the analysis are written with the decimal mark of the language ("10,1 GB" in Czech)
+use crate::i18n::{tr, trf_num as trf, trn};
 use rolidium_cli::analyze::{stress_image_with, Settled, SetupFile};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -401,6 +402,8 @@ pub struct AnalysisUi {
     pub(super) summary_scroll: bool,
     /// The lines of the summary as they are shown (for "Copy summary" and for the tests of the window).
     pub(super) summary_lines: Vec<String>,
+    /// The lines of the panel about the memory, the first mesh and the meshes calculated, as shown in the last frame (for the probe of the window tests).
+    pub(super) panel_lines: Vec<String>,
     /// Where the block of the summary is in the window (left, top, right, bottom).
     pub(super) summary_rect: Option<[f32; 4]>,
     /// What the last export of the report said (the file, or why it could not be written).
@@ -462,6 +465,7 @@ impl Default for AnalysisUi {
             show_walls: false,
             summary_scroll: false,
             summary_lines: Vec::new(),
+            panel_lines: Vec::new(),
             summary_rect: None,
             report_note: None,
             refusal: None,
@@ -810,7 +814,9 @@ impl App {
         let text = trf(rolidium_cli::analyze::FORECAST_PATTERN, &f.args());
         // D181: one line of the memory of the first mesh before the calculation
         if let Some(m) = f.memory_args() {
-            ui.weak(trf(rolidium_cli::analyze::MEMORY_LINE, &m));
+            let line = trf(rolidium_cli::analyze::MEMORY_LINE, &m);
+            self.analysis.panel_lines.push(line.clone());
+            ui.weak(line);
         }
         // the refusal of a calculation that was asked for says the same with its buttons under the button Calculate: said once
         let refused = self.analysis.refusal.as_ref().is_some_and(|r| r.memory.is_some());
@@ -862,7 +868,7 @@ impl App {
             ((sz - f.size).abs() < 1e-9 && s.body_name == body.name)
                 .then_some((a.stats.nodes, a.stats.elements))
         }) {
-            ui.weak(trf(
+            let line = trf(
                 "The first mesh: {} elements, {} nodes, about {} of memory by its nodes (the forecast said about {} elements)",
                 &[
                     elements.to_string(),
@@ -870,7 +876,9 @@ impl App {
                     rolidium_fea::refusal::memory_text(rolidium_fea::machine::memory_for_nodes_mb(nodes)),
                     f.estimate.elements.to_string(),
                 ],
-            ));
+            );
+            self.analysis.panel_lines.push(line.clone());
+            ui.weak(line);
         } else {
             ui.weak(text);
         }
@@ -2116,6 +2124,7 @@ impl App {
             "swing": a.swing,
             "markers": a.view.as_ref().map_or(0, |v| v.markers.len()),
             "summary": a.summary_lines,
+            "panel_lines": a.panel_lines,
             "summary_rect": a.summary_rect,
             "report_note": a.report_note.as_ref().map(|(t, bad)| json!({"text": t, "error": bad})),
             "marks": a.mark_probe.iter().map(|(safety, at, screen, behind)| json!({
@@ -2160,6 +2169,7 @@ impl App {
     /// The header "Analysis" of the document column.
     pub(super) fn analysis_ui(&mut self, ui: &mut egui::Ui) {
         self.analysis_sync();
+        self.analysis.panel_lines.clear();
         let ctx = ui.ctx().clone();
         let header = egui::CollapsingHeader::new(tr("Analysis"))
             .default_open(false)
@@ -2540,7 +2550,7 @@ impl App {
                     if let Some(job) = &self.analysis.job {
                         ui.spinner();
                         let what = job.progress.lock().map(|g| g.clone()).unwrap_or_default();
-                        let what = rolidium_cli::analyze::progress_text(&what, &crate::i18n::trf);
+                        let what = rolidium_cli::analyze::progress_text(&what, &trf);
                         ui.label(format!("{} {}", tr("Calculating"), what));
                         let c = ui.small_button(tr("Cancel"));
                         self.probe_widget("analysis_cancel", c.rect);
@@ -2921,7 +2931,8 @@ impl App {
     /// Writes the report of the result that is shown to `path` (a PDF, or Markdown when the name ends with `.md`), in the language of the program.
     pub(super) fn analysis_export_report(&mut self, path: std::path::PathBuf) {
         // a PDF in a language whose letters its font does not have is written in English (the panel says so before)
-        let (say, in_english) = rolidium_cli::report::say_for(&path, &trf);
+        // (the report is a document with tables of numbers: it keeps the decimal point, R3-1)
+        let (say, in_english) = rolidium_cli::report::say_for(&path, &crate::i18n::trf);
         let stale = self.analysis_stale();
         let result = (|| -> Result<Vec<std::path::PathBuf>, String> {
             if stale {
@@ -3164,17 +3175,27 @@ impl App {
                     .settled
                     .levels
                     .iter()
-                    .map(|(sz, an, _)| {
-                        format!(
-                            "{sz:.2} mm: {} {}, {:.1} MPa",
-                            an.stats.elements,
-                            tr("elements"),
+                    .map(|(sz, an, setup)| {
+                        let stress = format!(
+                            "{:.1}",
                             if an.peak_is_singular {
                                 an.max_von_mises_away
                             } else {
                                 an.max_von_mises
                             }
-                        )
+                        );
+                        // R3-1: a finer mesh says at how many places it is finer (the size of the elements is the same in every round)
+                        if setup.refine.is_empty() {
+                            trf(
+                                "{} mm: {} elements, {} MPa",
+                                &[format!("{sz:.2}"), an.stats.elements.to_string(), stress],
+                            )
+                        } else {
+                            trf(
+                                "{} mm, finer at {} places: {} elements, {} MPa",
+                                &[format!("{sz:.2}"), setup.refine.len().to_string(), an.stats.elements.to_string(), stress],
+                            )
+                        }
                     })
                     .collect();
                 let verdict = s
@@ -3187,16 +3208,28 @@ impl App {
                 ui.label(tr("Meshes calculated:"))
                     .on_hover_text(format!("{}\n{verdict}", levels.join("\n")));
                 // the meshes of every round, in the panel (not only in the hint): the size, the number of elements, the stress and the time
-                for (i, (sz, an, _)) in s.settled.levels.iter().enumerate() {
+                // R3-1: a finer mesh says at how many places it is finer (every round has the same size of the elements, so the list did not show that the mesh changed)
+                for (i, (sz, an, setup)) in s.settled.levels.iter().enumerate() {
                     let st = &an.stats;
-                    ui.weak(format!(
-                        "{}. {sz:.2} mm, {} {}, {:.1} MPa, {:.0} s",
-                        i + 1,
-                        st.elements,
-                        tr("elements"),
-                        an.settle_stress.max(0.0),
-                        st.mesh_s + st.assemble_s + st.solve_s + st.recover_s
-                    ));
+                    let mut values = vec![(i + 1).to_string(), format!("{sz:.2}")];
+                    if !setup.refine.is_empty() {
+                        values.push(setup.refine.len().to_string());
+                    }
+                    values.extend([
+                        st.elements.to_string(),
+                        format!("{:.1}", an.settle_stress.max(0.0)),
+                        format!("{:.0}", st.mesh_s + st.assemble_s + st.solve_s + st.recover_s),
+                    ]);
+                    let line = trf(
+                        if setup.refine.is_empty() {
+                            rolidium_cli::analyze::MESH_ROW
+                        } else {
+                            rolidium_cli::analyze::MESH_ROW_FINER
+                        },
+                        &values,
+                    );
+                    self.analysis.panel_lines.push(line.clone());
+                    ui.weak(line);
                 }
                 // why the rounds ended, and where the time went (a finer mesh that failed is not in the list above)
                 ui.weak(trf(s.settled.ended.text(), &s.settled.ended.values()));

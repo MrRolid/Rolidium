@@ -6,6 +6,15 @@ version numbers follow [Semantic Versioning](https://semver.org/) (before 1.0, a
 Versions 0.0.0 to 0.1.13 were internal development versions and were not published; they are summarised so that the history of the
 features is visible. 0.2.0 is the first public release.
 
+## [Unreleased] - 0.5.0-rc.3 (fixes only)
+
+- **No defunct processes:** the window and the MCP server collect the end of every process they start (the mesher of a cancelled or refused calculation, a window started by the bridge, a folder opened from the diagnosis); a mesher still running when the program ends is ended and collected. A cancel of a call of the agent no longer leaves the next calculations cancelled at once (R3-1).
+- **New bodies are named in the language of the program** (a cylinder is "Zylinder" in German); names in files stay as they are.
+- **Numbers of the analysis in the language:** the memory, the first mesh, the refusals, the scale and the list of the meshes have the decimal comma in Czech, German, Spanish and French; the PDF report keeps the decimal point.
+- **The list of the meshes** says at how many places a finer mesh is finer; `rolidium analyze` prints the line of the first mesh like the window and the MCP.
+- **Window tests:** the name of an axis seen end-on is not drawn (it lay on a field of a distance, t77); t134 waits for an analysis that goes on as a job.
+- **Known:** the helix matrix passes fewer cases than in rc.1; the cause is written in the roadmap (the check of a freeform volume by its triangles, D162).
+
 ## [0.5.0-rc.1] - release candidate (2026-12-07)
 
 The release candidate of 0.5.0, to be tried before the release. It contains everything since 0.4.1, including 0.4.2, which was tagged and not published; the notes of the release are `dist/release-notes-0.5.0-rc.1.md`. The numbers of a candidate: `0.5.0-rc.1` is higher than the builds that led to it and lower than `0.5.0` (the `.deb` is `0.5.0~rc.1`), D146.

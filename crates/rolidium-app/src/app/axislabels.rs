@@ -73,8 +73,15 @@ impl App {
             ));
         }
         let mut placed: Vec<Pos2> = Vec::new();
+        // the direction in which the camera looks
+        let look = (self.camera.target - self.camera.eye()).normalize_or_zero();
         for (o, d, t_max, c) in lines {
             let Some(text) = name(d) else { continue };
+            // a line seen nearly end-on (within 20 degrees of the direction of the view: the Z axis in the plan view of a sketch) gets no name: its end runs towards the middle of
+            // the picture in the perspective and its name lay on the fields of the distances beside the cursor (R3-1, the window test t77)
+            if d.normalize_or_zero().dot(look).abs() > 20f32.to_radians().cos() {
+                continue;
+            }
             let Some(p) = self.seen_end(o, d, t_max, rect, area) else {
                 continue;
             };

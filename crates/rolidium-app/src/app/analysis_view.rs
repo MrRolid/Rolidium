@@ -9,7 +9,8 @@
 
 use super::analysis_ui::LoadSpec;
 use super::*;
-use crate::i18n::{tr, trf};
+// R3-1: the numbers of the marks and of the scale with the decimal mark of the language
+use crate::i18n::{local_number, tr, trf_num as trf};
 use rolidium_cli::analyze::{colormap, result_surface, ResultSurface};
 use rolidium_render::PreviewDraw;
 use std::sync::Arc;
@@ -907,8 +908,15 @@ impl App {
             ]
         } else {
             [
-                (1.0, format!("{top:.1}{}", if singular { "+" } else { "" })),
-                (0.5, format!("{:.1}", top * 0.5)),
+                (
+                    1.0,
+                    format!(
+                        "{}{}",
+                        local_number(&format!("{top:.1}")),
+                        if singular { "+" } else { "" }
+                    ),
+                ),
+                (0.5, local_number(&format!("{:.1}", top * 0.5))),
                 (0.0, "0".to_string()),
             ]
         };
@@ -1063,7 +1071,7 @@ impl App {
                             "G{} {}",
                             i + 1,
                             g.microstrain
-                                .map_or(format!("{:.1} MPa", g.von_mises), |m| format!(
+                                .map_or(local_number(&format!("{:.1} MPa", g.von_mises)), |m| format!(
                                     "{m:.0} \u{b5}\u{3b5}"
                                 ))
                         );
@@ -1108,7 +1116,7 @@ impl App {
                             }],
                         )
                     } else {
-                        format!("{val:.1} MPa")
+                        local_number(&format!("{val:.1} MPa"))
                     },
                     egui::FontId::proportional(15.0),
                     crate::theme::rgb(255, 255, 255),
