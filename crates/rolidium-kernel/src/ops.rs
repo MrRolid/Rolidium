@@ -1569,6 +1569,22 @@ impl Solid {
             .collect())
     }
 
+    /// The thin parts of this solid along faces that nearly coincide (R3-3): two faces of the same kind (plane, cylinder, cone, sphere) whose surfaces are more
+    /// than 1e-7 and at most `tol` mm apart, lying over each other with the material between them: the sliver a cut leaves between its wall and a wall of the
+    /// body 0.01 mm off. The two sides of a narrow gap and pieces of one wall are not thin parts; freeform faces are not looked at. A pass over pairs of faces
+    /// with a few points each (6 ms on a plate of 220 faces, 3 % of a cut of it).
+    pub fn thin_parts(&self, tol: f64) -> Result<Vec<crate::ThinPart>> {
+        let v = native::thin_parts(self.raw(), tol)?;
+        Ok(v.as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| crate::ThinPart {
+                faces: (FaceId(c[0] as u32), FaceId(c[1] as u32)),
+                thickness: c[2],
+            })
+            .collect())
+    }
+
     /// Puts every group of faces that nearly coincide (see [`Solid::near_faces`]) on one surface (R3-2): that whose axis or centre the most face area of the
     /// body shares, so a wall 0.01 mm off goes onto the axis of the others. The faces keep their edges; the result is checked (valid, closed) and its volume may
     /// differ from this one only by 1.5 times the area of the moved faces times how far they moved. `None` when there is nothing to repair.

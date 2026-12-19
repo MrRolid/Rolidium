@@ -911,6 +911,18 @@ impl Runner {
             }
             Err(e) => return Err(e.to_string()),
         };
+        // R3-3: the step left a thin part along faces that nearly coincide, which their repair takes away: with `repair` the faces are repaired and the step is
+        // made again in its place (one step of Undo), else the answer says how
+        let c = match c.thin_fix.clone() {
+            Some(fix) if self.repair => self.doc.apply(fix).map_err(|e| e.to_string())?,
+            Some(_) => {
+                self.say(
+                    "give `repair` to repair the faces and make the step again without the thin part (or undo, run repair-faces and make it again)",
+                );
+                c
+            }
+            None => c,
+        };
         if !c.swallowed.is_empty() {
             let n = names(&self.doc, &c.swallowed);
             if self.delete_swallowed {

@@ -2483,3 +2483,9 @@ the faces could not be put on one surface => 面を一つの面にそろえら�
 the repair of the faces changed the volume by {} mm3, more than the moved faces allow ({} mm3), so it was not applied => 面の修復で体積が {} mm3 変わりました。移動した面で許される量（{} mm3）を超えるため、適用しませんでした
 the tolerance must be a positive number => 許容差は正の数でなければなりません
 {}; the operation still failed: {} => {}; それでも操作に失敗しました：{}
+
+# ---- R3-3: a thin part a step left along faces that nearly coincide ----
+Repair faces and repeat => 面を修復してやり直す
+The operation left a part {} mm thin in {}, between faces that nearly coincide; with the faces repaired first it leaves none => 操作により {} mm の薄い部分が {} に残りました（ほぼ重なる面の間）。先に面を修復すれば残りません
+The operation left a part {} mm thin in {}, between faces that nearly coincide => 操作により {} mm の薄い部分が {} に残りました（ほぼ重なる面の間）
+The step this would make again is no longer the last one (the model was changed after it), so nothing was done => やり直す手順はもう最後の手順ではありません（その後モデルが変更されました）。何も行いませんでした

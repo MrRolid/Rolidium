@@ -731,6 +731,8 @@ fn notice_is_info(n: &str) -> bool {
             || p.starts_with("Nothing to align")
             // R3-2: a repair of faces that was made (a repair after which the operation still failed says so in a part of its own, an error)
             || (p.starts_with("The faces of '") && p.contains("' were repaired: "))
+            // R3-3: a thin part a step left is said, the step was made
+            || p.starts_with("The operation left a part ")
     })
 }
 
@@ -1327,6 +1329,7 @@ impl App {
                     let split = computed.split.clone();
                     let cut_from = computed.cut_from.clone();
                     let swallowed = computed.swallowed.clone();
+                    let thin_fix = computed.thin_fix.clone();
                     // a pull that did not make a body of its own says what it did to the body it touched ("Added to Body 1": the person looks for a second body to combine)
                     let before = touched.and_then(|id| {
                         let b = self.doc.bodies().iter().find(|b| b.id == id)?;
@@ -1385,6 +1388,15 @@ impl App {
                                     );
                                 }
                             }
+                            // a step that left a thin part along faces that nearly coincide, which a repair of the faces takes away: the button repairs them and makes
+                            // the step again in its place (one step of Undo, R3-3)
+                            let notice = match (notice, thin_fix) {
+                                (Some(n), Some(fix)) => {
+                                    self.set_status_offer(n, false, tr("Repair faces and repeat"), fix);
+                                    None
+                                }
+                                (n, _) => n,
+                            };
                             if let Some(n) = notice {
                                 // the sentence of a repair says what was done: it is no error (not even when nothing needed doing)
                                 match meshtool::parse_repair_notice(&n) {

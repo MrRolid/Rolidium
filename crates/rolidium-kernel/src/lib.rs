@@ -406,6 +406,14 @@ pub struct NearFace {
     pub moved: f64,
 }
 
+/// A thin part of a solid between two faces that nearly coincide (R3-3, [`Solid::thin_parts`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThinPart {
+    pub faces: (FaceId, FaceId),
+    /// The largest distance of the surfaces of the two faces over them (mm): how thick the part is at most.
+    pub thickness: f64,
+}
+
 /// What [`Solid::repair_near_faces`] did.
 #[derive(Debug, Clone)]
 pub struct Repaired {
@@ -1087,6 +1095,11 @@ impl Solid {
     /// The largest tolerance of an edge or a vertex of the solid (mm). A normal solid has 1e-7; a merge with a fuzzy value can leave larger ones, which the tests of the merges look at.
     pub fn max_tolerance(&self) -> f64 {
         native::max_tolerance(&self.shape).unwrap_or(f64::INFINITY)
+    }
+
+    /// The tolerance of every edge of the solid (mm), by the number of the edge (R3-3: where a body carries large tolerances).
+    pub fn edge_tolerances(&self) -> Result<Vec<f64>> {
+        Ok(native::edge_tolerances(&self.shape)?)
     }
 
     /// The same solid with the tolerances of its edges and vertices limited to `limit` mm, when it is still valid so (a merge with a tolerance leaves them as large as the gap it closed); None when it is not.

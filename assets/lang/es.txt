@@ -2483,3 +2483,9 @@ the faces could not be put on one surface => las caras no se pudieron poner sobr
 the repair of the faces changed the volume by {} mm3, more than the moved faces allow ({} mm3), so it was not applied => la reparación de las caras cambió el volumen en {} mm3, más de lo que permiten las caras desplazadas ({} mm3), así que no se aplicó
 the tolerance must be a positive number => la tolerancia debe ser un número positivo
 {}; the operation still failed: {} => {}; la operación falló de todos modos: {}
+
+# ---- R3-3: a thin part a step left along faces that nearly coincide ----
+Repair faces and repeat => Reparar caras y repetir
+The operation left a part {} mm thin in {}, between faces that nearly coincide; with the faces repaired first it leaves none => La operación dejó una parte de {} mm de grosor en {}, entre caras que casi coinciden; con las caras reparadas antes no deja ninguna
+The operation left a part {} mm thin in {}, between faces that nearly coincide => La operación dejó una parte de {} mm de grosor en {}, entre caras que casi coinciden
+The step this would make again is no longer the last one (the model was changed after it), so nothing was done => El paso que se repetiría ya no es el último (el modelo cambió después), así que no se hizo nada

@@ -2483,3 +2483,9 @@ the faces could not be put on one surface => plochy se nepodařilo položit na j
 the repair of the faces changed the volume by {} mm3, more than the moved faces allow ({} mm3), so it was not applied => oprava ploch změnila objem o {} mm3, víc než dovolují posunuté plochy ({} mm3), proto nebyla provedena
 the tolerance must be a positive number => tolerance musí být kladné číslo
 {}; the operation still failed: {} => {}; operace přesto selhala: {}
+
+# ---- R3-3: a thin part a step left along faces that nearly coincide ----
+Repair faces and repeat => Opravit plochy a zopakovat
+The operation left a part {} mm thin in {}, between faces that nearly coincide; with the faces repaired first it leaves none => Operace nechala část tenkou {} mm v tělese {} mezi plochami, které se téměř kryjí; s plochami opravenými předem žádnou nenechá
+The operation left a part {} mm thin in {}, between faces that nearly coincide => Operace nechala část tenkou {} mm v tělese {} mezi plochami, které se téměř kryjí
+The step this would make again is no longer the last one (the model was changed after it), so nothing was done => Krok, který by se zopakoval, už není poslední (model se po něm změnil), proto se nic neprovedlo

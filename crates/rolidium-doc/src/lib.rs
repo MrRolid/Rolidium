@@ -417,6 +417,51 @@ pub fn near_faces_text(names: &str, apart: f64) -> String {
     )
 }
 
+/// The sentence of a thin part a step left along faces that nearly coincide (R3-3); `names` are the quoted names of the bodies, `repair` says that the step made
+/// after a repair of the faces leaves none (the window offers it).
+pub fn thin_text(names: &str, thickness: f64, repair: bool) -> String {
+    if repair {
+        format!(
+            "The operation left a part {thickness:.4} mm thin in {names}, between faces that nearly coincide; with the faces repaired first it leaves none"
+        )
+    } else {
+        format!(
+            "The operation left a part {thickness:.4} mm thin in {names}, between faces that nearly coincide"
+        )
+    }
+}
+
+/// The bodies of `state` that a step changed or made (from `base`) and that have a thin part along faces that nearly coincide which they did not have before
+/// (R3-3): their names and how thick the thinnest such part is at most.
+fn new_thin_parts(base: &State, state: &State) -> Vec<(String, f64)> {
+    let mut found = Vec::new();
+    for b in &state.bodies {
+        let old = base.bodies.iter().find(|o| o.id == b.id);
+        if old.is_some_and(|o| o.solid.is_same_solid(&b.solid)) || b.solid.face_count() > 3000 {
+            continue;
+        }
+        let Ok(thin) = b.solid.thin_parts(REPAIR_TOLERANCE) else {
+            continue;
+        };
+        if thin.is_empty() {
+            continue;
+        }
+        // a thin part the body had before the step is not the step's
+        if old.is_some_and(|o| {
+            o.solid
+                .thin_parts(REPAIR_TOLERANCE)
+                .is_ok_and(|t| t.len() >= thin.len())
+        }) {
+            continue;
+        }
+        found.push((
+            b.name.clone(),
+            thin.iter().map(|t| t.thickness).fold(0.0, f64::max),
+        ));
+    }
+    found
+}
+
 /// The sentence of a repair of the faces of a body (R3-2).
 pub fn repair_text(name: &str, faces: usize, moved: f64, volume_change: f64) -> String {
     format!(
@@ -775,6 +820,12 @@ pub enum Command {
         bodies: Vec<BodyId>,
         tolerance: f64,
         then: Option<Box<Command>>,
+    },
+    /// R3-3: `command` made on the state before the last step of Undo, instead of that step (the offer after a cut that left a thin part: the faces repaired
+    /// and the cut made again). `revision` is that of the document right after the step it replaces; anything done since then refuses it.
+    ReplaceLast {
+        revision: u64,
+        command: Box<Command>,
     },
     AddBox {
         name: String,
@@ -1281,6 +1332,11 @@ pub struct Computed {
     pub swallowed: Vec<BodyId>,
     /// One step of Undo with the step before it (D178: the bodies a cut took whole, deleted after the cut).
     pub join_undo: bool,
+    /// R3-3: the step left a thin part along faces that nearly coincide, and repairing them first takes it away: the command that does so in place of
+    /// the step ([`Command::ReplaceLast`]); the notice says it.
+    pub thin_fix: Option<Command>,
+    /// This result takes the place of the last step of Undo ([`Command::ReplaceLast`]).
+    pub replace_last: bool,
     base_revision: u64,
 }
 
@@ -2213,6 +2269,8 @@ impl Job {
             cut_from: Vec::new(),
             swallowed: Vec::new(),
             join_undo: false,
+            thin_fix: None,
+            replace_last: false,
             base_revision: self.base_revision,
         }
     }
@@ -2220,32 +2278,37 @@ impl Job {
     /// Computes the command; then the links whose sources changed are calculated again. A command that changes a body made by a link
     /// (a hand edit) is refused (see [`DocError::Derived`]) unless it is a command of the links themselves.
     fn compute(&self) -> Result<Computed, DocError> {
-        self.compute_checked().map_err(|e| self.offer_repair(e))
+        // R3-3: a command made instead of the last step, on the state before it (`Document::plan` gave that state); a step done since refuses it
+        if let Command::ReplaceLast { revision, command } = &self.command {
+            if *revision != self.base_revision {
+                return Err(KernelError::Invalid(
+                    "The step this would make again is no longer the last one (the model was changed after it), so nothing was done".into(),
+                )
+                .into());
+            }
+            let mut c = self.then_job((**command).clone()).compute()?;
+            c.replace_last = true;
+            c.thin_fix = None;
+            return Ok(c);
+        }
+        let c = self.compute_checked().map_err(|e| self.offer_repair(e))?;
+        Ok(self.check_thin(c))
     }
 
-    /// R3-2: an operation that failed in the calculation on a body with faces that nearly coincide (a wall made of pieces of two cylinders whose axes are 0.01 mm
-    /// apart) offers to repair them and to make the operation again; any other error stays as it is.
-    fn offer_repair(&self, e: DocError) -> DocError {
-        let failed = match &e {
-            DocError::Kernel(k) => match k {
-                KernelError::InvalidResult | KernelError::Native(_) => true,
-                KernelError::InvalidBecause(m) => *m != rolidium_kernel::NOTHING_LEFT,
-                KernelError::Invalid(m) => {
-                    m.contains("not a closed solid")
-                        || m.contains("not reliable")
-                        || m.contains("failed in the kernel")
-                        || m.contains("did not change the solid as expected")
-                        || m.contains("cannot be moved to the target")
-                }
-                _ => false,
-            },
-            _ => false,
-        };
-        if !failed {
-            return e;
+    /// The same base for another command.
+    fn then_job(&self, command: Command) -> Job {
+        Job {
+            command,
+            base: self.base.clone(),
+            base_revision: self.base_revision,
+            next_id: self.next_id,
         }
+    }
+
+    /// The bodies a pull, a cut or a merge works on (R3-2): the bodies of its faces, the tools and the target of a merge, and every visible body for a region of a
+    /// sketch (it goes through every visible body, D177). `None` for other commands.
+    fn worked_on(&self) -> Option<Vec<BodyId>> {
         let st = &self.base;
-        // a region of a sketch goes through every visible body (D177), wherever it was drawn
         let visible = || {
             st.bodies
                 .iter()
@@ -2273,10 +2336,114 @@ impl Job {
             Command::Combine { target, tools, .. } => {
                 std::iter::once(*target).chain(tools.iter().copied()).collect()
             }
-            _ => return e,
+            _ => return None,
         };
         ids.sort_unstable();
         ids.dedup();
+        Some(ids)
+    }
+
+    /// R3-3: after a pull, a cut, a merge, a sweep, a revolve or a loft, the bodies it changed or made are looked at for a thin part along faces that nearly coincide (a cut by a circle on
+    /// the axis of a wall whose pieces lie 0.01 mm off it leaves a sliver 0.01 mm thick, and nothing failed). The notice says so; when the bodies the step works
+    /// on have faces that nearly coincide and the step made after their repair leaves no thin part (tried here, only when a thin part was found), the result
+    /// carries the command that repairs them and makes the step again in its place.
+    fn check_thin(&self, mut c: Computed) -> Computed {
+        if !matches!(
+            self.command,
+            Command::PullFace { .. }
+                | Command::PullRegion { .. }
+                | Command::PullEach { .. }
+                | Command::PullMany { .. }
+                | Command::Combine { .. }
+                | Command::Sweep { .. }
+                | Command::Revolve { .. }
+                | Command::RevolveFace { .. }
+                | Command::Loft { .. }
+        ) {
+            return c;
+        }
+        let found = new_thin_parts(&self.base, &c.state);
+        if found.is_empty() {
+            return c;
+        }
+        // the offer is made for the steps whose bodies are known (a pull, a cut, a merge)
+        let ids = self.worked_on().unwrap_or_default();
+        let with: Vec<BodyId> = ids
+            .iter()
+            .take(64)
+            .filter_map(|id| self.base.bodies.iter().find(|b| b.id == *id))
+            .filter(|b| {
+                b.solid.face_count() <= 3000
+                    && b.solid.near_faces(REPAIR_TOLERANCE).is_ok_and(|n| !n.is_empty())
+            })
+            .map(|b| b.id)
+            .collect();
+        // the repair, and the step on the repaired bodies, as the button would make them
+        let helps = !with.is_empty()
+            && self
+                .then_job(Command::RepairFaces {
+                    bodies: with.clone(),
+                    tolerance: REPAIR_TOLERANCE,
+                    then: None,
+                })
+                .compute_checked()
+                .is_ok_and(|r| {
+                    let repaired = Arc::new(r.state);
+                    Job {
+                        command: self.command.clone(),
+                        base: repaired.clone(),
+                        base_revision: self.base_revision,
+                        next_id: self.next_id,
+                    }
+                    .compute_checked()
+                    .is_ok_and(|again| new_thin_parts(&repaired, &again.state).is_empty())
+                });
+        let names: Vec<String> = found.iter().map(|f| format!("'{}'", f.0)).collect();
+        let thick = found.iter().map(|f| f.1).fold(0.0, f64::max);
+        let text = thin_text(&names.join(", "), thick, helps);
+        c.notice = Some(match c.notice.take() {
+            Some(n) => format!("{n}; {text}"),
+            None => text,
+        });
+        if helps {
+            c.thin_fix = Some(Command::ReplaceLast {
+                // the revision of the document once this step is committed
+                revision: self.base_revision + 1,
+                command: Box::new(Command::RepairFaces {
+                    bodies: with,
+                    tolerance: REPAIR_TOLERANCE,
+                    then: Some(Box::new(self.command.clone())),
+                }),
+            });
+        }
+        c
+    }
+
+    /// R3-2: an operation that failed in the calculation on a body with faces that nearly coincide (a wall made of pieces of two cylinders whose axes are 0.01 mm
+    /// apart) offers to repair them and to make the operation again; any other error stays as it is.
+    fn offer_repair(&self, e: DocError) -> DocError {
+        let failed = match &e {
+            DocError::Kernel(k) => match k {
+                KernelError::InvalidResult | KernelError::Native(_) => true,
+                KernelError::InvalidBecause(m) => *m != rolidium_kernel::NOTHING_LEFT,
+                KernelError::Invalid(m) => {
+                    m.contains("not a closed solid")
+                        || m.contains("not reliable")
+                        || m.contains("failed in the kernel")
+                        || m.contains("did not change the solid as expected")
+                        || m.contains("cannot be moved to the target")
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !failed {
+            return e;
+        }
+        let st = &self.base;
+        let Some(ids) = self.worked_on() else {
+            return e;
+        };
         let mut found: Vec<(String, f64)> = Vec::new();
         let mut with: Vec<BodyId> = Vec::new();
         for id in ids.iter().take(64) {
@@ -2758,6 +2925,8 @@ impl Job {
                     },
                 }
             }
+            // made by `compute` on the state before the last step; reached only by a nested command
+            Command::ReplaceLast { command, .. } => self.then_on(st, (**command).clone()),
             Command::DeleteSwallowed { bodies, join_undo } => {
                 let names: Vec<String> = st
                     .bodies
@@ -6362,6 +6531,31 @@ impl Document {
     }
 
     pub fn plan(&self, command: Command) -> Job {
+        // R3-3: a command made in place of the last step is made on the state before it, and only while that step is the last one (else it is refused)
+        if let Command::ReplaceLast {
+            revision,
+            command: inner,
+        } = &command
+        {
+            let before = self.undo.last().map(|u| u.0.clone());
+            return match before.filter(|_| *revision == self.revision) {
+                Some(base) => Job {
+                    command,
+                    base,
+                    base_revision: self.revision,
+                    next_id: self.next_id,
+                },
+                None => Job {
+                    command: Command::ReplaceLast {
+                        revision: u64::MAX,
+                        command: inner.clone(),
+                    },
+                    base: self.current.clone(),
+                    base_revision: self.revision,
+                    next_id: self.next_id,
+                },
+            };
+        }
         Job {
             command,
             base: self.current.clone(),
@@ -6387,10 +6581,19 @@ impl Document {
             .chain(c.state.groups.iter().map(|g| g.id))
             .max()
             .unwrap_or(0);
-        self.undo
-            .push((std::mem::replace(&mut self.current, Arc::new(c.state)), c.label));
-        if c.join_undo {
-            self.merge_undo_steps(2);
+        if c.replace_last {
+            // R3-3: the step is made again in place of the last one: Undo goes back to the state before both
+            let Some(last) = self.undo.last_mut() else {
+                return Err(DocError::Stale);
+            };
+            last.1 = c.label;
+            self.current = Arc::new(c.state);
+        } else {
+            self.undo
+                .push((std::mem::replace(&mut self.current, Arc::new(c.state)), c.label));
+            if c.join_undo {
+                self.merge_undo_steps(2);
+            }
         }
         self.redo.clear();
         self.next_id = self.next_id.max(max_id + 1);

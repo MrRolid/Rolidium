@@ -1771,3 +1771,55 @@ the body moved down by 0.1 mm. The kernel names the faces of the thread, so noth
 
 * A successful cut that leaves a sliver along faces that nearly coincide offers nothing. It is not a failure, and telling a sliver from a thin part would need the repair and the cut tried after every cut.
 * The cuts of the model of the author through the faces of its thread fail as before (a circle of the radius of the bore, circles a little smaller than the outside, a ring round the bore).
+
+## R3-3. A thin part after a cut, the bodies of the document left as they were by a boolean operation, the analysis of cuts through threads (0.5.0-rc.3)
+
+The third step of rc.3 (D180: fixes only).
+
+**A thin part after a cut.** A cut that passes can leave a sliver along faces that nearly coincide (R3-2): on a copy of the model of the author a circle of the radius
+of its outside, through the body, left a crescent a hundredth of a millimetre thick joined to a lug. Nothing was offered, because nothing failed. Now every pull, cut,
+merge, sweep, revolve and loft checks the bodies it changed or made for thin parts:
+
+* **What a thin part is.** `Solid::thin_parts` (the kernel) takes faces of the same kind (plane, cylinder, cone, sphere) with equal parameters (radius, angle),
+  whose surfaces lie within the tolerance of each other (0.02 mm, the tolerance of Repair faces) but not on each other, with opposite normals and the body between
+  them (points of one face, inside the other face and in front of it). A slot or a gap between two faces has the body outside them and is not a thin part. Most pairs
+  end at the first test of the normals, which made the check ten times faster on the model (84 to 9 ms).
+* **When it is said.** Only a thin part the operation made is said: the parts of the body before it are subtracted. The status line says "The operation left a part
+  0.0100 mm thin in 'Body', between faces that nearly coincide". It is information, not an error: the operation was made.
+* **When the repair is offered.** When the body has faces that Repair faces would move, the repair and the operation are tried on the side, and only when they leave
+  no new thin part the line adds "with the faces repaired first it leaves none" and the button "Repair faces and repeat". The button makes the repair and the
+  operation again on the state before the operation, and the result replaces the operation in the history: one Undo takes back both, the operation and the repair
+  (`Command::ReplaceLast`, made only when the operation is still the last step; after another step it says so and changes nothing). A thin part that the repair
+  does not help (a pocket a hundredth of a millimetre from a wall, drawn so) is said without a button. In a script and in the MCP the word `repair` of a pull or a
+  merge does the same in one step; without it, the answer says what `repair` would do.
+* **What it costs.** On a generic plate with 220 faces (14 by 14 holes) one check takes 5.1 ms, a cut of the plate about 200 ms (188 ms before the copies below,
+  210 ms with them, on a machine under load). The operation checks the body before and after, 10 ms, 5 % of the cut; on the copy of the model (230 faces) 2 times
+  9.5 ms against 4 to 6 s of its cut. The trial repair and the second cut are paid only when a
+  thin part is found (2.4 s on the copy). Bodies of more than 3000 faces are not checked.
+
+**The bodies of the document left as they were.** In the analysis of item 2 the same cut gave another result on the copy of the model when other cuts had been tried
+before it. Every boolean operation of OCCT makes the tolerances of the edges and vertices of its arguments as large as the intersection needs, in the shapes
+themselves, and the bodies of the document share them with the shapes given to the kernel. A cut that failed on the model left the body of the document with a vertex
+of tolerance 2.3 mm, the next ones 18.6 mm, and the body invalid; every later cut of it failed, and a save would have kept it. On a generic tube with a thread one failed
+cut raised the largest tolerance 2.6 times. Only the merges with a fuzzy value or glue worked on copies (D174).
+
+* **The fix.** Every boolean operation on bodies (`boolean_op`, the volume of a common part, the hollowing of a shell, the slab of a section and the section) works on
+  copies, each shape copied by itself, as the merges with a fuzzy value did. The history is read through the copies, whose faces are numbered as those of the bodies.
+* **Tried and left.** The non-destructive mode of the algorithm (`SetNonDestructive`) changed the results: a spring merged with the cylinder it winds on was lost, and
+  its common part was refused as "only touch" (an MCP test). The two shapes copied together, so that what they share stays shared, made the merge of the two halves of
+  a shell of both sides invalid (a test of colours). The copies one by one give the same results as before on fresh bodies (the same volumes as dev.429 on the copy of
+  the model and on the spring).
+* **The test** (`a_cut_leaves_the_body_it_was_given_as_it_was`, not ignored) makes three failing or doubtful cuts of a generic tube with a thread and compares the
+  tolerances of every edge, the largest tolerance and the validity of the body of the document before and after; it failed without the fix.
+* **The cases of R3-2.** R3-2 found the cuts of the model by its own sketch (a circle and the ring round the bore, through and 63 mm deep) failing before and after the
+  repair. On a fresh copy of the file they pass with the volumes of the independent count, in dev.429 too (the same volumes): they failed after other cuts had
+  damaged the body in the same session.
+
+**Cuts through threads.** The analysis is `docs/design/thread-cuts.md`: generic tubes with an outside and an inside thread made by the tools of the program (metric,
+a plain triangle and the Whitworth profile of pipe threads, several sizes and pitches, also four times as long) and the copy of the model, 22 kinds of cut each,
+every result compared with an independent count of the volume. The code of the thread was not changed. The study is `crates/rolidium-doc/tests/thread_cuts.rs`
+(ignored by default).
+
+**Tests:** `thin_parts.rs` (kernel: the sliver, a thin skin against a slot, plain bodies, the cost), `thin_after_cut.rs` (document: said and offered, one Undo, refused
+after another step, clean cuts silent, the pocket without a button, a merge), `thin_part_repair.rs` (script: `repair`), `thread_cuts.rs` (the bodies left as they
+were), window test t189.

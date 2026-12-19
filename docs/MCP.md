@@ -166,7 +166,7 @@ The tools from `add_cylinder` on (colours, hiding, and the camera, caption, pace
 | `move_shapes` | Moves and turns shapes of a sketch (`shapes`: their numbers in `shape_list` of `describe`, default all): `dx`, `dy`, `angle` about `pivot` (default the middle of the shapes); with `copy` the moved copies are added and the shapes stay. A shape of several pieces moves whole; bodies already made from the sketch do not change; one step of Undo |
 | `copy_sketch` | A copy of a whole sketch: on its own plane (with `dx`, `dy`, `angle`), or with `here` on the current plane (after `sketch xz 10`, for example); the copy is the current sketch; one step of Undo |
 | `offset_body` | A body larger or smaller by the same distance all round (a new body, or `replace`) |
-| `repair_faces` | Faces of a body that nearly coincide (within `tolerance`, 0.02 mm) put on one surface; `repair` in a pull or a merge does it when the operation fails on them |
+| `repair_faces` | Faces of a body that nearly coincide (within `tolerance`, 0.02 mm) put on one surface; `repair` in a pull or a merge does it when the operation fails on them, or when it is made but leaves a part thinner than 0.02 mm between them (the operation is then made again without it, in one step) |
 | `split_body` | A body split by a plane (an axis and a place, or a point and a normal) into two bodies |
 | `section_sketch` | The section of a body with a plane as a sketch, also a row of them (`count` and `step`, or `positions`): the ribs of a wing, the frames of a fuselage |
 | `set_section` | Cut the picture of the live window with a plane (the model is not changed) |

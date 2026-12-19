@@ -102,6 +102,7 @@
 #include <functional>
 #include <map>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepClass_FaceClassifier.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
@@ -577,6 +578,21 @@ R run_cancellable(const char* name, F f) {
     return st->val;
 }
 
+
+/// A copy of a shape for a boolean operation. The operation makes the tolerances of the edges and vertices of its arguments as large as the intersection
+/// needs, in the shapes themselves, and the bodies of the document share them: a cut that failed on a body with a thread left that body with a vertex 18 mm
+/// "wide" and invalid, and every later cut of it failed (R3-3). The operations on the bodies of the document work on copies, each shape copied by itself as
+/// the merges with a fuzzy value did before (D174). Tried and left: the non-destructive mode of the algorithm changed the results (a spring merged with the
+/// cylinder it winds on was lost), and two shapes copied together, so that what they share stays shared, made the merge of the two halves of a shell of
+/// both sides invalid.
+static TopoDS_Shape copied(const TopoDS_Shape& a) {
+    BRepBuilderAPI_Copy cp(a, Standard_True, Standard_False);
+    return cp.Shape();
+}
+
+static std::pair<TopoDS_Shape, TopoDS_Shape> copied_pair(const TopoDS_Shape& a, const TopoDS_Shape& b) {
+    return {copied(a), copied(b)};
+}
 
 /// a minus b, cancellable.
 static TopoDS_Shape cut_cancellable(const TopoDS_Shape& a, const TopoDS_Shape& b, const char* what) {
@@ -1652,6 +1668,15 @@ double max_tolerance(const Shape& sh) {
     });
 }
 
+// The tolerance of every edge (in the order of the edges of the shape) and of every vertex after them: where a shape carries large tolerances (R3-3).
+rust::Vec<double> edge_tolerances(const Shape& sh) {
+    return guarded("edge_tolerances", [&] {
+        rust::Vec<double> out;
+        for (int i = 1; i <= sh.edges.Extent(); ++i) out.push_back(BRep_Tool::Tolerance(TopoDS::Edge(sh.edges.FindKey(i))));
+        return out;
+    });
+}
+
 std::shared_ptr<Shape> solid_at(const Shape& s, uint32_t index) {
     return guarded("solid_at", [&] {
         uint32_t i = 0;
@@ -1862,17 +1887,13 @@ OpResult boolean_op(const Shape& a, const Shape& b, uint32_t op, bool unify) {
         else if (op == 1) alg.reset(new BRepAlgoAPI_Cut());
         else if (op == 2) alg.reset(new BRepAlgoAPI_Common());
         else fail("unknown boolean operation");
-        // a boolean operation with a fuzzy value or with glue makes the tolerances of the edges and vertices of its arguments larger, in the shapes themselves (the bodies of the document share them): it works
-        // on copies, so that the body that stays in the document is as it was (it meshes without gaps afterwards)
-        const bool altered = t_fuzzy > 0.0 || t_glue != 0;
-        std::shared_ptr<Shape> copy_a, copy_b;
-        if (altered) {
-            BRepBuilderAPI_Copy ca(a.s, true, false), cb(b.s, true, false);
-            copy_a = std::make_shared<Shape>(ca.Shape());
-            copy_b = std::make_shared<Shape>(cb.Shape());
-        }
-        const Shape& arg_a = altered ? *copy_a : a;
-        const Shape& arg_b = altered ? *copy_b : b;
+        // A boolean operation makes the tolerances of the edges and vertices of its arguments larger, in the shapes themselves (the bodies of the document share
+        // them), with a fuzzy value or glue and also without them: it works on copies, so that the bodies that stay in the document are as they were (copied)
+        auto [ca, cb] = copied_pair(a.s, b.s);
+        auto copy_a = std::make_shared<Shape>(ca);
+        auto copy_b = std::make_shared<Shape>(cb);
+        const Shape& arg_a = *copy_a;
+        const Shape& arg_b = *copy_b;
         TopTools_ListOfShape args, tools;
         args.Append(arg_a.s);
         tools.Append(arg_b.s);
@@ -2201,12 +2222,21 @@ OpResult shell_solid(const Shape& sh, rust::Slice<const uint32_t> faces, double 
             OpResult two;
             if (from_two_shells(cavity, two)) return two;
             StageTimer st("shell: the subtraction");
-            BRepAlgoAPI_Cut cut(thickness < 0 ? sh.s : cavity, thickness < 0 ? cavity : sh.s);
+            BRepAlgoAPI_Cut cut;
+            TopTools_ListOfShape cut_args, cut_tools;
+            // a copy of the body (see copied); the history is read back to the faces of the body below
+            const TopoDS_Shape body_copy = copied(sh.s);
+            cut_args.Append(thickness < 0 ? body_copy : cavity);
+            cut_tools.Append(thickness < 0 ? cavity : body_copy);
+            cut.SetArguments(cut_args);
+            cut.SetTools(cut_tools);
             cut.SetToFillHistory(true);
             cut.Build(progress());
             check_cancelled();
             if (!cut.IsDone() || cut.HasErrors()) fail("the hollow body cannot be made");
-            return make_result(first_solid(cut.Shape()), cut.History(), &sh, nullptr);
+            // the faces of the copy are numbered as those of the body
+            const Shape copy_shape(body_copy);
+            return make_result(first_solid(cut.Shape()), cut.History(), &copy_shape, nullptr);
         }
         TopTools_ListOfShape rem;
         for (uint32_t f : faces) rem.Append(face_at(sh, f));
@@ -3449,7 +3479,9 @@ rust::Vec<double> contact_of(const Shape& a, const Shape& b, double within) {
 // shared data of the bodies; it takes no lock.
 // The volume that two shapes share, or -1 when the kernel cannot work it out (the calculation of the common part fails with every tolerance that is tried): the caller must not take a failure
 // for "they share nothing". The exact calculation first; when it fails, again with a small tolerance (surfaces of splines that lie almost on each other).
-static double common_volume(const TopoDS_Shape& sa, const TopoDS_Shape& sb) {
+static double common_volume(const TopoDS_Shape& a, const TopoDS_Shape& b) {
+    // copies: the shapes given are bodies of the document (see copied)
+    auto [sa, sb] = copied_pair(a, b);
     for (double fuzzy : {0.0, 1e-5, 1e-4, 1e-3}) {
         check_cancelled();
         BRepAlgoAPI_Common alg;
@@ -3528,7 +3560,7 @@ rust::Vec<double> section_inertia(const Shape& sh, std::array<double, 3> o, std:
         BRepPrimAPI_MakeBox mk(gp_Ax2(corner, dir, ax.XDirection()), big, big, thickness);
         BRepAlgoAPI_Common alg;
         TopTools_ListOfShape args, tools;
-        args.Append(sh.s);
+        args.Append(copied(sh.s));
         tools.Append(mk.Shape());
         alg.SetArguments(args);
         alg.SetTools(tools);
@@ -3612,7 +3644,7 @@ rust::Vec<double> section_plane(const Shape& sh, std::array<double, 3> o, std::a
     return guarded("section", [&] {
         check_cancelled();
         gp_Pln pl(gp_Pnt(o[0], o[1], o[2]), gp_Dir(n[0], n[1], n[2]));
-        BRepAlgoAPI_Section sec(sh.s, pl, false);
+        BRepAlgoAPI_Section sec(copied(sh.s), pl, false);
         sec.Build(progress());
         check_cancelled();
         if (!sec.IsDone() || sec.HasErrors()) fail("section failed");
@@ -4288,6 +4320,106 @@ rust::Vec<double> near_faces(const Shape& sh, double tol) {
             out.push_back((double)i);
             out.push_back((double)g.group[i]);
             out.push_back(g.target[i].kind < 0 ? 0.0 : g.moved[i]);
+        }
+        return out;
+    });
+}
+
+namespace {
+
+// the outward normal of a face on an analytic surface at a point of the surface (zero where the surface has none, at the apex of a cone or a pole)
+gp_Vec near_normal(const NearSurf& n, const TopoDS_Face& f, const gp_Pnt& p) {
+    double u, v;
+    near_uv(n, p, u, v);
+    gp_Pnt q;
+    gp_Vec du, dv;
+    switch (n.kind) {
+        case 0: ElSLib::D1(u, v, gp_Pln(n.pos), q, du, dv); break;
+        case 1: ElSLib::D1(u, v, gp_Cylinder(n.pos, n.r), q, du, dv); break;
+        case 2: ElSLib::D1(u, v, gp_Cone(n.pos, n.ang, n.r), q, du, dv); break;
+        default: ElSLib::D1(u, v, gp_Sphere(n.pos, n.r), q, du, dv); break;
+    }
+    gp_Vec nv = du.Crossed(dv);
+    if (nv.Magnitude() < 1e-12) return gp_Vec(0, 0, 0);
+    nv.Normalize();
+    if (f.Orientation() == TopAbs_REVERSED) nv.Reverse();
+    return nv;
+}
+
+// Whether points of face `fj` lie over face `fi` with the material between them: a point of `fj` that falls inside `fi` (not only on its edge) lies on the
+// side of `fi` the material is on, and `fj` faces away from `fi`. Most such points must say so.
+bool thin_over(const TopoDS_Face& fi, const NearSurf& si, const TopoDS_Face& fj, const NearSurf& sj, const std::vector<gp_Pnt>& pj, double tol) {
+    int yes = 0, no = 0;
+    for (const gp_Pnt& p : pj) {
+        BRepClass_FaceClassifier cls;
+        cls.Perform(fi, p, tol);
+        if (cls.State() != TopAbs_IN) continue;
+        double u, v;
+        near_uv(si, p, u, v);
+        const gp_Pnt q = near_value(si, u, v);
+        const gp_Vec d(q, p);
+        if (d.Magnitude() <= 1e-7) continue;
+        const gp_Vec ni = near_normal(si, fi, q), nj = near_normal(sj, fj, p);
+        if (ni.Magnitude() < 0.5 || nj.Magnitude() < 0.5) continue;
+        if (d.Dot(ni) < 0.0 && nj.Dot(ni) < 0.0) ++yes; else ++no;
+    }
+    return yes > 0 && yes >= no;
+}
+
+}  // namespace
+
+// R3-3: thin parts along faces that nearly coincide (the sliver a cut leaves between its wall and a wall of the body a hundredth of a millimetre off): pairs of
+// faces of the same kind (plane, cylinder, cone, sphere) whose surfaces are more than 1e-7 and at most `tol` apart over both faces, that lie over each other
+// and bound the material from both sides. Triples (face, face, the largest distance of the two surfaces over them). Faces on two sides of a narrow gap and
+// pieces of one wall (the material on the same side) are not thin parts.
+rust::Vec<double> thin_parts(const Shape& sh, double tol) {
+    return guarded("thin_parts", [&] {
+        const int n = sh.faces.Extent();
+        std::vector<NearSurf> surf(n);
+        std::vector<std::vector<gp_Pnt>> pts(n);
+        for (int i = 0; i < n; ++i) {
+            const TopoDS_Face& f = TopoDS::Face(sh.faces.FindKey(i + 1));
+            if (!near_surf_of(f, surf[i])) continue;
+            pts[i] = near_samples(f);
+        }
+        auto off = [&](int i, int j) {
+            double m = 0.0;
+            for (const gp_Pnt& p : pts[j]) {
+                m = std::max(m, near_dist(surf[i], p));
+                if (m > tol) break;
+            }
+            return m;
+        };
+        auto same_params = [&](const NearSurf& a, const NearSurf& b) {
+            const double par = gp_Vec(a.pos.Direction()).Crossed(gp_Vec(b.pos.Direction())).Magnitude();
+            if (a.kind == 0) return par < 1e-3;
+            if (a.kind == 1) return par < 1e-3 && std::fabs(a.r - b.r) <= tol;
+            if (a.kind == 2) {
+                const double sa = a.pos.Direction().Dot(b.pos.Direction()) < 0 ? -1.0 : 1.0;
+                return par < 1e-3 && std::fabs(a.ang - sa * b.ang) < 1e-3;
+            }
+            return std::fabs(a.r - b.r) <= tol && a.pos.Location().Distance(b.pos.Location()) <= tol;
+        };
+        rust::Vec<double> out;
+        for (int i = 0; i < n; ++i) {
+            if (surf[i].kind < 0) continue;
+            check_cancelled();
+            for (int j = i + 1; j < n; ++j) {
+                if (surf[j].kind != surf[i].kind || !same_params(surf[i], surf[j])) continue;
+                const double a = off(i, j);
+                if (a > tol) continue;
+                const double b = off(j, i);
+                if (b > tol || std::max(a, b) <= 1e-7) continue;
+                const TopoDS_Face& fi = TopoDS::Face(sh.faces.FindKey(i + 1));
+                const TopoDS_Face& fj = TopoDS::Face(sh.faces.FindKey(j + 1));
+                // pieces of one wall have the material on the same side: their normals at the middle of one agree (no classification needed)
+                const gp_Pnt mj = pts[j].back();
+                if (near_normal(surf[i], fi, mj).Dot(near_normal(surf[j], fj, mj)) > 0.5) continue;
+                if (!thin_over(fi, surf[i], fj, surf[j], pts[j], tol) && !thin_over(fj, surf[j], fi, surf[i], pts[i], tol)) continue;
+                out.push_back((double)i);
+                out.push_back((double)j);
+                out.push_back(std::max(a, b));
+            }
         }
         return out;
     });

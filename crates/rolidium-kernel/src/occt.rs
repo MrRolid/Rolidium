@@ -158,6 +158,8 @@ pub mod ffi {
         fn point_in_solid(shape: &Shape, p: [f64; 3]) -> Result<bool>;
         fn point_outside(shape: &Shape, p: [f64; 3]) -> Result<bool>;
         fn max_tolerance(shape: &Shape) -> Result<f64>;
+        /// R3-3: the tolerance of every edge, in the order of the edges.
+        fn edge_tolerances(shape: &Shape) -> Result<Vec<f64>>;
         fn limit_tolerance(shape: &Shape, limit: f64) -> Result<SharedPtr<Shape>>;
         fn solid_at(shape: &Shape, index: u32) -> Result<SharedPtr<Shape>>;
         fn face_count(shape: &Shape) -> u32;
@@ -183,6 +185,8 @@ pub mod ffi {
         fn near_faces(shape: &Shape, tol: f64) -> Result<Vec<f64>>;
         /// R3-2: every group of faces that nearly coincide put on one surface.
         fn unify_near_faces(shape: &Shape, tol: f64) -> Result<OpResult>;
+        /// R3-3: thin parts along faces that nearly coincide: triples (face, face, the largest distance of their surfaces).
+        fn thin_parts(shape: &Shape, tol: f64) -> Result<Vec<f64>>;
         fn fillet_edges(shape: &Shape, edges: &[u32], radius: f64) -> Result<OpResult>;
         fn defeature_faces(shape: &Shape, faces: &[u32]) -> Result<OpResult>;
         fn shell_solid(shape: &Shape, faces: &[u32], thickness: f64, arcs: bool) -> Result<OpResult>;

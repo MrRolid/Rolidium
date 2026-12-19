@@ -16,7 +16,10 @@ features is visible. 0.2.0 is the first public release.
 - **Cuts from the plane of a face:** a cut that fails as an invalid or inside-out body is calculated again by the checked ways of a merge, and a cut whose result lost more than its tool holds is refused instead of applied (a body lost most of its volume to such a result) (R3-2).
 - **Repair faces** (the menu of a body, `repair_faces` of the MCP): faces of the same kind that nearly coincide (within 0.02 mm, adjustable) are put on one surface; a pull, a cut or a merge that fails on them and would pass after the repair offers it in the status line (R3-2).
 - **Delete also ...** after a cut deletes every body that lay wholly inside it, in the step of the cut (tests of three bodies, R3-2).
-- **Known:** the helix matrix passes fewer cases than in rc.1; the cause is written in the roadmap (the check of a freeform volume by its triangles, D162).
+- **A refused cut no longer damages the body:** a boolean operation made the tolerances of the edges and vertices of the bodies it was given larger in place, so a cut that failed could leave the body invalid (on a model with a thread a vertex 18 mm "wide"), every later cut of it failed, and a save kept it. The operations work on copies (R3-3).
+- **A thin part after a cut:** a pull, cut or merge that leaves a part thinner than 0.02 mm between faces that nearly coincide says so in the status line, and offers "Repair faces and repeat" when that removes it (one Undo takes back both; `repair` in a script and the MCP) (R3-3).
+- **Cuts through threads:** an analysis of the cuts a person makes through threads made by the program, with the cause of the failures and two proposals of a fix, in docs/design/thread-cuts.md (R3-3).
+- **Known:** the helix matrix passes fewer cases than in rc.1; the cause is written in the roadmap (the check of a freeform volume by its triangles, D162). A cut whose tool lies exactly on the radius of a crest or a root of a thread fails or leaves bodies of no volume; 0.001 mm off the face it passes (docs/design/thread-cuts.md).
 
 ## [0.5.0-rc.1] - release candidate (2026-12-07)
 

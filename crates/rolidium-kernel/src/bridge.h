@@ -87,6 +87,8 @@ OpResult boolean_op(const Shape& a, const Shape& b, uint32_t op, bool unify);
 OpResult unify_same_domain(const Shape& shape);
 rust::Vec<double> near_faces(const Shape& shape, double tol);
 OpResult unify_near_faces(const Shape& shape, double tol);
+rust::Vec<double> thin_parts(const Shape& shape, double tol);
+rust::Vec<double> edge_tolerances(const Shape& shape);
 OpResult fillet_edges(const Shape& shape, rust::Slice<const uint32_t> edges, double radius);
 OpResult defeature_faces(const Shape& shape, rust::Slice<const uint32_t> faces);
 OpResult shell_solid(const Shape& shape, rust::Slice<const uint32_t> faces, double thickness, bool arcs);
