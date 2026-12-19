@@ -160,6 +160,19 @@ impl Runner {
             ))
         };
         match w[0] {
+            "repair-faces" => {
+                let tolerance = one("tolerance")?.unwrap_or(rolidium_doc::REPAIR_TOLERANCE);
+                let bodies = self.scope_bodies()?;
+                let c = self
+                    .doc
+                    .apply(Command::RepairFaces {
+                        bodies,
+                        tolerance,
+                        then: None,
+                    })
+                    .map_err(|e| e.to_string())?;
+                self.say(format!("repair-faces: {}", c.notice.unwrap_or_default()));
+            }
             "offset-body" => {
                 let d = one("distance")?.ok_or(
                     "'distance' is missing (mm; positive makes the body larger all round, negative smaller)",

@@ -2471,3 +2471,15 @@ New body name: mirror => Spiegelung
 {} mm, finer at {} places: {} elements, {} MPa => {} mm, an {} Stellen feiner: {} Elemente, {} MPa
 {}. {} mm, {} elements, {} MPa, {} s => {}. {} mm, {} Elemente, {} MPa, {} s
 {}. {} mm, finer at {} places, {} elements, {} MPa, {} s => {}. {} mm, an {} Stellen feiner, {} Elemente, {} MPa, {} s
+
+# ---- R3-2: the repair of faces that nearly coincide ----
+Repair faces => Flächen reparieren
+Faces of the same kind (planes, cylinders, cones, spheres) that are at most the tolerance apart are put on one surface: operations over them then work. The volume changes only by what the move takes => Flächen derselben Art (Ebenen, Zylinder, Kegel, Kugeln), die höchstens um die Toleranz auseinander liegen, werden auf eine Fläche gelegt: Operationen über sie gelingen dann. Das Volumen ändert sich nur um das, was die Verschiebung ausmacht
+The tolerance: how far apart faces may be to be put on one surface => Die Toleranz: wie weit Flächen auseinander liegen dürfen, um auf eine gelegt zu werden
+Faces of {} nearly coincide (up to {} mm off each other), which made the operation fail: 'Repair faces' puts them on one surface and makes the operation again => Flächen von {} decken sich fast (bis {} mm auseinander), daran ist die Operation gescheitert: 'Flächen reparieren' legt sie auf eine Fläche und führt die Operation erneut aus
+Nothing to repair: no faces of {} nearly coincide (within {} mm) => Nichts zu reparieren: keine Flächen von {} decken sich fast (innerhalb {} mm)
+The faces of '{}' were repaired: {} put on the surface they nearly lay on (moved by at most {} mm), the volume changed by {} mm3 => Die Flächen von '{}' wurden repariert: {} auf die Fläche gelegt, auf der sie fast lagen (um höchstens {} mm verschoben), das Volumen änderte sich um {} mm3
+the faces could not be put on one surface => die Flächen ließen sich nicht auf eine Fläche legen
+the repair of the faces changed the volume by {} mm3, more than the moved faces allow ({} mm3), so it was not applied => die Reparatur der Flächen änderte das Volumen um {} mm3, mehr als die verschobenen Flächen erlauben ({} mm3), daher wurde sie nicht ausgeführt
+the tolerance must be a positive number => die Toleranz muss eine positive Zahl sein
+{}; the operation still failed: {} => {}; die Operation scheiterte trotzdem: {}

@@ -4,7 +4,7 @@
 
 use crate::{
     finish, nat as native, BooleanOp, DVec3, EdgeId, EdgeKind, FaceId, FaceKind, History, KernelError,
-    OpResult, Result, Solid,
+    NearFace, OpResult, Repaired, Result, Solid,
 };
 
 /// What `Solid::from_surfaces` needs: shared points, the analytic surfaces, the edges (lines, circles, ellipses between points) and the faces (a surface and
@@ -1550,6 +1550,60 @@ impl Solid {
     /// Merges neighbouring faces that lie on the same surface.
     pub fn unify(&self) -> Result<OpResult> {
         finish(native::unify_same_domain(self.raw())?)
+    }
+
+    /// The faces of this solid that nearly coincide with other faces of it (R3-2): faces of the same kind (plane, cylinder, cone, sphere) whose surfaces are
+    /// more than 1e-7 and at most `tol` mm apart over the whole face (a wall made of pieces of two cylinders whose axes are 0.01 mm apart). Only the faces that
+    /// [`Solid::repair_near_faces`] would move are listed, with how far they move.
+    pub fn near_faces(&self, tol: f64) -> Result<Vec<NearFace>> {
+        let v = native::near_faces(self.raw(), tol)?;
+        Ok(v.as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|c| c[2] > 1e-7)
+            .map(|c| NearFace {
+                face: FaceId(c[0] as u32),
+                group: c[1] as u32,
+                moved: c[2],
+            })
+            .collect())
+    }
+
+    /// Puts every group of faces that nearly coincide (see [`Solid::near_faces`]) on one surface (R3-2): that whose axis or centre the most face area of the
+    /// body shares, so a wall 0.01 mm off goes onto the axis of the others. The faces keep their edges; the result is checked (valid, closed) and its volume may
+    /// differ from this one only by 1.5 times the area of the moved faces times how far they moved. `None` when there is nothing to repair.
+    pub fn repair_near_faces(&self, tol: f64) -> Result<Option<Repaired>> {
+        if !(tol.is_finite() && tol > 0.0) {
+            return Err(KernelError::Invalid(
+                "the tolerance must be a positive number".into(),
+            ));
+        }
+        let near = self.near_faces(tol)?;
+        if near.is_empty() {
+            return Ok(None);
+        }
+        let r = finish(native::unify_near_faces(self.raw(), tol)?)?;
+        let before = self.volume()?;
+        let after = r.solid.volume()?;
+        let allowed: f64 = near
+            .iter()
+            .map(|n| self.face_info(n.face).map(|i| i.area * n.moved).unwrap_or(0.0))
+            .sum::<f64>()
+            * 1.5
+            + 1e-9 * before.abs().max(1.0);
+        if after.is_nan() || after <= 0.0 || (after - before).abs() > allowed {
+            return Err(KernelError::Invalid(format!(
+                "the repair of the faces changed the volume by {:.4} mm3, more than the moved faces allow ({:.4} mm3), so it was not applied",
+                after - before,
+                allowed
+            )));
+        }
+        Ok(Some(Repaired {
+            faces: near.len(),
+            moved: near.iter().map(|n| n.moved).fold(0.0, f64::max),
+            volume_change: after - before,
+            result: r,
+        }))
     }
 
     /// Moves a planar face along its outward normal by `distance` (negative removes material).

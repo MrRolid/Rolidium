@@ -3842,3 +3842,497 @@ rust::Vec<uint64_t> shared_keys(const Shape& sh) {
 }
 
 }  // namespace rol
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+// Faces of one body that nearly coincide (R3-2): faces of the same kind (plane, cylinder, cone, sphere) whose surfaces are less than a tolerance apart
+// over the whole face (a wall made of pieces of two cylinders whose axes are 0.01 mm apart, left by earlier operations). Every face of such a group is put
+// on one surface, that of the faces with the largest area; the parameters of a face stay, so its curves on the surface stay as well: the curves of its edges
+// and its corners are moved with it, the curves of those edges on the faces that do not move are projected anew, and the tolerances follow.
+#include <BRepTools_Modification.hxx>
+#include <BRepTools_Modifier.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <BRepLib.hxx>
+#include <GeomProjLib.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
+#include <GeomAPI_PointsToBSpline.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <ShapeAnalysis_Surface.hxx>
+#include <ElSLib.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Cone.hxx>
+#include <gp_Sphere.hxx>
+#include <gp_Pln.hxx>
+
+namespace rol {
+namespace {
+
+struct NearSurf {
+    int kind = -1;  // 0 plane, 1 cylinder, 2 cone, 3 sphere
+    gp_Ax3 pos;
+    double r = 0.0;
+    double ang = 0.0;
+};
+
+bool near_surf_of(const TopoDS_Face& f, NearSurf& out) {
+    Handle(Geom_Surface) s = BRep_Tool::Surface(f);
+    if (s.IsNull()) return false;
+    while (true) {
+        Handle(Geom_RectangularTrimmedSurface) t = Handle(Geom_RectangularTrimmedSurface)::DownCast(s);
+        if (t.IsNull()) break;
+        s = t->BasisSurface();
+    }
+    if (Handle(Geom_Plane) p = Handle(Geom_Plane)::DownCast(s); !p.IsNull()) {
+        out.kind = 0;
+        out.pos = p->Position();
+    } else if (Handle(Geom_CylindricalSurface) c = Handle(Geom_CylindricalSurface)::DownCast(s); !c.IsNull()) {
+        out.kind = 1;
+        out.pos = c->Position();
+        out.r = c->Radius();
+    } else if (Handle(Geom_ConicalSurface) c = Handle(Geom_ConicalSurface)::DownCast(s); !c.IsNull()) {
+        out.kind = 2;
+        out.pos = c->Position();
+        out.r = c->RefRadius();
+        out.ang = c->SemiAngle();
+    } else if (Handle(Geom_SphericalSurface) c = Handle(Geom_SphericalSurface)::DownCast(s); !c.IsNull()) {
+        out.kind = 3;
+        out.pos = c->Position();
+        out.r = c->Radius();
+    } else {
+        return false;
+    }
+    return true;
+}
+
+Handle(Geom_Surface) near_geom(const NearSurf& n) {
+    switch (n.kind) {
+        case 0: return new Geom_Plane(n.pos);
+        case 1: return new Geom_CylindricalSurface(n.pos, n.r);
+        case 2: return new Geom_ConicalSurface(n.pos, n.ang, n.r);
+        default: return new Geom_SphericalSurface(n.pos, n.r);
+    }
+}
+
+// (u, v) of a point on an analytic surface and the point at (u, v)
+void near_uv(const NearSurf& n, const gp_Pnt& p, double& u, double& v) {
+    switch (n.kind) {
+        case 0: ElSLib::Parameters(gp_Pln(n.pos), p, u, v); break;
+        case 1: ElSLib::Parameters(gp_Cylinder(n.pos, n.r), p, u, v); break;
+        case 2: ElSLib::Parameters(gp_Cone(n.pos, n.ang, n.r), p, u, v); break;
+        default: ElSLib::Parameters(gp_Sphere(n.pos, n.r), p, u, v); break;
+    }
+}
+gp_Pnt near_value(const NearSurf& n, double u, double v) {
+    switch (n.kind) {
+        case 0: return ElSLib::Value(u, v, gp_Pln(n.pos));
+        case 1: return ElSLib::Value(u, v, gp_Cylinder(n.pos, n.r));
+        case 2: return ElSLib::Value(u, v, gp_Cone(n.pos, n.ang, n.r));
+        default: return ElSLib::Value(u, v, gp_Sphere(n.pos, n.r));
+    }
+}
+
+// the distance of a point from an analytic surface
+double near_dist(const NearSurf& n, const gp_Pnt& p) {
+    double u, v;
+    near_uv(n, p, u, v);
+    return p.Distance(near_value(n, u, v));
+}
+
+// the surface `own` moved onto `to` (same kind, nearly the same): its frame and the sense of its normal stay, so a point at (u, v) moves by the
+// small difference of the two surfaces and the curves of the face on its surface stay valid
+NearSurf near_moved(const NearSurf& own, const NearSurf& to) {
+    NearSurf out = own;
+    const gp_Dir d0 = own.pos.Direction(), dt = to.pos.Direction();
+    const double s = d0.Dot(dt) < 0 ? -1.0 : 1.0;
+    gp_Dir dir = s > 0 ? dt : dt.Reversed();
+    gp_Pnt loc = own.pos.Location();
+    if (own.kind == 0) {
+        // onto the plane `to`
+        gp_Vec off(to.pos.Location(), loc);
+        loc = loc.Translated(gp_Vec(dt) * -off.Dot(gp_Vec(dt)));
+    } else if (own.kind == 1 || own.kind == 2) {
+        // onto the axis of `to`
+        gp_Vec off(to.pos.Location(), loc);
+        loc = to.pos.Location().Translated(gp_Vec(dt) * off.Dot(gp_Vec(dt)));
+    } else {
+        loc = to.pos.Location();
+    }
+    gp_Vec x(own.pos.XDirection());
+    x -= gp_Vec(dir) * x.Dot(gp_Vec(dir));
+    if (x.Magnitude() < 1e-9) x = gp_Vec(to.pos.XDirection());
+    gp_Ax3 ax(loc, dir, gp_Dir(x));
+    if (!own.pos.Direct()) ax.YReverse();
+    out.pos = ax;
+    if (own.kind == 1 || own.kind == 3) out.r = to.r;
+    if (own.kind == 2) {
+        out.ang = s * to.ang;
+        out.r = to.r + std::tan(to.ang) * gp_Vec(to.pos.Location(), loc).Dot(gp_Vec(dt));
+    }
+    return out;
+}
+
+// points of a face to compare its surface with another: the corners and points along every edge
+std::vector<gp_Pnt> near_samples(const TopoDS_Face& f) {
+    std::vector<gp_Pnt> pts;
+    for (TopExp_Explorer ex(f, TopAbs_EDGE); ex.More(); ex.Next()) {
+        const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+        if (BRep_Tool::Degenerated(e)) continue;
+        BRepAdaptor_Curve c(e);
+        const double a = c.FirstParameter(), b = c.LastParameter();
+        for (int k = 0; k <= 8; ++k) pts.push_back(c.Value(a + (b - a) * k / 8.0));
+    }
+    // and the middle of the face
+    BRepAdaptor_Surface s(f);
+    pts.push_back(s.Value((s.FirstUParameter() + s.LastUParameter()) / 2, (s.FirstVParameter() + s.LastVParameter()) / 2));
+    return pts;
+}
+
+struct NearFaceGroups {
+    // per face (index from 0): the surface it is moved onto (kind -1: stays) and the largest distance any of its points moves
+    std::vector<NearSurf> target;
+    std::vector<double> moved;
+    std::vector<int> group;
+};
+
+NearFaceGroups near_face_groups(const Shape& sh, double tol) {
+    const int n = sh.faces.Extent();
+    NearFaceGroups out;
+    out.target.assign(n, NearSurf());
+    out.moved.assign(n, 0.0);
+    out.group.assign(n, -1);
+    std::vector<NearSurf> surf(n);
+    std::vector<double> area(n, 0.0);
+    std::vector<std::vector<gp_Pnt>> pts(n);
+    for (int i = 0; i < n; ++i) {
+        const TopoDS_Face& f = TopoDS::Face(sh.faces.FindKey(i + 1));
+        if (!near_surf_of(f, surf[i])) continue;
+        GProp_GProps g;
+        BRepGProp::SurfaceProperties(f, g);
+        area[i] = g.Mass();
+        // the points on the surface itself (an edge may lie off it by its tolerance)
+        pts[i] = near_samples(f);
+        for (gp_Pnt& p : pts[i]) {
+            double u, v;
+            near_uv(surf[i], p, u, v);
+            p = near_value(surf[i], u, v);
+        }
+    }
+    // the largest distance of the points of face j from the surface of face i
+    auto off = [&](int i, int j) {
+        double m = 0.0;
+        for (const gp_Pnt& p : pts[j]) {
+            m = std::max(m, near_dist(surf[i], p));
+            if (m > tol) break;
+        }
+        return m;
+    };
+    auto same_params = [&](const NearSurf& a, const NearSurf& b) {
+        const double par = gp_Vec(a.pos.Direction()).Crossed(gp_Vec(b.pos.Direction())).Magnitude();
+        if (a.kind == 0) return par < 1e-3;
+        if (a.kind == 1) return par < 1e-3 && std::fabs(a.r - b.r) <= tol;
+        if (a.kind == 2) {
+            const double sa = a.pos.Direction().Dot(b.pos.Direction()) < 0 ? -1.0 : 1.0;
+            return par < 1e-3 && std::fabs(a.ang - sa * b.ang) < 1e-3;
+        }
+        return std::fabs(a.r - b.r) <= tol && a.pos.Location().Distance(b.pos.Location()) <= tol;
+    };
+    // faces whose surfaces are within the tolerance of each other (both ways), grouped; a surface equal to within 1e-7 is the same surface
+    std::vector<int> parent(n);
+    for (int i = 0; i < n; ++i) parent[i] = i;
+    std::function<int(int)> root = [&](int i) { return parent[i] == i ? i : parent[i] = root(parent[i]); };
+    std::vector<int> same(n);
+    for (int i = 0; i < n; ++i) same[i] = i;
+    for (int i = 0; i < n; ++i) {
+        if (surf[i].kind < 0) continue;
+        check_cancelled();
+        for (int j = i + 1; j < n; ++j) {
+            if (surf[j].kind != surf[i].kind || !same_params(surf[i], surf[j])) continue;
+            const double a = off(i, j);
+            if (a > tol) continue;
+            const double b = off(j, i);
+            if (b > tol) continue;
+            parent[root(j)] = root(i);
+            if (std::max(a, b) <= 1e-7) {
+                int si = same[i], sj = same[j];
+                while (same[si] != si) si = same[si];
+                while (same[sj] != sj) sj = same[sj];
+                same[sj] = si;
+            }
+        }
+    }
+    auto top = [&](int i) {
+        while (same[i] != i) i = same[i];
+        return i;
+    };
+    // in every group one surface stays: the one whose axis (a cylinder, a cone) or centre (a sphere) the most faces of the body share, by their area (a
+    // wall whose pieces lie on two axes goes onto the axis of the bore and of the other round faces), else the one of the largest area
+    auto axis_of = [&](const NearSurf& a, const NearSurf& b) {
+        if (a.kind == 0 || b.kind == 0) return false;
+        if (a.kind == 3 || b.kind == 3) return a.kind == 3 && b.kind == 3 && a.pos.Location().Distance(b.pos.Location()) <= 1e-7;
+        const gp_Vec da(a.pos.Direction()), db(b.pos.Direction());
+        if (da.Crossed(db).Magnitude() > 1e-9) return false;
+        const gp_Vec off(a.pos.Location(), b.pos.Location());
+        return (off - da * off.Dot(da)).Magnitude() <= 1e-7;
+    };
+    std::map<int, std::map<int, double>> groups;
+    for (int i = 0; i < n; ++i) {
+        if (surf[i].kind < 0) continue;
+        double& w = groups[root(i)][top(i)];
+        w += area[i];
+    }
+    for (auto& [g, subs] : groups) {
+        if (subs.size() < 2) continue;
+        for (auto& [sub, w] : subs) {
+            for (int j = 0; j < n; ++j)
+                if (surf[j].kind >= 0 && root(j) != g && axis_of(surf[sub], surf[j])) w += area[j];
+        }
+    }
+    int gid = 0;
+    for (auto& [g, subs] : groups) {
+        if (subs.size() < 2) continue;
+        int best = -1;
+        double ba = -1.0;
+        for (auto& [s, a] : subs)
+            if (a > ba) ba = a, best = s;
+        for (int i = 0; i < n; ++i) {
+            if (surf[i].kind < 0 || root(i) != g) continue;
+            out.group[i] = gid;
+            if (top(i) == best) continue;
+            out.target[i] = near_moved(surf[i], surf[best]);
+            double m = 0.0;
+            for (const gp_Pnt& p : pts[i]) {
+                double u, v;
+                near_uv(surf[i], p, u, v);
+                m = std::max(m, near_value(surf[i], u, v).Distance(near_value(out.target[i], u, v)));
+            }
+            out.moved[i] = m;
+        }
+        ++gid;
+    }
+    return out;
+}
+
+class NearFacesModification : public BRepTools_Modification {
+public:
+    NearFacesModification(const Shape& sh, const NearFaceGroups& g) : sh_(sh), g_(g) {
+        TopExp::MapShapesAndAncestors(sh.s, TopAbs_EDGE, TopAbs_FACE, edge_faces_);
+        TopExp::MapShapesAndAncestors(sh.s, TopAbs_VERTEX, TopAbs_FACE, vertex_faces_);
+    }
+
+    bool NewSurface(const TopoDS_Face& F, Handle(Geom_Surface)& S, TopLoc_Location& L, double& Tol, bool& RevWires, bool& RevFace) override {
+        const int i = moved_index(F);
+        if (i < 0) return false;
+        S = near_geom(g_.target[i]);
+        L = TopLoc_Location();
+        Tol = BRep_Tool::Tolerance(F);
+        RevWires = false;
+        RevFace = false;
+        return true;
+    }
+
+    bool NewCurve(const TopoDS_Edge& E, Handle(Geom_Curve)& C, TopLoc_Location& L, double& Tol) override {
+        Handle(Geom_Curve) c = new_curve(E);
+        if (c.IsNull()) return false;
+        C = c;
+        L = TopLoc_Location();
+        Tol = BRep_Tool::Tolerance(E);
+        return true;
+    }
+
+    bool NewPoint(const TopoDS_Vertex& V, gp_Pnt& P, double& Tol) override {
+        std::vector<int> m = moved_faces(vertex_faces_, V);
+        if (m.empty()) return false;
+        P = map_point(m, BRep_Tool::Pnt(V));
+        Tol = BRep_Tool::Tolerance(V);
+        return true;
+    }
+
+    bool NewCurve2d(const TopoDS_Edge& E, const TopoDS_Face& F, const TopoDS_Edge&, const TopoDS_Face&, Handle(Geom2d_Curve)& C, double& Tol) override {
+        double a, b;
+        Handle(Geom2d_Curve) old = BRep_Tool::CurveOnSurface(E, F, a, b);
+        if (moved_index(F) >= 0) {
+            // the parameters of a moved face stay: its curve on the new surface is the old one (given anew, because the new surface is another object)
+            if (old.IsNull()) return false;
+            C = Handle(Geom2d_Curve)::DownCast(old->Copy());
+            Tol = BRep_Tool::Tolerance(E);
+            return true;
+        }
+        Handle(Geom_Curve) c3 = new_curve(E);
+        if (c3.IsNull()) return false;
+        TopLoc_Location fl;
+        Handle(Geom_Surface) s = BRep_Tool::Surface(F, fl);
+        NearSurf kind;
+        if (!old.IsNull() && !(near_surf_of(F, kind) && kind.kind == 0)) {
+            // on a face that is not flat the old curve stays (the edge moved less than the tolerance; its tolerance grows to cover it)
+            C = Handle(Geom2d_Curve)::DownCast(old->Copy());
+            Tol = BRep_Tool::Tolerance(E);
+            return true;
+        }
+        Handle(Geom_Curve) local = Handle(Geom_Curve)::DownCast(c3->Transformed(fl.Transformation().Inverted()));
+        double t = std::max(BRep_Tool::Tolerance(E), 1e-7);
+        Handle(Geom2d_Curve) p = GeomProjLib::Curve2d(local, a, b, s, t);
+        if (p.IsNull()) return false;
+        // a periodic surface: the new curve in the same period as the old one
+        if (!old.IsNull()) {
+            const double mid = (a + b) / 2;
+            gp_Pnt2d po = old->Value(mid), pn = p->Value(mid);
+            gp_Vec2d shift(0, 0);
+            if (s->IsUPeriodic()) shift.SetX(std::round((po.X() - pn.X()) / s->UPeriod()) * s->UPeriod());
+            if (s->IsVPeriodic()) shift.SetY(std::round((po.Y() - pn.Y()) / s->VPeriod()) * s->VPeriod());
+            if (shift.Magnitude() > 0) p->Translate(shift);
+        }
+        C = p;
+        Tol = std::max(t, BRep_Tool::Tolerance(E));
+        return true;
+    }
+
+    bool NewParameter(const TopoDS_Vertex& V, const TopoDS_Edge& E, double& P, double& Tol) override {
+        if (!new_curve(E).IsNull()) return false;  // the curve moved with its corners, the parameters stay
+        std::vector<int> m = moved_faces(vertex_faces_, V);
+        if (m.empty()) return false;
+        double a, b;
+        Handle(Geom_Curve) c = BRep_Tool::Curve(E, a, b);
+        if (c.IsNull()) return false;
+        const gp_Pnt np = map_point(m, BRep_Tool::Pnt(V));
+        GeomAPI_ProjectPointOnCurve pr(np, c);
+        if (pr.NbPoints() == 0) return false;
+        P = pr.LowerDistanceParameter();
+        // on a closed curve the parameter in the same period as before (a corner at the start of a circle stays at its start)
+        if (c->IsPeriodic()) {
+            const double old = BRep_Tool::Parameter(V, E), per = c->Period();
+            P += std::round((old - P) / per) * per;
+        }
+        Tol = std::max(BRep_Tool::Tolerance(V), pr.LowerDistance());
+        return true;
+    }
+
+    GeomAbs_Shape Continuity(const TopoDS_Edge& E, const TopoDS_Face& F1, const TopoDS_Face& F2, const TopoDS_Edge&, const TopoDS_Face&, const TopoDS_Face&) override {
+        return BRep_Tool::Continuity(E, F1, F2);
+    }
+
+private:
+    int moved_index(const TopoDS_Shape& f) const {
+        const int i = sh_.faces.FindIndex(f) - 1;
+        if (i < 0 || g_.target[i].kind < 0) return -1;
+        return i;
+    }
+    std::vector<int> moved_faces(const TopTools_IndexedDataMapOfShapeListOfShape& m, const TopoDS_Shape& s) const {
+        std::vector<int> out;
+        const int k = m.FindIndex(s);
+        if (k == 0) return out;
+        for (const TopoDS_Shape& f : m.FindFromIndex(k)) {
+            const int i = moved_index(f);
+            if (i >= 0 && std::find(out.begin(), out.end(), i) == out.end()) out.push_back(i);
+        }
+        return out;
+    }
+    // a point of the faces `m` moved with each of them in turn (the point keeps its parameters on each)
+    gp_Pnt map_point(const std::vector<int>& m, gp_Pnt p) const {
+        for (int i : m) {
+            NearSurf own;
+            near_surf_of(TopoDS::Face(sh_.faces.FindKey(i + 1)), own);
+            double u, v;
+            near_uv(own, p, u, v);
+            const gp_Pnt on = near_value(own, u, v);
+            // what the point is off its own surface (its tolerance) it keeps
+            p = near_value(g_.target[i], u, v).Translated(gp_Vec(on, p));
+        }
+        return p;
+    }
+    Handle(Geom_Curve) new_curve(const TopoDS_Edge& E) {
+        auto it = curves_.find(E.TShape().get());
+        if (it != curves_.end()) return it->second;
+        Handle(Geom_Curve) out;
+        std::vector<int> m = moved_faces(edge_faces_, E);
+        double a, b;
+        Handle(Geom_Curve) c = m.empty() || BRep_Tool::Degenerated(E) ? Handle(Geom_Curve)() : BRep_Tool::Curve(E, a, b);
+        if (!c.IsNull()) {
+            // moved as a whole when the move is the same everywhere along it (a cylinder moved across its axis, a plane along its normal): the kind of the curve stays
+            const gp_Pnt p0 = c->Value(a), p1 = c->Value((a + b) / 2), p2 = c->Value(b);
+            const gp_Vec t0(p0, map_point(m, p0)), t1(p1, map_point(m, p1)), t2(p2, map_point(m, p2));
+            if ((t1 - t0).Magnitude() < 1e-9 && (t2 - t0).Magnitude() < 1e-9) {
+                out = Handle(Geom_Curve)::DownCast(c->Translated(t0));
+            } else {
+                // else through moved points at the same parameters
+                const int k = 64;
+                TColgp_Array1OfPnt ps(1, k + 1);
+                TColStd_Array1OfReal us(1, k + 1);
+                for (int j = 0; j <= k; ++j) {
+                    const double u = a + (b - a) * j / k;
+                    ps.SetValue(j + 1, map_point(m, c->Value(u)));
+                    us.SetValue(j + 1, u);
+                }
+                GeomAPI_PointsToBSpline fit(ps, us, 3, 8, GeomAbs_C2, 1e-7);
+                if (fit.IsDone()) out = fit.Curve();
+            }
+        }
+        curves_[E.TShape().get()] = out;
+        return out;
+    }
+
+    const Shape& sh_;
+    const NearFaceGroups& g_;
+    TopTools_IndexedDataMapOfShapeListOfShape edge_faces_, vertex_faces_;
+    std::map<const void*, Handle(Geom_Curve)> curves_;
+};
+
+}  // namespace
+
+rust::Vec<double> near_faces(const Shape& sh, double tol) {
+    return guarded("near_faces", [&] {
+        NearFaceGroups g = near_face_groups(sh, tol);
+        rust::Vec<double> out;
+        for (size_t i = 0; i < g.target.size(); ++i) {
+            if (g.group[i] < 0) continue;
+            out.push_back((double)i);
+            out.push_back((double)g.group[i]);
+            out.push_back(g.target[i].kind < 0 ? 0.0 : g.moved[i]);
+        }
+        return out;
+    });
+}
+
+OpResult unify_near_faces(const Shape& sh, double tol) {
+    return guarded("unify_near_faces", [&] {
+        // on a copy: the modifier shares what it does not change with its input, and the tolerances set below must not reach the body of the document
+        BRepBuilderAPI_Copy cp(sh.s, true, false);
+        Shape src(cp.Shape());
+        NearFaceGroups g = near_face_groups(src, tol);
+        Handle(NearFacesModification) mod = new NearFacesModification(src, g);
+        BRepTools_Modifier mk(src.s);
+        mk.Perform(mod);
+        if (!mk.IsDone()) fail("the faces could not be put on one surface");
+        check_cancelled();
+        TopoDS_Shape res = mk.ModifiedShape(src.s);
+        // only the edges and corners that changed get the parameters and the tolerances their new curves need: a pass over the whole shape lost a face of a
+        // thread; an edge where that fails keeps what the modifier gave it, and the check of the result (finish) judges the body
+        BRep_Builder bb;
+        TopoDS_Compound changed;
+        bb.MakeCompound(changed);
+        for (int i = 1; i <= src.edges.Extent(); ++i) {
+            const TopoDS_Shape& e = src.edges.FindKey(i);
+            const TopoDS_Shape& ne = mk.ModifiedShape(e);
+            if (ne.IsSame(e)) continue;
+            bb.Add(changed, ne);
+            try {
+                BRepLib::SameParameter(ne, 1e-7, true);
+            } catch (Standard_Failure&) {
+            }
+        }
+        BRepLib::UpdateTolerances(changed, false);
+        OpResult r;
+        r.shape = wrap(first_solid(res));
+        for (int i = 1; i <= src.faces.Extent(); ++i) {
+            int idx = r.shape->faces.FindIndex(mk.ModifiedShape(src.faces.FindKey(i)));
+            if (idx > 0) {
+                r.history.push_back(0);
+                r.history.push_back((uint32_t)(i - 1));
+                r.history.push_back((uint32_t)(idx - 1));
+            }
+        }
+        return r;
+    });
+}
+
+}  // namespace rol

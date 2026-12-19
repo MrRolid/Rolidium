@@ -88,9 +88,15 @@ pub enum DocError {
         bodies: Vec<BodyId>,
         names: Vec<String>,
     },
+    /// R3-2: an operation failed and a body it works on has faces that nearly coincide; `fix` repairs them and makes the operation again.
+    #[error("{text}")]
+    NearFaces { text: String, fix: Box<Command> },
     #[error("Internal error while computing the operation; the model was not changed ({0})")]
     Panic(String),
 }
+
+/// The tolerance (mm) of the repair of faces that nearly coincide when none is given (R3-2): the faces a circle drawn a hundredth of a millimetre off leaves.
+pub const REPAIR_TOLERANCE: f64 = 0.02;
 
 pub type BodyId = u64;
 pub type SketchId = u64;
@@ -252,6 +258,24 @@ pub fn swallowed_text(names: &[String]) -> String {
     }
 }
 
+/// How much more than its tool a cut may seem to remove before its result is taken for a failure (R3-2): the volumes of curved bodies are integrated, so a tool
+/// lying wholly inside the body may seem to take a little more than it holds.
+fn over_tool(body: f64, tool: f64) -> f64 {
+    volume_noise(body, tool)
+        .max(0.01 * tool.abs())
+        .max(1e-6 * body.abs())
+}
+
+/// Whether a failed cut is worth the other ways of [`Solid::boolean_checked`]: a result the kernel made but found invalid, or no result at all although
+/// the tool does not cover the body (not a cut that leaves nothing, divides the body or was cancelled).
+fn cut_may_be_retried(e: &KernelError) -> bool {
+    match e {
+        KernelError::InvalidResult | KernelError::Native(_) => true,
+        KernelError::InvalidBecause(m) => *m != rolidium_kernel::NOTHING_LEFT,
+        _ => false,
+    }
+}
+
 /// Cuts `tool` (of volume `tool_volume`) out of the body at `pos`. A cut that divides the body leaves its parts as separate bodies (D174); `next` is the id of the next new body.
 pub(crate) fn cut_body(
     st: &mut State,
@@ -261,7 +285,42 @@ pub(crate) fn cut_body(
     next: &mut u64,
 ) -> Result<CutOutcome, DocError> {
     let before = st.bodies[pos].solid.volume()?;
-    match st.bodies[pos].solid.boolean(tool, BooleanOp::Cut) {
+    // only for the tests: a cut of a body that has faces that nearly coincide fails as such cuts of a model of the author did (a generic body small enough for a
+    // test makes the kernel leave a sliver instead of failing), "always" fails every cut (the repair does not help); the offer to repair the faces is tested with it
+    let test_fail = std::env::var("ROLIDIUM_TEST_NEAR_FACES_FAIL").ok();
+    if test_fail.as_deref() == Some("always")
+        || (test_fail.is_some()
+            && st.bodies[pos]
+                .solid
+                .near_faces(REPAIR_TOLERANCE)
+                .is_ok_and(|n| !n.is_empty()))
+    {
+        return Err(KernelError::InvalidBecause(rolidium_kernel::TURNED).into());
+    }
+    let first = st.bodies[pos].solid.boolean(tool, BooleanOp::Cut);
+    // R3-2: a cut cannot remove more than its tool holds; the kernel gave a valid body that had lost far more (a body with a thread cut by a ring lost nine tenths of
+    // its volume to a tool that held half of it): such a result is a failure of the calculation, not a result
+    let first = match first {
+        Ok(r) if before - r.solid.volume()? > tool_volume + over_tool(before, tool_volume) => {
+            Err(KernelError::InvalidResult)
+        }
+        r => r,
+    };
+    // R3-2: a tool whose wall lies on a round face of the body (a circle of the radius of a step of a bore, on its axis) can make the exact cut fail
+    // ("turned inside out", "an invalid solid") although the cut is well defined: the other ways of the same cut are tried, and one is taken only when
+    // two independent calculations of what it removes agree (as a merge does); else the first error stays
+    let first = match first {
+        Err(e) if cut_may_be_retried(&e) => {
+            match st.bodies[pos].solid.boolean_checked(tool, BooleanOp::Cut) {
+                Ok(r) => Ok(r),
+                Err(KernelError::Cancelled) => Err(KernelError::Cancelled),
+                Err(KernelError::SplitResult) => Err(KernelError::SplitResult),
+                Err(_) => Err(e),
+            }
+        }
+        r => r,
+    };
+    match first {
         Ok(r) => {
             let after = r.solid.volume()?;
             if before - after <= volume_noise(before, tool_volume) {
@@ -282,6 +341,10 @@ pub(crate) fn cut_body(
             let left: f64 = parts.iter().filter_map(|p| p.volume().ok()).sum();
             if parts.is_empty() || before - left <= volume_noise(before, tool_volume) {
                 return Ok(CutOutcome::Nothing);
+            }
+            // the parts cannot have lost more than the tool holds (see above)
+            if before - left > tool_volume + over_tool(before, tool_volume) {
+                return Err(KernelError::InvalidResult.into());
             }
             if parts.len() == 1 {
                 st.bodies[pos].solid = parts.into_iter().next().unwrap_or_else(|| unreachable!());
@@ -339,6 +402,26 @@ pub(crate) fn cut_visible_bodies(
         first_id.get_or_insert(id);
     }
     Ok(first_id)
+}
+
+/// A tolerance in millimetres for a message: as short as it is ("0.02", "0.005").
+pub fn fmt_tolerance(t: f64) -> String {
+    let s = format!("{t:.6}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The sentence of the offer to repair faces that nearly coincide after an operation failed (R3-2); `names` are the quoted names of the bodies.
+pub fn near_faces_text(names: &str, apart: f64) -> String {
+    format!(
+        "Faces of {names} nearly coincide (up to {apart:.4} mm off each other), which made the operation fail: 'Repair faces' puts them on one surface and makes the operation again"
+    )
+}
+
+/// The sentence of a repair of the faces of a body (R3-2).
+pub fn repair_text(name: &str, faces: usize, moved: f64, volume_change: f64) -> String {
+    format!(
+        "The faces of '{name}' were repaired: {faces} put on the surface they nearly lay on (moved by at most {moved:.4} mm), the volume changed by {volume_change:.3} mm3"
+    )
 }
 
 /// The text of the status line for a cut that divided a body into `parts` parts.
@@ -684,6 +767,14 @@ pub enum Command {
         bodies: Vec<BodyId>,
         /// One step of Undo with the cut before it (false: the cut was refused, the delete is a step of its own).
         join_undo: bool,
+    },
+    /// R3-2: the faces of the bodies that nearly coincide (faces of the same kind, plane, cylinder, cone or sphere, whose surfaces are at most `tolerance` mm apart:
+    /// a wall made of pieces of two cylinders whose axes are 0.01 mm apart) put on one surface each; then, when given, a command made with the repaired bodies (the
+    /// offer after an operation that failed on such faces). One step of Undo. A body with nothing to repair is left as it is.
+    RepairFaces {
+        bodies: Vec<BodyId>,
+        tolerance: f64,
+        then: Option<Box<Command>>,
     },
     AddBox {
         name: String,
@@ -2129,6 +2220,120 @@ impl Job {
     /// Computes the command; then the links whose sources changed are calculated again. A command that changes a body made by a link
     /// (a hand edit) is refused (see [`DocError::Derived`]) unless it is a command of the links themselves.
     fn compute(&self) -> Result<Computed, DocError> {
+        self.compute_checked().map_err(|e| self.offer_repair(e))
+    }
+
+    /// R3-2: an operation that failed in the calculation on a body with faces that nearly coincide (a wall made of pieces of two cylinders whose axes are 0.01 mm
+    /// apart) offers to repair them and to make the operation again; any other error stays as it is.
+    fn offer_repair(&self, e: DocError) -> DocError {
+        let failed = match &e {
+            DocError::Kernel(k) => match k {
+                KernelError::InvalidResult | KernelError::Native(_) => true,
+                KernelError::InvalidBecause(m) => *m != rolidium_kernel::NOTHING_LEFT,
+                KernelError::Invalid(m) => {
+                    m.contains("not a closed solid")
+                        || m.contains("not reliable")
+                        || m.contains("failed in the kernel")
+                        || m.contains("did not change the solid as expected")
+                        || m.contains("cannot be moved to the target")
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !failed {
+            return e;
+        }
+        let st = &self.base;
+        // a region of a sketch goes through every visible body (D177), wherever it was drawn
+        let visible = || {
+            st.bodies
+                .iter()
+                .filter(|b| b.visible)
+                .map(|b| b.id)
+                .collect::<Vec<_>>()
+        };
+        let mut ids: Vec<BodyId> = match &self.command {
+            Command::PullFace { body, .. } => vec![*body],
+            Command::PullRegion { .. } => visible(),
+            Command::PullEach { items, .. } => items
+                .iter()
+                .flat_map(|(it, _)| match it {
+                    PullItem::Face { body, .. } => vec![*body],
+                    PullItem::Region { .. } => visible(),
+                })
+                .collect(),
+            Command::PullMany { items, .. } => items
+                .iter()
+                .flat_map(|it| match it {
+                    PullItem::Face { body, .. } => vec![*body],
+                    PullItem::Region { .. } => visible(),
+                })
+                .collect(),
+            Command::Combine { target, tools, .. } => {
+                std::iter::once(*target).chain(tools.iter().copied()).collect()
+            }
+            _ => return e,
+        };
+        ids.sort_unstable();
+        ids.dedup();
+        let mut found: Vec<(String, f64)> = Vec::new();
+        let mut with: Vec<BodyId> = Vec::new();
+        for id in ids.iter().take(64) {
+            let Some(b) = st.bodies.iter().find(|b| b.id == *id) else {
+                continue;
+            };
+            if b.solid.face_count() > 3000 {
+                continue;
+            }
+            if let Ok(near) = b.solid.near_faces(REPAIR_TOLERANCE) {
+                if !near.is_empty() {
+                    found.push((b.name.clone(), near.iter().map(|n| n.moved).fold(0.0, f64::max)));
+                    with.push(*id);
+                }
+            }
+        }
+        if found.is_empty() {
+            return e;
+        }
+        // the repair is offered only when it helps: the faces are repaired and the operation is made again here; when it still fails (the cause is
+        // elsewhere, a thread say), the error stays as it was
+        let repair = Job {
+            command: Command::RepairFaces {
+                bodies: with.clone(),
+                tolerance: REPAIR_TOLERANCE,
+                then: None,
+            },
+            base: self.base.clone(),
+            base_revision: self.base_revision,
+            next_id: self.next_id,
+        };
+        let helps = repair.compute_checked().is_ok_and(|c| {
+            Job {
+                command: self.command.clone(),
+                base: Arc::new(c.state),
+                base_revision: self.base_revision,
+                next_id: self.next_id,
+            }
+            .compute_checked()
+            .is_ok()
+        });
+        if !helps {
+            return e;
+        }
+        let names: Vec<String> = found.iter().map(|f| format!("'{}'", f.0)).collect();
+        let apart = found.iter().map(|f| f.1).fold(0.0, f64::max);
+        DocError::NearFaces {
+            text: format!("{e}; {}", near_faces_text(&names.join(", "), apart)),
+            fix: Box::new(Command::RepairFaces {
+                bodies: with,
+                tolerance: REPAIR_TOLERANCE,
+                then: Some(Box::new(self.command.clone())),
+            }),
+        }
+    }
+
+    fn compute_checked(&self) -> Result<Computed, DocError> {
         TOOL_LOG.with(|l| l.borrow_mut().clear());
         SWALLOWED.with(|s| s.borrow_mut().clear());
         let mut c = self.compute_command()?;
@@ -2296,6 +2501,7 @@ impl Job {
                 | Command::AddFeatureLink { .. }
                 | Command::EditLink { .. }
                 | Command::EditLinkFill { .. }
+                | Command::RepairFaces { .. }
         ) {
             return Ok(());
         }
@@ -2489,6 +2695,67 @@ impl Job {
                         });
                         Ok(c)
                     }
+                }
+            }
+            Command::RepairFaces {
+                bodies,
+                tolerance,
+                then,
+            } => {
+                let mut done: Vec<String> = Vec::new();
+                for id in bodies {
+                    let pos = st
+                        .bodies
+                        .iter()
+                        .position(|b| b.id == *id)
+                        .ok_or(DocError::NoSuchBody)?;
+                    let Some(r) = st.bodies[pos].solid.repair_near_faces(*tolerance)? else {
+                        continue;
+                    };
+                    let b = &mut st.bodies[pos];
+                    remap_features(&mut b.features, &r.result.history);
+                    b.solid = r.result.solid;
+                    done.push(repair_text(&b.name, r.faces, r.moved, r.volume_change));
+                }
+                if done.is_empty() {
+                    let names: Vec<String> = st
+                        .bodies
+                        .iter()
+                        .filter(|b| bodies.contains(&b.id))
+                        .map(|b| format!("'{}'", b.name))
+                        .collect();
+                    return Err(KernelError::Invalid(format!(
+                        "Nothing to repair: no faces of {} nearly coincide (within {} mm)",
+                        names.join(", "),
+                        fmt_tolerance(*tolerance)
+                    ))
+                    .into());
+                }
+                let text = done.join("; ");
+                match then {
+                    None => {
+                        let mut c = self.done(st, "Repair faces");
+                        c.touched_body = bodies.first().copied();
+                        c.notice = Some(text);
+                        Ok(c)
+                    }
+                    Some(cmd) => match self.then_on(st.clone(), (**cmd).clone()) {
+                        Ok(mut c) => {
+                            c.notice = Some(match c.notice.take() {
+                                Some(t) => format!("{text}; {t}"),
+                                None => text,
+                            });
+                            Ok(c)
+                        }
+                        // the repair stays when the operation still fails: it says why
+                        Err(DocError::Kernel(KernelError::Cancelled)) => Err(KernelError::Cancelled.into()),
+                        Err(e) => {
+                            let mut c = self.done(st, "Repair faces");
+                            c.touched_body = bodies.first().copied();
+                            c.notice = Some(format!("{text}; the operation still failed: {e}"));
+                            Ok(c)
+                        }
+                    },
                 }
             }
             Command::DeleteSwallowed { bodies, join_undo } => {

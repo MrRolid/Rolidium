@@ -1704,3 +1704,70 @@ and the cut carry an error of 2.6 to 19 mm³ (2 to 56 % of the common part) that
 may be off (their curved area times their deviation) passed the 75 but made the merge of the skin of a wing with its ribs fail; deciding differences under 2 % by
 triangles four times finer passed the same 75 and made the measurement of such a body 10 to 16 times slower. Neither is small and harmless, so the code stays and the cause
 is in the roadmap; a measure that is exact on thin swept bodies belongs to a step of its own.
+
+## R3-2. Cuts from the plane of a face, the bodies a cut takes whole, faces that nearly coincide (0.5.0-rc.3)
+
+The second step of rc.3 (D180: fixes only): the three items of Pull and cuts.
+
+**A cut whose sketch lies in the plane of a face.** The proposed fix was to start the tool of the cut a little above the face. It was not made, because the start is not
+the cause. 300 generic cuts from the plane of the top face (a cylinder, a block, a tube, a block with a blind and with a stepped hole; circles inside the body, of the
+radius of its wall or hole, and larger; to a length, "up to" the bottom and through; Remove and Auto; the sketch on a free plane and on the body) give the same bodies and
+volumes as the same cuts started 1 mm above the face, and the older case (a circle larger than a cylinder, at half its height) divides the cylinder into two bodies of the
+right volumes (`cut_on_face_plane.rs`). On a copy of the model of the author the failing cuts fail at any start between 84.5 and 90 mm, also with the body moved down.
+Their causes are in the body:
+
+* The walls of its bore and of its outside are made of pieces of cylinders whose axes are a hundredth of a millimetre apart (the third point below).
+* It has a thread, whose faces along a helix make the kernel fail on tools that touch them. The kernel says so ("a body here has faces made along a helix").
+* A circle of the radius of an inner face, on its axis, made the exact cut give a body "turned inside out".
+
+Two changes to the cut of a body (`cut_body`):
+
+* **Retry.** A cut that fails as an invalid or an inside-out body, or gives none, is calculated again by the checked ways of a merge (D174: the fuzzy tolerances, the cut through the common part). One of them is taken only when two independent calculations of what it removes agree; otherwise the first error stays.
+* **Volume check.** A cut cannot remove more than its tool holds. On the model the kernel gave a valid body that had lost nine tenths of its volume to a ring that held half of it, and the same ring through the body gave two parts holding a fifth of what had to stay (both checked against a count of points inside the triangles of the body). Such a result was applied as it came. Now a result that lost more than the tool (beyond 1 % of the tool, the integration of curved volumes is not exact) is a failure of the calculation and is refused.
+
+**The bodies a cut takes whole.** The document already named every body that lay inside the tool, in all three ways of a cut (a region, "Up to", several regions). The
+window offered "Delete also ..." with all their names, and the button deleted them in the step of the cut. The tests now hold it: three small bodies inside the cut and one
+it takes in part. Only the three are deleted, and one Undo brings back the cut and the three (a document test for the three ways and the window test t186).
+
+**Faces of one body that nearly coincide.** `Solid::near_faces` finds faces of the same kind (plane, cylinder, cone, sphere) whose parameters are equal within the tolerance
+(the radius, the angle of a cone) and whose surfaces lie within it of each other, measured at points of the face and of its edges projected on its own surface.
+`repair_near_faces` puts each group on one surface. The surface chosen is the one whose axis (or centre) the most face area of the body shares, so a wall 0.01 mm off
+goes onto the axis of the bore and of the other wall, not the other way round. It is an OCCT `BRepTools_Modification`:
+
+* **Faces.** The new surface keeps the frame of the old one, with the location projected onto the target, so the parameters of the face stay. A moved face keeps its curves on the surface.
+* **Edges.** The 3D curve of an edge of a moved face is translated when the move is a translation; otherwise it is fitted through the mapped points at the same parameters.
+* **Flat faces.** Their curves are projected again.
+* **Vertices.** A moved vertex is projected onto the curves that did not change.
+
+Only the changed edges get new parameters and tolerances: a pass over the whole body lost a face of the thread. `ShapeFix` was left out because it changed the volume by
+54 mm³. The repair works on a copy, and the result must pass the check of every operation (`finish`: valid, closed). Its volume may change by at most 1.5 times the area
+of the moved faces times their move, else it is refused.
+
+* **On the model:** four faces moved by a hundredth of a millimetre and the volume changed by 0.004 % (the limit was 17 times that). A circle of the radius of its outside, through the body, then leaves four equal lugs. Before the repair it left a crescent a hundredth of a millimetre thick joined to one lug.
+* **In the window:** "Repair faces" in the menu of a body, with the tolerance beside it (0.02 mm by default); marked bodies are repaired together.
+* **For an agent:** the MCP tool `repair_faces`, the line `repair-faces`, and the word `repair` in a pull or a merge.
+
+**When the repair is offered.** A pull, a cut or a merge that fails in the calculation, on a body with faces that nearly coincide, offers "Repair faces" in the status line.
+The button repairs and makes the operation again in one step of Undo; when the operation still fails, the repair stays and the status says why.
+
+The offer is made only when it helps: before offering, the repair and the operation are tried on the side. On the model the cuts through the faces of the thread fail
+before and after the repair, and a button that changes the body and then fails the same way would mislead. The cost is the repair and one more try of the operation, paid
+only on a failure.
+
+A generic body small enough for a test makes the kernel leave a sliver rather than fail. So the offer is tested with a switch of the tests
+(`ROLIDIUM_TEST_NEAR_FACES_FAIL`: a cut of a body with such faces fails, or with `always` every cut fails and nothing is offered); the repair and the cut after it are
+the real ones. The switch is read like the other switches of the tests (`ROLIDIUM_TEST_STUCK_MS`), only when it is set.
+
+The repair a failed pull offers takes every visible body with such faces, because a region of a sketch is cut through every visible body (D177). The notice names
+each body it repaired.
+
+On the copy of the model, the cut of the ring between the two circles of the sketch of the author, 63 mm deep and through, fails with and without the repair and with
+the body moved down by 0.1 mm. The kernel names the faces of the thread, so nothing is offered. Before this step, both cuts were applied with the wrong volumes above.
+
+**Tests:** `near_faces.rs` (kernel), `cut_on_face_plane.rs`, `repair_faces.rs`, `repair_faces_offer.rs` and `cut_swallows.rs` (document), `mcp_repair_faces.rs` (the MCP and scripts), and the window tests t186
+(Delete also), t187 (the offer in the status line) and t188 (the menu of a body).
+
+**Not done:**
+
+* A successful cut that leaves a sliver along faces that nearly coincide offers nothing. It is not a failure, and telling a sliver from a thin part would need the repair and the cut tried after every cut.
+* The cuts of the model of the author through the faces of its thread fail as before (a circle of the radius of the bore, circles a little smaller than the outside, a ring round the bore).

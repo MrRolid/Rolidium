@@ -646,6 +646,8 @@ pub struct App {
     /// The largest radius that works, told by the last refusal of a round (the panel offers it), and the mode that takes the largest where the asked one does not fit.
     blend_hint: Option<f64>,
     blend_fit: bool,
+    /// The tolerance of "Repair faces" of the menu of a body (R3-2), mm.
+    repair_tolerance: f64,
     /// The Trim tool of the sketch.
     trim: trimtool::TrimUi,
     /// How many faults of the kernel the person has been told about.
@@ -727,6 +729,8 @@ fn notice_is_info(n: &str) -> bool {
             || p.starts_with("Deleted ")
             || p.contains(" was aligned to the round faces of ")
             || p.starts_with("Nothing to align")
+            // R3-2: a repair of faces that was made (a repair after which the operation still failed says so in a part of its own, an error)
+            || (p.starts_with("The faces of '") && p.contains("' were repaired: "))
     })
 }
 
@@ -1012,6 +1016,7 @@ impl App {
             recovery_save: None,
             trim: Default::default(),
             blend_hint: None,
+            repair_tolerance: rolidium_doc::REPAIR_TOLERANCE,
             blend_fit: false,
             tool_view_saved: None,
             edge_screen: Default::default(),
@@ -4282,6 +4287,35 @@ impl App {
                         )
                     });
                 }
+                // R3-2: the faces of the body (of all the marked bodies) that nearly coincide put on one surface each, within the tolerance beside
+                ui.horizontal(|ui| {
+                    let repair = ui.button(tr("Repair faces")).on_hover_text(tr(
+                        "Faces of the same kind (planes, cylinders, cones, spheres) that are at most the tolerance apart are put on one surface: operations over them then work. The volume changes only by what the move takes",
+                    ));
+                    self.probe_widget("ctx_repair_faces", repair.rect);
+                    ui.add(
+                        egui::DragValue::new(&mut self.repair_tolerance)
+                            .range(0.0001..=1.0)
+                            .speed(0.001)
+                            .max_decimals(4)
+                            .suffix(" mm"),
+                    )
+                    .on_hover_text(tr("The tolerance: how far apart faces may be to be put on one surface"));
+                    if repair.clicked() {
+                        let marked = self.marked_bodies();
+                        let bodies = if marked.len() > 1 && marked.contains(&body) {
+                            marked
+                        } else {
+                            vec![body]
+                        };
+                        ui.close();
+                        self.submit(Command::RepairFaces {
+                            bodies,
+                            tolerance: self.repair_tolerance,
+                            then: None,
+                        });
+                    }
+                });
                 let face = self.ctx_face.filter(|(b, _)| *b == body).map(|(_, f)| f);
                 if let Some(c) = self.body_look_menu(ui, body, face) {
                     let text = if matches!(c, Command::SetBodiesMaterial { .. }) {

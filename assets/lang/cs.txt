@@ -2471,3 +2471,15 @@ New body name: mirror => zrcadlo
 {} mm, finer at {} places: {} elements, {} MPa => {} mm, zjemněných míst {}: prvků {}, {} MPa
 {}. {} mm, {} elements, {} MPa, {} s => {}. {} mm, prvků {}, {} MPa, {} s
 {}. {} mm, finer at {} places, {} elements, {} MPa, {} s => {}. {} mm, zjemněných míst {}, prvků {}, {} MPa, {} s
+
+# ---- R3-2: the repair of faces that nearly coincide ----
+Repair faces => Opravit plochy
+Faces of the same kind (planes, cylinders, cones, spheres) that are at most the tolerance apart are put on one surface: operations over them then work. The volume changes only by what the move takes => Plochy stejného druhu (roviny, válce, kužely, koule), které jsou od sebe nejvýš o toleranci, se položí na jednu plochu: operace přes ně pak projdou. Objem se změní jen o to, co vezme posun
+The tolerance: how far apart faces may be to be put on one surface => Tolerance: jak daleko od sebe smějí plochy být, aby se položily na jednu
+Faces of {} nearly coincide (up to {} mm off each other), which made the operation fail: 'Repair faces' puts them on one surface and makes the operation again => Plochy tělesa {} se téměř kryjí (až o {} mm vedle sebe), proto operace selhala: 'Opravit plochy' je položí na jednu plochu a operaci provede znovu
+Nothing to repair: no faces of {} nearly coincide (within {} mm) => Není co opravit: žádné plochy tělesa {} se téměř nekryjí (do {} mm)
+The faces of '{}' were repaired: {} put on the surface they nearly lay on (moved by at most {} mm), the volume changed by {} mm3 => Plochy tělesa '{}' byly opraveny: ploch položených na plochu, na které téměř ležely: {} (posun nejvýš {} mm), objem se změnil o {} mm3
+the faces could not be put on one surface => plochy se nepodařilo položit na jednu plochu
+the repair of the faces changed the volume by {} mm3, more than the moved faces allow ({} mm3), so it was not applied => oprava ploch změnila objem o {} mm3, víc než dovolují posunuté plochy ({} mm3), proto nebyla provedena
+the tolerance must be a positive number => tolerance musí být kladné číslo
+{}; the operation still failed: {} => {}; operace přesto selhala: {}

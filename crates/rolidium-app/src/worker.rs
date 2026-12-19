@@ -426,6 +426,14 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
                     (**fix).clone(),
                 )));
             }
+            // an operation that failed on faces of a body that nearly coincide: the error offers to repair them and make the operation again (R3-2)
+            if let Err(DocError::NearFaces { text, fix }) = &ran {
+                return Done::Offer(Box::new((
+                    text.clone(),
+                    crate::i18n::tr("Repair faces"),
+                    (**fix).clone(),
+                )));
+            }
             // a cut that would take only whole bodies: the refusal offers to delete them (D178)
             if let Err(DocError::Swallowed { text, bodies, names }) = &ran {
                 return Done::Offer(Box::new((

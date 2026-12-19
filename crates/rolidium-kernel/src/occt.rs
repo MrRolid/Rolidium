@@ -179,6 +179,10 @@ pub mod ffi {
         /// `op`: 0 fuse, 1 cut (a - b), 2 common.
         fn boolean_op(a: &Shape, b: &Shape, op: u32, unify: bool) -> Result<OpResult>;
         fn unify_same_domain(shape: &Shape) -> Result<OpResult>;
+        /// R3-2: the faces of the shape that nearly coincide with faces of the same kind: triples (face, group, how far it moves).
+        fn near_faces(shape: &Shape, tol: f64) -> Result<Vec<f64>>;
+        /// R3-2: every group of faces that nearly coincide put on one surface.
+        fn unify_near_faces(shape: &Shape, tol: f64) -> Result<OpResult>;
         fn fillet_edges(shape: &Shape, edges: &[u32], radius: f64) -> Result<OpResult>;
         fn defeature_faces(shape: &Shape, faces: &[u32]) -> Result<OpResult>;
         fn shell_solid(shape: &Shape, faces: &[u32], thickness: f64, arcs: bool) -> Result<OpResult>;

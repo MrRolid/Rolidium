@@ -2471,3 +2471,15 @@ New body name: mirror => ミラー
 {} mm, finer at {} places: {} elements, {} MPa => {} mm, {} か所を細分化: 要素 {} 個, {} MPa
 {}. {} mm, {} elements, {} MPa, {} s => {}. {} mm, 要素 {} 個, {} MPa, {} s
 {}. {} mm, finer at {} places, {} elements, {} MPa, {} s => {}. {} mm, {} か所を細分化, 要素 {} 個, {} MPa, {} s
+
+# ---- R3-2: the repair of faces that nearly coincide ----
+Repair faces => 面を修復
+Faces of the same kind (planes, cylinders, cones, spheres) that are at most the tolerance apart are put on one surface: operations over them then work. The volume changes only by what the move takes => 同じ種類の面（平面、円柱、円錐、球）で、ずれが許容差以内のものを一つの面にそろえます。そうすると、それらにかかる操作が通ります。体積は移動した分だけ変わります
+The tolerance: how far apart faces may be to be put on one surface => 許容差：一つの面にそろえる面どうしのずれの上限
+Faces of {} nearly coincide (up to {} mm off each other), which made the operation fail: 'Repair faces' puts them on one surface and makes the operation again => {} の面がほぼ重なっています（ずれは最大 {} mm）。そのため操作に失敗しました。'面を修復' で一つの面にそろえ、操作をやり直します
+Nothing to repair: no faces of {} nearly coincide (within {} mm) => 修復するものはありません：{} にほぼ重なる面はありません（{} mm 以内）
+The faces of '{}' were repaired: {} put on the surface they nearly lay on (moved by at most {} mm), the volume changed by {} mm3 => '{}' の面を修復しました：{} 面をほぼ重なっていた面にそろえました（移動は最大 {} mm）。体積の変化は {} mm3 です
+the faces could not be put on one surface => 面を一つの面にそろえられませんでした
+the repair of the faces changed the volume by {} mm3, more than the moved faces allow ({} mm3), so it was not applied => 面の修復で体積が {} mm3 変わりました。移動した面で許される量（{} mm3）を超えるため、適用しませんでした
+the tolerance must be a positive number => 許容差は正の数でなければなりません
+{}; the operation still failed: {} => {}; それでも操作に失敗しました：{}

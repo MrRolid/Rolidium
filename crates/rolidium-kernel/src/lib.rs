@@ -396,6 +396,28 @@ pub struct OpResult {
     pub history: History,
 }
 
+/// A face that nearly coincides with other faces of its solid (R3-2, [`Solid::near_faces`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NearFace {
+    pub face: FaceId,
+    /// The faces of one group nearly coincide with each other.
+    pub group: u32,
+    /// How far the repair moves the face (mm): the largest distance any of its points moves.
+    pub moved: f64,
+}
+
+/// What [`Solid::repair_near_faces`] did.
+#[derive(Debug, Clone)]
+pub struct Repaired {
+    /// The faces that were put on the surface of their group.
+    pub faces: usize,
+    /// The largest distance a face moved (mm).
+    pub moved: f64,
+    /// The volume of the result less the volume before (mm³).
+    pub volume_change: f64,
+    pub result: OpResult,
+}
+
 /// An immutable B-rep body. Cloning is cheap (shared native handle).
 #[derive(Clone)]
 pub struct Solid {

@@ -2471,3 +2471,15 @@ New body name: mirror => simetría
 {} mm, finer at {} places: {} elements, {} MPa => {} mm, más fina en {} lugares: {} elementos, {} MPa
 {}. {} mm, {} elements, {} MPa, {} s => {}. {} mm, {} elementos, {} MPa, {} s
 {}. {} mm, finer at {} places, {} elements, {} MPa, {} s => {}. {} mm, más fina en {} lugares, {} elementos, {} MPa, {} s
+
+# ---- R3-2: the repair of faces that nearly coincide ----
+Repair faces => Reparar caras
+Faces of the same kind (planes, cylinders, cones, spheres) that are at most the tolerance apart are put on one surface: operations over them then work. The volume changes only by what the move takes => Las caras del mismo tipo (planos, cilindros, conos, esferas) separadas como mucho por la tolerancia se ponen sobre una sola superficie: así las operaciones sobre ellas funcionan. El volumen cambia solo en lo que supone el desplazamiento
+The tolerance: how far apart faces may be to be put on one surface => La tolerancia: cuánto pueden estar separadas las caras para ponerlas sobre una sola
+Faces of {} nearly coincide (up to {} mm off each other), which made the operation fail: 'Repair faces' puts them on one surface and makes the operation again => Caras de {} casi coinciden (hasta {} mm de separación), por eso falló la operación: 'Reparar caras' las pone sobre una superficie y repite la operación
+Nothing to repair: no faces of {} nearly coincide (within {} mm) => Nada que reparar: ninguna cara de {} casi coincide (dentro de {} mm)
+The faces of '{}' were repaired: {} put on the surface they nearly lay on (moved by at most {} mm), the volume changed by {} mm3 => Las caras de '{}' se repararon: {} puestas sobre la superficie en la que casi estaban (desplazadas como mucho {} mm), el volumen cambió en {} mm3
+the faces could not be put on one surface => las caras no se pudieron poner sobre una superficie
+the repair of the faces changed the volume by {} mm3, more than the moved faces allow ({} mm3), so it was not applied => la reparación de las caras cambió el volumen en {} mm3, más de lo que permiten las caras desplazadas ({} mm3), así que no se aplicó
+the tolerance must be a positive number => la tolerancia debe ser un número positivo
+{}; the operation still failed: {} => {}; la operación falló de todos modos: {}

@@ -97,6 +97,8 @@ pub struct Runner {
     /// the bodies a cut takes whole are deleted in the same step.
     align: bool,
     delete_swallowed: bool,
+    /// `repair` in a line of a pull or a merge: faces that nearly coincide are repaired and the operation made again when it fails on them (R3-2).
+    repair: bool,
     /// The X-ray view and the section of the next `render` (see the words of the command).
     render_xray: bool,
     render_clip: Option<[f32; 4]>,
@@ -435,6 +437,7 @@ impl Runner {
             target_bodies: Vec::new(),
             align: false,
             delete_swallowed: false,
+            repair: false,
             region_labels: regions::RegionLabels::default(),
             stable_regions: false,
             numbers: numbers::Numbers::default(),
@@ -881,6 +884,18 @@ impl Runner {
                 self.say(format!("aligned: {text}"));
                 c
             }
+            Err(DocError::NearFaces { text, fix }) => {
+                if !self.repair {
+                    return Err(format!(
+                        "{text}; give `repair` to repair the faces and make the operation (or run repair-faces)"
+                    ));
+                }
+                let c = self.doc.apply(*fix).map_err(|e| e.to_string())?;
+                if let Some(t) = &c.notice {
+                    self.say(t.clone());
+                }
+                c
+            }
             Err(DocError::Swallowed { text, bodies, .. }) => {
                 if !self.delete_swallowed {
                     return Err(format!("{text}; give `delete-swallowed` to delete them instead"));
@@ -924,10 +939,15 @@ impl Runner {
         // D178: the words that let a pull or a merge align shapes that nearly lie on round faces, and delete the bodies a cut takes whole
         self.align = false;
         self.delete_swallowed = false;
+        self.repair = false;
         if matches!(tokens[0].as_str(), "pull-region" | "combine") {
             let before = tokens.len();
             tokens.retain(|t| t != "align");
             self.align = tokens.len() < before;
+            // R3-2: faces of a body that nearly coincide are repaired and the operation is made again when it fails on them
+            let before = tokens.len();
+            tokens.retain(|t| t != "repair");
+            self.repair = tokens.len() < before;
             let before = tokens.len();
             tokens.retain(|t| t != "delete-swallowed");
             self.delete_swallowed = tokens.len() < before;
@@ -3018,7 +3038,7 @@ Try a deviation of 0.02 to 0.1 mm, or check the body (describe_model shows valid
             "loft-sections" => {
                 self.run_loft_sections(&w)?;
             }
-            "offset-body" | "split-body" | "section-sketch" => {
+            "offset-body" | "split-body" | "section-sketch" | "repair-faces" => {
                 self.run_bodytools_command(&w)?;
             }
             "ellipse" | "superellipse" | "naca" | "profile-file" | "offset" | "polygon" | "star" | "slot"

@@ -13,6 +13,9 @@ features is visible. 0.2.0 is the first public release.
 - **Numbers of the analysis in the language:** the memory, the first mesh, the refusals, the scale and the list of the meshes have the decimal comma in Czech, German, Spanish and French; the PDF report keeps the decimal point.
 - **The list of the meshes** says at how many places a finer mesh is finer; `rolidium analyze` prints the line of the first mesh like the window and the MCP.
 - **Window tests:** the name of an axis seen end-on is not drawn (it lay on a field of a distance, t77); t134 waits for an analysis that goes on as a job.
+- **Cuts from the plane of a face:** a cut that fails as an invalid or inside-out body is calculated again by the checked ways of a merge, and a cut whose result lost more than its tool holds is refused instead of applied (a body lost most of its volume to such a result) (R3-2).
+- **Repair faces** (the menu of a body, `repair_faces` of the MCP): faces of the same kind that nearly coincide (within 0.02 mm, adjustable) are put on one surface; a pull, a cut or a merge that fails on them and would pass after the repair offers it in the status line (R3-2).
+- **Delete also ...** after a cut deletes every body that lay wholly inside it, in the step of the cut (tests of three bodies, R3-2).
 - **Known:** the helix matrix passes fewer cases than in rc.1; the cause is written in the roadmap (the check of a freeform volume by its triangles, D162).
 
 ## [0.5.0-rc.1] - release candidate (2026-12-07)
