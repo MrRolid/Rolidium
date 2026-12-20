@@ -193,3 +193,23 @@ fn a_wall_of_two_pieces_is_repaired_with_tight_edges() {
     let tube = PI * ((R - 0.05) * (R - 0.05) - BORE * BORE) * 60.0;
     assert!((left - tube).abs() < 1e-6 * tube, "{left} {tube}");
 }
+
+/// R3-5, the state today (an item of the roadmap of rc.3): when the moved piece of a wall meets a face of another kind (here a flat along the axis), the
+/// repair keeps that face where it is and the edge between the two gets a tolerance of the move (about 0.01 mm, the body stays valid). A ring cut through the
+/// wall still passes on this body; on a model of the author three such cuts fail after the repair. When the edges are made again as the intersection of the
+/// surfaces, the bound below becomes `< 1e-6`.
+#[test]
+fn a_flat_next_to_a_moved_piece_of_a_wall_keeps_an_edge_as_wide_as_the_move() {
+    let flat = Solid::cuboid(DVec3::new(R - 2.0, -40.0, -5.0), DVec3::new(40.0, 40.0, 70.0)).unwrap();
+    let body = two_piece_wall().boolean(&flat, BooleanOp::Cut).unwrap().solid;
+    assert!(body.edge_tolerances().unwrap().into_iter().fold(0.0, f64::max) < 1e-6);
+    let r = body.repair_near_faces(0.02).unwrap().expect("the wall is repaired");
+    let t = &r.result.solid;
+    assert!(t.is_valid());
+    let tol = t.edge_tolerances().unwrap();
+    let wide: Vec<f64> = tol.into_iter().filter(|x| *x > 1e-4).collect();
+    assert_eq!(wide.len(), 2, "{wide:?}");
+    assert!(wide.iter().all(|w| (0.005..0.012).contains(w)), "{wide:?}");
+    let [ring, _] = tools_near_the_wall();
+    assert!(t.boolean(&ring, BooleanOp::Cut).unwrap().solid.is_valid());
+}

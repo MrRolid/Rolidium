@@ -298,7 +298,7 @@ of a millimetre apart (R3-2), which is not the thread, and the moved tool does n
 * **The copy of the model of the author:** the cuts that fail near its outside wall are not caused by a wall of pieces a hundredth of a millimetre apart, as written
   above. Repair faces puts those pieces on one surface. Without the repair two cuts fail, at the freeform faces next to the wall, whose edges lie 0.01 to 0.04 mm off
   the faces. After the repair five fail: the moved pieces of the wall leave edges of 0.01 mm with their neighbours of another kind, and three rings through the wall
-  cross them. Both are in the roadmap of rc.3; the thread is not the cause.
+  cross them (likely the cause; the edges are reproduced on a generic body, the failure is not). Both are in the roadmap of rc.3; the thread is not the cause.
 
 ## What to click through
 

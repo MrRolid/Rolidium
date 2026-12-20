@@ -1971,9 +1971,11 @@ two pieces 0.0099 mm apart repaired has edges of 1e-7 mm. The cuts still fail fo
 * Without the repair two cuts fail (a ring 0.1 mm inside the wall, a circle 0.5 mm off the axis that reaches it). The freeform faces of a transition next to the
   wall meet it along edges whose curves lie 0.01 to 0.04 mm off the faces, and a cut that crosses that band fails there; making the edges tighter makes the body
   invalid. The file had those edges before any cut. Repair faces does not touch freeform faces.
-* After the repair five fail: also three rings from the thread outwards through the wall. The repair moves pieces of the wall by up to 0.0099 mm, and the edges
-  between such a piece and its neighbours of another kind (planes, smaller cylinders, tori), whose surfaces do not move, get a tolerance of the move: 12 edges of
-  0.01 mm. The repair of dev.431 gives the same, so it is not a regression of this step.
+* After the repair five fail: also three rings from the thread outwards through the wall. This is a fault of Repair faces and it is not fixed. The repair moves
+  pieces of the wall by up to 0.0099 mm, and the edges between such a piece and its neighbours of another kind (planes, smaller cylinders, tori), whose surfaces
+  do not move, get a tolerance of the move: 12 edges of 0.01 mm. These are likely what the rings fail on. A generic wall with a flat along the axis gets two such
+  edges (0.0104 mm, a test of today's state), but its ring passes, so the link is not proven. The repair of dev.431 gives the same, so it is not a regression of
+  this step.
 
 Both are written in the roadmap of rc.3 with a proposal (the edges made again as the intersection of the surfaces, 1 to 2 steps). The sentence of R3-4 that the
 cuts fail on "a wall of pieces a hundredth of a millimetre apart" is corrected so. The "Repair faces and repeat" offer is not affected: it is made only when the
@@ -1986,7 +1988,8 @@ repair and the operation tried on the side pass.
 * `thread_cut_retry.rs`: several regions at once, a face whose border lies on the roots, a cut by Combine with and without keeping the tools, and a pin off the radii
   with no notice;
 * `pull_face_grown.rs`: the depth of a grown and a shrunk prism, both ways;
-* `near_faces.rs`: a wall of two pieces repaired with tight edges, cuts after it;
+* `near_faces.rs`: a wall of two pieces repaired with tight edges, cuts after it; a flat next to a moved piece keeps an edge as wide as the move (the state
+  of today);
 * window test t191.
 
 **The results.** On the package of dev.431 (before the fixes), 67 of the 69 runs passed. The two errors were S6 on the turned tube, Auto and Add: "The
@@ -2010,12 +2013,11 @@ and the panel left on the screen. On the package of this step (dev.432) all 69 r
 * The volume of the triangles agrees with the formula within 0.0023 %.
 * Every saved file opened valid.
 * S10: Repair faces said "The faces of 'Ring' were repaired: 4 put on the surface they nearly lay on (moved by at most 0.0099 mm), the volume changed by
-  -3.379 mm3". The cut then offered "Align to the edge" (the circle 0.000005 mm off the axis), and with it the four lugs and the two bodies in the cut stayed as the
-  command line gives them.
+  -3.379 mm3". The cut then offered "Align to the edge" (the circle 0.000005 mm off the axis), and with it the bodies came out as the command line gives them.
 
 The study of the cuts through threads gives the same as in R3-4 (177 / 6 / 15, none fails, none is wrong). The closing checks:
 
-* the tests of the touched crates pass;
-* the 43 window tests of pull, cuts, the status line and holes pass;
+* the tests of the touched crates pass (the kernel 164, the window program 167, the document, the cuts through threads and the repair of the command line);
+* 45 window tests pass: pull, cuts, the status line, holes, and t84 and t86 (the status bar in the recording mode);
 * the verification levels are unchanged (L0 184/4, L1 21/0, L2 62/4/16);
 * the selftest of the .deb gives 174 PASS and 0 failures.

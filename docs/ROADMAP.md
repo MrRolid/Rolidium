@@ -356,9 +356,10 @@ Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECIS
   * The two cuts: the freeform faces of a transition next to the wall meet it along edges whose curves lie a few hundredths of a millimetre off the faces
     (tolerances of the edges 0.01 to 0.04 mm, in the file before any cut and in its oldest copy); a cut that crosses that band fails there, and Repair faces does
     not touch freeform faces.
-  * The three rings: Repair faces moves a piece of the wall by up to 0.0099 mm, and the edges between that piece and its neighbours of another kind (planes,
-    smaller cylinders, tori) keep their place on the neighbour while their curve lies on the moved surface, so they get a tolerance of the move (12 edges of
-    0.01 mm on the model); the rings cross them. Found on the way and fixed: the edges between a moved and an unmoved piece of the same wall got such a tolerance
+  * The three rings, likely: Repair faces moves a piece of the wall by up to 0.0099 mm, and the edges between that piece and its neighbours of another kind
+    (planes, smaller cylinders, tori) keep their place on the neighbour while their curve lies on the moved surface, so they get a tolerance of the move (12
+    edges of 0.01 mm on the model, none before the repair); the rings cross them. On a generic wall with a flat along the axis the edges are reproduced (two of
+    0.0104 mm, a test of today's state in `near_faces.rs`), the failure of the ring is not: the ring passes there, so the link is likely, not proven. Found on the way and fixed: the edges between a moved and an unmoved piece of the same wall got such a tolerance
     too; they keep their curve now (a test of a generic wall of two pieces).
 
   *Proposal:* Repair faces makes the edges of a moved face again as the intersection of the moved surface with the neighbour (a line or a circle for planes and
