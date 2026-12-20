@@ -210,6 +210,97 @@ pub fn region_on_thread(st: &State, plane: &PlaneDef, reg: &Region, bodies: &[Bo
     None
 }
 
+/// R3-5: whether a solid used as a tool (the tool of a cut by Combine) lies on the radius of a crest or a root of a thread of one of `bodies`, or touches it,
+/// within [`ON_THREAD`]: a round face of the tool parallel to the axis of the thread whose nearest or farthest distance from the axis is that radius (a
+/// cylinder of the radius of the roots on the axis, a cylinder off the axis that reaches the crests), or a flat face parallel to the axis at that distance.
+pub fn solid_on_thread(st: &State, tool: &Solid, bodies: &[BodyId]) -> Option<OnThread> {
+    for id in bodies {
+        let Some(b) = st.bodies.iter().find(|b| b.id == *id && b.visible) else {
+            continue;
+        };
+        for t in b.solid.thread_radii() {
+            let axis = t.axis.normalize_or_zero();
+            let across = |p: rolidium_kernel::DVec3| {
+                let d = p - t.origin;
+                d - axis * d.dot(axis)
+            };
+            for f in tool.faces() {
+                let Ok(i) = tool.face_info(f) else { continue };
+                let radii: Vec<f64> = match i.kind {
+                    rolidium_kernel::FaceKind::Cylinder
+                        if i.normal.normalize_or_zero().cross(axis).length() <= 1e-9 =>
+                    {
+                        let d = across(i.origin).length();
+                        if d < ON_THREAD {
+                            vec![i.radius]
+                        } else {
+                            vec![(d - i.radius).abs(), d + i.radius]
+                        }
+                    }
+                    rolidium_kernel::FaceKind::Plane
+                        if i.normal.normalize_or_zero().dot(axis).abs() <= 1e-9 =>
+                    {
+                        vec![across(i.origin).dot(i.normal.normalize_or_zero()).abs()]
+                    }
+                    _ => continue,
+                };
+                for r in radii {
+                    if let Some(rt) = t.radii.iter().find(|rt| (*rt - r).abs() <= ON_THREAD) {
+                        return Some(OnThread {
+                            body: b.id,
+                            name: b.name.clone(),
+                            radius: *rt,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// R3-5: whether the border of the flat face `face` of `body` lies on the radius of a crest or a root of a thread of that body over a stretch (three points of
+/// its outline in a row within [`ON_THREAD`] of the radius, round an axis square to the face): the prism of such a face, the tool of its pull, lies on the face
+/// of the thread.
+pub fn face_on_thread(st: &State, body: BodyId, face: rolidium_kernel::FaceId) -> Option<OnThread> {
+    let b = st.bodies.iter().find(|b| b.id == body)?;
+    let info = b.solid.face_info(face).ok()?;
+    if info.kind != rolidium_kernel::FaceKind::Plane {
+        return None;
+    }
+    let loops = b.solid.face_outline(face, 0.01).ok()?;
+    for t in b.solid.thread_radii() {
+        let axis = t.axis.normalize_or_zero();
+        if info.normal.normalize_or_zero().cross(axis).length() > 1e-9 {
+            continue;
+        }
+        let r_of = |p: rolidium_kernel::DVec3| {
+            let d = p - t.origin;
+            (d - axis * d.dot(axis)).length()
+        };
+        for rt in &t.radii {
+            for l in &loops {
+                let mut run = 0;
+                for p in l {
+                    if (r_of(p.as_dvec3()) - rt).abs() <= ON_THREAD {
+                        run += 1;
+                        if run >= 3 {
+                            return Some(OnThread {
+                                body: b.id,
+                                name: b.name.clone(),
+                                radius: *rt,
+                            });
+                        }
+                    } else {
+                        run = 0;
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// The notice of a pull made with its tool moved off a face of a thread.
 pub fn moved_off_thread_text(name: &str, radius: f64, step: f64) -> String {
     let by = crate::fmt_tolerance(step.abs());

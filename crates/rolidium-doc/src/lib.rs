@@ -1623,15 +1623,18 @@ pub fn set_name_words(f: fn(&str) -> String) {
     let _ = NAME_WORD.set(f);
 }
 
-/// The word `english` of a name of a new body ("Box", "Extrusion", "Body", "mirror") in the language of the program.
+/// The word `english` of a name of a new body ("Box", "Extrusion", "Body", "mirror") or of a new sketch ("Sketch", "Fill") in the language of the program.
 pub(crate) fn name_word(english: &str) -> String {
     NAME_WORD
         .get()
         .map_or_else(|| english.to_string(), |f| f(english))
 }
 
-/// The English words of the names of new bodies (`name_word`): the window translates each of them.
+/// The English words of the names of new bodies (`name_word`): the window translates each of them. "Sketch" and "Fill" name new sketches (R3-5: they stayed
+/// English in a window in another language).
 pub const NAME_WORDS: &[&str] = &[
+    "Sketch",
+    "Fill",
     "Box",
     "Plate",
     "Disc",
@@ -2143,7 +2146,14 @@ impl Job {
                 base_revision: self.base_revision,
                 next_id,
             };
-            let c = match job.compute_command() {
+            // R3-5: when the pull is made again with the tools moved off a thread (`retry_off_thread`), only the items whose tool lies on a face of a
+            // thread are moved, the others are made as drawn
+            let c = if threadcut::tool_grow() != 0.0 && job.on_thread().is_none() {
+                threadcut::with_tool_grow(0.0, || job.compute_command())
+            } else {
+                job.compute_command()
+            };
+            let c = match c {
                 Ok(c) => c,
                 Err(e) if name_failures => {
                     let what = match &items[k] {
@@ -2198,6 +2208,137 @@ impl Job {
         };
         Ok(c)
     }
+}
+
+/// R3-5: a region pulled outwards whose merge with the body fails in the calculation while the region covers a flat face of the body exactly is made as the
+/// pull of that face, which is the same volume: a ring drawn on the end of a tube that was turned and moved, its circles on the edges of the end, was refused
+/// as a body turned inside out (the kernel merges the faces that lie on each other wrongly when the body is turned; the same ring on a tube that is not turned
+/// merges, and so does the pull of the end face of the turned tube). `None`: another error, or the region is not a face.
+fn region_face_pull(
+    st: &mut State,
+    bid: BodyId,
+    plane: &PlaneDef,
+    reg: &Region,
+    distance: f64,
+    e: &DocError,
+) -> Option<Result<join::Added, DocError>> {
+    if !operation_failed(e) {
+        return None;
+    }
+    let b = st.bodies.iter_mut().find(|b| b.id == bid)?;
+    let (face, sign) = region_face(&b.solid, plane, reg)?;
+    // only outwards (a merge), and the prism of the face alone, as the prism of the region is (the rounds next to the face are not followed)
+    if distance * sign <= 0.0 {
+        return None;
+    }
+    Some(
+        b.solid
+            .pull_face_plain(face, distance * sign)
+            .map_err(DocError::from)
+            .map(|r| {
+                remap_features(&mut b.features, &r.history);
+                b.solid = r.solid;
+                join::Added {
+                    body: bid,
+                    history: Some(r.history),
+                    notice: None,
+                }
+            }),
+    )
+}
+
+/// The flat face of `solid` that the sketch region `reg` on `plane` covers exactly (R3-5): in the plane, of the same area (to 0.01 %), every point of the
+/// outline of the face within 0.002 mm of the border of the region (its lines and arcs) and every point of the border (every 0.01 radian of an arc) within
+/// 0.002 mm of the outline of the face; with the sign of the normal of the plane against the outward normal of the face.
+fn region_face(solid: &Solid, plane: &PlaneDef, reg: &Region) -> Option<(FaceId, f64)> {
+    use rolidium_sketch::DVec2;
+    const NEAR: f64 = 0.002;
+    let n = plane.normal.normalize();
+    let area = reg.area();
+    let contours: Vec<&Contour> = std::iter::once(&reg.outer).chain(reg.holes.iter()).collect();
+    let to_segment = |s: &Segment, p: DVec2| match *s {
+        Segment::Line { a, b } => {
+            let d = b - a;
+            let u = if d.length_squared() > 0.0 {
+                ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (a + d * u - p).length()
+        }
+        Segment::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        } => {
+            let v = p - center;
+            let ang = v.y.atan2(v.x);
+            let (lo, hi) = if sweep >= 0.0 {
+                (start, start + sweep)
+            } else {
+                (start + sweep, start)
+            };
+            let mut a = ang;
+            while a < lo {
+                a += std::f64::consts::TAU;
+            }
+            while a > lo + std::f64::consts::TAU {
+                a -= std::f64::consts::TAU;
+            }
+            if a <= hi {
+                (v.length() - radius).abs()
+            } else {
+                s.polyline(sweep.abs())
+                    .iter()
+                    .map(|e| (*e - p).length())
+                    .fold(f64::MAX, f64::min)
+            }
+        }
+    };
+    let near_border = |p: DVec2| {
+        contours
+            .iter()
+            .any(|c| c.segments.iter().any(|s| to_segment(s, p) <= NEAR))
+    };
+    let border: Vec<DVec2> = contours.iter().flat_map(|c| c.polyline(0.01)).collect();
+    // every point lies within NEAR of a segment of the closed polylines `b`
+    let near_outline = |p: DVec2, b: &[Vec<DVec2>]| {
+        b.iter().any(|l| {
+            (0..l.len()).any(|i| {
+                let (s, t) = (l[i], l[(i + 1) % l.len()]);
+                let d = t - s;
+                let u = if d.length_squared() > 0.0 {
+                    ((p - s).dot(d) / d.length_squared()).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (s + d * u - p).length() <= NEAR
+            })
+        })
+    };
+    for f in solid.faces() {
+        let Ok(i) = solid.face_info(f) else { continue };
+        let dot = i.normal.normalize().dot(n);
+        if i.kind != rolidium_kernel::FaceKind::Plane
+            || dot.abs() < 1.0 - 1e-9
+            || (i.origin - plane.origin).dot(n).abs() > 1e-6
+            || (i.area - area).abs() > 1e-4 * area
+        {
+            continue;
+        }
+        let Ok(loops) = solid.face_outline(f, 0.001) else {
+            continue;
+        };
+        let face: Vec<Vec<DVec2>> = loops
+            .iter()
+            .map(|l| l.iter().map(|p| plane.to_2d(p.as_dvec3())).collect())
+            .collect();
+        if face.iter().flatten().all(|p| near_border(*p)) && border.iter().all(|p| near_outline(*p, &face)) {
+            return Some((f, dot.signum()));
+        }
+    }
+    None
 }
 
 /// Whether an error says that a calculation in the kernel failed (not a refusal of what was asked: nothing to remove, the body would vanish, a cancel): the errors that get
@@ -2343,23 +2484,14 @@ impl Job {
 
     /// R3-4: a pull of a sketch region that failed in the calculation while the border of its tool lies on (or touches) the radius of a crest or a root of a
     /// thread is made again with the tool 0.001 mm larger, then 0.001 mm smaller (`threadcut`); the first that passes every check of a cut is taken, and its
-    /// notice says by how much and why. `None`: not such a case, or neither passed (the first error stays).
+    /// notice says by how much and why. `None`: not such a case, or neither passed (the first error stays). R3-5: also the pull of a flat face whose border lies
+    /// so (the prism of the face grown), a cut by Combine whose tool does (the tool grown all round), and a pull of several regions and faces (only the items
+    /// on a thread are moved), see [`Self::on_thread`].
     fn retry_off_thread(&self, e: &DocError) -> Option<Result<Computed, DocError>> {
-        let Command::PullRegion { sketch, region, .. } = &self.command else {
-            return None;
-        };
         if threadcut::tool_grow() != 0.0 || !operation_failed(e) {
             return None;
         }
-        let st = &self.base;
-        let sd = st.sketches.iter().find(|s| s.id == *sketch)?;
-        let reg = sd.sketch.regions().get(*region)?.clone();
-        let threaded: Vec<BodyId> = self
-            .worked_on()?
-            .into_iter()
-            .filter(|id| st.bodies.iter().any(|b| b.id == *id && b.solid.has_helix_faces()))
-            .collect();
-        let on = threadcut::region_on_thread(st, &sd.plane, &reg, &threaded)?;
+        let on = self.on_thread()?;
         for step in [threadcut::THREAD_STEP, -threadcut::THREAD_STEP] {
             match threadcut::with_tool_grow(step, || self.compute_checked()) {
                 Ok(mut c) => {
@@ -2377,6 +2509,70 @@ impl Job {
             }
         }
         None
+    }
+
+    /// The face of a thread the tool of this command lies on (R3-4): the border of a sketch region pulled; R3-5: the border of a flat face pulled (its prism),
+    /// the tool of a cut by Combine, an item of a pull of several regions and faces. Only bodies with faces made along a helix are looked at.
+    fn on_thread(&self) -> Option<threadcut::OnThread> {
+        let st = &self.base;
+        let threaded = |ids: Vec<BodyId>| -> Vec<BodyId> {
+            ids.into_iter()
+                .filter(|id| st.bodies.iter().any(|b| b.id == *id && b.solid.has_helix_faces()))
+                .collect()
+        };
+        let item = |it: &PullItem, distance: f64, mode: PullMode| {
+            Job {
+                command: match it {
+                    PullItem::Face { body, face } => Command::PullFace {
+                        body: *body,
+                        face: *face,
+                        distance,
+                        mode,
+                    },
+                    PullItem::Region { sketch, region } => Command::PullRegion {
+                        sketch: *sketch,
+                        region: *region,
+                        distance,
+                        mode,
+                    },
+                },
+                base: self.base.clone(),
+                base_revision: self.base_revision,
+                next_id: self.next_id,
+            }
+            .on_thread()
+        };
+        match &self.command {
+            Command::PullRegion { sketch, region, .. } => {
+                let sd = st.sketches.iter().find(|s| s.id == *sketch)?;
+                let reg = sd.sketch.regions().get(*region)?.clone();
+                threadcut::region_on_thread(st, &sd.plane, &reg, &threaded(self.worked_on()?))
+            }
+            Command::PullFace { body, face, mode, .. } if *mode != PullMode::New => {
+                threaded(vec![*body]).first()?;
+                threadcut::face_on_thread(st, *body, *face)
+            }
+            Command::Combine {
+                target,
+                tools,
+                op: CombineOp::Cut,
+                ..
+            } => {
+                let cut = threaded(vec![*target]);
+                cut.first()?;
+                tools.iter().find_map(|t| {
+                    let tb = st.bodies.iter().find(|b| b.id == *t && b.id != *target)?;
+                    threadcut::solid_on_thread(st, &tb.solid, &cut)
+                })
+            }
+            Command::PullMany {
+                items,
+                distance,
+                mode,
+            } => items.iter().find_map(|it| item(it, *distance, *mode)),
+            Command::PullEach { items, mode } => items.iter().find_map(|(it, d)| item(it, *d, *mode)),
+            _ => None,
+        }
     }
 
     /// R3-4: a sweep along a helix whose profile lies exactly on a round face of a body round the axis (the flush profile of a thread) fails in one of several
@@ -3107,6 +3303,26 @@ impl Job {
                     return self.pull_round(st, *body, *face, *distance);
                 }
                 let dist = mode.apply(*distance);
+                // R3-5: the pull made again with its tool 0.001 mm larger or smaller (the border of the face lies on a face of a thread, see `retry_off_thread`);
+                // what it removed or added is checked against the tool as a cut is (R3-2)
+                let grow = threadcut::tool_grow();
+                if grow != 0.0 && *mode != PullMode::New {
+                    let before = b.solid.volume()?;
+                    let (r, tool_volume) = b.solid.pull_face_grown(*face, dist, grow)?;
+                    let changed = (r.solid.volume()? - before).abs();
+                    if changed > tool_volume + over_tool(before, tool_volume) {
+                        return Err(KernelError::Invalid(
+                            "the pull did not change the solid as expected".into(),
+                        )
+                        .into());
+                    }
+                    remap_features(&mut b.features, &r.history);
+                    b.solid = r.solid;
+                    let mut c = self.done(st, "Pull");
+                    c.history = Some((*body, r.history));
+                    c.touched_body = Some(*body);
+                    return Ok(c);
+                }
                 // a face pulled as a body of its own: what the pull adds is cut out of the pulled body and becomes a new body, the body stays as it was
                 if *mode == PullMode::New {
                     let pulled = b.solid.pull_face(*face, dist)?;
@@ -3202,7 +3418,7 @@ impl Job {
                 st.sketch_counter += 1;
                 st.sketches.push(SketchDoc {
                     id: self.next_id,
-                    name: format!("Fill {}", st.sketch_counter),
+                    name: format!("{} {}", name_word("Fill"), st.sketch_counter),
                     plane,
                     target: Some(*body),
                     sketch,
@@ -3279,7 +3495,7 @@ impl Job {
                 st.sketch_counter += 1;
                 st.sketches.push(SketchDoc {
                     id: self.next_id,
-                    name: format!("Fill {}", st.sketch_counter),
+                    name: format!("{} {}", name_word("Fill"), st.sketch_counter),
                     plane,
                     target: None,
                     sketch,
@@ -3476,7 +3692,7 @@ impl Job {
                         st.sketch_counter += 1;
                         st.sketches.push(SketchDoc {
                             id: self.next_id,
-                            name: format!("Sketch {}", st.sketch_counter),
+                            name: format!("{} {}", name_word("Sketch"), st.sketch_counter),
                             plane: *plane,
                             target: *body,
                             sketch: Sketch::new(),
@@ -3506,7 +3722,7 @@ impl Job {
                         st.sketch_counter += 1;
                         st.sketches.push(SketchDoc {
                             id: self.next_id,
-                            name: format!("Sketch {}", st.sketch_counter),
+                            name: format!("{} {}", name_word("Sketch"), st.sketch_counter),
                             plane,
                             target: None,
                             sketch: Sketch::new(),
@@ -3819,7 +4035,16 @@ impl Job {
                             c = (first_cut.unwrap_or(bid), None);
                         } else {
                             // the one place where Add joins (D172)
-                            let a = join::add_to_bodies(&mut st, &[bid], tool, "Extrusion", self.next_id)?;
+                            let a =
+                                match join::add_to_bodies(&mut st, &[bid], tool, "Extrusion", self.next_id) {
+                                    Ok(a) => a,
+                                    Err(e) => {
+                                        match region_face_pull(&mut st, bid, &plane, reg, *distance, &e) {
+                                            Some(r) => r?,
+                                            None => return Err(e),
+                                        }
+                                    }
+                                };
                             notice = a.notice;
                             if a.body != bid {
                                 // a body of its own that touches only along an edge or at a point: pulled the other way it may share a face, then say so (D174)
@@ -4094,6 +4319,17 @@ impl Job {
                         .find(|b| b.id == *t)
                         .ok_or(DocError::NoSuchBody)?;
                     tool_solids.push((*t, tb.solid.clone()));
+                }
+                // R3-5: a cut made again with the tools that lie on a face of a thread 0.001 mm larger or smaller all round (see `retry_off_thread`; their
+                // ends move too, so a blind tool reaches 0.001 mm deeper or shallower); the bodies of the tools in the document stay as they are
+                let grow = threadcut::tool_grow();
+                if grow != 0.0 && *op == CombineOp::Cut {
+                    // only the tools that lie on the thread (the others are cut as drawn)
+                    for (_, t) in tool_solids.iter_mut() {
+                        if threadcut::solid_on_thread(&st, t, &[*target]).is_some() {
+                            *t = t.offset(grow, false)?;
+                        }
+                    }
                 }
                 // D178: round faces of a tool that nearly lie on round faces of the target (a hundredth of a millimetre off) make the result unreliable: not made
                 // blindly; the fix moves the simpler body of the two (fewer faces: the one drawn by hand) onto the other one. A merge with a tolerance asked for is

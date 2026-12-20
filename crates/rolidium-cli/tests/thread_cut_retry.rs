@@ -77,6 +77,11 @@ fn helix(d: &mut Document, z: f64, radius: f64, pitch: f64, turns: f64) -> u64 {
 
 /// A tube of the length `l` with a metric outside thread (diameter, pitch) and a metric inside thread: the outside root and crest, the bore and the inside root.
 fn tube(outer: (f64, f64), inner: (f64, f64), l: f64) -> (Document, [f64; 4]) {
+    tube_with(outer, inner, l, true)
+}
+
+/// [`tube`] with or without its outside thread (without: a plain outside of the radius of the roots).
+fn tube_with(outer: (f64, f64), inner: (f64, f64), l: f64, outside_thread: bool) -> (Document, [f64; 4]) {
     let (po, pi) = (outer.1, inner.1);
     let out_root = outer.0 / 2.0 - metric(po);
     let in_crest = inner.0 / 2.0 - metric(pi);
@@ -120,18 +125,20 @@ fn tube(outer: (f64, f64), inner: (f64, f64), l: f64) -> (Document, [f64; 4]) {
     })
     .unwrap();
     let core = d.bodies()[0].id;
-    let c = helix(&mut d, po, out_root, po, (l - 2.0 * po) / po);
-    let sk = polygon(&mut d, &tooth(po, out_root, po), Some(core));
-    d.apply(Command::Sweep {
-        profile: LoftRef::Region {
-            sketch: sk,
-            region: 0,
-        },
-        path: SweepPath::Curve(c),
-        mode: SweepMode::Add,
-        rounded: false,
-    })
-    .unwrap();
+    if outside_thread {
+        let c = helix(&mut d, po, out_root, po, (l - 2.0 * po) / po);
+        let sk = polygon(&mut d, &tooth(po, out_root, po), Some(core));
+        d.apply(Command::Sweep {
+            profile: LoftRef::Region {
+                sketch: sk,
+                region: 0,
+            },
+            path: SweepPath::Curve(c),
+            mode: SweepMode::Add,
+            rounded: false,
+        })
+        .unwrap();
+    }
     let c = helix(&mut d, -pi, in_crest, pi, (l + 2.0 * pi) / pi);
     let sk = polygon(&mut d, &tooth(pi, in_crest, -pi), None);
     d.apply(Command::Sweep {
@@ -351,4 +358,208 @@ fn a_threaded_hole_off_the_middle_of_a_plate_is_found_and_cut_with_the_tool_move
     // the calculation fails on the face of the roots (as on a tube): the thread round the bore is found, so the tool is moved
     let log = r.log.join("\n");
     assert!(log.contains("so it was made larger by 0.001 mm"), "{log}");
+}
+
+/// R3-5: a sketch on the top of the tube (z = 15) with a circle of the radius `r` on the axis and the circles `more` (centre x, radius).
+fn top_sketch(d: &mut Document, r: f64, more: &[(f64, f64)]) -> u64 {
+    let sk = d
+        .apply(Command::AddEntity {
+            target: SketchTarget::New {
+                plane: PlaneDef::from_face(DVec3::new(0.0, 0.0, 15.0), DVec3::Z),
+                body: None,
+            },
+            entity: Entity::Circle {
+                center: DVec2::ZERO,
+                radius: r,
+            },
+        })
+        .unwrap()
+        .created_sketch
+        .unwrap();
+    for (x, rr) in more {
+        d.apply(Command::AddEntity {
+            target: SketchTarget::Existing(sk),
+            entity: Entity::Circle {
+                center: DVec2::new(*x, 0.0),
+                radius: *rr,
+            },
+        })
+        .unwrap();
+    }
+    sk
+}
+
+/// The regions of the sketch `sk` whose area is within 1 % of one of `areas`, in that order.
+fn regions_of_area(d: &Document, sk: u64, areas: &[f64]) -> Vec<usize> {
+    let regs = d.sketches().iter().find(|s| s.id == sk).unwrap().sketch.regions();
+    areas
+        .iter()
+        .map(|a| {
+            (0..regs.len())
+                .find(|i| (regs[*i].area() - a).abs() < 0.01 * a)
+                .unwrap_or_else(|| panic!("no region of the area {a}"))
+        })
+        .collect()
+}
+
+const MOVED: &str = "The tool lay on the radius of a crest or a root of the thread of 'Tube'";
+
+#[test]
+fn several_regions_pulled_at_once_are_each_cut_with_the_tool_moved_off_the_thread() {
+    use rolidium_doc::PullItem;
+    // the circle on the roots of the inside thread and a small hole in the wall, cut through together
+    let (mut d, [_, _, _, in_root]) = tube((12.0, 1.75), (5.0, 0.8), 15.0);
+    let before = d.bodies()[0].solid.volume().unwrap();
+    let sk = top_sketch(&mut d, in_root, &[(3.9, 0.4)]);
+    let regs = regions_of_area(&d, sk, &[PI * in_root * in_root, PI * 0.16]);
+    let c = d
+        .apply(Command::PullMany {
+            items: regs
+                .iter()
+                .map(|r| PullItem::Region {
+                    sketch: sk,
+                    region: *r,
+                })
+                .collect(),
+            distance: -16.0,
+            mode: PullMode::Cut,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let n = c.notice.unwrap_or_default();
+    assert!(n.contains(MOVED) && n.contains("made larger by 0.001 mm"), "{n}");
+    assert_eq!(d.bodies().len(), 1);
+    let b = &d.bodies()[0].solid;
+    assert!(b.is_valid());
+    // the teeth and the hole are gone: at least the hole, at most both tools 0.001 mm larger
+    let lost = before - b.volume().unwrap();
+    let small = PI * 0.4f64.powi(2) * 15.0;
+    assert!(
+        lost > small && lost < PI * (in_root + 0.001).powi(2) * 15.0 + PI * 0.401f64.powi(2) * 15.0,
+        "{lost}"
+    );
+    // a pull of several regions that are not on a thread: no tool is moved
+    let (mut d, _) = tube((12.0, 1.75), (5.0, 0.8), 15.0);
+    let sk = top_sketch(&mut d, 3.6, &[(4.3, 0.3)]);
+    let regs = regions_of_area(&d, sk, &[PI * 0.09]);
+    let c = d
+        .apply(Command::PullMany {
+            items: vec![PullItem::Region {
+                sketch: sk,
+                region: regs[0],
+            }],
+            distance: -5.0,
+            mode: PullMode::Cut,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(c.notice.is_none_or(|n| !n.contains(MOVED)));
+}
+
+/// The tube with only its inside thread and a plug of the radius of the roots on its top (z 15 to 18), and the top face of the plug.
+fn plugged() -> (Document, rolidium_kernel::FaceId, f64) {
+    let (mut d, [_, _, _, in_root]) = tube_with((12.0, 1.75), (5.0, 0.8), 15.0, false);
+    let sk = top_sketch(&mut d, in_root, &[]);
+    let plug = regions_of_area(&d, sk, &[PI * in_root * in_root])[0];
+    d.apply(Command::PullRegion {
+        sketch: sk,
+        region: plug,
+        distance: 3.0,
+        mode: PullMode::Add,
+    })
+    .unwrap();
+    assert_eq!(d.bodies().len(), 1);
+    let s = &d.bodies()[0].solid;
+    let top = s
+        .faces()
+        .find(|f| {
+            s.face_info(*f).is_ok_and(|i| {
+                i.kind == rolidium_kernel::FaceKind::Plane && i.normal.z > 0.9 && i.origin.z > 17.9
+            })
+        })
+        .unwrap();
+    (d, top, in_root)
+}
+
+#[test]
+fn a_face_whose_border_lies_on_the_roots_of_a_thread_is_pulled_with_the_tool_moved() {
+    // the top face of the plug pulled down through the tube: the prism of the face lies on the roots of the inside thread (the kernel gives no closed body)
+    for (distance, mode) in [(-19.0, PullMode::Auto), (-10.0, PullMode::Cut)] {
+        let (mut d, top, in_root) = plugged();
+        let id = d.bodies()[0].id;
+        let before = d.bodies()[0].solid.volume().unwrap();
+        let c = d
+            .apply(Command::PullFace {
+                body: id,
+                face: top,
+                distance,
+                mode,
+            })
+            .unwrap_or_else(|e| panic!("{distance}: {e}"));
+        let n = c.notice.unwrap_or_default();
+        assert!(n.contains(MOVED) && n.contains("by 0.001 mm"), "{n}");
+        assert_eq!(d.bodies().len(), 1);
+        let b = &d.bodies()[0].solid;
+        assert!(b.is_valid());
+        // the plug went (its volume exactly) and the teeth below it up to the depth: at most the prism 0.001 mm larger
+        let lost = before - b.volume().unwrap();
+        let plug = PI * in_root * in_root * 3.0;
+        let most = PI * (in_root + 0.001).powi(2) * -distance;
+        assert!(lost > plug && lost < most, "{distance}: {lost} {plug} {most}");
+    }
+}
+
+#[test]
+fn a_cut_by_combine_with_a_tool_on_the_roots_of_a_thread_is_made_with_the_tool_moved() {
+    use rolidium_doc::CombineOp;
+    for keep_tools in [true, false] {
+        let (mut d, [_, _, _, in_root]) = tube((12.0, 1.75), (5.0, 0.8), 15.0);
+        let before = d.bodies()[0].solid.volume().unwrap();
+        let pin =
+            rolidium_kernel::Solid::cylinder(in_root, 17.0, DVec3::new(0.0, 0.0, -1.0), DVec3::Z).unwrap();
+        let pin_volume = pin.volume().unwrap();
+        d.apply(Command::AddSolids { solids: vec![pin] }).unwrap();
+        let (tube_id, pin_id) = (d.bodies()[0].id, d.bodies()[1].id);
+        let c = d
+            .apply(Command::Combine {
+                target: tube_id,
+                tools: vec![pin_id],
+                op: CombineOp::Cut,
+                keep_tools,
+                source_colors: false,
+                tolerance: 0.0,
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        let n = c.notice.unwrap_or_default();
+        assert!(n.contains(MOVED) && n.contains("by 0.001 mm"), "{n}");
+        let t = d.bodies().iter().find(|b| b.id == tube_id).unwrap();
+        assert!(t.solid.is_valid());
+        let lost = before - t.solid.volume().unwrap();
+        assert!(
+            lost > 0.0 && lost < PI * (in_root + 0.001).powi(2) * 15.0,
+            "{lost}"
+        );
+        // the body of the tool in the document is the tool as it was drawn
+        match d.bodies().iter().find(|b| b.id == pin_id) {
+            Some(p) => {
+                assert!(keep_tools);
+                assert_eq!(p.solid.volume().unwrap(), pin_volume);
+            }
+            None => assert!(!keep_tools),
+        }
+    }
+    // a tool off the radii of the thread (a pin in the wall) is cut as drawn
+    let (mut d, _) = tube((12.0, 1.75), (5.0, 0.8), 15.0);
+    let pin = rolidium_kernel::Solid::cylinder(0.3, 17.0, DVec3::new(4.3, 0.0, -1.0), DVec3::Z).unwrap();
+    d.apply(Command::AddSolids { solids: vec![pin] }).unwrap();
+    let (tube_id, pin_id) = (d.bodies()[0].id, d.bodies()[1].id);
+    let c = d
+        .apply(Command::Combine {
+            target: tube_id,
+            tools: vec![pin_id],
+            op: CombineOp::Cut,
+            keep_tools: false,
+            source_colors: false,
+            tolerance: 0.0,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(c.notice.is_none_or(|n| !n.contains(MOVED)));
 }

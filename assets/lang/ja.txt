@@ -2453,6 +2453,8 @@ Across the layers of printing: the joints yield at {} times the load given and b
 Limit load: safety across the layers {}; ultimate load ({} times): reserve factor across the layers {} => 制限荷重：積層を横切る方向の安全率 {}；終極荷重（{}倍）：積層を横切る方向の余裕係数 {}
 
 # ---- the names of new bodies (R3-1) ----
+New body name: Sketch => スケッチ
+New body name: Fill => 塗りつぶし
 New body name: Box => 直方体
 New body name: Plate => 板
 New body name: Disc => 円板

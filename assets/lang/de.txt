@@ -2453,6 +2453,8 @@ Across the layers of printing: the joints yield at {} times the load given and b
 Limit load: safety across the layers {}; ultimate load ({} times): reserve factor across the layers {} => Grenzlast: Sicherheit quer zu den Schichten {}; Bruchlast ({}-fach): Reservefaktor quer zu den Schichten {}
 
 # ---- the names of new bodies (R3-1) ----
+New body name: Sketch => Skizze
+New body name: Fill => Füllung
 New body name: Box => Quader
 New body name: Plate => Platte
 New body name: Disc => Scheibe

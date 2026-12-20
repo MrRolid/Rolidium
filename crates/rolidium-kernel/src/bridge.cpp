@@ -4174,7 +4174,7 @@ public:
 
     bool NewPoint(const TopoDS_Vertex& V, gp_Pnt& P, double& Tol) override {
         std::vector<int> m = moved_faces(vertex_faces_, V);
-        if (m.empty()) return false;
+        if (m.empty() || anchored(vertex_faces_, V)) return false;
         P = map_point(m, BRep_Tool::Pnt(V));
         Tol = BRep_Tool::Tolerance(V);
         return true;
@@ -4183,19 +4183,23 @@ public:
     bool NewCurve2d(const TopoDS_Edge& E, const TopoDS_Face& F, const TopoDS_Edge&, const TopoDS_Face&, Handle(Geom2d_Curve)& C, double& Tol) override {
         double a, b;
         Handle(Geom2d_Curve) old = BRep_Tool::CurveOnSurface(E, F, a, b);
-        if (moved_index(F) >= 0) {
+        const bool kept = anchored(edge_faces_, E);
+        if (moved_index(F) >= 0 && !kept) {
             // the parameters of a moved face stay: its curve on the new surface is the old one (given anew, because the new surface is another object)
             if (old.IsNull()) return false;
             C = Handle(Geom2d_Curve)::DownCast(old->Copy());
             Tol = BRep_Tool::Tolerance(E);
             return true;
         }
-        Handle(Geom_Curve) c3 = new_curve(E);
+        // an edge that stays (it lies on a face of the group that is not moved) keeps its curves on the faces that are not moved, and gets its curve on a
+        // moved face anew, by projection
+        if (kept && moved_index(F) < 0) return false;
+        Handle(Geom_Curve) c3 = kept ? BRep_Tool::Curve(E, a, b) : new_curve(E);
         if (c3.IsNull()) return false;
         TopLoc_Location fl;
-        Handle(Geom_Surface) s = BRep_Tool::Surface(F, fl);
+        Handle(Geom_Surface) s = moved_index(F) >= 0 ? near_geom(g_.target[moved_index(F)]) : BRep_Tool::Surface(F, fl);
         NearSurf kind;
-        if (!old.IsNull() && !(near_surf_of(F, kind) && kind.kind == 0)) {
+        if (!kept && !old.IsNull() && !(near_surf_of(F, kind) && kind.kind == 0)) {
             // on a face that is not flat the old curve stays (the edge moved less than the tolerance; its tolerance grows to cover it)
             C = Handle(Geom2d_Curve)::DownCast(old->Copy());
             Tol = BRep_Tool::Tolerance(E);
@@ -4220,13 +4224,24 @@ public:
     }
 
     bool NewParameter(const TopoDS_Vertex& V, const TopoDS_Edge& E, double& P, double& Tol) override {
-        if (!new_curve(E).IsNull()) return false;  // the curve moved with its corners, the parameters stay
+        const bool stays = anchored(vertex_faces_, V);
+        Handle(Geom_Curve) moved = new_curve(E);
+        // the curve moved with its corners: the parameters stay; neither moved: nothing to do
+        if (!moved.IsNull() && !stays) return false;
+        if (moved.IsNull() && stays) return false;
         std::vector<int> m = moved_faces(vertex_faces_, V);
-        if (m.empty()) return false;
+        if (m.empty() && moved.IsNull()) return false;
+        // a corner that moved is found on the curve that stayed, a corner that stayed on the curve that moved
         double a, b;
-        Handle(Geom_Curve) c = BRep_Tool::Curve(E, a, b);
+        Handle(Geom_Curve) c;
+        if (moved.IsNull()) {
+            c = BRep_Tool::Curve(E, a, b);
+        } else {
+            c = moved;
+            BRep_Tool::Range(E, a, b);
+        }
         if (c.IsNull()) return false;
-        const gp_Pnt np = map_point(m, BRep_Tool::Pnt(V));
+        const gp_Pnt np = stays ? BRep_Tool::Pnt(V) : map_point(m, BRep_Tool::Pnt(V));
         GeomAPI_ProjectPointOnCurve pr(np, c);
         if (pr.NbPoints() == 0) return false;
         P = pr.LowerDistanceParameter();
@@ -4244,6 +4259,27 @@ public:
     }
 
 private:
+    // an edge or a corner that lies on a face of a group that is not moved (the surface the others are moved onto): it is on that surface already and stays
+    // where it is (moved with the faces it would leave the face that stays by the whole move: the repair of R3-2 left the edges of the moved pieces of a wall
+    // with a tolerance of the size of the move, R3-5)
+    bool anchored(const TopTools_IndexedDataMapOfShapeListOfShape& m, const TopoDS_Shape& s) {
+        auto it = anchored_.find(s.TShape().get());
+        if (it != anchored_.end()) return it->second;
+        bool out = false;
+        const int k = m.FindIndex(s);
+        if (k != 0) {
+            std::vector<int> groups_moved, groups_stay;
+            for (const TopoDS_Shape& f : m.FindFromIndex(k)) {
+                const int i = sh_.faces.FindIndex(f) - 1;
+                if (i < 0 || g_.group[i] < 0) continue;
+                (g_.target[i].kind < 0 ? groups_stay : groups_moved).push_back(g_.group[i]);
+            }
+            for (int g : groups_moved)
+                if (std::find(groups_stay.begin(), groups_stay.end(), g) != groups_stay.end()) out = true;
+        }
+        anchored_[s.TShape().get()] = out;
+        return out;
+    }
     int moved_index(const TopoDS_Shape& f) const {
         const int i = sh_.faces.FindIndex(f) - 1;
         if (i < 0 || g_.target[i].kind < 0) return -1;
@@ -4276,7 +4312,7 @@ private:
         auto it = curves_.find(E.TShape().get());
         if (it != curves_.end()) return it->second;
         Handle(Geom_Curve) out;
-        std::vector<int> m = moved_faces(edge_faces_, E);
+        std::vector<int> m = anchored(edge_faces_, E) ? std::vector<int>() : moved_faces(edge_faces_, E);
         double a, b;
         Handle(Geom_Curve) c = m.empty() || BRep_Tool::Degenerated(E) ? Handle(Geom_Curve)() : BRep_Tool::Curve(E, a, b);
         if (!c.IsNull()) {
@@ -4307,6 +4343,7 @@ private:
     const NearFaceGroups& g_;
     TopTools_IndexedDataMapOfShapeListOfShape edge_faces_, vertex_faces_;
     std::map<const void*, Handle(Geom_Curve)> curves_;
+    std::map<const void*, bool> anchored_;
 };
 
 }  // namespace

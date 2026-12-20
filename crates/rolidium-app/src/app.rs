@@ -6873,70 +6873,68 @@ impl eframe::App for App {
 
             // declared before the side panels, so that they end above it and nothing of them is hidden under it
             let status = egui::Panel::bottom("status").resizable(false).show(ui, |ui| {
-            let avail = ui.available_width();
-            let right_w = 600.0_f32.min(avail * 0.6);
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new((avail - right_w - 12.0).max(100.0), 20.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        let c = if self.status.error {
-                            crate::theme::rgb(255, 120, 110)
-                        } else {
-                            Color32::from_gray(200)
-                        };
-                        // the button of the message comes first: a long message is cut at the end and must not hide it (D178)
-                        if let Some((label, cmd)) = self.status.action.clone() {
-                            let b = ui.add_enabled(self.idle(), egui::Button::new(egui::RichText::new(&label).strong()));
-                            self.probe_widget("status_action", b.rect);
-                            if b.clicked() {
-                                self.status.action = None;
-                                self.submit(cmd);
-                            }
-                        }
-                        ui.add(egui::Label::new(egui::RichText::new(&self.status.text).color(c)).truncate());
-                        if !self.idle() {
-                            ui.spinner();
-                        }
-                        ui.separator();
-                        ui.add(egui::Label::new(egui::RichText::new(self.hint()).weak()).truncate());
-                    },
+            // R3-5: the right part (the version, the drawing, the grid, the distance) is laid out first and the message and the hint get the width that is left,
+            // where they are cut short; with a fixed width of the right part a long hint ran under "Grid (mm)" in Czech
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(crate::version_string()).color(crate::theme::rgb(150, 200, 255)),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(crate::version_string()).color(crate::theme::rgb(150, 200, 255)),
-                    );
+                ui.separator();
+                let labels = status_labels(self.presentation(), self.adapter_software);
+                self.status_shows = labels;
+                if labels.0 {
+                    ui.scope(|ui| {
+                        ui.set_max_width(120.0);
+                        ui.add(egui::Label::new(egui::RichText::new(&self.adapter).weak()).truncate());
+                    });
+                }
+                if labels.1 {
+                    ui.label(egui::RichText::new(tr("software drawing")).small().color(crate::theme::rgb(220, 160, 80)))
+                        .on_hover_text(tr("The picture is drawn by the processor, not by a graphics card, so it can be slow and may look different. Try another graphics backend in Settings, or update the graphics driver."));
+                }
+                ui.separator();
+                self.grid_controls(ui);
+                ui.separator();
+                if icons::icon_button(ui, &self.help, "donate", true).clicked() {
+                    self.about_open = true;
+                    self.about_scroll = true;
+                }
+                if let Some(p) = &self.pull {
                     ui.separator();
-                    let labels = status_labels(self.presentation(), self.adapter_software);
-                    self.status_shows = labels;
-                    if labels.0 {
-                        ui.scope(|ui| {
-                            ui.set_max_width(120.0);
-                            ui.add(egui::Label::new(egui::RichText::new(&self.adapter).weak()).truncate());
-                        });
+                    ui.strong(trf(
+                        "Distance: {} mm",
+                        &[if p.typed.is_empty() {
+                            fmt_signed(p.d_mouse as f64)
+                        } else {
+                            p.typed.clone()
+                        }],
+                    ));
+                }
+                let right_start = ui.min_rect().left();
+                self.probe_widget("status_right_start", egui::Rect::from_center_size(egui::pos2(right_start, ui.min_rect().center().y), Vec2::ZERO));
+                ui.add_space(12.0);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let c = if self.status.error {
+                        crate::theme::rgb(255, 120, 110)
+                    } else {
+                        Color32::from_gray(200)
+                    };
+                    // the button of the message comes first: a long message is cut at the end and must not hide it (D178)
+                    if let Some((label, cmd)) = self.status.action.clone() {
+                        let b = ui.add_enabled(self.idle(), egui::Button::new(egui::RichText::new(&label).strong()));
+                        self.probe_widget("status_action", b.rect);
+                        if b.clicked() {
+                            self.status.action = None;
+                            self.submit(cmd);
+                        }
                     }
-                    if labels.1 {
-                        ui.label(egui::RichText::new(tr("software drawing")).small().color(crate::theme::rgb(220, 160, 80)))
-                            .on_hover_text(tr("The picture is drawn by the processor, not by a graphics card, so it can be slow and may look different. Try another graphics backend in Settings, or update the graphics driver."));
+                    ui.add(egui::Label::new(egui::RichText::new(&self.status.text).color(c)).truncate());
+                    if !self.idle() {
+                        ui.spinner();
                     }
                     ui.separator();
-                    self.grid_controls(ui);
-                    ui.separator();
-                    if icons::icon_button(ui, &self.help, "donate", true).clicked() {
-                        self.about_open = true;
-                        self.about_scroll = true;
-                    }
-                    if let Some(p) = &self.pull {
-                        ui.separator();
-                        ui.strong(trf(
-                            "Distance: {} mm",
-                            &[if p.typed.is_empty() {
-                                fmt_signed(p.d_mouse as f64)
-                            } else {
-                                p.typed.clone()
-                            }],
-                        ));
-                    }
+                    let h = ui.add(egui::Label::new(egui::RichText::new(self.hint()).weak()).truncate());
+                    self.probe_widget("status_hint_end", egui::Rect::from_center_size(egui::pos2(h.rect.right(), h.rect.center().y), Vec2::ZERO));
                 });
             });
         });

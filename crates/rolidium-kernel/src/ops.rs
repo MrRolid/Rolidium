@@ -1651,6 +1651,67 @@ impl Solid {
         self.pull_face_plain(face, distance)
     }
 
+    /// R3-5: [`Self::pull_face_plain`] with the prism of the face (the tool of the pull) made larger all round by `grow` mm (smaller when negative), for a face
+    /// whose border lies on the face of a thread, where the calculation fails with the tool as drawn. The prism starts twice `grow` behind the face and ends twice
+    /// `grow` past the plane the pull asks for, so that after the offset (which moves its ends too) it still reaches from behind the face past that plane, and
+    /// it is cut back to the plane of the face and to that plane: only its sides move, larger or smaller. Gives the result and the volume of the tool, for the
+    /// check of what the pull removed or added.
+    pub fn pull_face_grown(&self, face: FaceId, distance: f64, grow: f64) -> Result<(OpResult, f64)> {
+        let info = self.face_info(face)?;
+        if info.kind != FaceKind::Plane {
+            return Err(KernelError::NotPlanar);
+        }
+        if !distance.is_finite() || !grow.is_finite() || grow == 0.0 {
+            return Err(KernelError::Invalid("distance must be a finite number".into()));
+        }
+        if distance.abs() < 1e-6 {
+            return Err(KernelError::ZeroDistance);
+        }
+        let n = info.normal.normalize();
+        let dir = n * distance.signum();
+        let g = grow.abs();
+        let face_shape = native::face_shape(self.raw(), face.0)?;
+        let prism = Solid::from_shape(native::prism(
+            &face_shape,
+            (dir * (distance.abs() + 4.0 * g)).to_array(),
+        )?);
+        let prism = prism.moved(-dir * 2.0 * g, DVec3::ZERO, DVec3::Z, 0.0)?.solid;
+        let grown = prism.offset(grow, false)?;
+        let end = info.origin + n * distance;
+        let (_beyond, kept) = grown.split_by_plane(end, dir)?;
+        let [kept] = &kept[..] else {
+            return Err(KernelError::Invalid(
+                "the pull did not change the solid as expected".into(),
+            ));
+        };
+        // and at the plane of the face: the part behind it would stick out of the sides of the body by `grow`
+        let (from_face, _behind) = kept.split_by_plane(info.origin, dir)?;
+        let [tool] = &from_face[..] else {
+            return Err(KernelError::Invalid(
+                "the pull did not change the solid as expected".into(),
+            ));
+        };
+        let tool_volume = tool.volume()?;
+        let before = self.volume()?;
+        let op = if distance > 0.0 {
+            BooleanOp::Fuse
+        } else {
+            BooleanOp::Cut
+        };
+        let res = self.boolean(tool, op)?;
+        let after = res.solid.volume()?;
+        let ok = match op {
+            BooleanOp::Fuse => after >= before - 1e-6,
+            _ => after <= before + 1e-6,
+        };
+        if !ok || (after - before).abs() < 1e-9 {
+            return Err(KernelError::Invalid(
+                "the pull did not change the solid as expected".into(),
+            ));
+        }
+        Ok((res, tool_volume))
+    }
+
     /// [`Self::pull_face`] without looking at rounds and chamfers next to the face.
     pub fn pull_face_plain(&self, face: FaceId, distance: f64) -> Result<OpResult> {
         crate::journal::note("pull-plain", || {

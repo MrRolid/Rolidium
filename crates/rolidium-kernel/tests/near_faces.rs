@@ -122,3 +122,74 @@ fn a_body_without_near_faces_has_nothing_to_repair() {
     assert!(s.repair_near_faces(0.02).unwrap().is_none());
     assert!(s.repair_near_faces(0.0).is_err(), "a tolerance must be positive");
 }
+
+/// A column whose wall is made of two pieces of cylinders of radius 20 with axes 0.0099 mm apart, side by side round the column (the union of the two
+/// cylinders): the pieces meet along two straight edges that lie on both surfaces, and a bore of radius 8. (R3-5)
+fn two_piece_wall() -> Solid {
+    let a = Solid::cylinder(R, 60.0, DVec3::ZERO, DVec3::Z).unwrap();
+    let b = Solid::cylinder(R, 60.0, DVec3::new(0.0099, 0.0, 0.0), DVec3::Z).unwrap();
+    let bore = Solid::cylinder(BORE, 70.0, DVec3::new(0.0, 0.0, -5.0), DVec3::Z).unwrap();
+    let s = a.boolean(&b, BooleanOp::Fuse).unwrap().solid;
+    s.boolean(&bore, BooleanOp::Cut).unwrap().solid
+}
+
+/// The tools of the cuts near the wall: a ring from 0.05 mm inside the wall outwards and a circle 0.5 mm off the axis reaching 0.1 mm short of the wall.
+fn tools_near_the_wall() -> [Solid; 2] {
+    let ring = Solid::cylinder(25.0, 70.0, DVec3::new(0.0, 0.0, -5.0), DVec3::Z)
+        .unwrap()
+        .boolean(
+            &Solid::cylinder(R - 0.05, 70.0, DVec3::new(0.0, 0.0, -5.0), DVec3::Z).unwrap(),
+            BooleanOp::Cut,
+        )
+        .unwrap()
+        .solid;
+    let circle = Solid::cylinder(R - 0.6, 70.0, DVec3::new(0.5, 0.0, -5.0), DVec3::Z).unwrap();
+    [ring, circle]
+}
+
+/// R3-5: a wall made of two pieces of cylinders 0.0099 mm apart (a tube whose outside was cut twice with circles drawn a hundredth off, as a model of the
+/// author has it) is put on one axis by the repair, and the edges where a moved piece meets a piece that stays (a seam on the same surface) are made again
+/// where both pieces meet: before, the vertices of such an edge moved with the moved piece while the edge kept its old curve, and the edges got a tolerance of
+/// 0.01 mm. Every cut near the wall is clean after the repair, with the volume of the same cut of one cylinder.
+#[test]
+fn a_wall_of_two_pieces_is_repaired_with_tight_edges() {
+    let s = two_piece_wall();
+    assert!(!s.near_faces(0.02).unwrap().is_empty());
+    let r = s.repair_near_faces(0.02).unwrap().expect("the wall is repaired");
+    let t = &r.result.solid;
+    assert!(t.is_valid());
+    assert!(t.near_faces(0.02).unwrap().is_empty());
+    let worst = t.edge_tolerances().unwrap().into_iter().fold(0.0, f64::max);
+    assert!(worst < 1e-6, "the largest tolerance of an edge is {worst}");
+    // the volume changes by what the move of the piece takes (a crescent at most 0.0099 mm wide)
+    let dv = (t.volume().unwrap() - s.volume().unwrap()).abs();
+    assert!(dv < 2.0 * R * 0.0099 * 60.0, "{dv}");
+    // the cuts near the wall: as the same cuts of one cylinder round either of the two axes
+    let [ring, circle] = tools_near_the_wall();
+    let bore = Solid::cylinder(BORE, 70.0, DVec3::new(0.0, 0.0, -5.0), DVec3::Z).unwrap();
+    for tool in [&ring, &circle] {
+        let got = t.boolean(tool, BooleanOp::Cut).unwrap().solid;
+        assert!(got.is_valid());
+        let want: Vec<f64> = [0.0, 0.0099]
+            .iter()
+            .map(|x| {
+                Solid::cylinder(R, 60.0, DVec3::new(*x, 0.0, 0.0), DVec3::Z)
+                    .unwrap()
+                    .boolean(&bore, BooleanOp::Cut)
+                    .unwrap()
+                    .solid
+                    .boolean(tool, BooleanOp::Cut)
+                    .unwrap()
+                    .solid
+                    .volume()
+                    .unwrap()
+            })
+            .collect();
+        let v = got.volume().unwrap();
+        assert!(want.iter().any(|w| (v - w).abs() < 1e-3 * w), "{v} {want:?}");
+    }
+    // the ring leaves the wall inside 0.05 mm of its surface: the volume of a tube
+    let left = t.boolean(&ring, BooleanOp::Cut).unwrap().solid.volume().unwrap();
+    let tube = PI * ((R - 0.05) * (R - 0.05) - BORE * BORE) * 60.0;
+    assert!((left - tube).abs() < 1e-6 * tube, "{left} {tube}");
+}

@@ -13,6 +13,7 @@ fn german(word: &str) -> String {
         "Cylinder" => "Zylinder",
         "Tube" => "Rohr",
         "Body" => "Koerper",
+        "Sketch" => "Skizze",
         other => other,
     }
     .to_string()
@@ -53,5 +54,33 @@ fn new_bodies_are_named_in_the_language_of_the_program_and_names_in_a_file_stay(
     let bytes = file::save_to_bytes(&d, None, "t").unwrap();
     let again = Document::from_loaded(file::load_from_bytes(&bytes).unwrap());
     let kept: Vec<String> = again.bodies().iter().map(|b| b.name.clone()).collect();
+    assert_eq!(kept, names);
+}
+
+/// R3-5: a new sketch is named in the language of the program too ("Sketch 1" stayed English in a Czech window); a name in a file stays.
+#[test]
+fn new_sketches_are_named_in_the_language_of_the_program() {
+    use rolidium_doc::rolidium_sketch::{DVec2, Entity, PlaneDef};
+    use rolidium_doc::SketchTarget;
+    rolidium_doc::set_name_words(german);
+    let mut d = Document::new();
+    for z in [0.0, 10.0] {
+        d.apply(Command::AddEntity {
+            target: SketchTarget::New {
+                plane: PlaneDef::from_face(DVec3::new(0.0, 0.0, z), DVec3::Z),
+                body: None,
+            },
+            entity: Entity::Circle {
+                center: DVec2::ZERO,
+                radius: 5.0,
+            },
+        })
+        .unwrap();
+    }
+    let names: Vec<String> = d.sketches().iter().map(|s| s.name.clone()).collect();
+    assert_eq!(names, ["Skizze 1", "Skizze 2"]);
+    let bytes = file::save_to_bytes(&d, None, "t").unwrap();
+    let again = Document::from_loaded(file::load_from_bytes(&bytes).unwrap());
+    let kept: Vec<String> = again.sketches().iter().map(|s| s.name.clone()).collect();
     assert_eq!(kept, names);
 }
