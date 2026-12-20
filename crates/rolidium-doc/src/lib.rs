@@ -37,6 +37,7 @@ pub mod meshes;
 pub mod meshsolid;
 pub mod progress;
 mod sketchops;
+pub mod threadcut;
 pub use links::{
     linear_through, link_of_result, path_places, placements_of, rect_fill, sketch_line_in_space,
     sketch_mirror_plane, trial as trial_link, Axis, CircularParams, Direction2, EdgeSides, FillRule, Group,
@@ -337,9 +338,28 @@ pub(crate) fn cut_body(
             Ok(CutOutcome::Cut)
         }
         Err(KernelError::SplitResult) => {
-            let parts = st.bodies[pos].solid.boolean_pieces(tool, BooleanOp::Cut)?;
+            let all = st.bodies[pos].solid.boolean_pieces(tool, BooleanOp::Cut)?;
+            let had = all.len();
+            // R3-4: the pieces of no volume (a ring on the flat crests of a thread left the tube with up to 15 of them) are dropped
+            let parts = threadcut::drop_negligible(all, before);
             let left: f64 = parts.iter().filter_map(|p| p.volume().ok()).sum();
+            if had > 0 && parts.is_empty() {
+                // nothing but pieces of no volume: the cut takes the whole body, or the calculation lost it
+                return if before > tool_volume + over_tool(before, tool_volume) {
+                    Err(KernelError::InvalidResult.into())
+                } else {
+                    Ok(CutOutcome::Swallowed)
+                };
+            }
             if parts.is_empty() || before - left <= volume_noise(before, tool_volume) {
+                return Ok(CutOutcome::Nothing);
+            }
+            // only one piece is left: whether the cut removed anything is asked of the kernel on its own (the piece differs from the body by the integral over
+            // the faces of a thread, a few thousandths of a cubic millimetre)
+            if parts.len() < had
+                && parts.len() == 1
+                && threadcut::nothing_removed(&st.bodies[pos].solid, tool, before, left)?
+            {
                 return Ok(CutOutcome::Nothing);
             }
             // the parts cannot have lost more than the tool holds (see above)
@@ -2202,6 +2222,26 @@ fn calculation_failed(e: &KernelError) -> bool {
     }
 }
 
+/// Whether an operation failed in the calculation (R3-2): a result the kernel made but found invalid, no result, an open surface, an unreliable merge; not a
+/// refusal of what was asked (nothing to remove, nothing left, a cancel).
+fn operation_failed(e: &DocError) -> bool {
+    match e {
+        DocError::Kernel(k) => match k {
+            KernelError::InvalidResult | KernelError::Native(_) => true,
+            KernelError::InvalidBecause(m) => *m != rolidium_kernel::NOTHING_LEFT,
+            KernelError::Invalid(m) => {
+                m.contains("not a closed solid")
+                    || m.contains("not reliable")
+                    || m.contains("failed in the kernel")
+                    || m.contains("did not change the solid as expected")
+                    || m.contains("cannot be moved to the target")
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 impl Job {
     /// Runs the command. Native panics are converted into an error.
     pub fn run(self) -> Result<Computed, DocError> {
@@ -2291,8 +2331,73 @@ impl Job {
             c.thin_fix = None;
             return Ok(c);
         }
-        let c = self.compute_checked().map_err(|e| self.offer_repair(e))?;
+        let c = match self.compute_checked() {
+            Ok(c) => c,
+            Err(e) => match self.retry_off_thread(&e) {
+                Some(r) => r?,
+                None => return Err(self.offer_repair(self.flush_advice(e))),
+            },
+        };
         Ok(self.check_thin(c))
+    }
+
+    /// R3-4: a pull of a sketch region that failed in the calculation while the border of its tool lies on (or touches) the radius of a crest or a root of a
+    /// thread is made again with the tool 0.001 mm larger, then 0.001 mm smaller (`threadcut`); the first that passes every check of a cut is taken, and its
+    /// notice says by how much and why. `None`: not such a case, or neither passed (the first error stays).
+    fn retry_off_thread(&self, e: &DocError) -> Option<Result<Computed, DocError>> {
+        let Command::PullRegion { sketch, region, .. } = &self.command else {
+            return None;
+        };
+        if threadcut::tool_grow() != 0.0 || !operation_failed(e) {
+            return None;
+        }
+        let st = &self.base;
+        let sd = st.sketches.iter().find(|s| s.id == *sketch)?;
+        let reg = sd.sketch.regions().get(*region)?.clone();
+        let threaded: Vec<BodyId> = self
+            .worked_on()?
+            .into_iter()
+            .filter(|id| st.bodies.iter().any(|b| b.id == *id && b.solid.has_helix_faces()))
+            .collect();
+        let on = threadcut::region_on_thread(st, &sd.plane, &reg, &threaded)?;
+        for step in [threadcut::THREAD_STEP, -threadcut::THREAD_STEP] {
+            match threadcut::with_tool_grow(step, || self.compute_checked()) {
+                Ok(mut c) => {
+                    let text = threadcut::moved_off_thread_text(&on.name, on.radius, step);
+                    c.notice = Some(match c.notice.take() {
+                        Some(n) => format!("{text}; {n}"),
+                        None => text,
+                    });
+                    return Some(Ok(c));
+                }
+                Err(DocError::Kernel(KernelError::Cancelled)) => {
+                    return Some(Err(KernelError::Cancelled.into()))
+                }
+                Err(_) => {}
+            }
+        }
+        None
+    }
+
+    /// R3-4: a sweep along a helix whose profile lies exactly on a round face of a body round the axis (the flush profile of a thread) fails in one of several
+    /// ways (no closed solid, inside out, nothing removed): the error is replaced by the advice that says what to change.
+    fn flush_advice(&self, e: DocError) -> DocError {
+        let (profile, path) = match &self.command {
+            Command::Sweep { profile, path, .. } => (profile, path),
+            Command::AddLink {
+                kind: LinkKind::Sweep { profile, path, .. },
+                ..
+            } => (profile, path),
+            _ => return e,
+        };
+        match &e {
+            DocError::Kernel(KernelError::Cancelled) => e,
+            DocError::Kernel(_) => match threadcut::flush_profile_advice(&self.base, profile, path) {
+                Some(t) => KernelError::Invalid(t).into(),
+                None => e,
+            },
+            _ => e,
+        }
     }
 
     /// The same base for another command.
@@ -2422,22 +2527,7 @@ impl Job {
     /// R3-2: an operation that failed in the calculation on a body with faces that nearly coincide (a wall made of pieces of two cylinders whose axes are 0.01 mm
     /// apart) offers to repair them and to make the operation again; any other error stays as it is.
     fn offer_repair(&self, e: DocError) -> DocError {
-        let failed = match &e {
-            DocError::Kernel(k) => match k {
-                KernelError::InvalidResult | KernelError::Native(_) => true,
-                KernelError::InvalidBecause(m) => *m != rolidium_kernel::NOTHING_LEFT,
-                KernelError::Invalid(m) => {
-                    m.contains("not a closed solid")
-                        || m.contains("not reliable")
-                        || m.contains("failed in the kernel")
-                        || m.contains("did not change the solid as expected")
-                        || m.contains("cannot be moved to the target")
-                }
-                _ => false,
-            },
-            _ => false,
-        };
-        if !failed {
+        if !operation_failed(&e) {
             return e;
         }
         let st = &self.base;
@@ -2503,6 +2593,7 @@ impl Job {
     fn compute_checked(&self) -> Result<Computed, DocError> {
         TOOL_LOG.with(|l| l.borrow_mut().clear());
         SWALLOWED.with(|s| s.borrow_mut().clear());
+        threadcut::clear_dropped();
         let mut c = self.compute_command()?;
         // the bodies a cut left whole because they lay inside it (D178), only those that are still there
         c.swallowed = SWALLOWED
@@ -3481,7 +3572,13 @@ impl Job {
                 let reg = regions.get(*region).ok_or(DocError::NoSuchRegion)?;
                 let plane = st.sketches[idx].plane;
                 let target = st.sketches[idx].target;
-                let profile = region_profile(reg);
+                // R3-4: made again with the tool moved off a face of a thread (see `Job::retry_off_thread`)
+                let grow = threadcut::tool_grow();
+                let profile = if grow != 0.0 {
+                    region_profile(&threadcut::grown_region(reg, grow)?)
+                } else {
+                    region_profile(reg)
+                };
                 let fill = st.sketches[idx].fill;
                 // a filled region keeps the sign of the distance (outwards adds a plug, inwards fills the hole); no cutting
                 let distance = &(if target.is_some() && !fill {
@@ -3492,8 +3589,13 @@ impl Job {
                 if !distance.is_finite() || distance.abs() < 1e-6 {
                     return Err(KernelError::ZeroDistance.into());
                 }
-                // D178: a circle drawn a hundredth of a millimetre off a round face makes faces that nearly touch: not made blindly, the fix is offered
-                let near = region_near_misses(&st, idx, reg, *distance);
+                // D178: a circle drawn a hundredth of a millimetre off a round face makes faces that nearly touch: not made blindly, the fix is offered (not for
+                // the tool moved off a thread on purpose)
+                let near = if grow != 0.0 {
+                    Vec::new()
+                } else {
+                    region_near_misses(&st, idx, reg, *distance)
+                };
                 if !near.is_empty() {
                     return Err(DocError::NearMiss {
                         text: align::near_miss_text(&near),
@@ -3563,9 +3665,9 @@ impl Job {
                         }
                         let Some((first, n)) = found else {
                             swallowed_refusal(&st)?;
-                            return Err(KernelError::Invalid(
-                                "There is nothing to remove here: the shape does not overlap any body".into(),
-                            )
+                            return Err(KernelError::Invalid(threadcut::nothing_text(
+                                "There is nothing to remove here: the shape does not overlap any body",
+                            ))
                             .into());
                         };
                         notice = meshbool::filled_text(n);
@@ -3707,10 +3809,9 @@ impl Job {
                                 swallowed_refusal(&st)?;
                             }
                             if !cut_done && *mode != PullMode::Auto {
-                                return Err(KernelError::Invalid(
-                                    "There is nothing to remove here: the region does not overlap the body"
-                                        .into(),
-                                )
+                                return Err(KernelError::Invalid(threadcut::nothing_text(
+                                    "There is nothing to remove here: the region does not overlap the body",
+                                ))
                                 .into());
                             }
                         }
@@ -4167,7 +4268,27 @@ impl Job {
                             return Err(KernelError::Invalid(explain()).into())
                         }
                         Err(KernelError::SplitResult) if bop == BooleanOp::Cut && queue.is_empty() => {
-                            pieces = cur.boolean_pieces(tool, bop)?;
+                            let all = cur.boolean_pieces(tool, bop)?;
+                            let had = all.len();
+                            // R3-4: the pieces of no volume are dropped; when one piece is left, it is the result of the cut
+                            let mut kept = threadcut::drop_negligible(all, before);
+                            if kept.len() > 1 || kept.len() == had {
+                                pieces = kept;
+                                break;
+                            }
+                            let Some(one) = kept.pop() else {
+                                return Err(KernelError::Invalid(explain()).into());
+                            };
+                            let after = one.volume()?;
+                            if threadcut::nothing_removed(&cur, tool, before, after)? {
+                                return Err(KernelError::Invalid(threadcut::NOTHING_TO_REMOVE_DROPPED.into()).into());
+                            }
+                            if !combine_volume_ok(bop, before, tool_volume, after) {
+                                return Err(KernelError::Invalid(explain()).into());
+                            }
+                            features.clear();
+                            cur = one;
+                            log_tool(*target, tool, bop);
                             break;
                         }
                         Err(KernelError::SplitResult) => {
@@ -6436,7 +6557,14 @@ impl Document {
         rounded: bool,
         mode: SweepMode,
     ) -> Result<LinkKind, DocError> {
-        generate::sweep_kind(self.state(), profile, path, rounded, mode)
+        generate::sweep_kind(self.state(), profile, path, rounded, mode).map_err(|e| match e {
+            // R3-4: a profile flush with the surface of a thread says what to change
+            DocError::Kernel(KernelError::Cancelled) => e,
+            DocError::Kernel(_) => threadcut::flush_profile_advice(self.state(), profile, path)
+                .map(|t| KernelError::Invalid(t).into())
+                .unwrap_or(e),
+            _ => e,
+        })
     }
 
     /// Why a path cannot carry a profile in a sweep, found before anything is calculated (the path lies in the plane of the profile); `None` when it can.

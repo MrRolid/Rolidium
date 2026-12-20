@@ -5,6 +5,8 @@
 //! No dependency on the CAD kernel or on the rest of the project.
 
 pub use glam::DVec2;
+
+pub mod offset;
 use std::f64::consts::TAU;
 
 /// A line segment or a circular arc. Arcs run from `start` (radians) by `sweep`

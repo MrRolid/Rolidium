@@ -1,8 +1,10 @@
-# Cuts through threads (R3-3)
+# Cuts through threads (R3-3, the fix R3-4)
 
 An analysis of the cuts a person makes through a thread built by the tools of the program: what passes, what is refused and with which message, and what
 passes with a wrong volume. Then the cause, and two proposals of a fix. The code of the thread was not changed in this step. One fault was found on the way
 and fixed, because it was not in the thread but in every boolean operation (below, "A fault found on the way").
+
+Variant a) of the fix was made in R3-4; the study run again with it is at the end ("Variant a) made").
 
 ## How it was measured
 
@@ -177,17 +179,17 @@ The tolerances limited (the attempt of the ALT lines) do not help: the body is n
 The construction stays approximate. The cuts that a person makes pass, and a wrong result is not applied:
 
 1. **Bodies of no volume.** A cut whose result has bodies of no volume (under 1e-6 of the body) drops them. When it removed nothing it is refused as "nothing to
-   remove". This is the only silent wrong result left after the fix of the copies. *0.5 day.*
+   remove". This is the only silent wrong result left after the fix of the copies. *A part of a step.*
 2. **A tool on a face of a thread.** When a cut, a merge or a pull of a body with faces along a helix fails, it is tried again with the tool 0.001 mm larger. If
    that fails or gives another number of bodies, 0.001 mm smaller. The checks of every cut stay, and the volume of the result must agree with the cut it stands
    for (what the 0.001 mm takes is known: the area of the tool times 0.001). The status line says it ("made 0.001 mm off the face of the thread"). In the study
-   this passes all 6 failures of the generic tubes and the 3 of the thread of the model, each on its first try. *1.5 days with tests.*
+   this passes all 6 failures of the generic tubes and the 3 of the thread of the model, each on its first try. *Half a step with tests.*
 3. **A profile flush with the surface.** The sweep refuses it with the advice to let the profile reach into the body by a tenth of the pitch. Today it gets the
-   general advice of a body with a helix ("change a size a little so that faces do not lie on each other"), which does not say which size. *0.5 day.*
+   general advice of a body with a helix ("change a size a little so that faces do not lie on each other"), which does not say which size. *A part of a step.*
 4. **Tests.** The failing cases of this study as tests: the circle on the roots, the ring on the crests, the off-axis circle on the roots, a flush profile.
-   *0.5 day.*
+   *A part of a step.*
 
-**Together 3 days.**
+**Together 1 step** (made in R3-4, below).
 
 * **Files:** nothing changes in them; old threads get the same help as new ones.
 * **The helix matrix:** unchanged, because it combines bodies by the kernel and not by the cut of the document. Item 2 could be added to the merge of the kernel too,
@@ -209,8 +211,8 @@ the plain tube.
 * **Profiles.** The profiles of a thread are polygons: metric, trapezoid, triangle, Whitworth with a flat crest. A rounded crest (the real Whitworth and the round
   thread) keeps the arc as a B-spline face.
 * **Springs.** A circle swept along a helix has no exact surface ("torus-like" in the roadmap is not exact: a pipe round a helix is not a torus) and stays as it is.
-* **Work:** the construction and its checks 5 to 7 days, the tests and the matrix extended by the cases of this study 2 days, the other functions that meet the
-  new faces 2 to 3 days. **9 to 12 days.** The Thread tool of the roadmap (the window, the standard sizes) is a new function, not for rc.3, and comes on top.
+* **Work** (in steps: one step is one session of the agent that develops the program, so far 3 to 6 hours, R3-4): the construction and its checks 1 to 2 steps, the
+  tests and the matrix extended by the cases of this study half a step, the other functions that meet the new faces 1 step. **3 to 4 steps**, with the risk below. The Thread tool of the roadmap (the window, the standard sizes) is a new function, not for rc.3, and comes on top.
 * **The other functions that meet the new faces:**
   * near faces and thin parts must ignore many faces on one cylinder (today they do: a distance of zero is not "near");
   * the recognition of holes must not take the strips of crests for a hole;
@@ -231,13 +233,71 @@ above, which meet a new kind of face.
 ### Recommendation
 
 a) for rc.3. It is small, it covers every failure of the study that a person meets with a tool on a face of the thread, and it touches neither the thread nor the
-files. b) after 0.5.x with the Thread tool, when a new kind of face can be tested across all functions.
+files. b) after rc.3, when a new kind of face can be tested across all functions: it is the first item of 0.5.1 in docs/ROADMAP.md (decided in R3-4).
+
+## Variant a) made (R3-4)
+
+What was made is in DECISIONS.md (R3-4); in short:
+
+* **Bodies of no volume** (under 0.001 mm³ or under a millionth of the body) that a cut or a cut by a merge leaves are dropped. When one piece is left and the tool
+  shares no volume with the body, the cut is refused: "There is nothing to remove here: the shape only touches the body (the calculation left only pieces of no
+  volume, which were dropped), so nothing was changed".
+* **A tool on a face of a thread.** A pull of a sketch region that fails in the calculation while a piece of the border of its region lies on the radius of a crest
+  or a root of a thread (a circle on the axis), or touches it (a circle off the axis that reaches it, a line), within 0.0002 mm, is made again with the region
+  0.001 mm larger, then 0.001 mm smaller. The thread is found round the main axes through the middle of the body and through the axes of its round faces, so a
+  threaded hole off the middle of a plate counts too. The result passes every check of a cut. The status line says, as information: "The tool lay on the radius of a crest or a
+  root of the thread of 'Tube' (2.500 mm), where the calculation fails, so it was made larger by 0.001 mm".
+* **A flush profile** of a sweep along a helix gets the advice of what to change (the base past the face towards the axis by a tenth of the pitch; 0.001 mm is
+  enough) instead of the error of the calculation.
+
+**The generic tubes again** (9 threaded tubes, 198 cuts; the same tubes, cuts and verdicts as above):
+
+| Kind of cut | Cases | ok | ok, the tool moved | Refused correctly | Refused (failure) | WRONG (applied) |
+|---|---|---|---|---|---|---|
+| coaxial circle through the inside thread (through, a third) | 18 | 18 | | | | |
+| coaxial circle past the roots of the inside thread, through | 9 | 9 | | | | |
+| inside thread taken away on a length | 9 | 9 | | | | |
+| coaxial ring through the outside thread (crests turned down, 0.1 mm inside the crests) | 18 | 18 | | | | |
+| outside thread taken away on a length | 9 | 9 | | | | |
+| coaxial ring round the thread (a groove in the wall) | 9 | 9 | | | | |
+| circle round everything (the top quarter cut off) | 9 | 9 | | | | |
+| off-axis circle on the crests of the outside thread | 9 | 9 | | | | |
+| off-axis circle on the roots of the inside thread (two angles) | 18 | 17 | 1 | | | |
+| off-axis circle across the wall, and 0.5 mm off the axis over the tube | 18 | 18 | | | | |
+| rectangle: a slot a quarter deep, a slot through (two halves), a flat | 27 | 27 | | | | |
+| coaxial circle or ring exactly on a face of the thread | 36 | 16 | 5 | 15 | | |
+| cross hole through both walls | 9 | 9 | | | | |
+| **all** | **198** | **177** | **6** | **15** | **0** | **0** |
+
+* **The tool moved (6).** The circle on the roots of the inside thread (5: M24x1.5 / M16x2 metric and triangle, M12x1.75 / M5x0.8 metric, the pipe thread, the
+  long metric tube) and the circle off the axis that touches the bore of the sharp M5x0.8 thread. All made with the tool 0.001 mm larger at the first try, with the
+  volume of the count (within 0.4 % of what they removed). Before R3-4 they failed: "an invalid solid", "not a closed solid".
+* **Refused correctly (15).** The 9 circles of the radius of the bore and the 2 rings from the sharp crests, as before ("nothing to remove": they take nothing), and
+  the 4 rings from the flat crests outwards (M16x2 and M24x1.5 metric, the long metric and triangle tubes), which were applied before with 1 to 15 bodies of no volume
+  and are now refused with the text of the dropped pieces. The tube stays as it was.
+* **The controls** (66 cuts of the tubes without a thread): as before, every one passes or is refused because it misses the tube.
+* **Flush profiles** (6 builds): each refused with the advice ("The profile lies with its base exactly on the round face of 'Tube' (3.323 mm from the axis) ...");
+  each made when its base is drawn 0.001 mm past the face, with the volume of the thread whose profile reaches a tenth of the pitch into the body (2528.393 and
+  2528.393 mm³ for M16x2 / M8x1.25 metric, 4858.626 and 4858.627 mm³ for the triangle of M24x1.5 / M16x2).
+* **The time.** A cut made with the tool moved takes the failed cut and the moved one: 3 to 6 s on the short tubes, 26 s on the long one, 57 s on the pipe thread.
+  The refusal of a ring on the flat crests took 14 to 104 s in this run (the long tubes); the volume the tool shares with the body is now asked only when what is
+  left differs from the body by more than a body of no volume, which brought the long metric tube from 85 to 44 s (measured once).
+
+**The copy of the model of the author** (`cuts_of_a_file`, with 8 GB of memory at most): the three cuts through its thread that failed in R3-3 (the circle of the
+radius of the roots, the circle off the axis on the roots at two angles) are made with the tool 0.001 mm larger, with the volume of the count. Still refused, as in
+R3-3: the ring 0.1 mm inside the outside wall and the circle 0.5 mm off the axis that reaches that wall ("an invalid solid"); the wall is made of pieces a hundredth
+of a millimetre apart (R3-2), which is not the thread, and the moved tool does not touch it. The other 16 cuts pass as before; the cross hole misses the material.
 
 ## What to click through
 
-* A tube with a thread made in the window, then a circle exactly on the radius of the roots of the inside thread cut through: refused today. The same circle
-  0.001 mm larger: made.
-* A ring from the flat crests of a metric outside thread outwards, through: today it leaves several bodies of no volume in the list (variant a, item 1).
-* On the model: try a few cuts that are refused, then one that passes. Before the fix the later cuts failed too, and the body was no longer valid. Now the body
+* **R3-4, the window, the inside thread.** A tube with a thread made in the window (or the fixture of the window test t190), then a circle exactly on the radius of the
+  roots of the inside thread on the top, pulled through with Remove. It is made; the status line says "The tool lay on the radius of a crest or a root of the thread
+  ... so it was made larger by 0.001 mm" (not red); one Undo brings the tube back.
+* **R3-4, the ring on the crests.** A ring from the flat crests of a metric outside thread outwards, pulled through: "There is nothing to remove here: the shape only
+  touches the body (the calculation left only pieces of no volume, which were dropped) ..."; the list of bodies keeps one body.
+* **R3-4, a flush profile.** The profile of a thread drawn with its base exactly on the core (or the bore), swept along the helix: the status line says which face
+  and what to change; the same profile drawn 0.001 mm (or a tenth of the pitch) past the face makes the thread.
+* On the model: try a few cuts that are refused, then one that passes. Before R3-3 the later cuts failed too, and the body was no longer valid. Now the body
   stays as it was after any number of refused cuts.
 * On the model: the circle and the ring of its own sketch, through and 63 mm deep, and the slot across the thread: they pass with the volumes they should have.
+  A circle exactly on the radius of the roots of its thread is made with the tool 0.001 mm larger.

@@ -1823,3 +1823,63 @@ every result compared with an independent count of the volume. The code of the t
 **Tests:** `thin_parts.rs` (kernel: the sliver, a thin skin against a slot, plain bodies, the cost), `thin_after_cut.rs` (document: said and offered, one Undo, refused
 after another step, clean cuts silent, the pocket without a button, a merge), `thin_part_repair.rs` (script: `repair`), `thread_cuts.rs` (the bodies left as they
 were), window test t189.
+
+## R3-4. Cuts through threads by variant a): bodies of no volume dropped, a tool on a face of a thread moved by 0.001 mm, advice for a flush profile; estimates in steps (0.5.0-rc.3)
+
+The fourth step of rc.3 (D180: fixes only), variant a) of `docs/design/thread-cuts.md`. The code that makes a thread is not changed.
+
+**Bodies of no volume.** A cut whose kernel result fell into pieces keeps only the pieces of at least 0.001 mm³ and at least a millionth of the body before the
+cut (a piece may have a negative volume: a sliver turned inside out); the same for the pieces of a cut by a merge (Combine). When one piece is left, whether the cut
+removed anything is decided so: a piece that differs from the body by no more than a body of no volume removed nothing; a piece that lost more than the noise of the
+integral of the kernel (2e-5 of the body) removed something; between the two the kernel is asked on its own for the volume the tool shares with the body
+(`shared_volume`). The piece itself is not enough there: on a thread it differs from the body by the integral of the kernel (0.002 to 0.004 mm³ on the tubes of the
+study), above the 1e-6 of the body, and the shared volume takes long on a long thread (38 s on the long metric tube; the piece alone 0 s). When the tool shares nothing, the
+cut is refused: "There is nothing to remove here: the shape only touches the body (the calculation left only pieces of no volume, which were dropped), so nothing
+was changed"; the document does not change. When the tool shares volume but the piece lost nothing, the cut is a failure of the calculation (not "nothing"). In the
+study the ring from the flat crests of a metric outside thread outwards left the tube with 1 to 15 such pieces and was applied; now it is refused so. The window,
+the scripts and the MCP all make the command of the document, so all three say the same.
+
+**A tool on a face of a thread.** A pull of a sketch region (Remove, Auto, Add) that fails in the calculation (the errors after which Repair faces is offered:
+an invalid or inside-out body, no body, an open surface, an unreliable result) is made again with its tool moved off the thread when the border of the region lies on
+the radius of a crest or a root of a thread of a visible body, within 0.0002 mm:
+
+* **The radii** (`Solid::thread_radii`, the kernel): the faces of the body made along a helix (`has_helix_faces`), the nearest and the farthest distance of each from
+  the axis round which it winds. A flat crest or root is a face of one radius, a flank reaches from the root to the crest, so the list holds the crests and the roots
+  of both threads of a tube. The axis of a face is one of the main axes round which it winds, through the middle of the box or on the axis of a round face (a
+  cylinder or a cone) along a main axis, whichever its distance varies least about; the faces of one axis are one thread. So a threaded hole off the middle of a plate
+  (the box is not round about it) is found on the axis of its bore; `has_helix_faces` looks round the same axes (before, only round the middle of the box).
+* **"Lies on the radius"** (`region_on_thread`): the plane of the sketch is square to the axis, and a piece of the border of the region (a line, an arc, a circle) has
+  its nearest or its farthest point from the axis inside the piece at that radius: a circle on the axis of that radius lies on it, a circle off the axis touches it
+  from inside or outside, a line touches it. A corner on the radius does not count. The sixth failure of the study is of the second kind: a circle of 0.6 of the
+  pitch round a point of the roots of a sharp inside thread (0.6 of the pitch deep) touches the bore, the crests of that thread; the same circle on a metric thread
+  (0.54 of the pitch deep) crosses the bore and passed.
+* **The step** (`THREAD_STEP`, 0.001 mm): the region is moved outwards (the outer loop grows, the holes shrink) by the offset of the sketch (`offset_chain`, moved
+  from the command line to `rolidium-path2d`), then inwards if that fails. The first that passes is taken. It goes through every check of a cut (the cut cannot remove
+  more than its own tool holds, R3-2; an open surface is refused; the bodies of no volume above), and through the check of thin parts (R3-3). The near-miss check of
+  D178 is skipped for the moved tool, which lies 0.001 mm off a face on purpose.
+* **The status line** says it as information: "The tool lay on the radius of a crest or a root of the thread of 'Tube' (2.500 mm), where the calculation fails, so
+  it was made larger by 0.001 mm". The script prints it, the MCP answers it.
+* **Not used** on a body without a thread (no faces made along a helix), for a border that does not lie on its radii, for a cut that passed or was refused for what
+  was asked (nothing to remove, nothing left, a cancel), for a pull of faces, for several regions pulled at once, for a merge by Combine, and for a cut that was moved
+  already (no second retry: Repair faces and the check of thin parts make the operation again, and each try of a cut through a thread takes seconds).
+* **What the retry costs:** only a failure pays: the radii (the outline of every freeform face, worked out once per body) and one or two more cuts (2 to 40 s on the
+  tubes of the study).
+
+**A flush profile.** A sweep along a helix whose profile lies with its base (or its top) exactly on a round face of a body round the axis of the helix (within
+0.0002 mm) is not calculated: an inside thread removed nothing, or the result had open edges; an outside thread was turned inside out. The error of such a sweep
+(`Command::Sweep`, the sweep link of the window and its preparation) is replaced by the advice: "The profile lies with its base exactly on the round face of 'Tube'
+(3.323 mm from the axis), so the sweep along the helix meets that face along the whole helix and cannot be calculated: draw the base of the profile past the face
+towards the axis, by a tenth of the pitch (0.125 mm) as the teeth of a thread are drawn; 0.001 mm is enough for the calculation". The advice was checked: every flush
+profile of the study, drawn 0.001 mm past the face, makes the thread (the same volume as the thread whose profile reaches a tenth of the pitch into the body).
+
+**Estimates in steps.** The project is developed by an agent step by step: one step is one session, so far 3 to 6 hours. Every estimate of work in the documents
+(the roadmap, the designs, SIMULATION.md) is written in steps ("1 step", "2 to 3 steps") with its risk, never in days or person-days. The old estimates in days were
+turned into steps by what the steps did so far: a step did about what the old estimates called 2 to 5 days of work of a person; an uncertain one is a range.
+
+**Tests:** `thread_cuts.rs` (document, the cases of the study that failed or were wrong: the circle on the roots of a metric and of a sharp inside thread, the circle
+off the axis touching the bore, the ring on the flat crests also by a merge, two flush profiles with the advice and moved by 0.001 mm, the radii of a thread and none of
+a plain tube, which tools lie on a thread and which do not), `thread_cut_retry.rs` (a script, the MCP, a threaded hole 11 mm off the middle of a plate found and cut with the tool moved), the messages translated at runtime in every
+language, window test t190. The study again, in
+`docs/design/thread-cuts.md`: of the 198 cuts through threads 177 pass as before, 6 pass with the tool moved (they failed), 15 are refused correctly (4 of them the rings
+that were applied with bodies of no volume), none fails and none is wrong; on the copy of the model of the author the three cuts through its thread that failed pass
+with the tool moved, and the two cuts that touch its outside wall of pieces a hundredth of a millimetre apart still fail (R3-2, not the thread).

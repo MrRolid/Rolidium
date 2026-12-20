@@ -730,6 +730,11 @@ pub(crate) mod coverage {
 
     /// Texts that reach the screen through tables or `format!`, so the scan cannot see them.
     const EXTRA: &[&str] = &[
+        // R3-4: a cut that left only pieces of no volume
+        rolidium_doc::threadcut::NOTHING_TO_REMOVE_DROPPED,
+        // the plain texts of a cut that removed nothing, given to `threadcut::nothing_text`
+        "There is nothing to remove here: the region does not overlap the body",
+        "There is nothing to remove here: the shape does not overlap any body",
         // R3-1: the rows of the list of the meshes calculated
         rolidium_cli::analyze::MESH_ROW,
         rolidium_cli::analyze::MESH_ROW_FINER,
@@ -1512,6 +1517,30 @@ pub(crate) mod coverage {
 
     /// The messages that the operations really produce (with their values filled in) are translated in every language file:
     /// none of them may reach the user in English.
+    #[test]
+    fn the_messages_of_cuts_through_threads_are_translated_in_every_language() {
+        use rolidium_doc::threadcut::{flush_text, moved_off_thread_text, NOTHING_TO_REMOVE_DROPPED};
+        // as the program makes them (R3-4): the tool moved both ways, the advice for a flush base and top, the pieces of no volume
+        let messages = [
+            moved_off_thread_text("Tube", 2.5, 0.001),
+            moved_off_thread_text("Tube", 6.0, -0.001),
+            flush_text("Tube", 3.323, true, 0.2),
+            flush_text("Tube", 4.0, false, 0.125),
+            NOTHING_TO_REMOVE_DROPPED.to_string(),
+        ];
+        for (code, text) in EMBEDDED.iter().copied() {
+            let c = Catalog::parse(text);
+            for m in &messages {
+                let t = c.translate(m);
+                assert_ne!(&t, m, "{code}: not translated: {m}");
+                assert!(
+                    !m.contains("Tube") || t.contains("Tube"),
+                    "{code}: the name lost: {t}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn real_operation_messages_are_translated_in_every_language() {
         use rolidium_doc::{Command, Document};

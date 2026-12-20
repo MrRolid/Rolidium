@@ -289,6 +289,16 @@ pub enum FaceKind {
     Other,
 }
 
+/// The radii of the thread of a solid round its axis (R3-4, [`Solid::thread_radii`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadRadii {
+    /// A point on the axis and its direction.
+    pub origin: DVec3,
+    pub axis: DVec3,
+    /// The radii of the crests and the roots, from the smallest (within 1e-5 mm of each other they count as one).
+    pub radii: Vec<f64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FaceInfo {
     pub kind: FaceKind,
@@ -512,8 +522,13 @@ impl std::fmt::Debug for Solid {
 /// axis by more than a hundredth of that distance and evenly with the turn (a tenth), in steps of at most an eighth of a turn and at least six points. A circle turns without
 /// moving along, a straight sweep moves without turning, a straight edge that passes near the axis jumps.
 fn winds_along_an_axis(pts: &[Vec3], centre: DVec3) -> bool {
+    winding_axis(pts, centre).is_some()
+}
+
+/// The main axis (X, Y or Z through `centre`) round which a piece of the outline winds while it moves along it, as in [`winds_along_an_axis`].
+fn winding_axis(pts: &[Vec3], centre: DVec3) -> Option<DVec3> {
     if pts.len() < 4 {
-        return false;
+        return None;
     }
     let need = 0.8 * std::f64::consts::PI;
     for axis in [DVec3::X, DVec3::Y, DVec3::Z] {
@@ -597,7 +612,7 @@ fn winds_along_an_axis(pts: &[Vec3], centre: DVec3) -> bool {
                             .iter()
                             .all(|(t, hh)| (hh - (r.h0 + rise * t / r.turn)).abs() <= 0.1 * rise.abs());
                         if even {
-                            return true;
+                            return Some(axis);
                         }
                     }
                 }
@@ -605,7 +620,7 @@ fn winds_along_an_axis(pts: &[Vec3], centre: DVec3) -> bool {
             prev = Some((a, h, rho));
         }
     }
-    false
+    None
 }
 
 fn v3(a: [f64; 3]) -> DVec3 {
@@ -771,20 +786,106 @@ impl Solid {
 
     /// Whether the solid has faces made along a helix (a thread or a spring), found from its shape (a file keeps no record of it): a piece of the outline of a freeform face
     /// that winds round an axis while it moves along it (`winds_along_an_axis`). The axes are the main axes through the middle of the box of the solid, where a thread made in
-    /// the program lies. Worked out once (only when a calculation failed: it reads the outline of every freeform face).
+    /// the program lies, and through the axes of its round faces along a main axis (a threaded hole off the middle of a plate, R3-4). Worked out once (only when a
+    /// calculation failed: it reads the outline of every freeform face).
     pub fn has_helix_faces(&self) -> bool {
         *self.answers.helix.get_or_init(|| {
-            let Ok((lo, hi)) = self.bounding_box() else {
+            let Some(centres) = self.axis_centres() else {
                 return false;
             };
-            let centre = (lo + hi) * 0.5;
             self.faces().any(|f| {
                 self.face_info(f).is_ok_and(|i| i.kind == FaceKind::Other)
-                    && self
-                        .face_outline(f, 0.05)
-                        .is_ok_and(|loops| loops.iter().any(|l| winds_along_an_axis(l, centre)))
+                    && self.face_outline(f, 0.05).is_ok_and(|loops| {
+                        loops
+                            .iter()
+                            .any(|l| centres.iter().any(|(_, c)| winds_along_an_axis(l, *c)))
+                    })
             })
         })
+    }
+
+    /// The places round which a thread of the solid may wind (see [`Solid::has_helix_faces`]): the middle of the box for every main axis, then a point of the axis of
+    /// every cylinder and cone along a main axis, each line once. None without a box.
+    fn axis_centres(&self) -> Option<Vec<(DVec3, DVec3)>> {
+        let (lo, hi) = self.bounding_box().ok()?;
+        let centre = (lo + hi) * 0.5;
+        let mut out: Vec<(DVec3, DVec3)> = [DVec3::X, DVec3::Y, DVec3::Z].map(|a| (a, centre)).to_vec();
+        for f in self.faces() {
+            let Ok(i) = self.face_info(f) else { continue };
+            if !matches!(i.kind, FaceKind::Cylinder | FaceKind::Cone) {
+                continue;
+            }
+            let n = i.normal.normalize_or_zero();
+            let Some(axis) = [DVec3::X, DVec3::Y, DVec3::Z]
+                .into_iter()
+                .find(|a| n.cross(*a).length() < 1e-9)
+            else {
+                continue;
+            };
+            let across = |p: DVec3| p - axis * p.dot(axis);
+            if !out
+                .iter()
+                .any(|(a, c)| *a == axis && (across(*c) - across(i.origin)).length() < 1e-6)
+            {
+                out.push((axis, i.origin));
+            }
+        }
+        Some(out)
+    }
+
+    /// The threads of the solid (R3-4): for every axis round which faces made along a helix wind (see [`Solid::has_helix_faces`]), the axis and the radii of the
+    /// crests and the roots, that is the nearest and the farthest distance of each such face from the axis (a flat crest or root is a face of one radius, a flank
+    /// reaches from the root to the crest). A face belongs to the axis (of those of [`Solid::axis_centres`] round which it winds) from which its distance varies
+    /// least, so a thread whose box is not round about it (a threaded hole in a plate) gets the axis of its bore. Empty for a body without such faces. Reads the
+    /// outline of every freeform face.
+    pub fn thread_radii(&self) -> Vec<ThreadRadii> {
+        let Some(centres) = self.axis_centres() else {
+            return Vec::new();
+        };
+        let across = |axis: DVec3, p: DVec3| p - axis * p.dot(axis);
+        let range = |axis: DVec3, c: DVec3, pts: &[DVec3]| {
+            pts.iter()
+                .map(|p| (across(axis, *p) - across(axis, c)).length())
+                .fold((f64::MAX, f64::MIN), |(a, b), r| (a.min(r), b.max(r)))
+        };
+        // the threads found: the axis, a point of it, the radii of their faces
+        let mut out: Vec<ThreadRadii> = Vec::new();
+        for f in self.faces() {
+            if !self.face_info(f).is_ok_and(|i| i.kind == FaceKind::Other) {
+                continue;
+            }
+            let Ok(loops) = self.face_outline(f, 0.05) else {
+                continue;
+            };
+            let pts: Vec<DVec3> = loops.iter().flatten().map(|p| p.as_dvec3()).collect();
+            let best = centres
+                .iter()
+                .filter(|(a, c)| loops.iter().any(|l| winding_axis(l, *c) == Some(*a)))
+                .map(|(a, c)| {
+                    let (lo, hi) = range(*a, *c, &pts);
+                    (*a, *c, hi - lo, lo, hi)
+                })
+                .min_by(|x, y| x.2.total_cmp(&y.2));
+            let Some((axis, c, _, lo, hi)) = best else {
+                continue;
+            };
+            match out
+                .iter_mut()
+                .find(|t| t.axis == axis && (across(axis, t.origin) - across(axis, c)).length() < 1e-6)
+            {
+                Some(t) => t.radii.extend([lo, hi]),
+                None => out.push(ThreadRadii {
+                    origin: c,
+                    axis,
+                    radii: vec![lo, hi],
+                }),
+            }
+        }
+        for t in &mut out {
+            t.radii.sort_by(f64::total_cmp);
+            t.radii.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
+        }
+        out
     }
 
     /// The outline of a face if it was worked out already (no call of the kernel).

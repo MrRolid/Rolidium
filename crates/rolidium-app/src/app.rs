@@ -733,6 +733,8 @@ fn notice_is_info(n: &str) -> bool {
             || (p.starts_with("The faces of '") && p.contains("' were repaired: "))
             // R3-3: a thin part a step left is said, the step was made
             || p.starts_with("The operation left a part ")
+            // R3-4: a pull made with its tool moved off a face of a thread
+            || p.starts_with("The tool lay on the radius of a crest or a root of the thread of ")
     })
 }
 

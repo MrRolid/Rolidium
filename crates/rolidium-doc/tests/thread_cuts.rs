@@ -118,7 +118,11 @@ fn radii(s: &Spec) -> Radii {
 /// the core, or in the empty bore) out to `base + height`, symmetric about `z0`; the width at `base` is 3/4 of the pitch (metric) or the sides of 60 degrees
 /// of the triangle. It is narrower than the pitch, so the turns do not touch.
 fn tooth(shape: Shape, p: f64, base: f64, z0: f64) -> Vec<DVec2> {
-    let e = if shape.flush() { 0.0 } else { 0.1 * p };
+    tooth_reaching(shape, p, base, z0, if shape.flush() { 0.0 } else { 0.1 * p })
+}
+
+/// The same profile reaching `e` past the core or the bore (R3-4: a flush profile moved by 0.001 mm, as the advice says).
+fn tooth_reaching(shape: Shape, p: f64, base: f64, z0: f64, e: f64) -> Vec<DVec2> {
     let h = tooth_height(shape, p);
     let below = if shape.triangle() {
         (h + e) * shape.half_angle_tan()
@@ -173,6 +177,15 @@ fn region_by_area(d: &Document, sk: u64, area: f64) -> usize {
 
 /// A threaded tube made as a person makes it in the window. `None` with the reason when the program refused a step.
 fn build(s: &Spec) -> Result<Document, String> {
+    build_reaching(s, None)
+}
+
+/// [`build`] with the profiles reaching `reach` past the core and the bore (`None`: as the shape draws them).
+fn build_reaching(s: &Spec, reach: Option<f64>) -> Result<Document, String> {
+    let profile = |shape: Shape, p: f64, base: f64, z0: f64| match reach {
+        Some(e) => tooth_reaching(shape, p, base, z0, e),
+        None => tooth(shape, p, base, z0),
+    };
     let r = radii(s);
     let mut d = Document::new();
     // the tube: the core of the outside thread with the bore of the inside thread, pulled up by the length
@@ -231,7 +244,7 @@ fn build(s: &Spec) -> Result<Document, String> {
         &mut d,
         PlaneDef::xz(),
         Some(core),
-        &tooth(s.shape, r.po, r.out_root, r.po),
+        &profile(s.shape, r.po, r.out_root, r.po),
     );
     d.apply(Command::Sweep {
         profile: rolidium_doc::LoftRef::Region {
@@ -265,7 +278,7 @@ fn build(s: &Spec) -> Result<Document, String> {
         &mut d,
         PlaneDef::xz(),
         None,
-        &tooth(s.shape, r.pi, r.in_crest, -r.pi),
+        &profile(s.shape, r.pi, r.in_crest, -r.pi),
     );
     d.apply(Command::Sweep {
         profile: rolidium_doc::LoftRef::Region {
@@ -900,7 +913,13 @@ fn report(label: &str, d: &Document, cuts: &[Cut]) -> Vec<(String, &'static str,
     let mut rows = Vec::new();
     for cut in cuts {
         let (o, secs) = run_cut(d, &body, cut);
-        let v = verdict(&o, cut.volume(), vol, parts(cut));
+        let mut v = verdict(&o, cut.volume(), vol, parts(cut));
+        // R3-4: made with the tool moved off a face of the thread
+        if v == "ok"
+            && matches!(&o, Outcome::Done { notice: Some(n), .. } if n.contains("The tool lay on the radius"))
+        {
+            v = "ok, tool moved";
+        }
         let detail = match &o {
             Outcome::Done {
                 bodies,
@@ -944,7 +963,7 @@ fn report(label: &str, d: &Document, cuts: &[Cut]) -> Vec<(String, &'static str,
         }
         rows.push((label.to_string(), cut.kind, v));
         let nothing = matches!(&o, Outcome::Refused(m) if m.contains("nothing to remove"));
-        if v != "ok"
+        if !v.starts_with("ok")
             && !nothing
             && !label.ends_with("Plain")
             && std::env::var("ROLIDIUM_THREAD_REPEAT").is_err()
@@ -981,6 +1000,21 @@ fn cuts_through_threads() {
             Ok(d) => d,
             Err(e) => {
                 println!("BUILD | {} | failed: {e}", s.label);
+                // R3-4: the advice says 0.001 mm past the face is enough: tried
+                if s.shape.flush() {
+                    let t = Instant::now();
+                    match build_reaching(&s, Some(0.001)) {
+                        Ok(d) => println!(
+                            "BUILD | {} moved 0.001 | {:.1} s | {} faces, volume {:.3}, valid {}",
+                            s.label,
+                            t.elapsed().as_secs_f64(),
+                            d.bodies()[0].solid.face_count(),
+                            d.bodies()[0].solid.volume().unwrap(),
+                            d.bodies()[0].solid.is_valid()
+                        ),
+                        Err(e) => println!("BUILD | {} moved 0.001 | failed: {e}", s.label),
+                    }
+                }
                 continue;
             }
         };
@@ -1011,10 +1045,11 @@ fn cuts_through_threads() {
                 .collect();
             let n = |v: &str| rows.iter().filter(|r| r.2 == v).count();
             println!(
-                "SUM | {k} | {} | {} cases: ok {}, refused {}, WRONG {}, cancelled {}",
+                "SUM | {k} | {} | {} cases: ok {}, ok with the tool moved {}, refused {}, WRONG {}, cancelled {}",
                 if plain { "control" } else { "thread" },
                 rows.len(),
                 n("ok"),
+                n("ok, tool moved"),
                 n("refused"),
                 n("WRONG"),
                 n("cancelled")
@@ -1594,4 +1629,221 @@ fn sketch_cuts_of_a_file() {
         }
     }
     report("file", &d, &list);
+}
+
+// ---------------------------------------------------------------- R3-4: the cases of the study that failed or were wrong, as tests
+
+fn spec(outer: (f64, f64), inner: (f64, f64), length: f64, shape: Shape) -> Spec {
+    Spec {
+        label: "test",
+        outer,
+        inner,
+        length,
+        shape,
+    }
+}
+
+/// The cut of the study whose name is `name`, on the tube of `s`.
+fn study_cut(s: &Spec, name: &str) -> Cut {
+    cuts(&radii(s)).into_iter().find(|c| c.name == name).unwrap()
+}
+
+/// Makes the cut of the study `name` on a tube of `s` and checks that it passed with the volume of the count, made with the tool moved off the thread by 0.001 mm.
+fn passes_moved_off_the_thread(s: &Spec, name: &str) {
+    let d = build(s).unwrap();
+    let body = tree(&d.bodies()[0].solid);
+    let vol = d.bodies()[0].solid.volume().unwrap();
+    let cut = study_cut(s, name);
+    let (o, _) = run_cut(&d, &body, &cut);
+    assert_eq!(
+        verdict(&o, cut.volume(), vol, parts(&cut)),
+        "ok",
+        "{name}: {}",
+        detail(&o)
+    );
+    let Outcome::Done { notice, .. } = &o else {
+        unreachable!()
+    };
+    let n = notice.as_deref().unwrap_or_default();
+    assert!(
+        n.contains("The tool lay on the radius of a crest or a root of the thread of 'Tube'")
+            && n.contains("by 0.001 mm"),
+        "{n}"
+    );
+}
+
+#[test]
+fn a_circle_on_the_roots_of_an_inside_thread_is_cut_off_the_face() {
+    // failed as "not a closed solid (60 open edges)"
+    passes_moved_off_the_thread(
+        &spec((12.0, 1.75), (5.0, 0.8), 15.0, Shape::Metric),
+        "the radius of the roots inside, through",
+    );
+}
+
+#[test]
+fn a_circle_on_the_sharp_roots_of_an_inside_thread_is_cut_off_the_face() {
+    // failed as "an invalid solid"
+    passes_moved_off_the_thread(
+        &spec((24.0, 1.5), (16.0, 2.0), 20.0, Shape::Triangle),
+        "the radius of the roots inside, through",
+    );
+}
+
+#[test]
+fn an_off_axis_circle_touching_the_crests_of_an_inside_thread_is_cut_off_the_face() {
+    // the circle round a point of the roots reaches exactly the bore (the crests): failed as "not a closed solid (162 open edges)"
+    passes_moved_off_the_thread(
+        &spec((12.0, 1.75), (5.0, 0.8), 15.0, Shape::Triangle),
+        "on the root at 90 degrees, half the length",
+    );
+}
+
+#[test]
+fn a_ring_on_the_flat_crests_of_an_outside_thread_removes_nothing() {
+    // the kernel cut the tube into six bodies, five of no volume, and it was applied: now the pieces are dropped and nothing is changed
+    let s = spec((16.0, 2.0), (8.0, 1.25), 20.0, Shape::Metric);
+    let d = build(&s).unwrap();
+    let body = tree(&d.bodies()[0].solid);
+    let (o, _) = run_cut(
+        &d,
+        &body,
+        &study_cut(&s, "a ring from the crests outside, through"),
+    );
+    match o {
+        Outcome::Refused(m) => assert_eq!(m, rolidium_doc::threadcut::NOTHING_TO_REMOVE_DROPPED),
+        o => panic!("{}", detail(&o)),
+    }
+    // the same ring as a body cut from the tube by a merge: the same refusal, the tube as it was
+    let r = radii(&s);
+    let mut e = d.clone();
+    let before = e.bodies()[0].solid.volume().unwrap();
+    let ring = Solid::extrude_profile(
+        &rolidium_kernel::Profile {
+            loops: vec![
+                vec![rolidium_kernel::ProfileSegment::Circle {
+                    center: [0.0, 0.0],
+                    radius: r.out_crest + 1.0,
+                }],
+                vec![rolidium_kernel::ProfileSegment::Circle {
+                    center: [0.0, 0.0],
+                    radius: r.out_crest,
+                }],
+            ],
+        },
+        DVec3::new(0.0, 0.0, -1.0),
+        DVec3::Z,
+        DVec3::X,
+        s.length + 2.0,
+    )
+    .unwrap();
+    e.apply(Command::AddSolids { solids: vec![ring] }).unwrap();
+    let (tube, tool) = (e.bodies()[0].id, e.bodies()[1].id);
+    match e.apply(Command::Combine {
+        target: tube,
+        tools: vec![tool],
+        op: rolidium_doc::CombineOp::Cut,
+        keep_tools: false,
+        source_colors: false,
+        tolerance: 0.0,
+    }) {
+        Err(err) => assert!(
+            err.to_string().contains("There is nothing to remove here")
+                || err.to_string().contains("do not overlap"),
+            "{err}"
+        ),
+        Ok(_) => {
+            // a merge that found a cut must have left one tube of the same volume
+            assert_eq!(e.bodies().iter().filter(|b| b.id != tool).count(), 1);
+            let after = e
+                .bodies()
+                .iter()
+                .find(|b| b.id == tube)
+                .unwrap()
+                .solid
+                .volume()
+                .unwrap();
+            assert!((after - before).abs() < 0.05, "{before} {after}");
+        }
+    }
+    assert!(e.bodies().iter().all(|b| b.solid.volume().unwrap().abs() >= 1e-3));
+}
+
+#[test]
+fn a_flush_profile_of_a_thread_gets_advice_and_builds_moved_by_a_thousandth() {
+    // an inside thread whose base lies on the bore removed nothing; an outside one on the core turned inside out
+    for (s, side) in [
+        (
+            spec((16.0, 2.0), (8.0, 1.25), 20.0, Shape::MetricFlush),
+            "inside thread",
+        ),
+        (
+            spec((12.0, 1.75), (5.0, 0.8), 15.0, Shape::MetricFlush),
+            "outside thread",
+        ),
+    ] {
+        let e = build(&s).err().unwrap();
+        assert!(
+            e.contains("The profile lies with its base exactly on the round face of 'Tube'")
+                && e.contains("towards the axis")
+                && e.contains("0.001 mm is enough"),
+            "{side}: {e}"
+        );
+        let d = build_reaching(&s, Some(0.001)).unwrap_or_else(|e| panic!("{side} moved: {e}"));
+        assert!(d.bodies()[0].solid.is_valid());
+    }
+}
+
+#[test]
+fn a_tube_without_a_thread_has_no_thread_radii() {
+    let s = spec((16.0, 2.0), (8.0, 1.25), 20.0, Shape::Plain);
+    let d = build(&s).unwrap();
+    assert!(d.bodies()[0].solid.thread_radii().is_empty());
+    // the threaded tube: the crests and the roots of both threads, round the Z axis
+    let t = build(&spec((16.0, 2.0), (8.0, 1.25), 20.0, Shape::Metric)).unwrap();
+    let r = radii(&spec((16.0, 2.0), (8.0, 1.25), 20.0, Shape::Metric));
+    let found = t.bodies()[0].solid.thread_radii();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].axis, DVec3::Z);
+    assert!(found[0].origin.truncate().length() < 1e-6);
+    for want in [r.out_root, r.out_crest, r.in_crest, r.in_root] {
+        assert!(
+            found[0].radii.iter().any(|x| (x - want).abs() < 1e-4),
+            "{want} in {:?}",
+            found[0].radii
+        );
+    }
+}
+
+#[test]
+fn a_tool_on_a_thread_is_found_and_one_beside_it_is_not() {
+    let s = spec((12.0, 1.75), (5.0, 0.8), 15.0, Shape::Triangle);
+    let r = radii(&s);
+    let d = build(&s).unwrap();
+    let plain = build(&spec((12.0, 1.75), (5.0, 0.8), 15.0, Shape::Plain)).unwrap();
+    let on = |d: &Document, draw: Draw| {
+        let mut d = d.clone();
+        let cut = Cut {
+            kind: "",
+            name: String::new(),
+            plane: top(r.length),
+            draw,
+            distance: -1.0,
+        };
+        let sk = sketch_of(&mut d, &cut);
+        let sd = d.sketches().iter().find(|x| x.id == sk).unwrap().clone();
+        let reg = sd.sketch.regions()[region_by_area(&d, sk, cut.volume())].clone();
+        let ids: Vec<u64> = d.bodies().iter().map(|b| b.id).collect();
+        rolidium_doc::threadcut::region_on_thread(d.state(), &sd.plane, &reg, &ids)
+    };
+    // on the roots and on the bore, coaxial; an off-axis circle that touches the bore from inside
+    assert!(on(&d, Draw::Circle(DVec2::ZERO, r.in_root)).is_some());
+    assert!(on(&d, Draw::Circle(DVec2::ZERO, r.in_crest)).is_some());
+    assert!(on(&d, Draw::Ring(r.out_crest, r.out_crest + 1.0)).is_some());
+    assert!(on(&d, Draw::Circle(DVec2::new(0.0, r.in_root), 0.6 * r.pi)).is_some());
+    // between the radii, 0.001 mm off, a square across the thread, and anything on a tube without a thread
+    assert!(on(&d, Draw::Circle(DVec2::ZERO, (r.in_root + r.in_crest) / 2.0)).is_none());
+    assert!(on(&d, Draw::Circle(DVec2::ZERO, r.in_root + 0.001)).is_none());
+    assert!(on(&d, Draw::Rect(DVec2::new(-1.0, -1.0), DVec2::new(1.0, 1.0))).is_none());
+    assert!(on(&plain, Draw::Circle(DVec2::ZERO, r.in_crest)).is_none());
 }

@@ -17,7 +17,7 @@ pub mod trim;
 
 pub use plane::PlaneDef;
 pub use regions::Region;
-pub use rolidium_path2d::{Contour, DVec2, Segment};
+pub use rolidium_path2d::{offset::offset_chain, Contour, DVec2, Segment};
 
 pub type EntityId = u32;
 
