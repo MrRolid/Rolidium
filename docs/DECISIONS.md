@@ -1860,7 +1860,7 @@ the radius of a crest or a root of a thread of a visible body, within 0.0002 mm:
 * **The status line** says it as information: "The tool lay on the radius of a crest or a root of the thread of 'Tube' (2.500 mm), where the calculation fails, so
   it was made larger by 0.001 mm". The script prints it, the MCP answers it.
 * **Not used** on a body without a thread (no faces made along a helix), for a border that does not lie on its radii, for a cut that passed or was refused for what
-  was asked (nothing to remove, nothing left, a cancel), for a pull of faces, for several regions pulled at once, for a merge by Combine, and for a cut that was moved
+  was asked (nothing to remove, nothing left, a cancel), for a pull of faces, for several regions pulled at once, for a merge by Combine (the three taken in R3-5), and for a cut that was moved
   already (no second retry: Repair faces and the check of thin parts make the operation again, and each try of a cut through a thread takes seconds).
 * **What the retry costs:** only a failure pays: the radii (the outline of every freeform face, worked out once per body) and one or two more cuts (2 to 40 s on the
   tubes of the study).
@@ -1883,3 +1883,139 @@ language, window test t190. The study again, in
 `docs/design/thread-cuts.md`: of the 198 cuts through threads 177 pass as before, 6 pass with the tool moved (they failed), 15 are refused correctly (4 of them the rings
 that were applied with bodies of no volume), none fails and none is wrong; on the copy of the model of the author the three cuts through its thread that failed pass
 with the tool moved, and the two cuts that touch its outside wall of pieces a hundredth of a millimetre apart still fail (R3-2, not the thread).
+
+## R3-5. A round of tests of Pull and of cuts in the window, the help of R3-4 for faces, several regions and Combine, the edges of a repaired wall (0.5.0-rc.3)
+
+The fifth step of rc.3 (D180: fixes only).
+
+**The round in the window.** `scripts/pull_round/` drives the window from the package under a virtual screen (1280 x 800) in Czech, with the mouse and the
+keyboard only (the probe file of the window tells where the points of the model are and what the window shows, it changes nothing). Nine generic scenarios:
+
+* S1, a cylinder D60x80 with a circle D30 on its top cut through (169 646 mm³ left);
+* S2, the same circle drawn 20 mm above the top, cut up to the bottom face;
+* S3, a box 100x60x40 with a rectangle over its front edge, partly outside the body, cut 10;
+* S4, a circle on a side face added 20, then the face of the boss pulled back to 5;
+* S5, two boxes side by side with no gap and a rectangle over both, cut through both;
+* S6, a tube D50/40 with a ring on its end, added 10;
+* S7, a cylinder with its top edge rounded R5 and the top pulled up 20;
+* S8, a box with a chamfer of 45 degrees, a circle on the chamfer cut 10 square to it;
+* S9, a star of five tips on the top of a box, cut 5, then its floor pulled up.
+
+They are run in variants:
+
+* Auto and a mode chosen (Remove, Add);
+* a depth typed, Up to a face or an edge, through;
+* the body at the origin, and moved and turned (20 degrees about X, 30 about Z, then moved by (35, -20, 25));
+* operations one after another, with Select between them or without.
+
+That makes 69 runs and 97 operations. A run is passed when every operation gives:
+
+* the volume of a formula written with it (the rectangle over an edge by its outline clipped to the face, on a moved box by the axes of D175);
+* the same volume counted from the triangles of the view (within 0.05 %);
+* the number of bodies, valid bodies, and one Undo back to the volume before;
+* no arrow, panel or preview left after it (a face that was pulled stays selected with its arrow and panel, so that it can be pulled again);
+* the status line of a passed operation, or the refusal the scenario expects.
+
+Each run also checks that the file saved at its end opens valid. The fifth step also took the copy of the model of the author (S10, Repair faces, then a circle of
+radius 22.5 cut through; its pictures are not in the repository). The pictures of every operation and the overview are in `dist/dev/r3-5/` and
+`dist/dev/r3-5-prehled.png` of the build.
+
+**Found and fixed in the round:**
+
+* **A ring on the end of a turned tube (S6, moved variants).** A ring whose circles lie on the edges of the end of a tube moved and turned about two axes, added 10,
+  was refused with "The operation produced a body that is turned inside out at a face ..." and left the arrow and the panel of the region on the screen. The
+  kernel merges the prism of the ring with the tube wrongly when their round faces lie on each other and the axis is off the main axes. The exact merge is
+  turned inside out (BadOrientation), and so are the fuzzy merge (1e-6 to 1e-3), the glue, the reversed order and the tool moved by a micrometre. The same tube
+  not turned merges. A region pulled outwards whose merge fails in the calculation, and which covers a flat face of the body exactly, is now made as the pull of
+  that face (the same volume, `region_face_pull`):
+  * the face lies in the plane of the sketch;
+  * its area is that of the region within 0.01 %;
+  * every point of its outline lies within 0.002 mm of the lines and arcs of the region, and every point of the region within 0.002 mm of the outline.
+
+  A ring or a disc whose outer circle lies on the outer wall but which is not the whole end is still refused on the turned tube. The test asserts that state, and
+  the roadmap item of rc.3 has the cause and a proposal.
+* **Names of sketches.** A new sketch was "Sketch 1" in the Czech window; it is named like new bodies (R3-1), "Skica 1" in Czech, and keeps its name in a file.
+* **The hint of the status bar** ran under the label "Grid (mm):" and the field of the grid in Czech, in every picture of the round. The right part of the bar (the
+  version, the drawing, the grid, the distance) is laid out first now, and the message and the hint take the width that is left, where they are cut short (window
+  test t191).
+
+**What the driver had to do as a person does (not faults, written here so they are not reported again):**
+
+* The mode chosen for an operation stays in the tool, and the label at the pointer says it ("[Add]"). A distance of -15 typed in Add adds 15.
+* A rectangle on a face of a turned box follows the axes of the sketch by D175 (the world axes projected), not the edges of the face.
+* After a sketch is left, the view stays framed on it.
+* One sketch per plane (D171): a circle drawn on a face that already carries a sketch joins it and its regions split, so S10 is drawn on a plane 1 mm above the
+  top. Its circle 0.000005 mm off the axis of the model is offered "Align to the edge" (D178), and the offer was taken.
+* An edge clicked in the tool Pull is rounded. A run that missed a face clicked an edge and made a round.
+
+**The help of R3-4 for faces, several regions and Combine.** The retry of R3-4 (the tool 0.001 mm larger, then smaller, when the calculation fails and the tool lies
+on the radius of a crest or a root of a thread) now covers:
+
+* **The pull of a flat face** (Remove, Auto, Add; not New) whose outline has three points in a row within 0.0002 mm of such a radius. The prism of the face
+  (`Solid::pull_face_grown`) starts twice the step behind the face and ends twice the step past the depth. It is grown or shrunk all round and cut back to the
+  plane of the face and to the plane of the depth, so only its sides move.
+* **A cut by Combine** whose tool has a cylinder parallel to the axis of the thread at such a radius, or a plane that touches it. Only the tools that lie so are
+  grown (all round, so a blind tool reaches 0.001 mm deeper too); the bodies of the tools in the document stay as they were.
+* **Several regions and faces pulled at once** (`PullMany`, `PullEach`). When the whole command fails in the calculation and one of its items lies on a thread,
+  the command is made again with only those items moved. The failure came from the checks of the whole command (an open body after the items), not from the item.
+
+The check of the volume (the cut cannot remove more than its tool holds) and the information in the status line are those of R3-4, for each kind. The limit of R3-4
+("only a single PullRegion") is lifted by this.
+
+**The cuts near the wall of the model of the author.** Repair faces does make the wall one surface: after it, no near faces are left. Its edges between a moved and
+an unmoved piece of a wall got a tolerance of 0.01 mm, because the curve of the edge was made again on the moved surface. An edge whose faces both lie on the target
+surface (or neither moves) now keeps its curve and its points, and its curves on the faces are projected (`NearFacesModification`, anchored edges); a generic wall of
+two pieces 0.0099 mm apart repaired has edges of 1e-7 mm. The cuts still fail for two other causes, measured with the cuts of the study on copies of the model
+(`cuts_of_a_file`, 8 GB of memory at most):
+
+* Without the repair two cuts fail (a ring 0.1 mm inside the wall, a circle 0.5 mm off the axis that reaches it). The freeform faces of a transition next to the
+  wall meet it along edges whose curves lie 0.01 to 0.04 mm off the faces, and a cut that crosses that band fails there; making the edges tighter makes the body
+  invalid. The file had those edges before any cut. Repair faces does not touch freeform faces.
+* After the repair five fail: also three rings from the thread outwards through the wall. The repair moves pieces of the wall by up to 0.0099 mm, and the edges
+  between such a piece and its neighbours of another kind (planes, smaller cylinders, tori), whose surfaces do not move, get a tolerance of the move: 12 edges of
+  0.01 mm. The repair of dev.431 gives the same, so it is not a regression of this step.
+
+Both are written in the roadmap of rc.3 with a proposal (the edges made again as the intersection of the surfaces, 1 to 2 steps). The sentence of R3-4 that the
+cuts fail on "a wall of pieces a hundredth of a millimetre apart" is corrected so. The "Repair faces and repeat" offer is not affected: it is made only when the
+repair and the operation tried on the side pass.
+
+**Tests:**
+
+* `ring_on_turned_end.rs`: a ring on the whole end, turned or not, Auto, Add and a cut; regions that are not the whole end;
+* `body_names.rs`: sketches named in German and kept in a file;
+* `thread_cut_retry.rs`: several regions at once, a face whose border lies on the roots, a cut by Combine with and without keeping the tools, and a pin off the radii
+  with no notice;
+* `pull_face_grown.rs`: the depth of a grown and a shrunk prism, both ways;
+* `near_faces.rs`: a wall of two pieces repaired with tight edges, cuts after it;
+* window test t191.
+
+**The results.** On the package of dev.431 (before the fixes), 67 of the 69 runs passed. The two errors were S6 on the turned tube, Auto and Add: "The
+operation produced a body that is turned inside out at a face (the shape passes through itself here: a smaller distance may work), so it was not applied", with the arrow
+and the panel left on the screen. On the package of this step (dev.432) all 69 runs pass:
+
+| Scenario | Runs | Passed | Errors before | Fixed |
+|---|---|---|---|---|
+| S1 | 8 | 8 | 0 | |
+| S2 | 8 | 8 | 0 | |
+| S3 | 8 | 8 | 0 | |
+| S4 | 7 | 7 | 0 | |
+| S5 | 8 | 8 | 0 | |
+| S6 | 7 | 7 | 2 | 2 |
+| S7 | 7 | 7 | 0 | |
+| S8 | 7 | 7 | 0 | |
+| S9 | 9 | 9 | 0 | |
+| S10 (the copy) | 1 | 1 | 0 | |
+
+* Every body was valid and every Undo returned the volume before.
+* The volume of the triangles agrees with the formula within 0.0023 %.
+* Every saved file opened valid.
+* S10: Repair faces said "The faces of 'Ring' were repaired: 4 put on the surface they nearly lay on (moved by at most 0.0099 mm), the volume changed by
+  -3.379 mm3". The cut then offered "Align to the edge" (the circle 0.000005 mm off the axis), and with it the four lugs and the two bodies in the cut stayed as the
+  command line gives them.
+
+The study of the cuts through threads gives the same as in R3-4 (177 / 6 / 15, none fails, none is wrong). The closing checks:
+
+* the tests of the touched crates pass;
+* the 43 window tests of pull, cuts, the status line and holes pass;
+* the verification levels are unchanged (L0 184/4, L1 21/0, L2 62/4/16);
+* the selftest of the .deb gives 174 PASS and 0 failures.

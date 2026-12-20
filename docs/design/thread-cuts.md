@@ -288,6 +288,18 @@ radius of the roots, the circle off the axis on the roots at two angles) are mad
 R3-3: the ring 0.1 mm inside the outside wall and the circle 0.5 mm off the axis that reaches that wall ("an invalid solid"); the wall is made of pieces a hundredth
 of a millimetre apart (R3-2), which is not the thread, and the moved tool does not touch it. The other 16 cuts pass as before; the cross hole misses the material.
 
+## R3-5
+
+* **The help of R3-4 reaches further.** The tool moved by 0.001 mm is used also for the pull of a flat face whose outline lies on the radius of a crest or a root,
+  for a cut by Combine whose tool lies so (only those tools are grown), and for several regions or faces pulled at once (only the items on a thread are moved);
+  before, only a single region was (DECISIONS.md, R3-5).
+* **The study again** with the code of R3-5: the same 198 cuts through threads give 177 ok, 6 ok with the tool moved, 15 refused correctly (11 "the shape does not
+  overlap any body", 4 "the shape only touches the body"), none fails and none is wrong; the 66 controls and the 6 flush profiles as above.
+* **The copy of the model of the author:** the cuts that fail near its outside wall are not caused by a wall of pieces a hundredth of a millimetre apart, as written
+  above. Repair faces puts those pieces on one surface. Without the repair two cuts fail, at the freeform faces next to the wall, whose edges lie 0.01 to 0.04 mm off
+  the faces. After the repair five fail: the moved pieces of the wall leave edges of 0.01 mm with their neighbours of another kind, and three rings through the wall
+  cross them. Both are in the roadmap of rc.3; the thread is not the cause.
+
 ## What to click through
 
 * **R3-4, the window, the inside thread.** A tube with a thread made in the window (or the fixture of the window test t190), then a circle exactly on the radius of the
