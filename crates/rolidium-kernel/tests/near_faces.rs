@@ -203,7 +203,10 @@ fn a_flat_next_to_a_moved_piece_of_a_wall_keeps_an_edge_as_wide_as_the_move() {
     let flat = Solid::cuboid(DVec3::new(R - 2.0, -40.0, -5.0), DVec3::new(40.0, 40.0, 70.0)).unwrap();
     let body = two_piece_wall().boolean(&flat, BooleanOp::Cut).unwrap().solid;
     assert!(body.edge_tolerances().unwrap().into_iter().fold(0.0, f64::max) < 1e-6);
-    let r = body.repair_near_faces(0.02).unwrap().expect("the wall is repaired");
+    let r = body
+        .repair_near_faces(0.02)
+        .unwrap()
+        .expect("the wall is repaired");
     let t = &r.result.solid;
     assert!(t.is_valid());
     let tol = t.edge_tolerances().unwrap();
