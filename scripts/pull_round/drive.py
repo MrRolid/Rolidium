@@ -559,6 +559,8 @@ def run_op(k, o):
     rec["shot"] = shot(f"{k + 1}c-after")
     if p["status_error"]:
         problem(f"op {k + 1}: the status line says an error: {p['status']}")
+    if o.get("status_has") and o["status_has"] not in p["status"]:
+        problem(f"op {k + 1}: the status line does not say '{o['status_has']}': {p['status']}")
     if len(vols) != o["count"]:
         problem(f"op {k + 1}: {len(vols)} bodies instead of {o['count']}")
     if o.get("clip") and abs(sum(vols) - sum(expect)) > max(0.01, REL * sum(expect)):

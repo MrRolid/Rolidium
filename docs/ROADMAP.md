@@ -179,6 +179,16 @@ is written here is described from the point of view of the person drawing, nothi
 * Grid: a user-set reach (far plane) as a setting.
 * When pulling a face up to the plane of a neighbouring face, a choice between merging the faces (today's behaviour) and keeping the
   outline as an edge for further work.
+* The axes of a sketch on a face of a turned body follow the edges of the face instead of the axes of the document (R3-6, to decide for 0.5.1 or later). Today
+  the first axis of the plane follows the rule of D175 (the world X, or the projection of X or Y), so a rectangle drawn on the top of a box turned about Z runs
+  askew to its edges and is clipped by them (the round of R3-5 checks that rule). Proposal: on a face with straight edges the first axis along its longest
+  straight edge (or along the edge nearest to the world X), on a round face along the axis of the body, and the rule of D175 only where the face has no
+  straight edge; the grid and the axes of the sketch go with it. The axes of a sketch saved in a file do not change. Risks: low for the drawing, medium for
+  the scripts and the MCP that give points in the coordinates of a plane made on a face (they would change for turned bodies, so the rule must be the same in the
+  command line, the MCP and the window, and said in the answer that opens the sketch). **1 step.**
+* A name of a body that is also an English word of the translation file is translated in the messages (R3-6: the body "Cylinder" of a file made by the
+  command line is shown with the Czech word for "cylindrical" in the message of Repair faces, the translation of the face kind; a new body in the Czech window is named in Czech and is not
+  affected). The values put into a message that are names should not be translated: the names in quotes left as they are. **Under 1 step**, risk low.
 * Blend features are edited as a whole; per-face editing and variable radii are missing. Rounds and chamfers cannot be limited to the
   selected edge, because OCCT follows edges that continue tangentially (D13).
 * Cancelling: file opening, saving and the validity check of a result are not interruptible (D27).
@@ -344,19 +354,41 @@ Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECIS
   by the volume of a formula, the volume of the triangles, the bodies, the validity, one Undo and what the window leaves. Found and fixed: a ring added on the end
   of a turned tube was refused as turned inside out (S6, the next item), new sketches had English names in the window, and the hint of the status bar ran under the
   field of the grid in Czech. The pictures and the overview are made by `scripts/pull_round/` (DECISIONS.md, R3-5).
-- [ ] A region whose outer border lies on the round outer wall of a body turned about an axis off the main axes, added on its end (a ring D50/42 or a disc D50 on
-  the end of a tube D50/40 turned about X and Z): the merge of its prism is turned inside out (BadOrientation of the kernel; the fuzzy merge and the glue fail too),
-  and the operation is refused with "a body turned inside out"; the same tube not turned passes. A region that is the whole end face is made as the pull of that
-  face (R3-5), a ring with its inner circle on the bore passes. *Proposal:* when the outer loop of the region lies on a round face of the body, add the whole end by
-  the pull of the face and cut away what the region does not cover (both are ways that pass); **1 step**, risk low (only this case changes, the volume is checked as
-  every pull); a test asserts the refusal today (`ring_on_turned_end.rs`).
-- [ ] Cuts near the outer wall of the model of the author after Repair faces. Without the repair two of its cuts fail (a ring 0.1 mm inside the wall and a circle
+- [x] A region whose outer border lies on the round outer wall of a body turned about an axis off the main axes, added on its end (a ring D50/42 or a disc D50 on
+  the end of a tube D50/40 turned about X and Z), was refused as "a body turned inside out"; the same with arcs, and a merge by Combine of two bodies sharing a
+  round wall. *Cause (R3-6):* not the turn: the side of the prism of a sketch circle was a cylinder of a left-handed frame, which the kernel merged wrongly with
+  the right-handed wall of a turned body (and with the operands the other way round even on a body not turned), and with right-handed sides the merge still
+  failed when the seam of the tool lay in a window of under 90 degrees behind the seam of the wall. The sides are right-handed now; a failed merge is made
+  again with a body of left-handed faces (a file made before, a mirror image) put on right-handed surfaces, with the operands of a merge the other way round,
+  with a tool whose faces lie round one axis turned by half a turn about it (its seams on the other side), and a pull of regions with the seams of its
+  circles on the other side (also a pull refused as "nothing to remove" while its region lies in a body, and a cut by Combine that removed nothing, with
+  the tool turned: a circle off the axis of a threaded tube was refused so, and applied with nothing removed by Combine, with right-handed sides). The tube spun about its axis by every 30 degrees before each turn (288 cases, also a disc with a hole off its centre) passes
+  whole. A matrix of 162 pulls (six turns, two tubes and a pin, discs,
+  rings, halves bounded by arcs, Add, Remove and Auto) and 24 merges and cuts by Combine: before 32 and 6 refused, now none, each volume by its formula
+  (`round_wall_off_axes.rs`, `left_handed_sides.rs`; DECISIONS.md, R3-6).
+- [x] The round of R3-5 completed (R3-6): Up to and a cut through for S4 (a hole along the box), S6 (the ring D50/42 off the bore), S7 (the rounded top down to
+  the top of a box beside it; a cut through makes no sense there) and S8 (square to the chamfer up to the bottom edge and through the bottom), at the origin and
+  moved and turned; the ring and the disc on the outer wall of the turned tube (S6), a pin with a collar of its diameter added and removed (S11, Auto and by hand),
+  and a distance of the other sign in Add (S6l). 16 runs in the Czech window of this step, all pass (`scripts/pull_round/cases.py`, `NEW_R36`; the overview
+  `dist/dev/r3-6-prehled.png`). Combine is not driven by the round; it is covered by the tests of the document.
+- [x] Numbers in the language in every message of the window, not only in the analysis (the repair of faces wrote "0.0099 mm" in Czech): the values of every
+  translated text and the numbers of the panels, the labels of the view and the dialogs have the decimal comma in Czech, German, Spanish and French; two tests
+  guard it (R3-6).
+- [x] The sign in a mode chosen by hand is still dropped, and the status line says so ("In the mode Add the sign is not used: added 15 mm", R3-6).
+- [x] The selftest printed 176 or 174 passed lines for the same 171 checks (two checks printed again while the view turned); they are printed once now (R3-6).
+- [ ] Cuts near the outer wall of the model of the author after Repair faces. *State after R3-6:* measured again on copies with the code of this step (22 cuts of
+  the study each, 8 GB of memory at most): without the repair 16 pass, 3 pass with the tool moved, the cross hole is refused correctly and the same two fail; after
+  the repair the same: 16, 3, 1 and the same two ("The operation produced an invalid solid"). The three rings from the thread outwards through the wall, which
+  failed after the repair, pass with the start (the seam) of the circles of the tool on the other side (the retry of R3-6, seen in the journal of the kernel), so
+  their cause was where the seam of the tool lay against the repaired wall, not proven to be the edges of 0.01 mm below; they remove 841.2 mm3 after the repair and
+  856.7 before it (the repair moved the pieces of the wall by up to 0.0099 mm), both "ok" by the verdict of the study. Left: the two cuts at the freeform band (below).
+  *As found in R3-5:* without the repair two of its cuts fail (a ring 0.1 mm inside the wall and a circle
   0.5 mm off the axis that reaches the wall), after it five (also three rings from the thread outwards through the wall, which pass without the repair; the repair
   of dev.431 does the same, so not a regression of R3-5). *Causes (R3-5):* the wall itself is made one surface by the repair (no near faces are left).
   * The two cuts: the freeform faces of a transition next to the wall meet it along edges whose curves lie a few hundredths of a millimetre off the faces
     (tolerances of the edges 0.01 to 0.04 mm, in the file before any cut and in its oldest copy); a cut that crosses that band fails there, and Repair faces does
     not touch freeform faces.
-  * The three rings, likely: Repair faces moves a piece of the wall by up to 0.0099 mm, and the edges between that piece and its neighbours of another kind
+  * The three rings (R3-5, likely; R3-6: they pass with the seam of the tool turned): Repair faces moves a piece of the wall by up to 0.0099 mm, and the edges between that piece and its neighbours of another kind
     (planes, smaller cylinders, tori) keep their place on the neighbour while their curve lies on the moved surface, so they get a tolerance of the move (12
     edges of 0.01 mm on the model, none before the repair); the rings cross them. On a generic wall with a flat along the axis the edges are reproduced (two of
     0.0104 mm, a test of today's state in `near_faces.rs`), the failure of the ring is not: the ring passes there, so the link is likely, not proven. Found on the way and fixed: the edges between a moved and an unmoved piece of the same wall got such a tolerance

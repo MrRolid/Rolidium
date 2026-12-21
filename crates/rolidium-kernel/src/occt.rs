@@ -92,6 +92,12 @@ pub mod ffi {
         ) -> Result<SharedPtr<Shape>>;
         /// `plane` = origin, normal, x direction (9 numbers). See `Profile` encoding in lib.rs.
         fn make_planar_face(plane: [f64; 9], profile: &[f64]) -> Result<SharedPtr<Shape>>;
+        fn make_planar_face_for(
+            plane: [f64; 9],
+            profile: &[f64],
+            sweep: f64,
+            seam_turn: f64,
+        ) -> Result<SharedPtr<Shape>>;
         fn revolve(shape: &Shape, point: [f64; 3], dir: [f64; 3], angle: f64) -> Result<SharedPtr<Shape>>;
         fn face_frame(face: &Shape) -> Result<Vec<f64>>;
         fn face_matches_turned(
@@ -154,6 +160,7 @@ pub mod ffi {
             tol: f64,
         ) -> Result<SharedPtr<Shape>>;
         fn prism(shape: &Shape, v: [f64; 3]) -> Result<SharedPtr<Shape>>;
+        fn direct_faces(shape: &Shape) -> Result<SharedPtr<Shape>>;
 
         fn point_in_solid(shape: &Shape, p: [f64; 3]) -> Result<bool>;
         fn point_outside(shape: &Shape, p: [f64; 3]) -> Result<bool>;

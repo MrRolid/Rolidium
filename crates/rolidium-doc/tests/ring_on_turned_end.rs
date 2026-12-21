@@ -136,50 +136,32 @@ fn a_ring_on_the_end_of_a_turned_tube_is_added_as_the_pull_of_the_end() {
     assert!((removed - end * 10.0).abs() < 1e-6 * before, "{removed}");
 }
 
-/// The regions that are not the whole end, on the turned tube (the state of R3-5): a ring with its inner circle on the bore merges as drawn; a ring or a disc
-/// with its outer circle on the outer wall is still refused as turned inside out (the merge of a prism whose side lies on the outer wall of a turned body; in
-/// the roadmap of rc.3), and the body stays as it was. On the tube that is not turned all three merge.
+/// The regions that are not the whole end, on the turned tube: a ring with its inner circle on the bore merged in R3-5 already; a ring or a disc with its
+/// outer circle on the outer wall was refused as turned inside out (the side of the prism of the circle was a cylinder of a left-handed frame) and merges since
+/// R3-6 (the matrix of turns, sizes and modes is in `round_wall_off_axes.rs`).
 #[test]
 fn regions_that_are_not_the_whole_end_of_a_turned_tube() {
     for turned in [false, true] {
-        for (label, r, area, merges) in [
-            (
-                "ring D48/40",
-                vec![24.0, 20.0],
-                PI * (24.0f64 * 24.0 - 400.0),
-                true,
-            ),
-            (
-                "ring D50/42",
-                vec![25.0, 21.0],
-                PI * (625.0 - 21.0f64 * 21.0),
-                !turned,
-            ),
-            ("disc D50", vec![25.0], PI * 625.0, !turned),
+        for (label, r, area) in [
+            ("ring D48/40", vec![24.0, 20.0], PI * (24.0f64 * 24.0 - 400.0)),
+            ("ring D50/42", vec![25.0, 21.0], PI * (625.0 - 21.0f64 * 21.0)),
+            ("disc D50", vec![25.0], PI * 625.0),
         ] {
             let (mut d, c, n) = tube(turned);
             let before = d.bodies()[0].solid.volume().unwrap();
             let (sk, region) = ring(&mut d, c, n, &r, area);
-            let res = d.apply(Command::PullRegion {
+            d.apply(Command::PullRegion {
                 sketch: sk,
                 region,
                 distance: 10.0,
                 mode: PullMode::Add,
-            });
+            })
+            .unwrap_or_else(|e| panic!("turned {turned}, {label}: {e}"));
             let added = d.bodies()[0].solid.volume().unwrap() - before;
-            if merges {
-                res.unwrap_or_else(|e| panic!("turned {turned}, {label}: {e}"));
-                assert!(
-                    (added - area * 10.0).abs() < 1e-6 * before,
-                    "turned {turned}, {label}: {added}"
-                );
-            } else {
-                let e = res.err().unwrap_or_else(|| {
-                    panic!("turned {turned}, {label}: merged now; the roadmap item of rc.3 can be closed")
-                });
-                assert!(e.to_string().contains("turned inside out"), "{e}");
-                assert_eq!(added, 0.0);
-            }
+            assert!(
+                (added - area * 10.0).abs() < 1e-6 * before,
+                "turned {turned}, {label}: {added}"
+            );
         }
     }
 }

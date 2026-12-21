@@ -8,7 +8,7 @@
 
 use super::*;
 // R3-1: the numbers of the texts of the analysis are written with the decimal mark of the language ("10,1 GB" in Czech)
-use crate::i18n::{tr, trf_num as trf, trn};
+use crate::i18n::{tr, trf, trn};
 use rolidium_cli::analyze::{stress_image_with, Settled, SetupFile};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -496,7 +496,7 @@ fn dir_text(d: &[f64; 3]) -> String {
         .find(|x| (0..3).all(|k| (x.1[k] - d[k]).abs() < 1e-9))
     {
         Some(x) => x.0.to_string(),
-        None => format!("({:.2}, {:.2}, {:.2})", d[0], d[1], d[2]),
+        None => crate::i18n::point(*d, 2),
     }
 }
 
@@ -2501,12 +2501,10 @@ impl App {
                 for (i, g) in self.analysis.saved.gauges.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(format!(
-                            "{} {} ({:.1}, {:.1}, {:.1}) {}",
+                            "{} {} {} {}",
                             tr("Gauge"),
                             i + 1,
-                            g.at[0],
-                            g.at[1],
-                            g.at[2],
+                            crate::i18n::point(g.at, 1),
                             dir_text(&g.dir)
                         ));
                         if ui.small_button("x").clicked() {
@@ -3160,14 +3158,17 @@ impl App {
                 if !gauge_readings.is_empty() {
                     for (i, g) in gauge_readings.iter().enumerate() {
                         ui.label(format!(
-                            "{} {}: {}{:.1} MPa, {:.4} mm",
+                            "{} {}: {}{} MPa, {} mm",
                             tr("Gauge"),
                             i + 1,
                             g.microstrain
                                 .map_or(String::new(), |m| format!("{m:.0} \u{b5}\u{3b5}, ")),
-                            g.stress_along.unwrap_or(g.von_mises),
-                            (g.displacement[0].powi(2) + g.displacement[1].powi(2) + g.displacement[2].powi(2))
-                                .sqrt()
+                            crate::i18n::num(g.stress_along.unwrap_or(g.von_mises), 1),
+                            crate::i18n::num(
+                                (g.displacement[0].powi(2) + g.displacement[1].powi(2) + g.displacement[2].powi(2))
+                                    .sqrt(),
+                                4
+                            )
                         ));
                     }
                 }
@@ -3267,11 +3268,9 @@ impl App {
                     let r = ui.collapsing(tr("Places where the stress is not believed"), |ui| {
                         for p in &singular_list {
                             ui.label(format!(
-                                "! {} ({:.1}, {:.1}, {:.1}) mm: {} {:.0} MPa",
+                                "! {} {} mm: {} {:.0} MPa",
                                 tr(p.kind.name()),
-                                p.at[0],
-                                p.at[1],
-                                p.at[2],
+                                crate::i18n::point(p.at, 1),
                                 tr("the calculation gives"),
                                 p.stress
                             ));

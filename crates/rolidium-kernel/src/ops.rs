@@ -216,7 +216,10 @@ impl Solid {
         let plane = [
             origin.x, origin.y, origin.z, n.x, n.y, n.z, x_dir.x, x_dir.y, x_dir.z,
         ];
-        let face = native::make_planar_face(plane, &profile.encode())?;
+        // the circles and arcs against the sweep, so the sides are right-handed cylinders (R3-6)
+        // the seams of the circles turned while a failed pull is made again (R3-6)
+        let face =
+            native::make_planar_face_for(plane, &profile.encode(), distance.signum(), crate::seam_turn())?;
         let body = native::prism(&face, (n * distance).to_array())?;
         Solid::from_shape(body).validated()
     }
@@ -449,8 +452,129 @@ impl Solid {
         };
         match r {
             Ok(r) => Ok(r),
-            Err(e) => Err(self.boolean_failure(other, op, e)),
+            Err(e) => {
+                // R3-6: an operation whose result is turned inside out or invalid, on a body with faces of a left-handed frame (the side of a prism of a
+                // sketch made before R3-6), is made again with those faces put on surfaces of a right-handed frame, and a merge also with the operands the
+                // other way round (the same solid). Such a side lying on the cylinder of another body merged in the one order and came out turned inside out in
+                // the other, and in both when the other body was turned.
+                // Only a merge: no cut needed it (the cuts of the matrix of R3-6 pass without it, and a cut that fails goes on to the ways of its caller).
+                if op == BooleanOp::Fuse
+                    && matches!(e, KernelError::InvalidResult | KernelError::InvalidBecause(_))
+                    && !matches!(&e, KernelError::InvalidBecause(m) if *m == crate::NOTHING_LEFT)
+                {
+                    match self.boolean_direct(other, op, code) {
+                        Ok(Some(r)) => return Ok(r),
+                        Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
+                        _ => {}
+                    }
+                }
+                Err(self.boolean_failure(other, op, e))
+            }
         }
+    }
+
+    /// Whether a face of the solid lies on a surface of a left-handed frame (R3-6: the side of a prism of a sketch made before R3-6, a mirrored body).
+    pub fn has_left_handed_faces(&self) -> bool {
+        native::direct_faces(self.raw()).is_ok_and(|p| !p.is_null())
+    }
+
+    /// The axis (a point on it and its direction) round which every face of the solid lies: planes square to it and cylinders, cones and tori on it, spheres
+    /// centred on it (a ring, a disc, a collar, a tube, a turned part); `None` for any other solid. Such a solid turned about the axis is the same solid.
+    pub fn axis_of_revolution(&self) -> Option<(DVec3, DVec3)> {
+        let infos: Vec<crate::FaceInfo> = self.faces().filter_map(|f| self.face_info(f).ok()).collect();
+        if infos.len() != self.face_count() {
+            return None;
+        }
+        let round = infos
+            .iter()
+            .find(|i| matches!(i.kind, FaceKind::Cylinder | FaceKind::Cone | FaceKind::Torus))?;
+        let (p, d) = (round.origin, round.normal.normalize());
+        let on_axis = |q: DVec3| (q - p).cross(d).length() < 1e-6;
+        infos
+            .iter()
+            .all(|i| match i.kind {
+                FaceKind::Plane => i.normal.cross(d).length() < 1e-7,
+                FaceKind::Cylinder | FaceKind::Cone | FaceKind::Torus => {
+                    i.normal.cross(d).length() < 1e-7 && on_axis(i.origin)
+                }
+                FaceKind::Sphere => on_axis(i.origin),
+                FaceKind::Other => false,
+            })
+            .then_some((p, d))
+    }
+
+    /// The retry of [`Self::boolean`] of R3-6: `None` when it does not apply or does not pass.
+    fn boolean_direct(&self, other: &Solid, op: BooleanOp, code: u32) -> Result<Option<OpResult>> {
+        let direct = |s: &Solid| -> Result<Option<Solid>> {
+            let p = native::direct_faces(s.raw())?;
+            Ok((!p.is_null()).then(|| Solid::from_shape(p)))
+        };
+        let (da, db) = (direct(self)?, direct(other)?);
+        let swap = op == BooleanOp::Fuse;
+        let a = da.unwrap_or_else(|| self.clone());
+        let b = db.unwrap_or_else(|| other.clone());
+        let run = |x: &Solid, y: &Solid| {
+            native::boolean_op(x.raw(), y.raw(), code, true)
+                .map_err(KernelError::from)
+                .and_then(finish)
+        };
+        let mut tries: Vec<(bool, &Solid, &Solid)> = Vec::new();
+        if !a.is_same_solid(self) || !b.is_same_solid(other) {
+            tries.push((false, &a, &b));
+        }
+        if swap {
+            tries.push((true, &b, &a));
+        }
+        for (swapped, x, y) in tries {
+            match run(x, y) {
+                Ok(r) => {
+                    crate::journal::note("boolean-direct", || {
+                        format!("right-handed faces, swapped {swapped:?}")
+                    });
+                    return Ok(Some(if swapped {
+                        OpResult {
+                            solid: r.solid,
+                            history: r.history.swapped_operands(),
+                        }
+                    } else {
+                        r
+                    }));
+                }
+                Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
+                Err(_) => {}
+            }
+        }
+        // whether a merge or a cut of a tool lying on the round wall of a body passes depends on where the seam of the tool lies against the seam of the wall (a
+        // window under 90 degrees fails, its place depends on how the body is turned): a tool whose faces are all round one axis (a ring, a disc, a collar, a tube)
+        // is the same body turned by half a turn about that axis, with its seams on the other side; the numbers of its faces stay
+        let Some((pivot, axis)) = b.axis_of_revolution() else {
+            return Ok(None);
+        };
+        let turned = b.moved(DVec3::ZERO, pivot, axis, std::f64::consts::PI)?.solid;
+        let mut tries: Vec<(bool, &Solid, &Solid)> = vec![(false, &a, &turned)];
+        if swap {
+            tries.push((true, &turned, &a));
+        }
+        for (swapped, x, y) in tries {
+            match run(x, y) {
+                Ok(r) => {
+                    crate::journal::note("boolean-turned-tool", || {
+                        format!("the tool turned by half a turn about its axis, swapped {swapped:?}")
+                    });
+                    return Ok(Some(if swapped {
+                        OpResult {
+                            solid: r.solid,
+                            history: r.history.swapped_operands(),
+                        }
+                    } else {
+                        r
+                    }));
+                }
+                Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
+                Err(_) => {}
+            }
+        }
+        Ok(None)
     }
 
     /// What a failed boolean says (D176). A result with no body is "nothing is left" only when it is: the common part of nothing is empty, and a cut leaves nothing only

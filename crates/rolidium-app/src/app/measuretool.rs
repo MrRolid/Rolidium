@@ -325,7 +325,10 @@ impl App {
             rows.push(row("Distance of the axes", fmt_length(d)));
         }
         if let Some(a) = &m.angle {
-            rows.push(row("Angle", format!("{}°", fmt_n(a.degrees))));
+            rows.push(row(
+                "Angle",
+                crate::i18n::local_number(&format!("{}°", fmt_n(a.degrees))),
+            ));
         }
         rows
     }

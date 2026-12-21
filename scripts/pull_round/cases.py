@@ -86,11 +86,13 @@ STAR = 5 * 25 * 10 * math.sin(PI / 5)          # star of 5 tips, radii 25 and 10
 CHAMFERED = BOX - 0.5 * 20 * 20 * 100          # box with a chamfer 20 x 45 degrees along the top front edge
 
 
-def op(target, depth, expect, formula, mode="auto", kind="region", count=1, upto=None, before="none", label="", normal=None, area=None, clip=None, view=None):
+def op(target, depth, expect, formula, mode="auto", kind="region", count=1, upto=None, before="none", label="", normal=None, area=None, clip=None, view=None,
+       status_has=None):
     """One operation of the tool Pull: `target` the point clicked (a sketch region or a face), `depth` the number typed ("through": a number past the body)
     or "upto" with `upto` the candidate points of the target; `mode` auto, cut or add (clicked in the panel); `before` what is done between the previous
     operation and this one: none (the tool stays), select (S, then P)."""
-    return dict(target=target, depth=depth, expect=expect, formula=formula, mode=mode, kind=kind, count=count, upto=upto, before=before, label=label, normal=normal, area=area, clip=clip, view=view)
+    return dict(target=target, depth=depth, expect=expect, formula=formula, mode=mode, kind=kind, count=count, upto=upto, before=before, label=label, normal=normal, area=area, clip=clip, view=view,
+                status_has=status_has)
 
 
 def scenario_runs():
@@ -186,6 +188,17 @@ def scenario_runs():
         ]
         runs.append(dict(id=f"S4{var}", scenario="S4", fixture=["box 100 60 40"], bodies=1, moved=moved, sketch=sk, ops=ops, v0=[BOX]))
 
+    # R3-6: the circle cut as a hole through the box along Y, up to the top edge of the back face or through by a number
+    def s4_hole(var, moved=False, mode="auto", depth="upto"):
+        sk = [dict(kind="sketch_face", at=(20, 0, 8)), dict(kind="circle", centre=(50, 0, 20), d="20")]
+        f = "100*60*40 - pi*10^2*60 = 221150.444"
+        ops = [op((52, 0, 20), depth, BOX - PI * 10 ** 2 * 60, f + (" (up to the top edge of the back face)" if depth == "upto" else " (through)"), mode=mode,
+                  upto=edge_points((0, 60, 40), (100, 60, 40)) if depth == "upto" else None)]
+        runs.append(dict(id=f"S4{var}", scenario="S4", fixture=["box 100 60 40"], bodies=1, moved=moved, sketch=sk, ops=ops, v0=[BOX]))
+
+    s4_hole("h")
+    s4_hole("i", mode="cut", depth="-70")
+    s4_hole("j", moved=True, mode="cut")
     s4("a")
     s4("b", mode1="add", mode2="cut")
     s4("c", seq="select")
@@ -241,6 +254,36 @@ def scenario_runs():
         runs.append(dict(id=f"S6{var}", scenario="S6", fixture=["cylinder 25 60", "hole points 0 0 60 diameter 40 through"], bodies=1, moved=moved, sketch=sk,
                          ops=ops, v0=[v0]))
 
+    # R3-6: regions whose outer circle lies on the outer wall but that are not the whole end (refused on the turned tube in R3-5): a ring D 50 / 42 added and
+    # cut up to the bottom edge or through, a disc D 50 added; and a distance of the other sign in the mode Add (the status line says the sign is not used)
+    TUBE42 = PI * (25 ** 2 - 21 ** 2)
+    def s6_wall(var, moved=False, mode="auto", depth="10", inner="42"):
+        sk = [dict(kind="sketch_face", at=(22.5, 0, 60), zoom=True), dict(kind="circle", centre=(0.3, 0.2, 60), snap="center", d="50")]
+        if inner:
+            sk.append(dict(kind="circle", centre=(0.3, 0.2, 60), snap="center", d=inner))
+        v0 = TUBE_A * 60
+        target = (0, 23, 60) if inner else (0, 10, 60)
+        if depth == "10":
+            area = TUBE42 if inner else PI * 625
+            f = ("pi*(25^2-20^2)*60 + pi*(25^2-21^2)*10 = 48192.031" if inner else "pi*(25^2-20^2)*60 + pi*25^2*10 = 62046.455")
+            ops = [op(target, "10", v0 + area * 10, f, mode=mode)]
+        else:
+            left = PI * (21 ** 2 - 20 ** 2) * 60
+            ops = [op(target, depth, left, "pi*(21^2-20^2)*60 = 7728.317 (the ring D 50 / 42 taken off the whole length: a tube D 42 / 40 is left)", mode=mode,
+                      upto=ring(25, 0) if depth == "upto" else None)]
+        runs.append(dict(id=f"S6{var}", scenario="S6", fixture=["cylinder 25 60", "hole points 0 0 60 diameter 40 through"], bodies=1, moved=moved, sketch=sk,
+                         ops=ops, v0=[v0]))
+
+    s6_wall("h", moved=True)
+    s6_wall("i", moved=True, mode="cut", depth="upto")
+    s6_wall("j", mode="cut", depth="-70")
+    s6_wall("k", moved=True, inner=None)
+    s6_sign = dict(id="S6l", scenario="S6", fixture=["cylinder 25 60", "hole points 0 0 60 diameter 40 through"], bodies=1, moved=False,
+                   sketch=[dict(kind="sketch_face", at=(22.5, 0, 60), zoom=True), dict(kind="circle", centre=(0.3, 0.2, 60), snap="center", d="50"),
+                           dict(kind="circle", centre=(0.3, 0.2, 60), snap="center", d="40")],
+                   ops=[op((0, 22.5, 60), "-10", TUBE_A * 70, "pi*(25^2-20^2)*70 = 49480.084 (-10 in the mode Add adds 10)", mode="add",
+                           status_has="znam\u00e9nko")], v0=[TUBE_A * 60])
+    runs.append(s6_sign)
     s6("a")
     s6("b", mode="add")
     s6("c", moved=True)
@@ -264,6 +307,19 @@ def scenario_runs():
         runs.append(dict(id=f"S7{var}", scenario="S7", fixture=["cylinder 30 80", "round 5 near 30 0 80"], bodies=1, moved=moved, sketch=[], ops=ops, v0=[v0],
                          faces_stay=True))
 
+    # R3-6: the rounded top pulled down up to the top edge of a box 20 x 20 x 50 standing beside the cylinder on the side of -X, where no panel covers it
+    # (the round goes with the face)
+    def s7_upto(var, moved=False):
+        v0 = CYL - ROUND_LOSS
+        f0 = "pi*30^2*80 - 2*pi*(30 - x)*A, A = (1 - pi/4)*5^2, x = 5*(10 - 3*pi)/(12 - 3*pi)"
+        side = 20 * 20 * 50
+        ops = [op((10, 5, 80), "upto", [v0 - PI * 900 * 30, side], f0 + " - pi*30^2*30 (up to the top of the box beside, 50 high), and the box 20*20*50 = 20000",
+                  kind="face", normal=(0, 0, 1), area=PI * 625, count=2, upto=edge_points((-60, -10, 50), (-40, -10, 50)))]
+        runs.append(dict(id=f"S7{var}", scenario="S7", fixture=["cylinder 30 80", "round 5 near 30 0 80", "box 20 20 50", "move -60 -10 0 body 2"], bodies=2,
+                         moved=moved, sketch=[], ops=ops, v0=[v0, side], faces_stay=True))
+
+    s7_upto("h")
+    s7_upto("i", moved=True)
     s7("a")
     s7("b", mode="add")
     s7("c", moved=True)
@@ -289,6 +345,22 @@ def scenario_runs():
         runs.append(dict(id=f"S8{var}", scenario="S8", fixture=["box 100 60 40", "chamfer 20 near 50 0 40"], bodies=1, moved=moved, sketch=sk, ops=ops,
                          v0=[CHAMFERED], floor_normal=floor10))
 
+    # R3-6: the circle on the chamfer cut square to it up to the bottom front edge (the end plane through that edge, square to the cut: 10*sqrt(2) deep) or
+    # through by a number (the hole leaves the box through its bottom, at 45 degrees: the volume of the round hole up to the middle of its slanted end)
+    def s8_far(var, moved=False, mode="auto", depth="upto"):
+        sk = [dict(kind="sketch_face", at=(25, 10, 30)), dict(kind="circle", centre=(50, 10, 30), d="10")]
+        f0 = "100*60*40 - 20*20/2*100"
+        if depth == "upto":
+            ops = [op((51, 10, 30), "upto", CHAMFERED - PI * 25 * 10 * math.sqrt(2), f0 + " - pi*5^2*10*sqrt(2) = 218889.279 (up to the bottom front edge)",
+                      mode=mode, upto=edge_points((0, 0, 0), (100, 0, 0)))]
+        else:
+            ops = [op((51, 10, 30), depth, CHAMFERED - PI * 25 * 30 * math.sqrt(2), f0 + " - pi*5^2*30*sqrt(2) = 216667.838 (through the bottom)", mode=mode)]
+        runs.append(dict(id=f"S8{var}", scenario="S8", fixture=["box 100 60 40", "chamfer 20 near 50 0 40"], bodies=1, moved=moved, sketch=sk, ops=ops,
+                         v0=[CHAMFERED]))
+
+    s8_far("h")
+    s8_far("i", mode="cut", depth="-60")
+    s8_far("j", moved=True)
     s8("a")
     s8("b", mode="cut")
     s8("c", moved=True)
@@ -324,10 +396,24 @@ def scenario_runs():
     s9("g", up="5")
     s9("h", up="upto")
     s9("i", moved=True, mode1="cut", up="through")
+    # S11 (R3-6): a pin D 50 x 60 turned and moved, a circle D 50 on its end (on the round wall), a collar added or removed 10 mm
+    PIN = PI * 25 ** 2 * 60
+
+    def s11(var, moved=True, mode="auto", depth="10"):
+        sk = [dict(kind="sketch_face", at=(10, 5, 60), zoom=True), dict(kind="circle", centre=(0.3, 0.2, 60), snap="center", d="50")]
+        sign = 1 if depth == "10" else -1
+        ops = [op((8, 3, 60), depth, PIN + sign * PI * 625 * 10, f"pi*25^2*60 {'+' if sign > 0 else '-'} pi*25^2*10 = {PIN + sign * PI * 6250:.3f}", mode=mode)]
+        runs.append(dict(id=f"S11{var}", scenario="S11", fixture=["cylinder 25 60"], bodies=1, moved=moved, sketch=sk, ops=ops, v0=[PIN]))
+
+    s11("a")
+    s11("b", mode="add")
+    s11("c", mode="cut", depth="-10")
     return runs
 
 
 RUNS = scenario_runs()
+# the runs added in R3-6 (the variants the round of R3-5 did not have, and the cases of the round wall of a turned body)
+NEW_R36 = ["S4h", "S4i", "S4j", "S6h", "S6i", "S6j", "S6k", "S6l", "S7h", "S7i", "S8h", "S8i", "S8j", "S11a", "S11b", "S11c"]
 
 
 def variant_text(r):

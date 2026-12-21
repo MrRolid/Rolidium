@@ -300,13 +300,32 @@ of a millimetre apart (R3-2), which is not the thread, and the moved tool does n
   the faces. After the repair five fail: the moved pieces of the wall leave edges of 0.01 mm with their neighbours of another kind, and three rings through the wall
   cross them (likely the cause; the edges are reproduced on a generic body, the failure is not). Both are in the roadmap of rc.3; the thread is not the cause.
 
+## R3-6
+
+* **The sides of the prism of a sketch are right-handed** (DECISIONS.md, R3-6: a region on the round wall of a turned body was refused as turned inside out).
+  The kernel cuts the same threads with the other hand of the tool, and the study was made again.
+* **The study again** with the code of R3-6: of the same 198 cuts through threads 175 pass, 5 pass with the tool moved, 18 are refused correctly, none fails and
+  none is wrong; the 66 controls (51 pass, 15 miss the tube) and the 6 flush profiles as above. The differences from R3-5:
+  * the rings from the sharp crests of the triangle threads (M16x2 / M8x1.25, M24x1.5 / M16x2) and of the pipe thread outwards were applied before with 0.006,
+    0.007 and 0.026 mm3 taken, while the count of points inside the tool gives 0.000 and the volume the tool shares with the body is below 0.001 mm3 (they
+    only touch the crests); now they are refused: "There is nothing to remove here: the shape only touches the body (it shares no volume with it), so nothing
+    was changed". The ring from the flat crests of the metric threads gets the same text (the calculation leaves the tube in one piece with its faces split
+    instead of pieces of no volume); the long triangle tube still gets the text of the dropped pieces;
+  * the circle on the roots of the long metric tube passes without the tool moved (712.468 mm3, the count 712.6), so 5 instead of 6 are moved;
+  * the circle 0.5 mm off the axis of the tube M12x1.75 / M5x0.8 metric, a third of its length, came back from the kernel as the tube whole and was refused as
+    "the shape does not overlap any body" in the first run of this step; a pull of regions refused so while points of its tool lie in a body is made again
+    with the seams of its circles turned, and it passes (344.753 mm3, the count 344.772 +- 0.379); the same circle as a body cut by Combine was applied with
+    nothing removed and is now made again with the tool turned by half a turn about its axis (tests).
+* **The copy of the model of the author:** see the roadmap of rc.3 and DECISIONS.md, R3-6 (the cuts near the outer wall, measured again).
+
 ## What to click through
 
 * **R3-4, the window, the inside thread.** A tube with a thread made in the window (or the fixture of the window test t190), then a circle exactly on the radius of the
   roots of the inside thread on the top, pulled through with Remove. It is made; the status line says "The tool lay on the radius of a crest or a root of the thread
   ... so it was made larger by 0.001 mm" (not red); one Undo brings the tube back.
 * **R3-4, the ring on the crests.** A ring from the flat crests of a metric outside thread outwards, pulled through: "There is nothing to remove here: the shape only
-  touches the body (the calculation left only pieces of no volume, which were dropped) ..."; the list of bodies keeps one body.
+  touches the body (it shares no volume with it), so nothing was changed" (R3-6; before: "... the calculation left only pieces of no volume, which were
+  dropped ..."); the list of bodies keeps one body.
 * **R3-4, a flush profile.** The profile of a thread drawn with its base exactly on the core (or the bore), swept along the helix: the status line says which face
   and what to change; the same profile drawn 0.001 mm (or a tenth of the pitch) past the face makes the thread.
 * On the model: try a few cuts that are refused, then one that passes. Before R3-3 the later cuts failed too, and the body was no longer valid. Now the body

@@ -22,12 +22,17 @@ pub const ON_THREAD: f64 = 2e-4;
 
 /// The text of a cut that removed nothing once the bodies of no volume the calculation left were dropped.
 pub const NOTHING_TO_REMOVE_DROPPED: &str = "There is nothing to remove here: the shape only touches the body (the calculation left only pieces of no volume, which were dropped), so nothing was changed";
+/// The text of a cut that left the body in one piece with its faces split but removed nothing: the tool shares no volume with the body (R3-6).
+pub const NOTHING_TO_REMOVE_TOUCHES: &str =
+    "There is nothing to remove here: the shape only touches the body (it shares no volume with it), so nothing was changed";
 
 thread_local! {
     /// The step by which the tool of the pull of a sketch region is made larger (positive) or smaller, while the pull is made again off a face of a thread.
     static TOOL_GROW: Cell<f64> = const { Cell::new(0.0) };
     /// How many bodies of no volume the command running on this thread dropped.
     static DROPPED: Cell<usize> = const { Cell::new(0) };
+    /// Whether a cut of the command running on this thread was found to only touch a body (R3-6).
+    static TOUCHED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The step by which the tool of the pull of a region is made larger now (0: as drawn).
@@ -49,6 +54,25 @@ pub(crate) fn with_tool_grow<T>(d: f64, f: impl FnOnce() -> T) -> T {
 
 pub(crate) fn clear_dropped() {
     DROPPED.with(|d| d.set(0));
+    TOUCHED.with(|t| t.set(false));
+}
+
+/// Whether a cut that left the body in one piece (of volume `after`) removed nothing: the volume differs from the body (`before`) by no more than the integral
+/// of the kernel over freeform faces (as [`nothing_removed`]) and the kernel says, on its own, that the tool shares no volume with the body (R3-6: a ring from
+/// the flat crests of a thread outwards, whose side lies on the crests, left the tube in one piece with its faces split and 0.0016 mm3 less).
+pub(crate) fn only_touches(body: &Solid, tool: &Solid, before: f64, after: f64) -> Result<bool, KernelError> {
+    let small = 1e-3f64.max(1e-6 * before.abs());
+    let noise = small.max(2e-5 * before.abs());
+    if (before - after).abs() > noise {
+        return Ok(false);
+    }
+    // the common part decides by its own size, not by that of the body: a hole of 0.2 mm3 in a box of 240 000 mm3 lies within the noise of the body but is
+    // a cut; under 0.001 mm3 it is a body of no volume (as the pieces of R3-4)
+    let touches = !matches!(body.shared_volume(tool)?, Some(v) if v > 1e-3);
+    if touches {
+        TOUCHED.with(|t| t.set(true));
+    }
+    Ok(touches)
 }
 
 /// Whether bodies of no volume were dropped by the command running on this thread.
@@ -376,6 +400,8 @@ pub fn flush_text(name: &str, radius: f64, toward: bool, tenth: f64) -> String {
 pub(crate) fn nothing_text(plain: &str) -> String {
     if dropped_any() {
         NOTHING_TO_REMOVE_DROPPED.to_string()
+    } else if TOUCHED.with(|t| t.get()) {
+        NOTHING_TO_REMOVE_TOUCHES.to_string()
     } else {
         plain.to_string()
     }

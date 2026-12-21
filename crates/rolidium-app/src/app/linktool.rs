@@ -2177,7 +2177,7 @@ impl App {
                         *dir = -*dir;
                     }
                 });
-                ui.weak(format!("{}: ({:.2}, {:.2}, {:.2})", label, dir.x, dir.y, dir.z));
+                ui.weak(format!("{}: {}", label, crate::i18n::point(dir.to_array(), 2)));
                 // the direction as numbers (any direction, not only X, Y and Z): an extra choice
                 egui::CollapsingHeader::new(tr("The direction as numbers"))
                     .id_salt(("dirnum", what as u8))
@@ -2289,8 +2289,10 @@ impl App {
                         }
                     });
                     ui.weak(format!(
-                        "{}: ({:.1}, {:.1}, {:.1}) → ({:.2}, {:.2}, {:.2})",
-                        p.axis_label, p.axis.origin.x, p.axis.origin.y, p.axis.origin.z, p.axis.dir.x, p.axis.dir.y, p.axis.dir.z
+                        "{}: {} → {}",
+                        p.axis_label,
+                        crate::i18n::point(p.axis.origin.to_array(), 1),
+                        crate::i18n::point(p.axis.dir.to_array(), 2)
                     ));
                     ui.horizontal(|ui| {
                         ui.label(tr("Pieces"));
@@ -2373,8 +2375,10 @@ impl App {
                             });
                     }
                     ui.weak(format!(
-                        "{}: ({:.1}, {:.1}, {:.1}) ⊥ ({:.2}, {:.2}, {:.2})",
-                        p.plane_label, p.plane.origin.x, p.plane.origin.y, p.plane.origin.z, p.plane.dir.x, p.plane.dir.y, p.plane.dir.z
+                        "{}: {} ⊥ {}",
+                        p.plane_label,
+                        crate::i18n::point(p.plane.origin.to_array(), 1),
+                        crate::i18n::point(p.plane.dir.to_array(), 2)
                     ));
                     ui.horizontal(|ui| {
                         ui.label(tr("Offset"));

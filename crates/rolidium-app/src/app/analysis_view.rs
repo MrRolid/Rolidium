@@ -10,7 +10,7 @@
 use super::analysis_ui::LoadSpec;
 use super::*;
 // R3-1: the numbers of the marks and of the scale with the decimal mark of the language
-use crate::i18n::{local_number, tr, trf_num as trf};
+use crate::i18n::{local_number, tr, trf};
 use rolidium_cli::analyze::{colormap, result_surface, ResultSurface};
 use rolidium_render::PreviewDraw;
 use std::sync::Arc;

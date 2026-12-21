@@ -633,7 +633,11 @@ impl App {
             &painter,
             p + Vec2::new(14.0, 10.0),
             egui::Align2::LEFT_TOP,
-            format!("dX {:.2}  dY {:.2}", m.delta.x, m.delta.y),
+            format!(
+                "dX {}  dY {}",
+                crate::i18n::num(m.delta.x, 2),
+                crate::i18n::num(m.delta.y, 2)
+            ),
             egui::FontId::proportional(13.0),
             col,
         );

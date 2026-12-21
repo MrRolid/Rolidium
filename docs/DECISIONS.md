@@ -2021,3 +2021,141 @@ The study of the cuts through threads gives the same as in R3-4 (177 / 6 / 15, n
 * 45 window tests pass: pull, cuts, the status line, holes, and t84 and t86 (the status bar in the recording mode);
 * the verification levels are unchanged (L0 184/4, L1 21/0, L2 62/4/16);
 * the selftest of the .deb gives 174 PASS and 0 failures.
+
+## R3-6. A region on the round wall of a turned body, numbers in the language in every message, the sign in a mode chosen by hand (0.5.0-rc.3)
+
+The sixth step of rc.3 (D180: fixes only).
+
+**A region on the round wall of a turned body.** A ring D 50/42 or a disc D 50 on the end of a tube D 50/40 moved and turned off the main axes, added 10 mm,
+was refused as "The operation produced a body that is turned inside out at a face" (R3-5 made only a region that is the whole end, as the pull of that face).
+The cause is not the turn and not the noise of the axes. It is the hand of the frame of a cylinder:
+
+* the side of the prism of a sketch circle (`BRepPrimAPI_MakePrism` of a circle made with the normal of the plane, swept along the normal) is a cylinder of a
+  left-handed frame (`gp_Ax3` not direct, the parameter v from -10 to 0); the cylinders of the kernel and of a moved body are right-handed;
+* when such a side lies on the right-handed round wall of a body turned off the main axes (a single turn of 45 degrees about Y is enough), the merge of the
+  kernel comes out turned inside out; with the right-handed operand first and the left-handed second it fails even on a body that was not turned;
+* turning both operands back onto the Z axis (proposal a) of the assignment) did not help: the same pair fails there. The noise of the axes (1e-14) and the X
+  direction of the sketch are not the cause; `ShapeCustom::SweptToElementary` finds nothing to change (the sides are cylinders already).
+
+The fix has two parts, because the hand is not the only cause:
+
+* the circles and the arcs of a profile are made on the axis against the direction of the sweep (`make_planar_face_for`), so the sides of the prism are
+  right-handed; an arc whose circle runs the other way is made again on the reversed circle and its edge reversed, so it runs between the same points as before.
+  The start of a circle (its seam) stays where the plane put it: scripts and the agent pick an edge by the middle of its ends, and the knob of the demos
+  chamfered the wrong edges when it moved (a test);
+* with right-handed sides the merge still failed when the seam of the tool lay in a window of under 90 degrees behind the seam of the wall (measured by
+  turning the seam of the tool in steps of 30 degrees: every position failed for some turn of the body, the window moves with the turn). A merge that fails
+  as an invalid or inside-out result (not "nothing left", not a cancel) is made again: with the faces of a body of a left-handed frame (a file made before, a
+  mirrored body) put on right-handed surfaces (`ShapeCustom::DirectFaces`), a merge also with the operands the other way round, and, when the tool is a body
+  whose faces all lie round one axis (a ring, a disc, a collar, a tube: `Solid::axis_of_revolution`), with the tool turned by half a turn about its axis,
+  which is the same body with its seams on the other side (the numbers of its faces stay, so the history too). Only a merge: no cut needed it (the cuts of the
+  matrix pass without it, and a cut that fails goes on to the ways of the pull below and of Combine);
+* a pull of sketch regions that still fails in the calculation is made again with the start of every circle of its tool turned by half a turn
+  (`rolidium_kernel::with_seam_turn`, read by the prism of a profile): the same shape, so no notice; this covers regions that are not bodies of
+  revolution (a disc with a hole off its centre failed for 15 of 72 places of the seam, now none). The same is done for a pull of regions (one, several,
+  each by its own distance) refused as "nothing to remove" while points of its tool halfway along the pull lie in a visible body: a circle 0.5 mm off the
+  axis of a threaded tube M12 x 1.75 / M5 x 0.8, a third of its length deep, which covers the bore and reaches the crests outside, came back from the kernel
+  as the tube whole with right-handed sides and was refused so (the study of threads found it); with the seams turned it removes 344.753 mm3 (the count of
+  points: 344.772 +- 0.379; the journal of the kernel says which way passed). The same circle as a body of its own cut by Combine was applied with nothing
+  removed (0.00004 mm3) and the tool deleted, the volume the two share came out as none too: a cut by Combine that removes nothing (within the noise of
+  the volume) is made again with the tool turned by half a turn about its axis when it is a body of revolution, and refused as before when that removes
+  nothing either; it removes the same 344.753 mm3 (tests of the pull of one region, of several items and of Combine); The tool divided along its closed faces (no seam at
+  all) was tried and left: the result had gaps when meshed; dividing it and joining the halves again puts the seam back where it was. The results go through the checks of every operation, the check of the volume of R3-2
+  included. Proposal b) of the assignment (the whole face pulled, then a cut) was not needed.
+
+The matrix (`round_wall_off_axes.rs`, through the document as the window makes it): six turns (none, X20+Z30, Y45, X90, X33+Y71, X-50+Z140), three bodies
+(a tube D 50/40, a tube D 30/24, a pin D 50), on the tubes four regions (a disc on the outer circle, a ring with its inner circle between the walls, D 42 and
+D 25.2, a half disc and a half ring bounded by arcs and a line), on the pin a disc of its diameter (a collar), Add +10, Remove -10 and Auto +10, each against the formula of its volume; and a merge and a cut by Combine of two bodies that
+share a round wall, for each turn. On the kernel of dev.432 32 of the 162 pulls were refused (Add and Auto of the disc and of the ring on both tubes for
+X20+Z30, Y45 and X33+Y71; the half disc and the half ring for X-50+Z140) and 6 of the 24 merges by Combine ("touch with a face or an edge and share no
+volume"); now none, every volume within a millionth of the body of its formula. `left_handed_sides.rs` checks the same in the kernel, also with the tools mirrored (left-handed,
+as from an old file), merged in both orders and cut. The refused cases of `ring_on_turned_end.rs` pass now and the test says so. The same tube spun about its own axis by every 30 degrees before each of the six turns (288 cases: a ring, a disc and a disc with a
+hole off its centre added, a ring merged by Combine) passes whole; without the half turn of the tool 45 of the first 216 failed, without the turn of the seams
+15 of the 72 discs with a hole.
+
+**A cut that only touches.** With the side of the prism of the hand of the crests, a ring from the flat crests of a thread outwards (cut through) is no longer
+left by the kernel as pieces of no volume (R3-4 dropped them and refused the cut as touching only) but as the tube in one piece with its faces split and
+0.0016 mm3 less (the noise of the integral over the faces of the thread). Such a result was applied as a cut. A cut that leaves the body in one piece within
+that noise now asks the kernel whether the tool shares any volume with the body (more than 0.001 mm3, a body of no volume of R3-4: by the
+common part, not by the size of the body, so a hole of 0.2 mm3 in a box of 240 000 mm3 stays a cut, a test), and when it shares none the cut is refused: "There is nothing to remove here:
+the shape only touches the body (it shares no volume with it), so nothing was changed" (the MCP test of R3-4 caught it).
+
+**The study of cuts through threads again** (`cuts_through_threads`, 198 cuts): 175 pass, 5 pass with the tool moved, 18 are refused correctly, none fails and
+none is wrong (R3-5: 177, 6, 15). The three more refused are the rings from the sharp crests of the triangle threads and of the pipe thread outwards, which R3-5
+applied with 0.006 to 0.026 mm3 taken and nothing inside the tool by the count of points; now they are refused as touching only. The circle on the roots of the
+long metric tube passes without the tool moved. docs/design/thread-cuts.md has the details.
+
+**Numbers in the language in every message.** R3-1 gave the decimal comma to the texts of the analysis only (`trf_num`); the message of Repair faces said
+"0.0099 mm" and "-3.379 mm3" in the Czech window. Now there is one way for every number of a text of the window:
+
+* a value put into a translated pattern (`{}`) is written in the mark of the language when it is a number, with or without a unit after it ("12.5 mm",
+  "-3.379 mm3", "45.0°", "1.5 x 2.0"), or a point ("(1.5, 2.0, 3.0)" becomes "(1,5; 2,0; 3,0)" with a semicolon between the coordinates, as a comma between them
+  would be read as a decimal mark); a value that is not a number ("1.5, 2.5", a name with a point) stays as it is. This is done for every value of
+  every pattern (`translate_depth`, `trf`), so a new message needs nothing of its own;
+* the numbers the window writes itself (the panel of the selection, Measure, the distances of a sketch and of a move, the sizes of a body, the angle, the
+  points of a link, the list of the gauges, the sizes of files in the browser and in the export) go through `i18n::local_number`, `i18n::num` and `i18n::point`;
+* the fields where a number is typed show it with a decimal point, as it is typed, and take both marks; the MCP, the command line, the logs, the report in PDF
+  and the files keep the point (they are read by programs or are the record).
+
+Two tests guard it: every pattern of every language whose values are numbers gives them in the mark of the language (real messages of the document among them:
+the repair of faces, the tolerance of a join, the tool moved off a thread, the sign of a pull), and a scan of the sources finds no number written with a fixed
+count of decimals (`{:.N}`) into a label, a status line, a hint or a text of the view without one of the helpers (7 places found before the step).
+
+**The sign in a mode chosen by hand.** A distance of the other sign in Add, New body or Remove is still taken without its sign (Add -15 adds 15). The status line
+says it as information: "In the mode Add the sign is not used: added 15 mm", only where the sign was really dropped: not in
+Auto, not where it was kept, not in a fill or a region with no body under it.
+
+**Selftest: 174 or 176.** No check was lost: the selftest of R3-2 printed 176 lines of 171 checks, that of R3-5 174 lines of the same 171. Step 37 (a new
+document starts in a sketch on XY with the Circle tool, the guide runs) printed its two checks again on every frame while the view was still turning to its
+place, so a slower machine printed them twice. The step now waits for the end of the animation before it checks, and prints them once. The other three lines over 171 are by design: the check of
+step 62 (the text of a report survives a change of the tool) is made in each of the four layouts of the panel of a report, so the selftest prints 174 lines
+for its 171 checks on any machine.
+
+**The round of R3-5 completed.** `scripts/pull_round/cases.py` has 16 more runs (`NEW_R36`), driven and checked as those of R3-5 (the volume of a formula, the
+volume of the triangles, the bodies, the validity, one Undo, what the window leaves, the saved file); a run can also ask for a text in the status line:
+
+| Run | What | Variant | Formula | Result |
+|---|---|---|---|---|
+| S4h | a circle D 20 on the front of a box 100x60x40, Up to the top edge of the back face | Auto, at the origin | 240000 - pi*10^2*60 | passed |
+| S4i | the same, a cut through by a number | Remove, -70 | the same | passed |
+| S4j | the same, Up to | Remove, moved and turned | the same | passed |
+| S6h | a ring D 50/42 on the end of a tube D 50/40, added 10 | Auto, moved and turned | pi*(25^2-20^2)*60 + pi*(25^2-21^2)*10 | passed |
+| S6i | the ring cut Up to the bottom edge of the outer wall | Remove, moved and turned | pi*(21^2-20^2)*60 | passed |
+| S6j | the ring cut through by a number | Remove, -70 | the same | passed |
+| S6k | a disc D 50 on the end of the tube, added 10 | Auto, moved and turned | pi*(25^2-20^2)*60 + pi*25^2*10 | passed |
+| S6l | the whole end added by -10 in the mode Add | Add, -10 | pi*(25^2-20^2)*70, the status line says the sign was not used | passed |
+| S7h | the rounded top of a cylinder pulled down Up to the top of a box beside it | Auto, at the origin | the cylinder with the round minus pi*30^2*30, and the box | passed |
+| S7i | the same | Auto, moved and turned | the same | passed |
+| S8h | a circle D 10 on a chamfer, Up to the bottom front edge (10*sqrt(2) deep) | Auto, at the origin | the chamfered box - pi*5^2*10*sqrt(2) | passed |
+| S8i | the same circle through the bottom by a number | Remove, -60 | the chamfered box - pi*5^2*30*sqrt(2) | passed |
+| S8j | Up to the bottom front edge | Auto, moved and turned | as S8h | passed |
+| S11a | a pin D 50, a collar of its diameter on its end added 10 | Auto, moved and turned | pi*25^2*70 | passed |
+| S11b | the same | Add, 10 | the same | passed |
+| S11c | the collar removed | Remove, -10 | pi*25^2*50 | passed |
+
+A cut through for S7 makes no sense (the top pulled down through the body removes it). S7i failed once in the driver: the top edge of the box beside was
+under the panel of the pull in the moved view; the box stands on the other side now and both runs pass. Every body was valid, every Undo gave the volume
+before, every saved file opened valid, the volume of the triangles agrees with the formula within 0.0027 %, and the status line of S6l said in Czech
+that the sign was not used and 10 mm were added, as information (not red). Combine is not driven by the round; the merges and cuts by Combine of bodies sharing a round wall are in the tests.
+
+**The cuts near the outer wall of the model of the author** (R3-5), measured again with the code of this step on copies (8 GB of memory at most,
+`cuts_of_a_file`, 22 cuts): without Repair faces 16 pass, 3 pass with the tool moved, the cross hole is refused correctly ("nothing to remove") and the same two
+fail (a ring 0.1 mm inside the wall, a circle 0.5 mm off the axis); after the repair ("moved by at most 0.0099 mm, the volume changed by -3.379 mm3", as before)
+the same 16, 3, 1 and 2. The three rings from the thread outwards through the wall that failed after the repair in R3-5 pass now: the pull is made again with the
+seams of the circles of the tool on the other side (the journal of the kernel says which way passed), so where the seam lay against the repaired wall was their
+cause, not proven to be the edges of 0.01 mm the repair leaves (R3-5 called it likely). They remove 841.201 mm3 (856.737 without the repair, which moved the
+pieces of the wall by up to 0.0099 mm; the count of points 862.9 and 875.7 +- 6, as in R3-4 a few mm3 of the wall 0.01 mm off stay in the tool). The two
+cuts at the freeform band of the transition are left, as "The operation produced an invalid solid", with the proposal of the roadmap.
+
+**The closing checks:**
+
+* the tests of the touched crates pass (the kernel, the document and the command line 711, the window program 170), the slow demos and the file of the machine
+  (5 of 5, with 8 GB of memory at most);
+* 50 window tests pass: pull, cuts, the repair of faces, threads, holes, regions, Up to, Combine, Delete also, thin parts, measuring, numbers and the sign, t84,
+  t86, t181, t185, t191 and the new t192 (the repair of faces writes its numbers with a comma in the Czech window);
+* the study of the cuts through threads: 175 / 5 / 18, none fails, none is wrong; the 66 controls and the 6 flush profiles as before; the helix matrix 723 of
+  1056, as before (D162);
+* from the package (the .deb and the tar.gz of dist/dev): the 16 new runs of the round pass in the Czech window, the verification levels are unchanged (L0
+  184/4, L1 21/0, L2 62/4/16), the selftest of the .deb gives 174 PASS (171 checks; the check of step 62 is made in each of the four layouts of the panel of
+  a report) and 0 failures;
+* clippy on Linux and for Windows, rustfmt and cargo deny are clean.

@@ -879,6 +879,12 @@ impl App {
                 st.wait_frames = 3;
             }
             37 => {
+                if self.view_anim.is_some() {
+                    // the animation (with its pause) is still running: look again next frame (the checks are made once, after it: they were made on
+                    // every frame of the wait, so the number of passed checks depended on the speed of the machine, 174 or 176 for the same checks, R3-6)
+                    self.selftest = Some(st);
+                    return;
+                }
                 let started = self
                     .sk
                     .as_ref()
@@ -893,11 +899,6 @@ impl App {
                     "the guide is running in a new document",
                     self.guide.active,
                 );
-                if self.view_anim.is_some() {
-                    // the animation (with its pause) is still running: look again next frame
-                    self.selftest = Some(st);
-                    return;
-                }
                 let mut top = self.camera;
                 top.set_view(StandardView::Top);
                 check(

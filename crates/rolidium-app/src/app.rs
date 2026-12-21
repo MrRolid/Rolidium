@@ -735,6 +735,8 @@ fn notice_is_info(n: &str) -> bool {
             || p.starts_with("The operation left a part ")
             // R3-4: a pull made with its tool moved off a face of a thread
             || p.starts_with("The tool lay on the radius of a crest or a root of the thread of ")
+            // R3-6: a distance of the other sign in a mode chosen by hand, taken without its sign
+            || (p.starts_with("In the mode ") && p.contains(" the sign is not used: "))
     })
 }
 
@@ -6080,7 +6082,7 @@ impl App {
                     );
                     let txt = match typed.map(|p| p.fields[i].as_str()) {
                         Some(t) if !t.is_empty() => t.to_string(),
-                        _ => format!("{v:.2}"),
+                        _ => crate::i18n::num(*v, 2),
                     };
                     painter.text(
                         r.right_center() - Vec2::new(6.0, 0.0),
@@ -8040,6 +8042,14 @@ mod marks_tests {
             "{}; something else",
             rolidium_doc::join::tolerance_text(0.0004)
         )));
+        // R3-6: the sign of a distance not used in a mode chosen by hand is information
+        for t in [
+            "In the mode Add the sign is not used: added 15 mm",
+            "In the mode Remove the sign is not used: removed 2.5 mm",
+            "In the mode New body the sign is not used: pulled out by 3 mm",
+        ] {
+            assert!(notice_is_info(t), "{t}");
+        }
     }
 
     #[test]

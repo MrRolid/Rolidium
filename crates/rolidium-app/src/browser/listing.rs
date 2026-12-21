@@ -123,11 +123,11 @@ pub fn human_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if b < 1024.0 * 1024.0 {
-        format!("{:.1} KB", b / 1024.0)
+        crate::i18n::local_number(&format!("{:.1} KB", b / 1024.0))
     } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", b / 1024.0 / 1024.0)
+        crate::i18n::local_number(&format!("{:.1} MB", b / 1024.0 / 1024.0))
     } else {
-        format!("{:.2} GB", b / 1024.0 / 1024.0 / 1024.0)
+        crate::i18n::local_number(&format!("{:.2} GB", b / 1024.0 / 1024.0 / 1024.0))
     }
 }
 

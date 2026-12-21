@@ -633,7 +633,7 @@ impl SketchMode {
                 if f.text.is_empty() {
                     (
                         f.label,
-                        format!("{:.2}", live.get(i).copied().unwrap_or(0.0)),
+                        crate::i18n::num(live.get(i).copied().unwrap_or(0.0), 2),
                         false,
                     )
                 } else {

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Rolid spol. s r.o.
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Cuts through threads in a script and over the MCP (R3-4): a circle exactly on the radius of the roots of an inside thread is cut with the tool 0.001 mm
-//! larger and the answer says so; a ring from the flat crests of an outside thread outwards removes nothing, and the pieces of no volume the calculation left are
-//! dropped (the document is unchanged). The tubes are made as a person makes them (a helix, a profile in a plane through the axis, a sweep), generic sizes.
+//! larger and the answer says so; a ring from the flat crests of an outside thread outwards removes nothing and is refused (the document is unchanged; R3-4
+//! dropped the pieces of no volume the calculation left, since R3-6 the calculation leaves one piece and the tool is found to share no volume). The tubes are made as a person makes them (a helix, a profile in a plane through the axis, a sweep), generic sizes.
 
 use glam::DVec3;
 use rolidium_cli::mcp::Server;
@@ -247,7 +247,9 @@ fn the_mcp_cuts_a_circle_on_the_roots_and_refuses_a_ring_on_the_crests() {
         json!({"region": label, "distance": -21.0, "mode": "cut"}),
     );
     assert!(r.is_error, "{}", r.text);
-    assert!(r.text.contains("pieces of no volume"), "{}", r.text);
+    // R3-6: the side of the prism has the hand of the crests now, so the calculation leaves the tube in one piece with its faces split (it left pieces of no
+    // volume before); either way nothing was changed
+    assert!(r.text.contains("the shape only touches the body"), "{}", r.text);
     assert_eq!(s.runner.doc.bodies().len(), 1);
     assert_eq!(s.runner.doc.bodies()[0].solid.volume().unwrap(), before);
 }

@@ -16,11 +16,8 @@ pub struct Prop {
 fn num(v: f64) -> String {
     let s = format!("{v:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-" {
-        "0".into()
-    } else {
-        s.to_string()
-    }
+    // the decimal mark of the language (R3-6): the values of the Selection panel and of Measure
+    crate::i18n::local_number(if s.is_empty() || s == "-" { "0" } else { s })
 }
 
 pub fn fmt_length(v: f64) -> String {

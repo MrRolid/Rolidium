@@ -41,7 +41,7 @@ impl App {
             let txt = if typed {
                 edit.text[i].clone()
             } else {
-                format!("{:.2}", e.dist)
+                crate::i18n::num(e.dist, 2)
             };
             let w = 9.0 + 7.5 * txt.chars().count().max(4) as f32;
             let r = Rect::from_center_size(mid, Vec2::new(w, 19.0));

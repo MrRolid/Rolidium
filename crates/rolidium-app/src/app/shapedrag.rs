@@ -622,7 +622,7 @@ impl App {
                 let txt = if typed {
                     h.edit.text[0].clone()
                 } else {
-                    format!("{:.2}", radius * 2.0)
+                    crate::i18n::num(radius * 2.0, 2)
                 };
                 let painter = ui.painter().with_clip_rect(rect);
                 let r = Rect::from_center_size(p + Vec2::new(24.0, -14.0), Vec2::new(70.0, 19.0));

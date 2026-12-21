@@ -1711,7 +1711,13 @@ fn a_ring_on_the_flat_crests_of_an_outside_thread_removes_nothing() {
         &study_cut(&s, "a ring from the crests outside, through"),
     );
     match o {
-        Outcome::Refused(m) => assert_eq!(m, rolidium_doc::threadcut::NOTHING_TO_REMOVE_DROPPED),
+        // R3-6: with the side of the prism of the hand of the crests the calculation may leave the tube in one piece with its faces split instead of pieces of
+        // no volume; either way the cut is refused as touching only
+        Outcome::Refused(m) => assert!(
+            m == rolidium_doc::threadcut::NOTHING_TO_REMOVE_DROPPED
+                || m == rolidium_doc::threadcut::NOTHING_TO_REMOVE_TOUCHES,
+            "{m}"
+        ),
         o => panic!("{}", detail(&o)),
     }
     // the same ring as a body cut from the tube by a merge: the same refusal, the tube as it was
@@ -1767,6 +1773,94 @@ fn a_ring_on_the_flat_crests_of_an_outside_thread_removes_nothing() {
         }
     }
     assert!(e.bodies().iter().all(|b| b.solid.volume().unwrap().abs() >= 1e-3));
+}
+
+#[test]
+fn an_off_axis_circle_over_the_whole_tube_is_cut_and_not_refused_as_nothing() {
+    // R3-6: with the sides of the prism right-handed the calculation gave the tube back whole and the cut was refused as "nothing to remove" although the circle
+    // 0.5 mm off the axis covers the bore and the walls; the pull is made again with the seams turned and the sides of the other hand
+    let s = spec((12.0, 1.75), (5.0, 0.8), 15.0, Shape::Metric);
+    let d = build(&s).unwrap();
+    let body = tree(&d.bodies()[0].solid);
+    let vol = d.bodies()[0].solid.volume().unwrap();
+    let cut = study_cut(&s, "eccentric by 0.5, a third of the length");
+    let (o, _) = run_cut(&d, &body, &cut);
+    assert_eq!(
+        verdict(&o, cut.volume(), vol, parts(&cut)),
+        "ok",
+        "{}",
+        detail(&o)
+    );
+}
+
+#[test]
+fn the_off_axis_circle_is_cut_also_with_other_items_and_by_combine() {
+    // R3-6: the same circle 0.5 mm off the axis by a pull of several items (refused as "nothing to remove" before the fix) and as a body of its own cut by Combine
+    // (applied with nothing removed and the tool deleted before the fix): both remove what the pull of the region removes
+    let s = spec((12.0, 1.75), (5.0, 0.8), 15.0, Shape::Metric);
+    let d = build(&s).unwrap();
+    let vol = d.bodies()[0].solid.volume().unwrap();
+    let cut = study_cut(&s, "eccentric by 0.5, a third of the length");
+    let area = cut.volume() / cut.distance.abs();
+    let reference = count_in_tool(&tree(&d.bodies()[0].solid), &cut);
+    let mut e = d.clone();
+    let sk = sketch_of(&mut e, &cut);
+    let region = region_by_area(&e, sk, area);
+    e.apply(Command::PullMany {
+        items: vec![rolidium_doc::PullItem::Region { sketch: sk, region }],
+        distance: cut.distance,
+        mode: PullMode::Cut,
+    })
+    .unwrap();
+    let removed = vol - e.bodies()[0].solid.volume().unwrap();
+    assert!(
+        (removed - reference.0).abs() < 3.0 * reference.1 + 0.5,
+        "{removed} {reference:?}"
+    );
+    let mut e = d.clone();
+    let sk = sketch_of(&mut e, &cut);
+    let region = region_by_area(&e, sk, area);
+    e.apply(Command::PullRegion {
+        sketch: sk,
+        region,
+        distance: cut.distance,
+        mode: PullMode::New,
+    })
+    .unwrap();
+    let (tube, tool) = (e.bodies()[0].id, e.bodies()[1].id);
+    e.apply(Command::Combine {
+        target: tube,
+        tools: vec![tool],
+        op: rolidium_doc::CombineOp::Cut,
+        keep_tools: false,
+        source_colors: false,
+        tolerance: 0.0,
+    })
+    .unwrap();
+    assert_eq!(e.bodies().len(), 1);
+    assert!(e.bodies()[0].solid.is_valid());
+    let removed = vol - e.bodies()[0].solid.volume().unwrap();
+    assert!(
+        (removed - reference.0).abs() < 3.0 * reference.1 + 0.5,
+        "{removed} {reference:?}"
+    );
+}
+
+#[test]
+fn rings_on_the_sharp_crests_of_a_triangle_thread_remove_nothing() {
+    // R3-6: before, the cut was applied with 0.006 mm3 taken (the count of points: 0.000), now it is refused as touching only
+    let s = spec((16.0, 2.0), (8.0, 1.25), 20.0, Shape::Triangle);
+    let d = build(&s).unwrap();
+    let body = tree(&d.bodies()[0].solid);
+    let (o, _) = run_cut(
+        &d,
+        &body,
+        &study_cut(&s, "a ring from the crests outside, through"),
+    );
+    match o {
+        Outcome::Refused(m) => assert!(m.starts_with("There is nothing to remove here"), "{m}"),
+        o => panic!("{}", detail(&o)),
+    }
 }
 
 #[test]
@@ -1846,4 +1940,44 @@ fn a_tool_on_a_thread_is_found_and_one_beside_it_is_not() {
     assert!(on(&d, Draw::Circle(DVec2::ZERO, r.in_root + 0.001)).is_none());
     assert!(on(&d, Draw::Rect(DVec2::new(-1.0, -1.0), DVec2::new(1.0, 1.0))).is_none());
     assert!(on(&plain, Draw::Circle(DVec2::ZERO, r.in_crest)).is_none());
+}
+
+/// A cut that removes very little from a large body is a cut, not a touch (R3-6: the check of a cut that only touches decides by the volume the tool shares
+/// with the body, not by the size of the body): a hole D 0.5 x 1 mm in a box 100 x 60 x 40 removes 0.196 mm3, within the noise of a body that size.
+#[test]
+fn a_tiny_hole_in_a_large_box_is_cut() {
+    let mut d = Document::new();
+    d.apply(Command::AddSolids {
+        solids: vec![Solid::cuboid(DVec3::ZERO, DVec3::new(100.0, 60.0, 40.0)).unwrap()],
+    })
+    .unwrap();
+    let id = d.bodies()[0].id;
+    let plane = PlaneDef {
+        origin: DVec3::new(0.0, 0.0, 40.0),
+        normal: DVec3::Z,
+        x_dir: DVec3::X,
+    };
+    let made = d
+        .apply(Command::AddEntity {
+            target: rolidium_doc::SketchTarget::New {
+                plane,
+                body: Some(id),
+            },
+            entity: rolidium_doc::rolidium_sketch::Entity::Circle {
+                center: DVec2::new(50.0, 30.0),
+                radius: 0.25,
+            },
+        })
+        .unwrap();
+    let sk = made.created_sketch.unwrap();
+    d.apply(Command::PullRegion {
+        sketch: sk,
+        region: 0,
+        distance: -1.0,
+        mode: PullMode::Cut,
+    })
+    .unwrap();
+    let v = d.bodies()[0].solid.volume().unwrap();
+    let want = 240_000.0 - PI * 0.0625;
+    assert!((v - want).abs() < 1e-6, "{v} {want}");
 }

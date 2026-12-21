@@ -59,7 +59,9 @@ std::shared_ptr<Shape> make_box(double x0, double y0, double z0, double x1, doub
 std::shared_ptr<Shape> make_cylinder(double radius, double height, std::array<double, 3> origin, std::array<double, 3> axis);
 std::shared_ptr<Shape> make_cone(double r1, double r2, double height, std::array<double, 3> origin, std::array<double, 3> axis);
 std::shared_ptr<Shape> make_planar_face(std::array<double, 9> plane, rust::Slice<const double> profile);
+std::shared_ptr<Shape> make_planar_face_for(std::array<double, 9> plane, rust::Slice<const double> profile, double sweep, double seam_turn);
 std::shared_ptr<Shape> prism(const Shape& shape, std::array<double, 3> v);
+std::shared_ptr<Shape> direct_faces(const Shape& shape);
 
 std::shared_ptr<Shape> revolve(const Shape& shape, std::array<double, 3> point, std::array<double, 3> dir, double angle);
 OpResult transform_shape(const Shape& shape, std::array<double, 3> pivot, std::array<double, 3> axis, double angle, std::array<double, 3> t);

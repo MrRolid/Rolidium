@@ -327,6 +327,12 @@ pub(crate) fn cut_body(
             if before - after <= volume_noise(before, tool_volume) {
                 return Ok(CutOutcome::Nothing);
             }
+            // R3-6: a tool that only touches the body can leave it in one piece with its faces split and the volume changed by the noise of the integral over
+            // freeform faces (a ring from the flat crests of a thread outwards, now that the side of its prism is of the hand of the crests): the kernel is asked
+            // whether the tool shares any volume with the body
+            if threadcut::only_touches(&st.bodies[pos].solid, tool, before, after)? {
+                return Ok(CutOutcome::Nothing);
+            }
             if after > before + volume_noise(before, tool_volume) {
                 return Err(
                     KernelError::Invalid("the pull did not change the solid as expected".into()).into(),
@@ -2210,6 +2216,12 @@ impl Job {
     }
 }
 
+/// A distance for a message: up to three decimals, no trailing zeros (15, 2.5, 0.125).
+fn sign_free_number(v: f64) -> String {
+    let s = format!("{v:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 /// R3-5: a region pulled outwards whose merge with the body fails in the calculation while the region covers a flat face of the body exactly is made as the
 /// pull of that face, which is the same volume: a ring drawn on the end of a tube that was turned and moved, its circles on the edges of the end, was refused
 /// as a body turned inside out (the kernel merges the faces that lie on each other wrongly when the body is turned; the same ring on a tube that is not turned
@@ -2474,12 +2486,105 @@ impl Job {
         }
         let c = match self.compute_checked() {
             Ok(c) => c,
-            Err(e) => match self.retry_off_thread(&e) {
+            Err(e) => match self.retry_off_thread(&e).or_else(|| self.retry_seam_turned(&e)) {
                 Some(r) => r?,
                 None => return Err(self.offer_repair(self.flush_advice(e))),
             },
         };
         Ok(self.check_thin(c))
+    }
+
+    /// Whether points of the tool of a pull of sketch regions (one, several, each by its own distance) lie in a visible body (as [`region_pull_enters`], with
+    /// fewer points): a refusal "nothing to remove" of such a pull is suspect.
+    fn region_tool_enters(&self) -> bool {
+        let regions: Vec<(SketchId, usize, f64)> = match &self.command {
+            Command::PullRegion {
+                sketch,
+                region,
+                distance,
+                ..
+            } => vec![(*sketch, *region, *distance)],
+            Command::PullMany { items, distance, .. } => items
+                .iter()
+                .filter_map(|i| match i {
+                    PullItem::Region { sketch, region } => Some((*sketch, *region, *distance)),
+                    PullItem::Face { .. } => None,
+                })
+                .collect(),
+            Command::PullEach { items, .. } => items
+                .iter()
+                .filter_map(|(i, d)| match i {
+                    PullItem::Region { sketch, region } => Some((*sketch, *region, *d)),
+                    PullItem::Face { .. } => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        regions
+            .iter()
+            .any(|(sketch, region, distance)| self.region_enters(*sketch, *region, *distance))
+    }
+
+    fn region_enters(&self, sketch: SketchId, region: usize, distance: f64) -> bool {
+        let Some(sd) = self.base.sketches.iter().find(|s| s.id == sketch) else {
+            return false;
+        };
+        let regs = sd.sketch.regions();
+        let Some(reg) = regs.get(region) else {
+            return false;
+        };
+        // the middles of the six largest triangles halfway along the pull: a point in a body of a thread costs about a tenth of a second
+        let mut tris: Vec<(f64, rolidium_sketch::DVec2)> = reg
+            .triangulate(0.5)
+            .into_iter()
+            .map(|t| {
+                (
+                    ((t[1] - t[0]).perp_dot(t[2] - t[0])).abs(),
+                    (t[0] + t[1] + t[2]) / 3.0,
+                )
+            })
+            .collect();
+        tris.sort_by(|a, b| b.0.total_cmp(&a.0));
+        tris.truncate(6);
+        let half = sd.plane.normal * (distance / 2.0);
+        self.base.bodies.iter().filter(|b| b.visible).any(|b| {
+            tris.iter()
+                .any(|(_, c)| !b.solid.point_is_outside(sd.plane.to_3d(*c) + half))
+        })
+    }
+
+    /// R3-6: a pull of sketch regions that failed in the calculation, or a pull of one region refused as "nothing to remove" while points of its tool lie in a
+    /// body, is made again with the start (the seam) of every circle of its tool on the other side. The merge of a tool lying on the round wall of a body failed
+    /// for a window of under 90 degrees of the place of the seam of the tool against the seam of the wall (a disc with a hole off its centre on the end of a turned
+    /// tube); the shape is the same, so the result is checked as every pull and needs no notice. `None`: not such a pull, or it failed again (the first error
+    /// stays).
+    fn retry_seam_turned(&self, e: &DocError) -> Option<Result<Computed, DocError>> {
+        let regions = match &self.command {
+            Command::PullRegion { .. } => true,
+            Command::PullMany { items, .. } => items.iter().any(|i| matches!(i, PullItem::Region { .. })),
+            Command::PullEach { items, .. } => items.iter().any(|i| matches!(i.0, PullItem::Region { .. })),
+            _ => false,
+        };
+        // a cut that removed nothing may be a result of the calculation with nothing cut (a circle off the axis of a threaded tube, a third of its length deep,
+        // came back as the tube whole): when points of the tool lie in a body it is made again; it passes every check of a cut, and when the region really lies
+        // apart it is refused again
+        let nothing = matches!(e, DocError::Kernel(KernelError::Invalid(m))
+            if m.starts_with("There is nothing to remove here: the shape does not overlap")
+                || m.starts_with("There is nothing to remove here: the region does not overlap"))
+            && self.region_tool_enters();
+        if !regions || rolidium_kernel::seam_turn() != 0.0 || !(operation_failed(e) || nothing) {
+            return None;
+        }
+        match rolidium_kernel::with_seam_turn(std::f64::consts::PI, || self.compute_checked()) {
+            Ok(c) => {
+                rolidium_kernel::journal::note("pull-seam-turned", || {
+                    format!("seams turned by {:?}", std::f64::consts::PI)
+                });
+                Some(Ok(c))
+            }
+            Err(DocError::Kernel(KernelError::Cancelled)) => Some(Err(KernelError::Cancelled.into())),
+            Err(_) => None,
+        }
     }
 
     /// R3-4: a pull of a sketch region that failed in the calculation while the border of its tool lies on (or touches) the radius of a crest or a root of a
@@ -3082,6 +3187,74 @@ impl Job {
     }
 
     fn compute_command(&self) -> Result<Computed, DocError> {
+        let mut c = self.compute_command_bare()?;
+        // R3-6: a number of the other sign in a mode chosen by hand is taken without its sign; the status line says so
+        if let Some(t) = self.sign_ignored() {
+            c.notice = Some(match c.notice.take() {
+                Some(n) => format!("{t}; {n}"),
+                None => t,
+            });
+        }
+        Ok(c)
+    }
+
+    /// The notice of a pull in Add, New or Remove chosen by hand whose distance was given with the other sign (R3-6): the mode decides the direction and the
+    /// sign is not used (-15 in Add adds 15). `None` when the sign was used: in Auto, for a round face (its diameter changes by the signed distance), for a
+    /// region on a free plane or filled, and for a region in Add pulled along the body (a rib beside it, D172).
+    fn sign_ignored(&self) -> Option<String> {
+        let (asked, mode, applied) = match &self.command {
+            Command::PullFace {
+                body,
+                face,
+                distance,
+                mode,
+            } => {
+                let b = self.base.bodies.iter().find(|b| b.id == *body)?;
+                let flat = b
+                    .solid
+                    .face_info(*face)
+                    .is_ok_and(|i| i.kind == rolidium_kernel::FaceKind::Plane);
+                let loft_end =
+                    endface::end_face_of(&self.base, *body, *face).is_some_and(|e| e.kind == EndKind::Loft);
+                if !flat && !loft_end {
+                    return None;
+                }
+                (*distance, *mode, mode.apply(*distance))
+            }
+            Command::PullRegion {
+                sketch,
+                region,
+                distance,
+                mode,
+            } => {
+                let sd = self.base.sketches.iter().find(|s| s.id == *sketch)?;
+                if sd.target.is_none() || sd.fill {
+                    return None;
+                }
+                let regs = sd.sketch.regions();
+                let reg = regs.get(*region)?;
+                (
+                    *distance,
+                    *mode,
+                    mode.apply_region(*distance, || region_runs_beside(&self.base, sd, reg)),
+                )
+            }
+            _ => return None,
+        };
+        // the sign was dropped only where the distance applied runs against the one asked for
+        let dropped = asked * applied < 0.0;
+        if mode == PullMode::Auto || !dropped {
+            return None;
+        }
+        let by = sign_free_number(applied.abs());
+        Some(match mode {
+            PullMode::Cut => format!("In the mode Remove the sign is not used: removed {by} mm"),
+            PullMode::New => format!("In the mode New body the sign is not used: pulled out by {by} mm"),
+            _ => format!("In the mode Add the sign is not used: added {by} mm"),
+        })
+    }
+
+    fn compute_command_bare(&self) -> Result<Computed, DocError> {
         let mut st: State = (*self.base).clone();
         match &self.command {
             Command::AlignSketch {
@@ -4552,12 +4725,34 @@ impl Job {
                         });
                     }
                     used_tolerance = used_tolerance.max(step_fuzzy);
-                    let after = r.solid.volume()?;
+                    let mut r = r;
+                    let mut after = r.solid.volume()?;
                     if !combine_volume_ok(bop, before, tool_volume, after) {
                         return Err(KernelError::Invalid(explain()).into());
                     }
+                    // R3-6: a cut that removed nothing (within the noise of the volume, as a cut of a pull) may be a cut the calculation lost (a cylinder off the
+                    // axis of a threaded tube gave the tube back whole; the volume the two share came out as none too): when the tool is a body of revolution it
+                    // is made again turned by half a turn about its own axis, the same body with its seams on the other side (the numbers of its faces stay);
+                    // when that removes nothing either, the cut is refused as before
+                    if bop == BooleanOp::Cut && before - after <= volume_noise(before, tool_volume) {
+                        let again = tool.axis_of_revolution().and_then(|(pivot, axis)| {
+                            let turned = tool.moved(DVec3::ZERO, pivot, axis, std::f64::consts::PI).ok()?;
+                            let r2 = cur.boolean_checked(&turned.solid, bop).ok()?;
+                            let a2 = r2.solid.volume().ok()?;
+                            (before - a2 > volume_noise(before, tool_volume)
+                                && combine_volume_ok(bop, before, tool_volume, a2))
+                            .then_some((r2, a2))
+                        });
+                        if let Some((r2, a2)) = again {
+                            rolidium_kernel::journal::note("combine-cut-turned-tool", || {
+                                "the tool turned by half a turn about its axis".to_string()
+                            });
+                            r = r2;
+                            after = a2;
+                        }
+                    }
                     match bop {
-                        BooleanOp::Cut if (after - before).abs() < 1e-9 => {
+                        BooleanOp::Cut if before - after <= volume_noise(before, tool_volume) => {
                             // nothing was cut: the bodies are apart or only touch, or the kernel lost the cut (the text says which)
                             return Err(KernelError::Invalid(explain()).into());
                         }

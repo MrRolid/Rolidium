@@ -78,9 +78,9 @@ pub fn human(bytes: u64) -> String {
     if b < 1024.0 {
         format!("{bytes} B")
     } else if b < 1024.0 * 1024.0 {
-        format!("{:.1} KB", b / 1024.0)
+        crate::i18n::local_number(&format!("{:.1} KB", b / 1024.0))
     } else {
-        format!("{:.2} MB", b / 1024.0 / 1024.0)
+        crate::i18n::local_number(&format!("{:.2} MB", b / 1024.0 / 1024.0))
     }
 }
 

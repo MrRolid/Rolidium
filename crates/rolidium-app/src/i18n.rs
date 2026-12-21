@@ -28,6 +28,8 @@ pub struct Catalog {
     /// The counted texts: the English text with `{}` for the count and its forms (one after the other, separated by " | "). They are not patterns: "{} faces" must not turn
     /// every message that ends with " faces" into a count.
     counted: HashMap<String, String>,
+    /// The language writes a decimal comma: the numbers among the values of a message are written with it (R3-6, [`number_in`]).
+    comma: bool,
 }
 
 fn unescape(s: &str) -> String {
@@ -38,6 +40,13 @@ impl Catalog {
     pub fn parse(text: &str) -> Catalog {
         let mut c = Catalog::default();
         c.merge(text);
+        c
+    }
+
+    /// The catalogue of the language `code` (its decimal mark included) from the text of its file.
+    pub fn for_language(code: &str, text: &str) -> Catalog {
+        let mut c = Catalog::parse(text);
+        c.comma = decimal_comma(code);
         c
     }
 
@@ -107,7 +116,15 @@ impl Catalog {
             }
         }
         if let Some((_, vals, out)) = best {
-            let mut it = vals.into_iter().map(|v| self.translate_depth(&v, depth + 1));
+            // a value that is a number (or a point, a size) takes the decimal mark of the language, a value that is a message is translated (R3-6)
+            let mut it = vals.into_iter().map(|v| {
+                let t = self.translate_depth(&v, depth + 1);
+                if self.comma && t == v {
+                    with_comma(&t)
+                } else {
+                    t
+                }
+            });
             let mut res = String::new();
             for (i, piece) in out.split("{}").enumerate() {
                 if i > 0 {
@@ -192,8 +209,10 @@ pub fn tr_joined(text: &str) -> String {
     text.split("; ").map(tr).collect::<Vec<_>>().join("; ")
 }
 
-/// Translates `text` and fills its `{}` placeholders with `args`, in order.
+/// Translates `text` and fills its `{}` placeholders with `args`, in order; a value that is a number is written with the decimal mark of the language (R3-6:
+/// every message of the window, not only those of the analysis, R3-1).
 pub fn trf(text: &str, args: &[String]) -> String {
+    let args: Vec<String> = args.iter().map(|a| local_number(a)).collect();
     let t = tr(text);
     let mut out = String::new();
     let mut it = args.iter();
@@ -211,36 +230,92 @@ fn decimal_comma(code: &str) -> bool {
     matches!(code, "cs" | "sk" | "de" | "es" | "fr")
 }
 
-/// A value of a message with the decimal mark of `code` (R3-1): "10.1 GB" is "10,1 GB" in Czech. Only a value that is a number, alone or followed by a unit or words without
-/// digits ("0.8", "10.1 GB", "1.5e-4 mm"), is changed; a name, a list or a point "(1.5, 2)" stays as it is.
-fn number_in(code: &str, value: &str) -> String {
-    if !decimal_comma(code) {
-        return value.to_string();
-    }
-    let (head, rest) = value.split_at(value.find(' ').unwrap_or(value.len()));
-    let number = head.contains('.')
-        && head
-            .chars()
+/// Whether `w` is a number as the program writes it: digits with at most one decimal point, a sign, an exponent ("0.8", "-3.379", "1.5e-4", "12").
+fn is_number(w: &str) -> bool {
+    !w.is_empty()
+        && w.chars().any(|c| c.is_ascii_digit())
+        && w.chars()
             .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
-        && head.parse::<f64>().is_ok()
-        && !rest.chars().any(|c| c.is_ascii_digit());
-    if number {
-        format!("{}{rest}", head.replace('.', ","))
+        && w.matches('.').count() <= 1
+        && w.parse::<f64>().is_ok()
+}
+
+/// A value of a message with the decimal mark of `code` (R3-1, R3-6): "10.1 GB" is "10,1 GB" in Czech. A value is changed only when it is made of numbers and
+/// words without digits: a number alone or with a unit ("0.8", "10.1 GB", "-3.379 mm3", "1.5e-4 mm"), a size ("2.5 x 3.0 mm"), or a point in brackets, which
+/// is then written with semicolons ("(1.5, 2.0)" is "(1,5; 2,0)"). A name with a number ("Box 2.5"), a version ("0.5.0") or a list stays as it is.
+fn number_in(code: &str, value: &str) -> String {
+    if decimal_comma(code) {
+        with_comma(value)
     } else {
         value.to_string()
     }
 }
 
-/// `number_in` for the language of the program.
+/// [`number_in`] for a language with a decimal comma.
+fn with_comma(value: &str) -> String {
+    if !value.contains('.') {
+        return value.to_string();
+    }
+    // a point: "(1.5, 2.0, 3.0)", maybe with a unit after it
+    if let Some(inner) = value.strip_prefix('(') {
+        if let Some((inside, after)) = inner.split_once(')') {
+            let parts: Vec<&str> = inside.split(", ").collect();
+            if parts.len() >= 2
+                && parts.iter().all(|p| is_number(p))
+                && !after.chars().any(|c| c.is_ascii_digit())
+            {
+                let parts: Vec<String> = parts.iter().map(|p| p.replace('.', ",")).collect();
+                return format!("({}){after}", parts.join("; "));
+            }
+        }
+        return value.to_string();
+    }
+    // numbers (a unit may be written to them: "12.5°", "30 %") and words that do not start with a digit ("mm3", "x", "GB"), a number first ("2.5 x 3.0 mm",
+    // "-3.379 mm3"); a word that starts with a digit and is not a number ("2b", "0.5.0") leaves the value alone
+    let number = |w: &str| -> Option<(String, String)> {
+        let cut = w
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| !c.is_ascii_alphanumeric() && !matches!(c, '.' | ',' | ';'))
+            .last()
+            .map_or(w.len(), |(i, _)| i);
+        let (n, unit) = w.split_at(cut);
+        is_number(n).then(|| (n.replace('.', ","), unit.to_string()))
+    };
+    let words: Vec<&str> = value.split(' ').collect();
+    if number(words[0]).is_none() {
+        return value.to_string();
+    }
+    let mut out = Vec::new();
+    for w in &words {
+        match number(w) {
+            Some((n, unit)) => out.push(format!("{n}{unit}")),
+            None if w.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '-') => {
+                return value.to_string()
+            }
+            None => out.push(w.to_string()),
+        }
+    }
+    out.join(" ")
+}
+
+/// `number_in` for the language of the program: the one way a number gets into a text of the window (R3-6).
 pub fn local_number(value: &str) -> String {
     let code = state().read().unwrap_or_else(|e| e.into_inner()).code.clone();
     number_in(&code, value)
 }
 
-/// `trf` with the numbers among the values written with the decimal mark of the language (`local_number`): the texts of the strength analysis (R3-1).
-pub fn trf_num(text: &str, args: &[String]) -> String {
-    let args: Vec<String> = args.iter().map(|a| local_number(a)).collect();
-    trf(text, &args)
+/// A number with `places` decimals for a text of the window, in the decimal mark of its language ([`local_number`]).
+pub fn num(v: f64, places: usize) -> String {
+    local_number(&format!("{v:.places$}"))
+}
+
+/// A point of three numbers for a text of the window: "(1.5, 2.0, 3.0)", in Czech "(1,5; 2,0; 3,0)".
+pub fn point(p: [f64; 3], places: usize) -> String {
+    local_number(&format!(
+        "({:.places$}, {:.places$}, {:.places$})",
+        p[0], p[1], p[2]
+    ))
 }
 
 /// The word `english` of the name of a new body ("Cylinder", "Extrusion", "Body") in the language of the program (R3-1; `rolidium_doc::set_name_words`). The key is
@@ -333,11 +408,12 @@ fn lang_dirs() -> Vec<PathBuf> {
 pub fn load(code: &str) -> Option<Catalog> {
     let mut cat: Option<Catalog> = None;
     if let Some((_, text)) = EMBEDDED.iter().find(|(c, _)| *c == code) {
-        cat = Some(Catalog::parse(text));
+        cat = Some(Catalog::for_language(code, text));
     }
     for d in lang_dirs() {
         if let Ok(text) = std::fs::read_to_string(d.join(format!("{code}.txt"))) {
-            cat.get_or_insert_with(Catalog::default).merge(&text);
+            cat.get_or_insert_with(|| Catalog::for_language(code, ""))
+                .merge(&text);
         }
     }
     cat
@@ -732,6 +808,8 @@ pub(crate) mod coverage {
     const EXTRA: &[&str] = &[
         // R3-4: a cut that left only pieces of no volume
         rolidium_doc::threadcut::NOTHING_TO_REMOVE_DROPPED,
+        // R3-6: a cut that left the body in one piece but only touches it
+        rolidium_doc::threadcut::NOTHING_TO_REMOVE_TOUCHES,
         // the plain texts of a cut that removed nothing, given to `threadcut::nothing_text`
         "There is nothing to remove here: the region does not overlap the body",
         "There is nothing to remove here: the shape does not overlap any body",
@@ -1425,8 +1503,15 @@ pub(crate) mod coverage {
         assert_eq!(number_in("de", "-1.5e-4 mm"), "-1,5e-4 mm");
         assert_eq!(number_in("cs", "120 MB"), "120 MB");
         assert_eq!(number_in("cs", "Box 2.5"), "Box 2.5");
-        assert_eq!(number_in("cs", "(1.5, 2.0)"), "(1.5, 2.0)");
-        assert_eq!(number_in("cs", "2.5 x 3.0"), "2.5 x 3.0");
+        assert_eq!(number_in("cs", "(1.5, 2.0)"), "(1,5; 2,0)");
+        assert_eq!(number_in("fr", "(1.5, -2.0, 3) mm"), "(1,5; -2,0; 3) mm");
+        assert_eq!(number_in("cs", "(1.5, Box)"), "(1.5, Box)");
+        assert_eq!(number_in("cs", "2.5 x 3.0"), "2,5 x 3,0");
+        assert_eq!(number_in("cs", "-3.379 mm3"), "-3,379 mm3");
+        assert_eq!(number_in("cs", "1.5 mm, part 2b"), "1.5 mm, part 2b");
+        assert_eq!(number_in("de", "12.5\u{b0}"), "12,5\u{b0}");
+        assert_eq!(number_in("es", "-0.25 mm\u{b2}"), "-0,25 mm\u{b2}");
+        assert_eq!(number_in("cs", "1.5, 2.5"), "1.5, 2.5");
         assert_eq!(number_in("cs", "0.5.0"), "0.5.0");
         assert_eq!(number_in("en", "10.1 GB"), "10.1 GB");
         assert_eq!(number_in("ja", "10.1 GB"), "10.1 GB");
@@ -1444,6 +1529,187 @@ pub(crate) mod coverage {
         assert!(
             out.contains("7,6 GB") && out.contains("10,1 GB") && !out.contains('.') && out != t,
             "{out}"
+        );
+    }
+
+    /// Whether `t` has a decimal point between two digits ("0.0099").
+    fn has_decimal_point(t: &str) -> bool {
+        let b = t.as_bytes();
+        (1..b.len().saturating_sub(1))
+            .any(|i| b[i] == b'.' && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit())
+    }
+
+    /// R3-6: the numbers of the messages of the program take the decimal mark of the language in every language: the repair of faces ("0.0099 mm" and
+    /// "-3.379 mm3" were seen in the Czech window), the sign of a distance in a mode chosen by hand (from a real pull), a merge with a tolerance, a tool moved
+    /// off a thread. A comma in Czech, German, Spanish and French, the point in English and Japanese.
+    #[test]
+    fn the_numbers_of_messages_take_the_decimal_mark_in_every_language() {
+        use rolidium_doc::{Command, Document, PullMode};
+        use rolidium_kernel::{DVec3, FaceKind};
+        let mut d = Document::new();
+        d.apply(Command::AddBox {
+            name: "Box".into(),
+            min: DVec3::ZERO,
+            max: DVec3::new(40.0, 30.0, 20.0),
+        })
+        .unwrap();
+        let body = d.bodies()[0].id;
+        let top = |d: &Document| {
+            let s = &d.body(body).unwrap().solid;
+            s.faces()
+                .find(|f| {
+                    s.face_info(*f)
+                        .is_ok_and(|i| i.kind == FaceKind::Plane && i.normal.z > 0.9)
+                })
+                .unwrap()
+        };
+        let mut messages = vec![
+            rolidium_doc::repair_text("Wall", 12, 0.0099, -3.379),
+            rolidium_doc::join::tolerance_text(0.0004),
+            rolidium_doc::threadcut::moved_off_thread_text("Tube", 2.5, 0.001),
+        ];
+        for (distance, mode) in [(-12.5, PullMode::Add), (2.5, PullMode::Cut)] {
+            let f = top(&d);
+            let c = d
+                .apply(Command::PullFace {
+                    body,
+                    face: f,
+                    distance,
+                    mode,
+                })
+                .unwrap();
+            messages.push(
+                c.notice
+                    .unwrap_or_else(|| panic!("no notice for {distance} in {mode:?}")),
+            );
+        }
+        assert!(
+            messages[3].contains("added 12.5 mm") && messages[4].contains("removed 2.5 mm"),
+            "{messages:?}"
+        );
+        for (code, file) in EMBEDDED.iter().copied() {
+            let cat = Catalog::for_language(code, file);
+            for m in &messages {
+                let out = cat.translate(m);
+                assert_ne!(&out, m, "{code}: not translated: {m}");
+                if decimal_comma(code) {
+                    assert!(!has_decimal_point(&out), "{code}: a decimal point: {out}");
+                } else {
+                    assert!(has_decimal_point(&out), "{code}: the point lost: {out}");
+                }
+            }
+            let repair = cat.translate(&messages[0]);
+            if decimal_comma(code) {
+                assert!(
+                    repair.contains("0,0099") && repair.contains("-3,379"),
+                    "{code}: {repair}"
+                );
+            }
+        }
+        // English: the messages as they are
+        assert!(Catalog::for_language("en", "")
+            .translate(&messages[0])
+            .contains("0.0099 mm"));
+    }
+
+    /// R3-6: every message with a value that a language with a decimal comma translates writes a number among its values with the comma (the pattern
+    /// filled with 1.25 everywhere), and a language with the point keeps it.
+    #[test]
+    fn every_pattern_writes_its_numbers_in_the_mark_of_its_language() {
+        for (code, file) in EMBEDDED.iter().copied() {
+            let cat = Catalog::for_language(code, file);
+            let mut checked = 0;
+            for (parts, out) in &cat.patterns {
+                if !out.contains("{}") {
+                    continue;
+                }
+                let english = parts.join("1.25");
+                let t = cat.translate(&english);
+                if decimal_comma(code) {
+                    assert!(!t.contains("1.25"), "{code}: {english} => {t}");
+                    assert!(t.contains("1,25"), "{code}: {english} => {t}");
+                } else {
+                    assert!(!t.contains("1,25"), "{code}: {english} => {t}");
+                }
+                checked += 1;
+            }
+            assert!(checked > 300, "{code}: {checked}");
+        }
+    }
+
+    /// R3-6: a number with decimals goes into a text of the window only through the formatting of the language ([`local_number`], [`num`], [`point`], or a
+    /// value of [`trf`]): no `format!` with decimals (`{:.2}`) straight into a label, a hint, the status line or a text drawn in the view. The logs, the
+    /// self-test, the probe, the diagnostics and the texts of the agent keep the point and are not such texts.
+    #[test]
+    fn no_decimals_go_into_a_text_of_the_window_without_the_mark_of_the_language() {
+        const SINKS: [&str; 9] = [
+            "ui.label(",
+            "ui.weak(",
+            "ui.monospace(",
+            "RichText::new(",
+            "set_status(",
+            "viewlabel::text(",
+            "on_hover_text(",
+            "painter.text(",
+            "ui.heading(",
+        ];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    files.push(p);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for f in files {
+            let name = f.file_name().unwrap().to_string_lossy().to_string();
+            if ["selftest.rs", "bench.rs", "prof.rs", "diagnose.rs", "logging.rs"].contains(&name.as_str()) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&f).unwrap();
+            for sink in SINKS {
+                let mut from = 0;
+                while let Some(at) = text[from..].find(sink) {
+                    let start = from + at + sink.len();
+                    // the arguments of the call, up to its closing bracket (brackets inside strings are rare enough here)
+                    let (mut depth, mut end) = (1i32, start);
+                    for (i, c) in text[start..].char_indices() {
+                        match c {
+                            '(' => depth += 1,
+                            ')' => depth -= 1,
+                            _ => {}
+                        }
+                        if depth == 0 {
+                            end = start + i;
+                            break;
+                        }
+                    }
+                    let call = &text[start..end];
+                    let decimals = (1..=9).any(|n| call.contains(&format!(":.{n}}}")));
+                    let local = ["local_number(", "i18n::num(", "i18n::point(", "trf("]
+                        .iter()
+                        .any(|w| call.contains(w));
+                    if decimals && !local {
+                        let line = text[..start].lines().count();
+                        found.push(format!(
+                            "{name}:{line}: {sink}{}",
+                            call.lines().next().unwrap_or("")
+                        ));
+                    }
+                    from = start;
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "decimals without the mark of the language:\n{}",
+            found.join("\n")
         );
     }
 
@@ -1519,7 +1785,9 @@ pub(crate) mod coverage {
     /// none of them may reach the user in English.
     #[test]
     fn the_messages_of_cuts_through_threads_are_translated_in_every_language() {
-        use rolidium_doc::threadcut::{flush_text, moved_off_thread_text, NOTHING_TO_REMOVE_DROPPED};
+        use rolidium_doc::threadcut::{
+            flush_text, moved_off_thread_text, NOTHING_TO_REMOVE_DROPPED, NOTHING_TO_REMOVE_TOUCHES,
+        };
         // as the program makes them (R3-4): the tool moved both ways, the advice for a flush base and top, the pieces of no volume
         let messages = [
             moved_off_thread_text("Tube", 2.5, 0.001),
@@ -1527,6 +1795,7 @@ pub(crate) mod coverage {
             flush_text("Tube", 3.323, true, 0.2),
             flush_text("Tube", 4.0, false, 0.125),
             NOTHING_TO_REMOVE_DROPPED.to_string(),
+            NOTHING_TO_REMOVE_TOUCHES.to_string(),
         ];
         for (code, text) in EMBEDDED.iter().copied() {
             let c = Catalog::parse(text);

@@ -69,6 +69,10 @@
 #include <BRepBuilderAPI_GTransform.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <ShapeFix_Face.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <ShapeCustom.hxx>
+#include <Geom_ElementarySurface.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
 #include <ShapeFix_Edge.hxx>
 #include <ShapeAnalysis_Surface.hxx>
 #include <Bnd_Box.hxx>
@@ -722,9 +726,18 @@ std::shared_ptr<Shape> make_cone(double r1, double r2, double height, std::array
 }
 
 std::shared_ptr<Shape> make_planar_face(std::array<double, 9> pl, rust::Slice<const double> prof) {
+    return make_planar_face_for(pl, prof, 0.0, 0.0);
+}
+
+/// [`make_planar_face`] for a prism along `sweep` times the normal (R3-6): with `sweep` not zero, every circle and arc of the profile is made on a circle whose
+/// axis points against the sweep, so the sides of the prism are cylinders of a right-handed frame, as the cylinders of the kernel and of a moved body are. A
+/// side of a left-handed frame (the circle along the sweep) lying on the round wall of a body made the merge come out turned inside out: a ring on the end of a
+/// tube turned about two axes, or turned 45 degrees about Y, and with the operands the other way round even on a tube that was not turned.
+std::shared_ptr<Shape> make_planar_face_for(std::array<double, 9> pl, rust::Slice<const double> prof, double sweep, double seam_turn) {
     return guarded("make_planar_face", [&] {
         gp_Pnt o(pl[0], pl[1], pl[2]);
         gp_Dir n(pl[3], pl[4], pl[5]);
+        const gp_Dir axis_of_circles = sweep > 0.0 ? n.Reversed() : n;
         gp_Dir xd(pl[6], pl[7], pl[8]);
         gp_Ax3 ax(o, n, xd);
         gp_Dir yd = ax.YDirection();
@@ -783,13 +796,28 @@ std::shared_ptr<Shape> make_planar_face(std::array<double, 9> pl, rust::Slice<co
                     } else {
                         GC_MakeArcOfCircle arc(a, m, b);
                         if (!arc.IsDone()) fail("degenerate arc in profile");
-                        e = BRepBuilderAPI_MakeEdge(arc.Value());
+                        Handle(Geom_Circle) circ = Handle(Geom_Circle)::DownCast(arc.Value()->BasisCurve());
+                        if (sweep != 0.0 && !circ.IsNull() && circ->Axis().Direction().Dot(axis_of_circles) < 0.0) {
+                            // the same arc on the circle of the other axis, from b to a, turned round so that it still runs from a to b
+                            gp_Circ c2(gp_Ax2(circ->Location(), axis_of_circles, circ->XAxis().Direction()), circ->Radius());
+                            BRepBuilderAPI_MakeEdge me(c2, b, a);
+                            if (!me.IsDone()) fail("degenerate arc in profile");
+                            e = TopoDS::Edge(me.Edge().Reversed());
+                        } else {
+                            e = BRepBuilderAPI_MakeEdge(arc.Value());
+                        }
                     }
                     i += 7;
                 } else if (kind == 3) {
                     if (i + 4 > n_all) fail("malformed profile");
                     if (!(prof[i + 3] > 0)) fail("circle radius must be positive");
-                    gp_Circ c(gp_Ax2(P(prof[i + 1], prof[i + 2]), n), prof[i + 3]);
+                    // the start (the seam) stays where the plane of the sketch puts it (the X direction that gp_Ax2 chooses for the normal): scripts and
+                    // the agent pick edges near it ("near" takes the middle of the ends of an edge, which for a circle is that point)
+                    const gp_Pnt centre = P(prof[i + 1], prof[i + 2]);
+                    gp_Dir seam = gp_Ax2(centre, n).XDirection();
+                    // a pull made again with the seams on the other side (R3-6): the merge with the round wall of a body failed for some places of the seam
+                    if (seam_turn != 0.0) seam = seam.Rotated(gp_Ax1(gp::Origin(), n), seam_turn);
+                    gp_Circ c(gp_Ax2(centre, axis_of_circles, seam), prof[i + 3]);
                     e = BRepBuilderAPI_MakeEdge(c);
                     i += 4;
                 } else if (kind == 4 || kind == 5) {
@@ -863,7 +891,7 @@ std::shared_ptr<Shape> make_planar_face(std::array<double, 9> pl, rust::Slice<co
                 }
                 // where this piece starts and ends as the kernel made it
                 TopoDS_Vertex v0, v1;
-                TopExp::Vertices(e, v0, v1);
+                TopExp::Vertices(e, v0, v1, Standard_True);
                 gp_Pnt e0 = v0.IsNull() ? gp_Pnt() : BRep_Tool::Pnt(v0), e1 = v1.IsNull() ? gp_Pnt() : BRep_Tool::Pnt(v1);
                 mw.Add(e);
                 if (!mw.IsDone()) {
@@ -908,6 +936,26 @@ std::shared_ptr<Shape> prism(const Shape& shape, std::array<double, 3> v) {
         mk.Build();
         if (!mk.IsDone()) fail("extrusion failed");
         return wrap(mk.Shape());
+    });
+}
+
+/// R3-6: the shape with every face whose surface has a left-handed frame (a cylinder, a cone, a sphere, a torus or a plane) put on the same surface of a
+/// right-handed frame, the faces and their order kept; a null pointer when it has none. The side of the prism of a sketch made before R3-6 is such a cylinder,
+/// and lying on the cylinder of a body that was turned its merge came out turned inside out in either order.
+std::shared_ptr<Shape> direct_faces(const Shape& shape) {
+    return guarded("direct_faces", [&]() -> std::shared_ptr<Shape> {
+        bool any = false;
+        for (TopExp_Explorer ex(shape.s, TopAbs_FACE); ex.More() && !any; ex.Next()) {
+            Handle(Geom_Surface) g = BRep_Tool::Surface(TopoDS::Face(ex.Current()));
+            while (!g.IsNull() && g->IsKind(STANDARD_TYPE(Geom_RectangularTrimmedSurface)))
+                g = Handle(Geom_RectangularTrimmedSurface)::DownCast(g)->BasisSurface();
+            Handle(Geom_ElementarySurface) el = Handle(Geom_ElementarySurface)::DownCast(g);
+            any = !el.IsNull() && !el->Position().Direct();
+        }
+        if (!any) return nullptr;
+        TopoDS_Shape r = ShapeCustom::DirectFaces(shape.s);
+        if (r.IsNull()) return nullptr;
+        return wrap(r);
     });
 }
 

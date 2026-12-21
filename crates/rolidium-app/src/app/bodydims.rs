@@ -250,7 +250,7 @@ impl App {
         for a in 0..3 {
             let Some(at) = label_pos[a] else { continue };
             let editing = self.body_dims.editing == Some(a);
-            let text = format!("{} mm", fmt_size(sizes[a]));
+            let text = crate::i18n::local_number(&format!("{} mm", fmt_size(sizes[a])));
             let galley = ctx.fonts_mut(|f| f.layout_no_wrap(text, egui::FontId::proportional(14.0), col));
             // the frame of the label: the margins of the popup and its border
             let (w, h) = if editing {
@@ -324,7 +324,11 @@ impl App {
                             } else {
                                 let r = ui.add(
                                     egui::Label::new(
-                                        egui::RichText::new(format!("{} mm", fmt_size(sizes[a]))).color(col),
+                                        egui::RichText::new(crate::i18n::local_number(&format!(
+                                            "{} mm",
+                                            fmt_size(sizes[a])
+                                        )))
+                                        .color(col),
                                     )
                                     .wrap_mode(egui::TextWrapMode::Extend)
                                     .sense(Sense::click()),

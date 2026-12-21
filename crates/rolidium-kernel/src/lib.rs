@@ -117,6 +117,29 @@ pub fn take_helix_failure() -> bool {
 pub(crate) fn note_helix_failure() {
     HELIX_FAILURE.with(|f| f.set(true));
 }
+
+thread_local! {
+    static SEAM_TURN: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// Runs `f` with the start (the seam) of every circle of the prisms of profiles made on this thread turned by `angle` (radians) about its centre (R3-6). The
+/// shape is the same. A merge or a cut of a tool lying on the round wall of a body failed for some places of its seam against the seam of the wall, and a cut of
+/// a circle off the axis of a threaded tube came back as the tube whole: a pull that failed is made again so.
+pub fn with_seam_turn<T>(angle: f64, f: impl FnOnce() -> T) -> T {
+    struct Reset(f64);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SEAM_TURN.with(|s| s.set(self.0));
+        }
+    }
+    let _reset = Reset(SEAM_TURN.with(|s| s.replace(angle)));
+    f()
+}
+
+/// The turn of the seams of circles now (0: where the plane puts them; [`with_seam_turn`]).
+pub fn seam_turn() -> f64 {
+    SEAM_TURN.with(|s| s.get())
+}
 pub const NOT_CLOSED: &str = "The operation produced a body whose surface is not closed (a face is missing or does not meet its neighbour), so it was not applied";
 pub const CUTS_ITSELF: &str = "The operation produced a body with a face that cuts through itself (the shape folds over itself here: a smaller distance or radius may work), so it was not applied";
 pub const TURNED: &str = "The operation produced a body that is turned inside out at a face (the shape passes through itself here: a smaller distance may work), so it was not applied";
@@ -381,6 +404,17 @@ impl History {
             }
         }
         History { links }
+    }
+
+    /// The history of the same operation with its two operands the other way round (R3-6: a merge made again with the operands swapped).
+    pub fn swapped_operands(&self) -> History {
+        History {
+            links: self
+                .links
+                .iter()
+                .map(|l| (if l.0 < 2 { 1 - l.0 } else { l.0 }, l.1, l.2))
+                .collect(),
+        }
     }
 
     /// Faces of a result with `face_count` faces that descend from no face of operand 0, such
