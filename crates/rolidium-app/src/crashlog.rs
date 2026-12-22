@@ -75,7 +75,38 @@ static MARKER: std::sync::atomic::AtomicPtr<libc::c_char> =
 
 /// The system or the person closes the program with a signal (the end of the desktop session, `kill`, Ctrl+C in the terminal): that is a proper end, not a crash. The log says so and the marker of the
 /// session is removed; then the signal does what it does by default.
+///
+/// R3-6b: when the thread of `ending::watch_signals` runs, the first signal is left to it (it writes the unsaved work, which a handler may not do, and ends the program within a few
+/// seconds); a second signal ends the program at once.
 extern "C" fn on_close(sig: i32) {
+    if DEFER.load(Ordering::SeqCst)
+        && WAITS
+            .compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    {
+        return;
+    }
+    end_by_signal(sig);
+}
+
+static DEFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WAITS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// A thread takes care of the signals that close the program from now on.
+pub fn defer_signals(on: bool) {
+    DEFER.store(on, Ordering::SeqCst);
+}
+
+/// The signal that asked the program to close, when one did.
+pub fn signal_waits() -> Option<i32> {
+    match WAITS.load(Ordering::SeqCst) {
+        0 => None,
+        s => Some(s),
+    }
+}
+
+/// The end of the program by the signal `sig`: the log says so, the marker of the session is removed and the signal does what it does by default.
+pub fn end_by_signal(sig: i32) {
     let log = LOG_FD.load(Ordering::Relaxed);
     if log >= 0 {
         let mut buf = [0u8; 20];

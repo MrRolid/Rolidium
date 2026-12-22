@@ -804,7 +804,7 @@ impl App {
             {
                 self.edge_chamfer = false;
             }
-            if icons::icon_button_why(
+            let r = icons::icon_button_why(
                 ui,
                 &self.help,
                 "chamfer",
@@ -813,9 +813,9 @@ impl App {
                 None,
                 34.0,
                 "",
-            )
-            .clicked()
-            {
+            );
+            self.probe_widget("edge_chamfer", r.rect);
+            if r.clicked() {
                 self.edge_chamfer = true;
             }
             ui.add_space(6.0);

@@ -276,6 +276,18 @@ pub mod ffi {
         fn journal_line(line: &str, context: bool) -> Result<()>;
         fn crash_count() -> i32;
         fn provoke_fault(kind: i32) -> Result<()>;
+        /// The number of a shape in this process, never used again (R3-6b).
+        fn shape_uid(shape: &Shape) -> u64;
+        /// The calling thread is the one of the window: it never waits long for the lock of the native calls.
+        fn set_ui_thread();
+        /// The most a calculation that runs beside its call may take on the calling thread (seconds, 0: no limit).
+        fn set_time_limit(seconds: f64);
+        /// The job of the calling thread was given up.
+        fn job_abandoned() -> bool;
+        /// How many questions of the calling thread the kernel refused (it was busy for too long, or the job was given up).
+        fn refused_calls() -> u64;
+        /// What the calling thread set for its native calls: the fuzzy value, the glue, the number of threads, the time limit.
+        fn thread_settings() -> Result<Vec<f64>>;
         fn shared_keys(shape: &Shape) -> Result<Vec<u64>>;
         fn cancel_requested() -> bool;
         fn take_thread_stats() -> Result<Vec<f64>>;

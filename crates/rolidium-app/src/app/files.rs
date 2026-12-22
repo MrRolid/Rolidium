@@ -89,6 +89,16 @@ pub fn rotate_autosave() {
     }
 }
 
+/// Writes `bytes` as the autosave of a document that came from `original` (the last work of a program that a signal closes, `ending`).
+#[cfg(unix)]
+pub fn write_autosave(bytes: &[u8], original: Option<&std::path::Path>) -> Result<(), String> {
+    std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
+    rotate_autosave();
+    let meta = serde_json::json!({ "original": original.map(|p| p.display().to_string()) });
+    let _ = std::fs::write(autosave_meta(), meta.to_string());
+    rolidium_doc::file::save_atomic(&autosave_file(), bytes).map_err(|e| e.to_string())
+}
+
 /// An autosave from an earlier run, if there is one.
 pub fn find_recovery() -> Option<Recovery> {
     let f = autosave_file();
@@ -168,6 +178,8 @@ impl App {
             }
             Pending::Quit => {
                 remove_autosave();
+                crate::ending::keep(None);
+                crate::ending::begin();
                 self.allow_close = true;
                 self.quit_now = true;
             }
@@ -335,10 +347,12 @@ impl App {
             }
         }
         let minutes = self.settings.autosave_minutes;
+        self.keep_unsaved(minutes > 0 && self.selftest.is_none() && self.bench.is_none());
         if minutes == 0 || self.selftest.is_some() || self.bench.is_some() || self.autosave_inflight {
             return;
         }
-        if !self.idle() || !self.doc.is_dirty() {
+        // also while an operation runs (R3-6b): the document does not change until it ends, and an operation can run for minutes
+        if !(self.idle() || self.busy == Busy::Command) || !self.doc.is_dirty() {
             return;
         }
         let interval = std::env::var("ROLIDIUM_AUTOSAVE_SECS")
@@ -370,6 +384,20 @@ impl App {
         };
         if self.worker.send(w) {
             self.autosave_inflight = true;
+        }
+    }
+
+    /// The document with its unsaved changes is kept for a signal that closes the program (`ending`), a snapshot at every change.
+    fn keep_unsaved(&mut self, wanted: bool) {
+        let state = self.doc.state();
+        let written = self
+            .autosave_state
+            .as_ref()
+            .is_some_and(|s| Arc::ptr_eq(s, state));
+        let key = (wanted && self.doc.is_dirty() && !written).then_some(Arc::as_ptr(state) as usize);
+        if key != self.kept_unsaved {
+            self.kept_unsaved = key;
+            crate::ending::keep(key.map(|_| (self.doc.clone(), self.file_path.clone())));
         }
     }
 
@@ -505,6 +533,7 @@ impl App {
                 self.confirm = Some(Pending::Quit);
             } else {
                 remove_autosave();
+                crate::ending::begin();
             }
         }
         if self.quit_now {
@@ -527,6 +556,8 @@ impl App {
         let Some(p) = self.confirm.clone() else { return };
         let mut choice: Option<u8> = None;
         egui::Window::new(tr("Unsaved changes"))
+            // over the panels of the tools (R3-6b: the panel of a round lay over the button Save)
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -534,7 +565,9 @@ impl App {
                 ui.label(trf("Save the changes to {}?", &[display_name(&self.file_path)]));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button(tr("Save")).clicked() {
+                    let r = ui.button(tr("Save"));
+                    self.probe_widget("confirm_save", r.rect);
+                    if r.clicked() {
                         choice = Some(0);
                     }
                     let r = ui.button(tr("Discard"));
@@ -550,7 +583,12 @@ impl App {
         match choice {
             Some(0) => {
                 self.confirm = None;
-                if self.file_path.is_some() {
+                if !self.idle() {
+                    // R3-6b: the save waits for no calculation: it is cancelled, the document as it is is saved then (`busy_tick`)
+                    self.after_save = Some(p);
+                    self.save_when_idle = true;
+                    self.cancel_computation();
+                } else if self.file_path.is_some() {
                     self.after_save = Some(p);
                     self.save_clicked(false);
                 } else {
@@ -579,6 +617,7 @@ impl App {
         // 0 restore, 1 restore without the last change, 2 discard, 3 start without restoring
         let mut choice: Option<u8> = None;
         egui::Window::new(tr("Recover unsaved work"))
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -597,8 +636,12 @@ impl App {
                         if ui.button(tr("Start without restoring")).clicked() {
                             choice = Some(3);
                         }
-                    } else if ui.button(tr("Restore")).clicked() {
-                        choice = Some(0);
+                    } else {
+                        let r = ui.button(tr("Restore"));
+                        self.probe_widget("recovery_restore", r.rect);
+                        if r.clicked() {
+                            choice = Some(0);
+                        }
                     }
                     if previous && ui.button(tr("Restore without the last change")).clicked() {
                         choice = Some(1);

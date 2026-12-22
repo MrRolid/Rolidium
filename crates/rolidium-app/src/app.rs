@@ -92,6 +92,8 @@ mod viewanim;
 mod viewmodes;
 pub use bench::Bench;
 use edgepull::EdgePrev;
+#[cfg(unix)]
+pub use files::write_autosave;
 use files::Pending;
 use panel::DimPanel;
 use pick::Obj;
@@ -700,6 +702,14 @@ pub struct App {
     last_title: String,
     autosave_state: Option<Arc<rolidium_doc::State>>,
     autosave_inflight: bool,
+    /// The state of the document that is kept for a signal that closes the program (`ending`), as an address.
+    kept_unsaved: Option<usize>,
+    /// The document is saved as soon as the cancelled operation ends (the window is being closed).
+    save_when_idle: bool,
+    /// The worker makes a preview of a round or a chamfer now (an operation that starts ends it).
+    preview_running: bool,
+    /// How many times the display meshes were put in place (for the probe of the window tests).
+    meshes_set: u32,
     /// The epoch of the document at each request of display meshes that has not been answered (the worker answers in order): an answer made for another epoch is not shown (a
     /// command that finished, a step back or forward, a new or an opened document: the meshes of the present document came, or come, by themselves). Not the revision: that changes
     /// with the regions a mesh gets, and an answer would never be shown while they are found one after another.
@@ -755,6 +765,8 @@ impl App {
         open_path: Option<PathBuf>,
         demo: bool,
     ) -> Self {
+        // this thread draws the window: it never waits long for the lock of the kernel (R3-6b)
+        rolidium_kernel::set_ui_thread();
         let rs = cc
             .wgpu_render_state
             .clone()
@@ -1053,6 +1065,10 @@ impl App {
             last_title: String::new(),
             autosave_state: None,
             autosave_inflight: false,
+            kept_unsaved: None,
+            save_when_idle: false,
+            preview_running: false,
+            meshes_set: 0,
             meshes_requests: Default::default(),
             meshes_epoch: 0,
             hold_preview: false,
@@ -1584,6 +1600,7 @@ impl App {
         }
         self.meshes = Arc::new(meshes);
         self.meshes_changed = true;
+        self.meshes_set += 1;
         self.prune_pick_caches();
         self.hover_id = ID_NONE;
         if !self.fitted && !self.meshes.is_empty() {

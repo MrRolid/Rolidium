@@ -23,6 +23,9 @@ Cargo workspace; dependency direction is strictly downwards.
 * The document only changes through `Document::commit`, which rejects results computed from an older revision.
 * The UI never calls the kernel for modelling: a worker thread computes the operation and the display meshes;
   panics in the worker are caught and reported, the document stays at its last valid state. The autosave has a thread of its own, so it never keeps an operation waiting.
+* In the window the heavy calls of the kernel run in a helper process (`rolidium --kernel-worker`, `rolidium-kernel/src/remote.rs`, R3-6b): the shapes go there as binary BREP, the shape and the
+  history come back, and a cancel ends the process. No lock of the kernel is held meanwhile. The command line, the MCP server and the tests compute in their own process.
+* The end of the program (`ending.rs`) waits for no calculation; a signal that closes it first writes the unsaved work for the next start.
 * The display meshes and the facts about the faces of a body are made by `rolidium_doc::display::MeshCache`, once per kernel shape: an operation, Undo or Redo costs what the changed bodies cost, not what
   the document costs (D39). `rolidium_kernel::par` runs the same work for independent bodies on several threads (D40).
 * Errors are logged to `$XDG_STATE_HOME/rolidium/rolidium.log` (default `~/.local/state/rolidium/`).

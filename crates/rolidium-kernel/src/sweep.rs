@@ -365,16 +365,16 @@ impl Solid {
 
     pub fn sweep(profile: &LoftInput, path: &Path, opts: &SweepOptions) -> Result<SweepResult> {
         let face = crate::timing::stage("profile face", || Solid::profile_face(profile))?;
-        let area = native::props(&face)?.area;
+        let area = crate::remote::props(&face)?.area;
         let (fixed, axis) = match path.helix_axis {
             Some(a) => (true, a),
             None => (false, DVec3::Z),
         };
         let t0 = std::time::Instant::now();
         let shape = crate::timing::stage("sweep (pipe shell and hole cut)", || {
-            native::sweep_face(&face, &path.shape, fixed, axis.x, axis.y, axis.z, opts.rounded)
+            crate::remote::sweep_face(&face, &path.shape, fixed, axis.to_array(), opts.rounded)
         })
-        .map_err(|e| match KernelError::from(e) {
+        .map_err(|e| match e {
             KernelError::Cancelled => KernelError::Cancelled,
             _ => sweep_message(),
         })?;
@@ -389,7 +389,7 @@ impl Solid {
         // the axis); that is checked directly, because the general check takes many seconds on a long thread.
         let self_cut = match (path.helix_axis, path.helix_pitch) {
             (Some(axis), Some(pitch)) => {
-                let p = native::props(&face)?;
+                let p = crate::remote::props(&face)?;
                 let mut lo = f64::MAX;
                 let mut hi = f64::MIN;
                 for x in [p.min[0], p.max[0]] {
@@ -403,7 +403,7 @@ impl Solid {
                 }
                 hi - lo > pitch * (1.0 + 1e-6)
             }
-            _ => native::has_self_intersections(solid.raw()).unwrap_or(true),
+            _ => crate::remote::has_self_intersections(solid.raw()).unwrap_or(true),
         };
         if std::env::var_os("ROLIDIUM_TIMING").is_some() {
             eprintln!(

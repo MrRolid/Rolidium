@@ -30,7 +30,14 @@ pub fn limit_mb() -> u64 {
 #[cfg(target_os = "linux")]
 pub fn usage_mb() -> Option<(u64, u64)> {
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    let mut pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    // the helper processes of the kernel compute for this program (R3-6b)
+    for pid in rolidium_kernel::remote::pids() {
+        pages += std::fs::read_to_string(format!("/proc/{pid}/statm"))
+            .ok()
+            .and_then(|t| t.split_whitespace().nth(1)?.parse::<u64>().ok())
+            .unwrap_or(0);
+    }
     let rss = pages * 4096 / (1024 * 1024);
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
     let kb = |key: &str| -> Option<u64> {

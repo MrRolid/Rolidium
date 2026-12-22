@@ -399,6 +399,19 @@ Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECIS
   closed, the volume) and the edges no worse than before; the same intersection would rebuild the loose edges of the freeform band, as an offer in the menu of a
   body. **1 to 2 steps**, risk medium (an intersection that has no branch near the old edge must leave that edge as it is, so the rebuild can be partial; the
   shape of the bodies of persons changes by up to the tolerance).
+- [x] A round that never ended and could not be cancelled, and a window that could not be closed meanwhile (R3-6b). *Cause:* before a round is made, the rounds next to its edge
+  are taken out and made again afterwards; a big round wall with many cuts in it was taken for such a round, and the kernel (`BRepAlgoAPI_Defeaturing`) ran without an end while
+  it held its lock, so the window waited for it at the next move of the pointer. A face with more than 32 edges is a wall now, and taking a round out has a limit of 20 s. The heavy
+  calls of the kernel started from the window run in a helper process that a cancel ends (`remote.rs`); the window waits at most 0.8 s for the lock of the kernel in any case and does without the answer; a
+  round or a chamfer that does not end within 5 minutes ends with a message; the end of the program waits for nothing (2.5 s at most), and a signal writes the unsaved work first.
+- [x] The search of the largest radius, chamfer or wall says which try runs, and a cancel ends it between and in the tries (R3-6b).
+- [x] The display meshes made again in every frame (R3-6b). *Cause:* a face that cannot be made finer kept the note that it still has to be made finer, so every frame asked again.
+- [ ] The calls that stay in the process of the window (the display meshes, sewing, the section of the view, the recognition of rounds) cannot be ended from outside. The window
+  goes on, can cancel them and be closed (tested with a simulated one, t194), but the thread of such a call computes until the program ends. None was seen to run without an end.
+- [ ] The helper process and the end of the program on Windows were only compiled and checked by clippy, not run (no Windows machine here). *Stays: a machine of the author.*
+- [ ] A mesh cancelled while the flag is cleared at once came out incomplete and was taken for a finished one once in four runs of `cancel_mesh.rs` on an overloaded machine (a face
+  with 75 % of its area). In the window the mesh of a cancelled operation is thrown away, so it is not shown. **Half a step**, risk low.
+
 ## 0.5.1: the import of meshes
 
 - [ ] **The exact helix of a thread** (variant b) of [design/thread-cuts.md](design/thread-cuts.md)): the crests and the roots of a thread made by the program become

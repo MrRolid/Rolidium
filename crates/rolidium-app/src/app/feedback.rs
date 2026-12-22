@@ -985,6 +985,7 @@ impl App {
             let row = ui
                 .selectable_label(expanded, label)
                 .on_hover_ui(|ui| self.help.card(ui, "feedback"));
+            self.probe_widget("feedback_row", row.rect);
             if row.clicked() {
                 act = PanelAct::Row;
             }

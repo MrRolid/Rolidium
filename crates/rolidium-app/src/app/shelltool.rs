@@ -56,6 +56,9 @@ impl ShellUi {
     }
 }
 
+/// The most the calculation of a preview may take (R3-6b): one that does not end is stopped and the panel says that there is none; the operation itself can still be made.
+pub(super) const PREVIEW_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The mesh of a solid for the preview.
 pub(super) fn solid_preview_mesh(s: &rolidium_kernel::Solid) -> Result<Arc<rolidium_mesh::TriMesh>, String> {
     let m = s.display_mesh().map_err(|e| e.to_string())?;
@@ -457,9 +460,11 @@ impl App {
         let kind = LinkKind::Shell(p);
         let _ = std::thread::Builder::new().stack_size(128 << 20).spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                rolidium_doc::trial_link(&st, kind, editing)
-                    .map_err(|e| e.to_string())
-                    .and_then(|(solid, notes)| solid_preview_mesh(&solid).map(|m| (m, notes)))
+                rolidium_kernel::remote::with_limit(PREVIEW_LIMIT, || {
+                    rolidium_doc::trial_link(&st, kind, editing)
+                })
+                .map_err(|e| e.to_string())
+                .and_then(|(solid, notes)| solid_preview_mesh(&solid).map(|m| (m, notes)))
             }))
             .unwrap_or_else(|_| Err("The shell could not be calculated".to_string()));
             let _ = tx.send(r);

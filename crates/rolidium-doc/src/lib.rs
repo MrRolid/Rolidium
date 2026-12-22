@@ -4291,6 +4291,7 @@ impl Job {
                         return Ok(c);
                     }
                     Ok(None) => {}
+                    Err(KernelError::Cancelled) => return Err(KernelError::Cancelled.into()),
                     Err(e) => {
                         notice = Some(format!(
                             "The rounds next to the new one could not be made together with it ({e}); the new one was made alone"
@@ -4305,15 +4306,17 @@ impl Job {
                 .map_err(|e| match e {
                     KernelError::Native(_) => {
                         let solid = &b.solid;
-                        let largest = rolidium_kernel::largest_working_size(*size, |v| {
+                        let largest = largest_blend(*size, *chamfer, |v| {
                             if *chamfer {
                                 solid.chamfer(&ids, v)
                             } else {
                                 solid.fillet(&ids, v)
                             }
-                            .is_ok()
                         });
-                        blend_too_large(*size, largest, *chamfer)
+                        match largest {
+                            Ok(largest) => blend_too_large(*size, largest, *chamfer),
+                            Err(e) => e,
+                        }
                     }
                     e => e,
                 })?;
@@ -4392,12 +4395,14 @@ impl Job {
                         KernelError::Native(_) => {
                             let solid = &b.solid;
                             let largest = |flip: bool| {
-                                rolidium_kernel::largest_working_size(*distance, |v| {
-                                    solid.chamfer_angled(&ids, v, *angle_deg, flip).is_ok()
+                                largest_blend(*distance, true, |v| {
+                                    solid.chamfer_angled(&ids, v, *angle_deg, flip)
                                 })
                             };
-                            let (l1, l2) = (largest(*flip), largest(!*flip));
-                            angled_too_large(*distance, *angle_deg, l1, l2)
+                            match (largest(*flip), largest(!*flip)) {
+                                (Ok(l1), Ok(l2)) => angled_too_large(*distance, *angle_deg, l1, l2),
+                                (Err(e), _) | (_, Err(e)) => e,
+                            }
                         }
                         e => e,
                     })?;
@@ -7483,8 +7488,12 @@ fn round_edges_fit(
                 return Err(KernelError::Cancelled.into());
             }
             *tries += 1;
-            progress::set(stage, (*tries as f32 / 14.0).min(0.95));
-            Ok(solid.fillet_radii(list).ok())
+            progress::set_try(stage, *tries, FIT_TRIES.max(*tries));
+            match one_try(|| solid.fillet_radii(list)) {
+                Some(Err(KernelError::Cancelled)) => Err(KernelError::Cancelled.into()),
+                Some(r) => Ok(r.ok()),
+                None => Err(KernelError::Invalid(SEARCH_STOPPED.into()).into()),
+            }
         };
     let done = |r: rolidium_kernel::OpResult, list: &[(EdgeId, f64)], tries: usize, how: &str| {
         let smaller = ids.len() - list.iter().filter(|(_, v)| *v >= size - 1e-9).count();
@@ -7525,7 +7534,7 @@ fn round_edges_fit(
             return Err(KernelError::Cancelled.into());
         }
         tries += 1;
-        progress::set(stage, (tries as f32 / 14.0).min(0.95));
+        progress::set_try(stage, tries, tries.max(FIT_TRIES + base.len()));
         if solid.fillet_radii(&[(*e, small.min(*r))]).is_ok() {
             working.push((*e, small.min(*r)));
         }
@@ -7546,6 +7555,64 @@ fn round_edges_fit(
 fn mm(v: f64) -> String {
     let t = format!("{v:.2}");
     t.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The most one try of a search for the largest size may take (R3-6b). A try that does not end says nothing about its size: the search stops and says so ([`SEARCH_STOPPED`]).
+const TRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// What is said when a try of the search did not end within [`TRY_LIMIT`].
+pub const SEARCH_STOPPED: &str = "This size does not fit these edges. The search for the largest one was stopped, because one try did not end within 30 seconds; try a smaller size";
+
+/// One try of a search: `None` when it did not end within [`TRY_LIMIT`].
+fn one_try<T>(make: impl FnOnce() -> Result<T, KernelError>) -> Option<Result<T, KernelError>> {
+    let start = std::time::Instant::now();
+    let r = rolidium_kernel::remote::with_limit(TRY_LIMIT, make);
+    (start.elapsed() < TRY_LIMIT || r.is_ok()).then_some(r)
+}
+/// The most tries of the search of [`round_edges_fit`] with all the edges together.
+const FIT_TRIES: usize = 11;
+/// The most tries of [`rolidium_kernel::largest_working_size`]: seven downwards and eight that narrow the gap.
+const LARGEST_TRIES: usize = 15;
+
+/// The largest size below `size` (which failed) that a round or a chamfer can have, by tries with `make`; it says which try runs (`progress`), and a cancel ends it as cancelled: a
+/// try that was cancelled is not a size that does not fit (R3-6b).
+fn largest_blend<T>(
+    size: f64,
+    chamfer: bool,
+    mut make: impl FnMut(f64) -> Result<T, KernelError>,
+) -> Result<Option<f64>, KernelError> {
+    let stage = if chamfer {
+        "Looking for the largest chamfer that fits"
+    } else {
+        "Looking for the largest radius that fits"
+    };
+    let mut n = 0;
+    let (mut cancelled, mut stopped) = (false, false);
+    let largest = rolidium_kernel::largest_working_size(size, |v| {
+        if cancelled || stopped {
+            return false;
+        }
+        n += 1;
+        progress::set_try(stage, n, LARGEST_TRIES);
+        match one_try(|| make(v)) {
+            Some(Err(KernelError::Cancelled)) => {
+                cancelled = true;
+                false
+            }
+            Some(r) => r.is_ok(),
+            None => {
+                stopped = true;
+                false
+            }
+        }
+    });
+    progress::clear();
+    if cancelled || rolidium_kernel::cancel_requested() {
+        return Err(KernelError::Cancelled);
+    }
+    if stopped {
+        return Err(KernelError::Invalid(SEARCH_STOPPED.into()));
+    }
+    Ok(largest)
 }
 
 /// The message of a round or chamfer that does not fit: the size, the largest one that still works and why.

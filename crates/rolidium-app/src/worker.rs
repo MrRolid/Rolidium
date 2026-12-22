@@ -386,11 +386,38 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
             {
                 std::thread::sleep(std::time::Duration::from_millis(ms));
             }
+            // for the GUI tests (R3-6b): the first operation of the kernel in the first command never returns; it runs at full load and looks at nothing
+            // (`helper`: in the helper process, `each`: there, once for every kind of command, `here`: in this process with the lock of the kernel held)
+            static HUNG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+            // ROLIDIUM_TEST_HANG_AFTER: so many commands run normally first
+            static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let first = std::env::var("ROLIDIUM_TEST_HANG_AFTER")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let due = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= first;
+            if let Some(v) = std::env::var("ROLIDIUM_TEST_HANG").ok().filter(|_| due) {
+                let mut hung = HUNG.lock().unwrap_or_else(|e| e.into_inner());
+                let text = format!("{:?}", job.command);
+                // (a round and a chamfer are one command)
+                let mut kind: String = text.chars().take_while(|c| c.is_alphanumeric()).collect();
+                if text.contains("chamfer: true") {
+                    kind.push_str(" chamfer");
+                }
+                if hung.is_empty() || (v == "each" && !hung.contains(&kind)) {
+                    hung.push(kind);
+                    rolidium_kernel::remote::hang_next(v == "here");
+                }
+            }
             let started = std::time::Instant::now();
             let _ = rolidium_kernel::timing::take();
             let mut run_ms = 0.0;
             let command = job.command.clone();
             let ran = job.run();
+            // a cancel that came during the operation is a cancel, whatever the operation made of it (a search that was cut short, a step that went another way)
+            if rolidium_kernel::cancel_requested() {
+                return Done::Command(Err("Cancelled".into()));
+            }
             // for the GUI tests (D178): the first round is calculated and then holds its thread before the meshes of the result are made, as a round of the kernel
             // that did not stop at a cancel; the window gives it up, and when it wakes it asks the kernel about the new body on a thread that was given up
             static STUCK_AFTER_DONE: std::sync::atomic::AtomicBool =
@@ -549,13 +576,15 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
             (|| {
                 let ids: Vec<rolidium_kernel::EdgeId> =
                     edges.iter().map(|e| rolidium_kernel::EdgeId(*e)).collect();
-                let r = if chamfer && ((angle_deg - 45.0).abs() > 1e-9 || flip) {
+                // (a preview that does not end is stopped: the operations wait behind it)
+                let limit = std::time::Duration::from_secs(10);
+                let r = rolidium_kernel::remote::with_limit(limit, || if chamfer && ((angle_deg - 45.0).abs() > 1e-9 || flip) {
                     body.2.chamfer_angled(&ids, size, angle_deg, flip)
                 } else if chamfer {
                     body.2.chamfer(&ids, size)
                 } else {
                     body.2.fillet(&ids, size)
-                }
+                })
                 .map_err(|e| match e {
                     // the preview must stay quick: no search for the largest size here (the real operation does that); and the
                     // technical text of the kernel is not for the user

@@ -154,6 +154,23 @@ impl Profile {
     }
 }
 
+/// The most a single round or chamfer may take in the helper process (R3-6b); a person who does not want to wait cancels it long before.
+const ROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// What is said when a round or a chamfer did not end within [`ROUND_LIMIT`].
+pub const ROUND_NEVER_ENDS: &str = "The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them";
+
+/// One round or chamfer with [`ROUND_LIMIT`]; a limit that was set outside (a try of a search, a preview) is shorter and its error stays as it is.
+fn limited<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    let start = std::time::Instant::now();
+    crate::remote::with_limit(ROUND_LIMIT, f).map_err(|e| match e {
+        KernelError::Native(_) if start.elapsed() >= ROUND_LIMIT => {
+            KernelError::Invalid(ROUND_NEVER_ENDS.into())
+        }
+        e => e,
+    })
+}
+
 /// The time that the other ways of a boolean operation may take: a helper thread cancels the kernel when it is used up.
 struct Alternatives {
     done: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -446,9 +463,9 @@ impl Solid {
             BooleanOp::Common => 2,
         };
         // Merge coplanar neighbours so a wall of a box does not stay split after the operation.
-        let r = match native::boolean_op(self.raw(), other.raw(), code, true) {
+        let r = match crate::remote::boolean_op(self.raw(), other.raw(), code, true) {
             Ok(s) => finish(s),
-            Err(e) => Err(e.into()),
+            Err(e) => Err(e),
         };
         match r {
             Ok(r) => Ok(r),
@@ -513,11 +530,8 @@ impl Solid {
         let swap = op == BooleanOp::Fuse;
         let a = da.unwrap_or_else(|| self.clone());
         let b = db.unwrap_or_else(|| other.clone());
-        let run = |x: &Solid, y: &Solid| {
-            native::boolean_op(x.raw(), y.raw(), code, true)
-                .map_err(KernelError::from)
-                .and_then(finish)
-        };
+        let run =
+            |x: &Solid, y: &Solid| crate::remote::boolean_op(x.raw(), y.raw(), code, true).and_then(finish);
         let mut tries: Vec<(bool, &Solid, &Solid)> = Vec::new();
         if !a.is_same_solid(self) || !b.is_same_solid(other) {
             tries.push((false, &a, &b));
@@ -625,7 +639,7 @@ impl Solid {
     /// that lie on the other solid, over all faces that lie on it the smallest of these), only an edge, only a point, or nothing (with their distance). A touch at a point or along a
     /// line is no face contact (no face has two of its sampled points that close), so no merge with a tolerance is tried for it.
     pub fn contact_with(&self, other: &Solid) -> Result<Contact> {
-        let v = native::contact_of(self.raw(), other.raw(), JOIN_GAP)?;
+        let v = crate::remote::contact_of(self.raw(), other.raw(), JOIN_GAP)?;
         let (dist, face_gap, edge_gap) = (v[0], v[1], v[2]);
         Ok(if face_gap >= 0.0 {
             Contact::Face { gap: face_gap }
@@ -1014,7 +1028,7 @@ impl Solid {
             BooleanOp::Cut => 1,
             BooleanOp::Common => 2,
         };
-        let r = native::boolean_op(self.raw(), other.raw(), code, true)?;
+        let r = crate::remote::boolean_op(self.raw(), other.raw(), code, true)?;
         let n = native::solid_count(&r.shape)?;
         if n <= 1 {
             return Ok(vec![Solid::from_shape(r.shape).validated()?]);
@@ -1040,7 +1054,7 @@ impl Solid {
             BooleanOp::Cut => 1,
             BooleanOp::Common => 2,
         };
-        finish(native::boolean_op(self.raw(), other.raw(), code, unify)?)
+        finish(crate::remote::boolean_op(self.raw(), other.raw(), code, unify)?)
     }
 
     pub fn fillet(&self, edges: &[EdgeId], radius: f64) -> Result<OpResult> {
@@ -1053,7 +1067,7 @@ impl Solid {
         });
         let chain = self.smooth_chain(edges, crate::blend::CHAIN_ANGLE_DEG);
         let ids: Vec<u32> = chain.iter().map(|e| e.0).collect();
-        let r = finish(native::fillet_edges(self.raw(), &ids, radius)?)?;
+        let r = finish(limited(|| crate::remote::fillet_edges(self.raw(), &ids, radius))?)?;
         self.check_blend(&r.solid, radius, self.edges_length(&chain), "round")?;
         Ok(r)
     }
@@ -1086,7 +1100,9 @@ impl Solid {
         let all = self.chain_map(edges);
         let ids: Vec<u32> = all.iter().map(|e| e.0 .0).collect();
         let radii: Vec<f64> = all.iter().map(|e| e.1).collect();
-        let r = finish(native::fillet_edges_radii(self.raw(), &ids, &radii)?)?;
+        let r = finish(limited(|| {
+            crate::remote::fillet_edges_radii(self.raw(), &ids, &radii)
+        })?)?;
         let size = radii.iter().copied().fold(0.0, f64::max);
         let list: Vec<EdgeId> = all.iter().map(|e| e.0).collect();
         self.check_blend(&r.solid, size, self.edges_length(&list), "round")?;
@@ -1147,13 +1163,15 @@ impl Solid {
             ids.push(e.0);
             faces.push(reference.0);
         }
-        let r = finish(native::chamfer_edges_asym(
-            self.raw(),
-            &ids,
-            &faces,
-            &vec![distance; faces.len()],
-            &vec![d2; faces.len()],
-        )?)?;
+        let r = finish(limited(|| {
+            crate::remote::chamfer_edges_asym(
+                self.raw(),
+                &ids,
+                &faces,
+                &vec![distance; faces.len()],
+                &vec![d2; faces.len()],
+            )
+        })?)?;
         self.check_blend(&r.solid, distance.max(d2), self.edges_length(&ordered), "chamfer")?;
         Ok(r)
     }
@@ -1168,7 +1186,9 @@ impl Solid {
         });
         let chain = self.smooth_chain(edges, crate::blend::CHAIN_ANGLE_DEG);
         let ids: Vec<u32> = chain.iter().map(|e| e.0).collect();
-        let r = finish(native::chamfer_edges(self.raw(), &ids, distance)?)?;
+        let r = finish(limited(|| {
+            crate::remote::chamfer_edges(self.raw(), &ids, distance)
+        })?)?;
         self.check_blend(&r.solid, distance, self.edges_length(&chain), "chamfer")?;
         Ok(r)
     }
@@ -1177,7 +1197,7 @@ impl Solid {
     /// gap closes. Used to restore a sharp edge.
     pub fn remove_faces(&self, faces: &[FaceId]) -> Result<OpResult> {
         let ids: Vec<u32> = faces.iter().map(|f| f.0).collect();
-        finish(native::defeature_faces(self.raw(), &ids)?)
+        finish(crate::remote::defeature_faces(self.raw(), &ids)?)
     }
 
     /// A hollow body: the `open` faces are taken away and the walls are `thickness` thick (`inwards`: the outside stays as it is; otherwise the walls grow outwards
@@ -1205,7 +1225,12 @@ impl Solid {
         }
         let ids: Vec<u32> = open.iter().map(|f| f.0).collect();
         let signed = if inwards { -thickness } else { thickness };
-        finish(native::shell_solid(self.raw(), &ids, signed, round_corners)?)
+        finish(crate::remote::shell_solid(
+            self.raw(),
+            &ids,
+            signed,
+            round_corners,
+        )?)
     }
 
     /// A hollow body whose walls lie half inside and half outside the surface of the body (`thickness` in all).
@@ -1673,14 +1698,14 @@ impl Solid {
 
     /// Merges neighbouring faces that lie on the same surface.
     pub fn unify(&self) -> Result<OpResult> {
-        finish(native::unify_same_domain(self.raw())?)
+        finish(crate::remote::unify_same_domain(self.raw())?)
     }
 
     /// The faces of this solid that nearly coincide with other faces of it (R3-2): faces of the same kind (plane, cylinder, cone, sphere) whose surfaces are
     /// more than 1e-7 and at most `tol` mm apart over the whole face (a wall made of pieces of two cylinders whose axes are 0.01 mm apart). Only the faces that
     /// [`Solid::repair_near_faces`] would move are listed, with how far they move.
     pub fn near_faces(&self, tol: f64) -> Result<Vec<NearFace>> {
-        let v = native::near_faces(self.raw(), tol)?;
+        let v = crate::remote::near_faces(self.raw(), tol)?;
         Ok(v.as_chunks::<3>()
             .0
             .iter()
@@ -1698,7 +1723,7 @@ impl Solid {
     /// body 0.01 mm off. The two sides of a narrow gap and pieces of one wall are not thin parts; freeform faces are not looked at. A pass over pairs of faces
     /// with a few points each (6 ms on a plate of 220 faces, 3 % of a cut of it).
     pub fn thin_parts(&self, tol: f64) -> Result<Vec<crate::ThinPart>> {
-        let v = native::thin_parts(self.raw(), tol)?;
+        let v = crate::remote::thin_parts(self.raw(), tol)?;
         Ok(v.as_chunks::<3>()
             .0
             .iter()
@@ -1722,7 +1747,7 @@ impl Solid {
         if near.is_empty() {
             return Ok(None);
         }
-        let r = finish(native::unify_near_faces(self.raw(), tol)?)?;
+        let r = finish(crate::remote::unify_near_faces(self.raw(), tol)?)?;
         let before = self.volume()?;
         let after = r.solid.volume()?;
         let allowed: f64 = near
@@ -2140,6 +2165,7 @@ impl Solid {
         }
         let mut l = native::new_loft(ruled)?;
         let mut holes: Vec<usize> = Vec::new();
+        let mut faces = Vec::new();
         for i in inputs {
             let face = Solid::profile_face(i)?;
             let n = native::face_frame(&face).ok().map_or(0, |v| v[8] as usize);
@@ -2164,8 +2190,12 @@ impl Solid {
                     KernelError::Native(m)
                 }
             })?;
+            faces.push(face);
         }
-        let shape = native::loft_finish(l.pin_mut())?;
+        let shape = {
+            let list: Vec<&native::Shape> = faces.iter().map(|f| &**f).collect();
+            crate::remote::loft_finish(&list, ruled, l.pin_mut())?
+        };
         Solid::from_shape(shape).validated_body()
     }
 }
@@ -2188,7 +2218,7 @@ impl Solid {
         let flat: Vec<f64> = sections.iter().flatten().flat_map(|p| [p.x, p.y, p.z]).collect();
         let tip = |t: Option<DVec3>| t.map_or([0.0; 4], |p| [1.0, p.x, p.y, p.z]);
         let (a, b) = (tip(start_tip), tip(end_tip));
-        let shape = native::loft_points(&flat, per, [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]])?;
+        let shape = crate::remote::loft_points(&flat, per, [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]])?;
         Solid::from_shape(shape).validated_body()
     }
 
@@ -2200,7 +2230,7 @@ impl Solid {
                 "the distance of an offset must not be zero".into(),
             ));
         }
-        let shape = native::offset_solid(&self.shape, distance, round)?;
+        let shape = crate::remote::offset_solid(&self.shape, distance, round)?;
         let out = Solid::from_shape(shape).validated_body()?;
         let (before, after) = (self.volume()?, out.volume()?);
         if (distance > 0.0) != (after > before) {
@@ -2351,14 +2381,14 @@ impl Solid {
                 let off = (0.3 * tightest).min(plan.reach.max(1.0));
                 let aux: Vec<f64> = frames.iter().flat_map(|f| (f.p + f.r * off).to_array()).collect();
                 let flat: Vec<f64> = poles.iter().flat_map(|p| p.to_array()).collect();
-                let shape = native::loft_along(&plan.fa, &plan.fb, &flat, &aux, &marks).map_err(|e| {
-                    let m = e.what().to_string();
-                    if m.contains("same number of holes") {
-                        KernelError::Invalid("All profiles must have the same number of holes".into())
-                    } else {
-                        KernelError::Native(m)
-                    }
-                })?;
+                let shape =
+                    crate::remote::loft_along(&plan.fa, &plan.fb, &flat, &aux, &marks).map_err(|e| {
+                        if e.to_string().contains("same number of holes") {
+                            KernelError::Invalid("All profiles must have the same number of holes".into())
+                        } else {
+                            e
+                        }
+                    })?;
                 Ok((Solid::from_shape(shape).validated_body()?, JoinMade::Path))
             }
         }
@@ -2940,7 +2970,7 @@ impl Solid {
     /// Whether a face of the solid cuts through another one (the check of the kernel; slow on big bodies).
     /// An error of the check (a job that was given up) counts as cutting itself: the answer is used to refuse a result.
     pub fn cuts_itself(&self) -> bool {
-        native::has_self_intersections(self.raw()).unwrap_or(true)
+        crate::remote::has_self_intersections(self.raw()).unwrap_or(true)
     }
 }
 

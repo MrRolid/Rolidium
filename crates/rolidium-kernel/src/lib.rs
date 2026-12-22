@@ -86,7 +86,7 @@ pub use elbow::{
 pub use ops::{
     BlendCombo, BlendGroup, BlendInput, ConeInfo, Contact, CylinderInfo, EdgeSpec, FaceSpec, JoinMade,
     Joined, LoftInput, LoftJoin, Profile, ProfileSegment, SectionCurve, SurfaceSpec, TangentPreview,
-    HOLES_DIFFER, JOIN_GAP, LOFT_TOO_SHARP,
+    HOLES_DIFFER, JOIN_GAP, LOFT_TOO_SHARP, ROUND_NEVER_ENDS,
 };
 pub use sweep::{
     estimated_sweep_seconds, polyline_segments, HelixDef, Path, PathSeg, PathSource, SweepOptions,
@@ -178,6 +178,24 @@ impl From<cxx::Exception> for KernelError {
 }
 
 pub mod par;
+pub mod remote;
+
+/// The answer kept in `slot`, worked out with `make` when it is not there yet. An answer that was worked out while the kernel refused questions (the window did not wait for a
+/// long calculation, or the job was given up, R3-6b) may be wrong: it is given to the caller and not kept (rare and small, so it is left in the memory).
+pub(crate) fn kept<T>(slot: &std::sync::OnceLock<T>, make: impl FnOnce() -> T) -> &T {
+    if let Some(v) = slot.get() {
+        return v;
+    }
+    let before = native::refused_calls();
+    let v = make();
+    if native::refused_calls() != before {
+        return Box::leak(Box::new(v));
+    }
+    slot.get_or_init(|| v)
+}
+
+/// Only for the tests (R3-6b): the finer mesh of the face of this number is never complete, as on a sliver of a freeform face that the mesher cannot do (-1: no face).
+pub static REFUSED_FACE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
 
 /// Time (nanoseconds, summed over the threads) spent reading BREP data (native, no lock) and checking the shapes read (behind the lock of the
 /// kernel): for `rolidium-cli times open`, which tells what part of opening runs one thread at a time.
@@ -258,7 +276,12 @@ pub fn progress_count() -> u64 {
 
 /// How far the long operation of the kernel that runs now says it is, 0 to 1 (0 when it does not say): for the progress of a job and the estimate of the time it still needs.
 pub fn progress_fraction() -> f64 {
-    native::progress_fraction()
+    native::progress_fraction().max(remote::fraction())
+}
+
+/// The calling thread is the one that draws the window (R3-6b): it never waits more than a moment for a calculation that holds the lock of the kernel.
+pub fn set_ui_thread() {
+    native::set_ui_thread();
 }
 
 /// Clears the flag; every job calls this before it starts.
@@ -823,7 +846,7 @@ impl Solid {
     /// the program lies, and through the axes of its round faces along a main axis (a threaded hole off the middle of a plate, R3-4). Worked out once (only when a
     /// calculation failed: it reads the outline of every freeform face).
     pub fn has_helix_faces(&self) -> bool {
-        *self.answers.helix.get_or_init(|| {
+        *kept(&self.answers.helix, || {
             let Some(centres) = self.axis_centres() else {
                 return false;
             };
@@ -985,7 +1008,7 @@ impl Solid {
         if let Some(p) = self.props.get() {
             return Ok(*p);
         }
-        let p = native::props(&self.shape)?;
+        let p = crate::remote::props(&self.shape)?;
         let p = Props {
             volume: p.volume,
             area: p.area,
@@ -1135,7 +1158,7 @@ impl Solid {
 
     /// Smallest distance to another solid in mm; 0 when they touch, overlap or one lies inside the other.
     pub fn distance_to(&self, other: &Solid) -> Result<f64> {
-        Ok(native::solid_distance(&self.shape, &other.shape)?)
+        crate::remote::solid_distance(&self.shape, &other.shape)
     }
 
     /// How two solids lie to each other, for the check of collisions: the smallest distance (0 when they touch, overlap or one lies in the other) and, when the distance is 0 and
@@ -1149,7 +1172,7 @@ impl Solid {
     /// The volume that two solids share (0 when they only touch), without measuring the distance first; `None` when the kernel could not work out the common part. Private copies,
     /// no lock (many pairs at once on many threads).
     pub fn shared_volume(&self, other: &Solid) -> Result<Option<f64>> {
-        let v = native::pair_shared(&self.shape, &other.shape)?;
+        let v = crate::remote::pair_shared(&self.shape, &other.shape)?;
         Ok((v >= 0.0).then_some(v))
     }
 
@@ -1163,7 +1186,7 @@ impl Solid {
             return Ok(*v);
         }
         // only the volume: the full properties (area, bounding box) cost about as much again
-        let v = native::volume_of(&self.shape)?;
+        let v = crate::remote::volume_of(&self.shape)?;
         let _ = self.volume.set(v);
         Ok(v)
     }
@@ -1245,7 +1268,8 @@ impl Solid {
     }
 
     pub fn is_valid(&self) -> bool {
-        native::check_shape(&self.shape).unwrap_or(false) && native::solid_count(&self.shape).ok() == Some(1)
+        crate::remote::check_shape(&self.shape).unwrap_or(false)
+            && native::solid_count(&self.shape).ok() == Some(1)
     }
 
     /// [`Self::validated`] plus: the body must enclose a positive volume (a solid that came out inside out, or empty, is
@@ -1269,9 +1293,9 @@ impl Solid {
         if native::solid_count(&self.shape)? > 1 {
             return Err(KernelError::SplitResult);
         }
-        if !native::check_shape(&self.shape)? || native::solid_count(&self.shape)? != 1 {
+        if !crate::remote::check_shape(&self.shape)? || native::solid_count(&self.shape)? != 1 {
             // what is wrong with it, where the check of the kernel says it
-            return Err(match native::check_reason(&self.shape)? {
+            return Err(match crate::remote::check_reason(&self.shape)? {
                 1 => KernelError::InvalidBecause(NOTHING_LEFT),
                 2 => KernelError::InvalidBecause(NOT_CLOSED),
                 3 => KernelError::InvalidBecause(CUTS_ITSELF),
@@ -1628,6 +1652,9 @@ impl Solid {
                 .collect();
             return Ok(kept);
         }
+        // the faces this pass tries to make finer. One that is not replaced in the end (the mesher failed on it or covered it in part) is as fine as it can be made for this zoom,
+        // and the display is told so: it was told nothing, asked again in every frame and got the same mesh, sixty times a second without an end (R3-6b)
+        let tried: Vec<bool> = goal.iter().map(|g| *g > 0.0).collect();
         let mut angle = VIEW_ANGLE;
         let base_area = base.area_per_face(n);
         let mut out = base.clone();
@@ -1646,8 +1673,12 @@ impl Solid {
             // (nearly) the area the coarse mesh covers. A face the mesher failed on, or only did in part, stays as it was.
             let got = part.triangles_per_face(n);
             let area = part.area_per_face(n);
+            let refused = REFUSED_FACE.load(std::sync::atomic::Ordering::Relaxed);
             let accepted: Vec<u8> = (0..n)
-                .map(|i| (goal[i] > 0.0 && got[i] > 0 && area[i] >= base_area[i] * 0.97) as u8)
+                .map(|i| {
+                    (goal[i] > 0.0 && i as i64 != refused && got[i] > 0 && area[i] >= base_area[i] * 0.97)
+                        as u8
+                })
                 .collect();
             out = if accepted.contains(&1) {
                 base.merged_with(&part, &accepted)
@@ -1668,6 +1699,7 @@ impl Solid {
                     // met the zoom, or the budget does not allow more (do not ask again); else the program asks for the next pass
                     1 if budget_hit || attempt > 0 || goal[i] <= want(i) * 1.001 => requested,
                     1 => goal[i],
+                    _ if tried[i] => requested.min(asked_before(i)),
                     _ => asked_before(i),
                 })
                 .collect();
@@ -1740,7 +1772,7 @@ impl Solid {
         let (mut ok, mut skipped) = (Vec::new(), Vec::new());
         for i in 0..n {
             let one = Solid::from_shape(native::solid_at(&shape, i)?);
-            if native::check_shape(&one.shape).unwrap_or(false) {
+            if crate::remote::check_shape(&one.shape).unwrap_or(false) {
                 ok.push(one);
             } else {
                 skipped.push(format!("solid {} of the file is not valid", i + 1));
@@ -1763,7 +1795,7 @@ impl Solid {
         let (mut ok, mut skipped) = (Vec::new(), Vec::new());
         for i in 0..n {
             let one = Solid::from_shape(native::solid_at(&shape, i)?);
-            if native::check_shape(&one.shape).unwrap_or(false) {
+            if crate::remote::check_shape(&one.shape).unwrap_or(false) {
                 ok.push((one, names.get(i as usize).cloned().unwrap_or_default()));
             } else {
                 skipped.push(format!("solid {} of the file is not valid", i + 1));

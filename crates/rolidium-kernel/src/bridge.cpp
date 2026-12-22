@@ -188,7 +188,36 @@ namespace {
 
 // The lock of the native calls. It is reached through a pointer: a calculation that the window gave up (a cancel that the kernel did not obey within a moment, D177)
 // keeps the lock it took while its call runs on, and the calls after it take a new one (see `abandon_running`).
-std::atomic<std::recursive_mutex*> g_lock_ptr{new std::recursive_mutex()};
+std::atomic<std::recursive_timed_mutex*> g_lock_ptr{new std::recursive_timed_mutex()};
+
+// The thread of the window (R3-6b). It never waits for the lock of the native calls longer than UI_WAIT_MS: a calculation that never returned kept the lock, the window asked
+// the kernel about the face under the pointer, waited for ever and could be neither cancelled nor closed. After that time its question is refused (an error, or the plain value of
+// a function without errors), and so are the next ones, at once, until the lock is free or was replaced (`abandon_running`). The lock is never taken from the call that holds it.
+thread_local bool t_ui_thread = false;
+thread_local std::recursive_timed_mutex* t_ui_refused_by = nullptr;
+// How many questions of this thread were refused or given up; an answer worked out meanwhile is not kept (`refused_calls`).
+thread_local uint64_t t_refused = 0;
+constexpr int UI_WAIT_MS = 800;
+void journal_append(const std::string& line);
+
+// Waits for the lock that is current; a waiter whose lock was replaced meanwhile (`abandon_running`) goes on with the new one.
+std::recursive_timed_mutex* lock_current() {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (;;) {
+        std::recursive_timed_mutex* m = g_lock_ptr.load();
+        const bool known = t_ui_thread && t_ui_refused_by == m;
+        if (known ? m->try_lock() : m->try_lock_for(std::chrono::milliseconds(50))) {
+            t_ui_refused_by = nullptr;
+            return m;
+        }
+        if (known || (t_ui_thread && std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(UI_WAIT_MS))) {
+            if (!known) journal_append("kernel: the window waited too long for a calculation that holds the lock of the kernel; its questions are refused until that ends");
+            t_ui_refused_by = m;
+            t_refused++;
+            throw std::runtime_error("the kernel is busy with a calculation");
+        }
+    }
+}
 
 // The generation of the jobs (D177): a thread that started its job (`job_begin`) in an older generation was given up; its next native call fails at once as cancelled.
 std::atomic<uint64_t> g_epoch{1};
@@ -197,8 +226,8 @@ bool thread_abandoned() { return t_epoch != 0 && t_epoch != g_epoch.load(); }
 
 // Takes the lock of the native calls that is current now (and keeps that one until it goes out of scope).
 struct KernelLock {
-    std::recursive_mutex* m;
-    KernelLock() : m(g_lock_ptr.load()) { m->lock(); }
+    std::recursive_timed_mutex* m;
+    KernelLock() : m(lock_current()) {}
     ~KernelLock() { m->unlock(); }
     KernelLock(const KernelLock&) = delete;
     KernelLock& operator=(const KernelLock&) = delete;
@@ -359,11 +388,14 @@ static double now_s() {
 
 template <bool Lock, typename F>
 auto guarded_impl(const char* name, F&& f) -> decltype(f()) {
-    if (thread_abandoned()) throw std::runtime_error(std::string(name) + ": cancelled");
-    std::unique_lock<std::recursive_mutex> lock(*g_lock_ptr.load(), std::defer_lock);
+    if (thread_abandoned()) {
+        t_refused++;
+        throw std::runtime_error(std::string(name) + ": cancelled");
+    }
+    std::unique_lock<std::recursive_timed_mutex> lock;
     if (Lock) {
         auto w0 = std::chrono::steady_clock::now();
-        lock.lock();
+        lock = std::unique_lock<std::recursive_timed_mutex>(*lock_current(), std::adopt_lock);
         t_stats.wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
         g_hit.store(false);
     }
@@ -538,6 +570,9 @@ static void check_abandoned() {
 // A calculation of Open CASCADE that cannot be stopped (the integral of the volume of a body of thousands of faces takes seconds and has no progress indicator) runs on a
 // thread of its own while this call waits for it and looks at the cancel flag: a cancelled call returns at once and the thread finishes by itself, its answer is thrown
 // away. Only for calculations that read the shape and write nothing that is shared.
+// The most a calculation of `run_cancellable` may take on the calling thread, in seconds (0: no limit): a way that is only tried (R3-6b).
+static thread_local double t_limit_s = 0.0;
+
 template <typename R, typename F>
 R run_cancellable(const char* name, F f) {
     struct St {
@@ -571,8 +606,13 @@ R run_cancellable(const char* name, F f) {
         st->done = true;
         st->cv.notify_all();
     }).detach();
+    const auto t0 = std::chrono::steady_clock::now();
     std::unique_lock<std::mutex> lk(st->m);
     while (!st->cv.wait_for(lk, std::chrono::milliseconds(15), [&] { return st->done; })) {
+        if (t_limit_s > 0.0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > t_limit_s) {
+            st->abandoned.store(true);
+            fail("stopped after the time limit of this step");
+        }
         if (g_cancel.load() || thread_abandoned()) {
             st->abandoned.store(true);
             fail("cancelled");
@@ -688,7 +728,9 @@ OpResult make_result(const TopoDS_Shape& s, const Handle(BRepTools_History)& his
 
 }  // namespace
 
-Shape::Shape(const TopoDS_Shape& sh) : s(sh) {
+static std::atomic<uint64_t> g_next_uid{1};
+
+Shape::Shape(const TopoDS_Shape& sh) : s(sh), uid(g_next_uid.fetch_add(1)) {
     TopExp::MapShapes(s, TopAbs_FACE, faces);
     TopExp::MapShapes(s, TopAbs_EDGE, edges);
 }
@@ -3230,7 +3272,7 @@ void abandon_running() {
         g_indicator = new CancelIndicator();
     }
     // the old lock and pool stay held by the thread that was given up (and are not freed: it unlocks them when its call returns)
-    g_lock_ptr.store(new std::recursive_mutex());
+    g_lock_ptr.store(new std::recursive_timed_mutex());
     g_pool_ptr.store(new std::recursive_timed_mutex());
     g_cancel.store(false);
     g_hit.store(false);
@@ -3881,9 +3923,25 @@ void provoke_fault(int32_t kind) {
                 g_sink = out;
                 break;
             }
+            // a calculation that never returns and looks at nothing, holding the lock and a processor at full load (R3-6b)
+            case 9: for (;;) g_sink = g_sink + 1;
             default: std::abort();
         }
     });
+}
+
+uint64_t shape_uid(const Shape& sh) noexcept { return sh.uid; }
+void set_ui_thread() noexcept { t_ui_thread = true; }
+void set_time_limit(double seconds) noexcept { t_limit_s = seconds; }
+bool job_abandoned() noexcept { return thread_abandoned(); }
+uint64_t refused_calls() noexcept { return t_refused; }
+rust::Vec<double> thread_settings() {
+    rust::Vec<double> v;
+    v.push_back(t_fuzzy);
+    v.push_back(t_glue);
+    v.push_back(g_threads.load());
+    v.push_back(t_limit_s);
+    return v;
 }
 
 void set_mesh_serial(bool on) noexcept { t_mesh_serial = on; }

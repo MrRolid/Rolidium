@@ -48,7 +48,17 @@ pub struct RoundComponent {
     /// Every face of the component, corner faces included.
     pub faces: Vec<FaceId>,
     pub roundings: Vec<Rounding>,
+    /// A face of it has more edges than a round has (more than [`WALL_EDGES`]): it is a wall of the body that happens to run into its neighbours smoothly, not a round of an edge.
+    /// It is never taken out to be made again next to another operation (R3-6b).
+    pub wall: bool,
 }
+
+/// A round of an edge has four edges, and a few more where others cut its ends; the round wall of a body that openings and other parts meet has hundreds. Taking such a wall out
+/// makes Open CASCADE extend and intersect everything that touches it, which was seen to run without an end.
+const WALL_EDGES: usize = 32;
+
+/// The most the taking out of the rounds next to a new round or to a pulled face may take (R3-6b): it is one way to make the operation, and the operation goes on without it.
+const TAKE_OUT_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[derive(Debug, Default)]
 pub struct BlendMap {
@@ -70,7 +80,8 @@ impl BlendMap {
         };
         (0..self.components.len())
             .filter(|i| {
-                !self.components[*i].faces.contains(&face)
+                !self.components[*i].wall
+                    && !self.components[*i].faces.contains(&face)
                     && n.iter().any(|f| self.components[*i].faces.contains(&FaceId(*f)))
             })
             .collect()
@@ -134,8 +145,7 @@ fn find(parent: &mut [usize], mut x: usize) -> usize {
 impl Solid {
     /// The rounds and chamfers of this solid (built when first needed).
     pub fn blend_map(&self) -> &BlendMap {
-        self.blend_map
-            .get_or_init(|| self.build_blend_map().unwrap_or_default())
+        crate::kept(&self.blend_map, || self.build_blend_map().unwrap_or_default())
     }
 
     fn build_blend_map(&self) -> Result<BlendMap> {
@@ -356,12 +366,14 @@ impl Solid {
                         RoundComponent {
                             faces: Vec::new(),
                             roundings: Vec::new(),
+                            wall: false,
                         },
                     ));
                     comps.len() - 1
                 }
             };
             comps[ci].1.faces.push(FaceId(f as u32));
+            comps[ci].1.wall |= nb[f].len() > WALL_EDGES;
         }
         let comp_of: HashMap<u32, usize> = comps
             .iter()
@@ -561,8 +573,7 @@ impl Solid {
                 let edges: Vec<EdgeId> = chamfers.iter().map(|c| c.0).collect();
                 return self.chamfer(&edges, d1[0]).map(Some).map_err(too_large);
             }
-            let r = native::chamfer_edges_asym(self.raw(), &ids, &faces, &d1, &d2)
-                .map_err(KernelError::from)
+            let r = crate::remote::chamfer_edges_asym(self.raw(), &ids, &faces, &d1, &d2)
                 .and_then(crate::finish)
                 .map_err(too_large)?;
             self.check_blend(&r.solid, largest, length, what)?;
@@ -605,13 +616,14 @@ impl Solid {
         };
         let before = self.volume()?;
         let ids: Vec<u32> = comp.faces.iter().map(|f| f.0).collect();
-        let open = crate::finish_loose(native::defeature_faces(self.raw(), &ids)?).map_err(|e| match e {
-            KernelError::Native(m) => KernelError::Invalid(format!(
-                "The round or chamfer cannot be changed here: {}",
-                m.rsplit(": ").next().unwrap_or(&m)
-            )),
-            e => e,
-        })?;
+        let open =
+            crate::finish_loose(crate::remote::defeature_faces(self.raw(), &ids)?).map_err(|e| match e {
+                KernelError::Native(m) => KernelError::Invalid(format!(
+                    "The round or chamfer cannot be changed here: {}",
+                    m.rsplit(": ").next().unwrap_or(&m)
+                )),
+                e => e,
+            })?;
         if (open.solid.volume()? - before).abs() < 1e-9 {
             return Err(KernelError::Invalid(
                 "The round or chamfer could not be removed cleanly, so it was not changed".into(),
@@ -677,7 +689,7 @@ impl Solid {
         let near = |p: DVec3| ends.iter().any(|q| (*q - p).length() < 1e-5);
         let mut touching: Vec<usize> = Vec::new();
         for (ci, c) in map.components.iter().enumerate() {
-            if c.roundings.iter().any(|r| r.chamfer != chamfer) {
+            if c.wall || c.roundings.iter().any(|r| r.chamfer != chamfer) {
                 continue;
             }
             let touches = c.faces.iter().any(|f| {
@@ -738,7 +750,10 @@ impl Solid {
         ids.sort_unstable();
         ids.dedup();
         let volume = self.volume()?;
-        let open = crate::finish_loose(native::defeature_faces(self.raw(), &ids)?).map_err(|e| match e {
+        let taken = crate::remote::with_limit(TAKE_OUT_LIMIT, || {
+            crate::remote::defeature_faces(self.raw(), &ids)
+        });
+        let open = taken.and_then(crate::finish_loose).map_err(|e| match e {
             KernelError::Native(m) => KernelError::Invalid(format!(
                 "The rounds next to the new one cannot be changed with it: {}",
                 m.rsplit(": ").next().unwrap_or(&m)
@@ -804,7 +819,10 @@ impl Solid {
         ids.dedup();
         let volume = self.volume()?;
         let open = crate::timing::stage("rounds: take out", || {
-            crate::finish_loose(native::defeature_faces(self.raw(), &ids)?)
+            crate::remote::with_limit(TAKE_OUT_LIMIT, || {
+                crate::remote::defeature_faces(self.raw(), &ids)
+            })
+            .and_then(crate::finish_loose)
         })
         .map_err(|e| match e {
             KernelError::Native(m) => KernelError::Invalid(format!(

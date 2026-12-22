@@ -53,6 +53,8 @@ public:
     TopoDS_Shape s;
     TopTools_IndexedMapOfShape faces;
     TopTools_IndexedMapOfShape edges;
+    // the number of this shape in this process (a number is never used again): the helper process of the kernel knows the shapes it keeps by it (R3-6b)
+    const uint64_t uid;
 };
 
 std::shared_ptr<Shape> make_box(double x0, double y0, double z0, double x1, double y1, double z1);
@@ -139,6 +141,12 @@ void journal_path(rust::Str path);
 void journal_line(rust::Str line, bool context);
 int32_t crash_count() noexcept;
 void provoke_fault(int32_t kind);
+uint64_t shape_uid(const Shape& shape) noexcept;
+void set_ui_thread() noexcept;
+void set_time_limit(double seconds) noexcept;
+bool job_abandoned() noexcept;
+uint64_t refused_calls() noexcept;
+rust::Vec<double> thread_settings();
 rust::Vec<uint64_t> shared_keys(const Shape& shape);
 bool cancel_requested() noexcept;
 rust::Vec<double> take_thread_stats();

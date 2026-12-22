@@ -969,3 +969,71 @@ def shape_drag_checks(view):
     p = undo()
     check(mids(p)[1] == m0[1], f"{view}: one Undo took the rectangle back: {mids(p)[1]}")
     shot(f"{view}-02-after-the-drags")
+
+
+class Launched:
+    """A copy of the program of its own, with a folder of its own for the settings, the state and the probe (for the tests that close or end it). From `use` on the helpers of this
+    file (probe, click, settle, ...) speak to it; the window of the test itself stays behind it."""
+
+    def __init__(self, name, model=None, env=None, folder=None, settings=""):
+        self.dir = folder or os.path.join(os.environ["ROLIDIUM_WORK"], name)
+        os.makedirs(self.dir + "/rolidium", exist_ok=True)
+        with open(self.dir + "/rolidium/settings.conf", "w") as f:
+            f.write("check_updates=no\nsound=false\nlanguage=en\n" + settings)
+        self.probe = f"{self.dir}/probe.json"
+        if os.path.exists(self.probe):
+            os.remove(self.probe)
+        e = dict(os.environ)
+        e.update(HOME=self.dir, XDG_CONFIG_HOME=self.dir, XDG_STATE_HOME=self.dir + "/state", XDG_DATA_HOME=self.dir + "/data", ROLIDIUM_PROBE=self.probe)
+        for k in ("ROLIDIUM_TEST_HANG", "ROLIDIUM_KERNEL_PROCESS"):
+            e.pop(k, None)
+        e.update(env or {})
+        args = [os.environ["ROLIDIUM_APP_BIN"]] + ([model] if model else [])
+        self.app = subprocess.Popen(args, env=e, stdout=open(self.dir + "/app.log", "a"), stderr=subprocess.STDOUT)
+        self.pid = self.app.pid
+
+    def use(self):
+        global PROBE
+        PROBE = self.probe
+        time.sleep(1.0)
+        focus_app_window()
+        return self
+
+    def log(self):
+        try:
+            return open(self.dir + "/state/rolidium/rolidium.log", errors="replace").read()
+        except OSError:
+            return ""
+
+    def gone(self, limit):
+        """The time until the process ended (s), or None when it did not within `limit`."""
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if self.app.poll() is not None:
+                return time.time() - t0
+            time.sleep(0.02)
+        return None
+
+    def kill(self):
+        if self.app.poll() is None:
+            self.app.kill()
+        self.app.wait()
+
+
+def cpu_time(pid):
+    """The time of the processor that a process and its children used so far (s)."""
+    total = 0.0
+    for p in [pid] + [c[0] for c in children_of(pid)]:
+        try:
+            f = open(f"/proc/{p}/stat").read().rsplit(") ", 1)[1].split()
+            total += (int(f[11]) + int(f[12])) / 100.0
+        except OSError:
+            pass
+    return total
+
+
+def cpu_load(pid, seconds=2.0):
+    """How many processors a process and its children use (1.0: one at full load), over `seconds`."""
+    a = cpu_time(pid)
+    time.sleep(seconds)
+    return max(0.0, cpu_time(pid) - a) / seconds

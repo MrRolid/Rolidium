@@ -357,3 +357,50 @@ fn where_the_time_of_a_pull_with_rounds_goes() {
         rolidium_kernel::timing::describe(&rolidium_kernel::timing::take())
     );
 }
+
+/// R3-6b: a round wall interrupted by many cuts is a wall of the body, not a round to be taken out and made again: taking such a face out (the kernel extends its neighbours and cuts
+/// every one with every other) ran without an end on a real model. With a few cuts the same wall is a round as before.
+#[test]
+fn a_round_wall_with_many_cuts_is_not_taken_out_as_a_round() {
+    let h = 100.0;
+    let make = |holes: usize| {
+        let s = Solid::cuboid(DVec3::ZERO, DVec3::new(40.0, 40.0, h)).unwrap();
+        let corner = s
+            .edges()
+            .find(|e| {
+                let i = s.edge_info(*e).unwrap();
+                i.start.truncate().length() < 1e-9 && i.end.truncate().length() < 1e-9
+            })
+            .unwrap();
+        let mut s = s.fillet(&[corner], 10.0).unwrap().solid;
+        let dir = DVec3::new(1.0, 1.0, 0.0).normalize();
+        for i in 0..holes {
+            let at = DVec3::new(0.0, 0.0, 5.0 + 2.5 * i as f64);
+            let hole = Solid::cylinder(0.6, 8.0, at, dir).unwrap();
+            s = s.boolean(&hole, BooleanOp::Cut).unwrap().solid;
+        }
+        s
+    };
+    let few = make(3);
+    assert_eq!(
+        few.blend_map().touching(top(&few)).len(),
+        1,
+        "a round with three small holes"
+    );
+    let many = make(36);
+    assert!(
+        many.blend_map().touching(top(&many)).is_empty(),
+        "a wall with many cuts"
+    );
+    // a round of an edge that runs into the wall is made without touching the wall
+    let edge = many
+        .edges()
+        .find(|e| {
+            let i = many.edge_info(*e).unwrap();
+            [i.start, i.end]
+                .iter()
+                .all(|p| p.z > h - 1e-6 && p.x.abs() < 1e-6)
+        })
+        .unwrap();
+    assert!(many.blend_edges_keeping(&[edge], 2.0, false).unwrap().is_none());
+}

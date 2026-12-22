@@ -490,12 +490,14 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let _ = std::thread::Builder::new().stack_size(128 << 20).spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                rolidium_doc::Document::loft_solid(&st, &profiles, ruled, join)
-                    .map_err(|e| e.to_string())
-                    .and_then(|s| {
-                        let v = s.volume().map_err(|e| e.to_string())?;
-                        super::shelltool::solid_preview_mesh(&s).map(|m| (m, v))
-                    })
+                rolidium_kernel::remote::with_limit(super::shelltool::PREVIEW_LIMIT, || {
+                    rolidium_doc::Document::loft_solid(&st, &profiles, ruled, join)
+                })
+                .map_err(|e| e.to_string())
+                .and_then(|s| {
+                    let v = s.volume().map_err(|e| e.to_string())?;
+                    super::shelltool::solid_preview_mesh(&s).map(|m| (m, v))
+                })
             }))
             .unwrap_or_else(|_| Err("The loft could not be calculated".to_string()));
             let _ = tx.send(r);

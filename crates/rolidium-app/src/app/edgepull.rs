@@ -101,12 +101,14 @@ impl App {
         };
         if self.worker.send(w) {
             self.edge_prev.inflight = true;
+            self.preview_running = true;
             self.edge_prev.last_sent = Some(v);
         }
     }
 
     pub(super) fn edge_preview_done(&mut self, ticket: u64, r: Result<MeshEntry, String>) {
         self.edge_prev.inflight = false;
+        self.preview_running = false;
         let active = self
             .pull
             .as_ref()

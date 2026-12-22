@@ -14,6 +14,7 @@ mod browser;
 mod crashlog;
 mod diagnose;
 mod dirs;
+mod ending;
 mod exportdialog;
 mod filedialog;
 mod graphics;
@@ -78,6 +79,17 @@ fn window_size(args: &[String]) -> [f32; 2] {
         .unwrap_or([1280.0, 800.0])
 }
 
+/// The heavy calls of the kernel run in a helper process, this same program. On Linux it is started from the image that runs now: the file may be replaced by an update while the
+/// window is open, and both ends have to be the same version.
+fn enable_kernel_process() {
+    let image = std::path::PathBuf::from("/proc/self/exe");
+    if cfg!(target_os = "linux") && image.exists() {
+        rolidium_kernel::remote::enable(image);
+    } else if let Ok(me) = std::env::current_exe() {
+        rolidium_kernel::remote::enable(me);
+    }
+}
+
 /// One program, three modes: the window (default), `rolidium cli ...` (scripts, benchmarks) and `rolidium mcp ...` (the MCP server).
 /// A copy or a link named `rolidium-cli` or `rolidium-mcp` behaves like the mode of that name. These modes must not start the window,
 /// the logger or anything else that could write to the standard output, which the MCP protocol owns.
@@ -91,12 +103,20 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
                 .unwrap_or_default()
         })
         .unwrap_or_default();
+    // internal: the heavy calls of the kernel run in a child process of this kind, which a cancel can end (R3-6b, rolidium_kernel::remote)
+    if args.first().map(String::as_str) == Some(rolidium_kernel::remote::WORKER_ARG) && args.len() == 1 {
+        return Some(rolidium_kernel::remote::worker_main());
+    }
     // internal: the mesh generator of the strength analysis runs in a child process of this kind (when the library ends the process, the program goes on; rolidium_fea::set_mesh_worker)
     if args.first().map(String::as_str) == Some(rolidium_netgen::WORKER_ARG) && args.len() == 3 {
         return Some(rolidium_netgen::worker_main(
             std::path::Path::new(&args[1]),
             std::path::Path::new(&args[2]),
         ));
+    }
+    // the command line computes in its own process (a person ends it by ending it); ROLIDIUM_KERNEL_PROCESS=1 runs the verification with the helper process, as the window does
+    if std::env::var_os("ROLIDIUM_KERNEL_PROCESS").is_some_and(|v| v == "1") {
+        enable_kernel_process();
     }
     if let Ok(me) = std::env::current_exe() {
         rolidium_fea::set_mesh_worker(me);
@@ -146,6 +166,18 @@ fn main() -> eframe::Result {
     logging::init();
     if let Some(path) = logging::log_path() {
         winconsole::install_crash_log(path);
+    }
+    ending::watch_signals();
+    // for the GUI tests: the finer mesh of this face is never complete (R3-6b)
+    if let Some(f) = std::env::var("ROLIDIUM_TEST_REFUSED_FACE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        rolidium_kernel::REFUSED_FACE.store(f, std::sync::atomic::Ordering::Relaxed);
+    }
+    // ROLIDIUM_KERNEL_PROCESS=0: every call of the kernel runs in this process (for the comparison and for the tests)
+    if std::env::var_os("ROLIDIUM_KERNEL_PROCESS").is_none_or(|v| v != "0") {
+        enable_kernel_process();
     }
     // the strength analysis says in the log what it starts before it starts it (the line is on the disk before the mesh generator runs)
     rolidium_fea::set_log(logging::log_sync);
@@ -370,8 +402,12 @@ fn main() -> eframe::Result {
         }),
     );
     let drawn = startup::frames_drawn();
+    // (not when the window could not be made: the next graphics is tried then, or a message waits for the person)
+    if result.is_ok() || drawn {
+        ending::begin();
+    }
     startup::finish();
-    let Err(e) = result else { return Ok(()) };
+    let Err(e) = result else { ending::now(0) };
     logging::log_sync(&format!("window start-up error: {e}"));
     if drawn {
         return Err(e); // the window ran; this is not a start-up problem

@@ -57,6 +57,13 @@ impl App {
         {
             self.give_up_job();
         }
+        if self.idle() && std::mem::take(&mut self.save_when_idle) {
+            if self.cancelling {
+                rolidium_kernel::reset_cancel();
+                self.cancelling = false;
+            }
+            self.save_clicked(self.file_path.is_none());
+        }
         if self.idle() {
             self.cancel_since = None;
             self.limit_waited = false;
@@ -108,6 +115,10 @@ impl App {
         if !self.can_cancel() || self.cancelling {
             return;
         }
+        crate::logging::log(&format!(
+            "cancel: asked for by the user after {:.1} s of the calculation",
+            self.busy_since.map_or(0.0, |t| t.elapsed().as_secs_f64())
+        ));
         self.cancelling = true;
         self.cancel_since = Some(Instant::now());
         rolidium_kernel::request_cancel();
@@ -187,6 +198,11 @@ impl App {
                     // what a long conversion is doing now, and how far it is
                     if let Some((stage, fraction)) = rolidium_doc::progress::get() {
                         ui.label(tr(&stage));
+                        // which try of a search runs (R3-6b): every one is a whole operation of the kernel and may take seconds
+                        if let Some((n, most)) = rolidium_doc::progress::tries() {
+                            let t = ui.label(trf("Try {} of at most {}", &[n.to_string(), most.to_string()]));
+                            self.probe_widget("busy_try", t.rect);
+                        }
                         ui.add(
                             egui::ProgressBar::new(fraction)
                                 .desired_width(300.0)

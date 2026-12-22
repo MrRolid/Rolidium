@@ -125,7 +125,16 @@ fn round_group(
     match cur.fillet(es, radius) {
         Ok(r) => *cur = r.solid,
         Err(e) => {
-            let largest = rolidium_kernel::largest_working_size(radius, |v| cur.fillet(es, v).is_ok());
+            let mut n = 0;
+            let largest = rolidium_kernel::largest_working_size(radius, |v| {
+                n += 1;
+                crate::progress::set_try("Looking for the largest radius that fits", n, 15);
+                cur.fillet(es, v).is_ok()
+            });
+            crate::progress::clear();
+            if rolidium_kernel::cancel_requested() {
+                return;
+            }
             let floor2 = |m: f64| (m * 100.0).floor() / 100.0;
             match (largest, fit) {
                 (Some(m), true) => match cur.fillet(es, m) {
@@ -537,7 +546,13 @@ fn without_details(solid: &Solid) -> (Solid, Vec<Detail>) {
 /// The largest value below `failing` (which is known not to work) for which `works` says yes, by halving; 0 when none does.
 fn largest_below(failing: f64, steps: usize, mut works: impl FnMut(f64) -> bool) -> f64 {
     let (mut lo, mut hi) = (0.0f64, failing);
-    for _ in 0..steps {
+    let stage = "Looking for the largest wall that fits";
+    for n in 0..steps {
+        // a cancel ends the search; the caller asks for it before it believes the answer (R3-6b)
+        if rolidium_kernel::cancel_requested() {
+            break;
+        }
+        crate::progress::set_try(stage, n + 1, steps);
         let mid = (lo + hi) / 2.0;
         if works(mid) {
             lo = mid;
@@ -582,6 +597,9 @@ pub fn shell_with_details(
             } else {
                 p.thickness
             };
+            if rolidium_kernel::cancel_requested() {
+                return Err(KernelError::Cancelled.into());
+            }
             let works = |t: f64| {
                 let mut q = p.clone();
                 q.thickness = t;
@@ -618,6 +636,10 @@ pub fn shell_with_details(
             if (plain_fails && gone_for_sure) || e.to_string().contains("leaves no cavity") {
                 let lo = largest_below(cap, if plain_fails { 6 } else { 7 }, works);
                 let lo = if plain_fails { lo.max(0.0) } else { lo };
+                crate::progress::clear();
+                if rolidium_kernel::cancel_requested() {
+                    return Err(KernelError::Cancelled.into());
+                }
                 return Err(KernelError::Invalid(if lo >= 0.1 {
                     format!(
                         "A wall of {:.2} mm leaves no cavity in this body: the largest wall that does is about {:.1} mm",
@@ -631,6 +653,10 @@ pub fn shell_with_details(
             }
             // the cavity is there, but the details of the body are in the way: the largest wall that works with them
             let lo = largest_below(p.thickness, 5, works);
+            crate::progress::clear();
+            if rolidium_kernel::cancel_requested() {
+                return Err(KernelError::Cancelled.into());
+            }
             if lo >= 0.1 {
                 let largest = (lo * 10.0).floor() / 10.0;
                 Err(KernelError::Invalid(format!(

@@ -32,6 +32,8 @@ pub(super) struct RemeshState {
     moved_at: Option<Instant>,
     ticket: u64,
     inflight: Option<(u64, u64, f64)>,
+    /// How many answers of the background work came (for the probe of the window tests).
+    pub count: u32,
 }
 
 /// The faces of `e` whose box is (at least partly) in view for the view-projection `m`.
@@ -63,6 +65,13 @@ pub(super) fn faces_in_view(e: &MeshEntry, m: &glam::Mat4) -> Vec<bool> {
                 || all(&|c| c.w <= 0.0))
         })
         .collect()
+}
+
+/// Whether two meshes of a body have the same triangles.
+fn same_triangles(a: &MeshEntry, b: &MeshEntry) -> bool {
+    a.mesh.triangle_count() == b.mesh.triangle_count()
+        && a.mesh.positions == b.mesh.positions
+        && a.mesh.indices == b.mesh.indices
 }
 
 impl App {
@@ -220,7 +229,8 @@ impl App {
 
     /// An operation is about to start: display meshes for the zoom that are being made are stopped, the operation goes first.
     pub(super) fn cancel_remesh(&mut self) {
-        if self.remesh.inflight.take().is_some() {
+        // (a preview of a round that still runs has no answer to give any more, and the operation would wait for it)
+        if self.remesh.inflight.take().is_some() || self.preview_running {
             rolidium_kernel::request_cancel();
         }
     }
@@ -238,7 +248,29 @@ impl App {
         if rev != self.doc.revision() || !self.idle() {
             return;
         }
+        // R3-6b: a body whose mesh did not change (it cannot be made finer) stays as it is on the screen and in the structures of the pointer; only what was asked for is noted,
+        // so that it is not asked for again at this zoom. When nothing changed at all, nothing is made again.
         let tris: usize = entries.iter().map(|m| m.mesh.triangle_count()).sum();
+        let changed = entries.iter().any(|e| {
+            self.meshes
+                .iter()
+                .find(|o| o.id == e.id)
+                .is_none_or(|o| !same_triangles(o, e))
+        });
+        self.remesh.count += 1;
+        if !changed {
+            let mut all: Vec<MeshEntry> = self.meshes.iter().cloned().collect();
+            for e in &entries {
+                if let Some(slot) = all.iter_mut().find(|o| o.id == e.id) {
+                    slot.mesh = Arc::new(rolidium_kernel::Mesh {
+                        face_asked: e.mesh.face_asked.clone(),
+                        ..(*slot.mesh).clone()
+                    });
+                }
+            }
+            self.meshes = Arc::new(all);
+            return;
+        }
         let mut all: Vec<MeshEntry> = self.meshes.iter().cloned().collect();
         for e in entries {
             match all.iter_mut().find(|o| o.id == e.id) {

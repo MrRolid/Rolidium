@@ -13,7 +13,10 @@ use std::collections::HashMap;
 /// The largest size below `size` (a failing size of a round or chamfer) for which `works` still succeeds, found by halving the
 /// interval between a size that works and `size`. `None` when even a tiny size fails (the edges cannot be treated at any
 /// size). The result is rounded down (to 0.1 mm, or to 0.01 mm below 1 mm), so it is a size that works and one a person can type.
+///
+/// A cancel ends the search: a try that was cancelled says nothing about the size, so the caller asks for the cancel before it believes the answer (R3-6b).
 pub fn largest_working_size(size: f64, mut works: impl FnMut(f64) -> bool) -> Option<f64> {
+    let mut works = |v: f64| !crate::cancel_requested() && works(v);
     if !(size.is_finite() && size > 0.0) {
         return None;
     }
@@ -36,6 +39,9 @@ pub fn largest_working_size(size: f64, mut works: impl FnMut(f64) -> bool) -> Op
     }
     // eight halvings narrow the gap to 1/256 of the size, finer than the 0.1 mm or 0.01 mm the answer is rounded to below (twelve were done: a try is a whole operation of the kernel)
     for _ in 0..8 {
+        if crate::cancel_requested() {
+            return None;
+        }
         let mid = 0.5 * (lo + hi);
         if works(mid) {
             lo = mid;
@@ -72,7 +78,7 @@ fn cell(p: DVec3) -> [i64; 3] {
 
 impl Solid {
     fn chain_index(&self) -> &ChainIndex {
-        self.chain_index.get_or_init(|| {
+        crate::kept(&self.chain_index, || {
             let n = self.edge_count();
             let mut ends = vec![[DVec3::ZERO; 4]; n];
             let mut by_cell: HashMap<[i64; 3], Vec<(u32, u8)>> = HashMap::new();
@@ -185,7 +191,7 @@ impl Solid {
         if !after.is_valid() {
             return Err(bad("the result is not a valid solid"));
         }
-        if native::has_self_intersections(after.raw())? {
+        if crate::remote::has_self_intersections(after.raw())? {
             return Err(bad("its surfaces cut through each other"));
         }
         let (a, b) = (self.props()?, after.props()?);

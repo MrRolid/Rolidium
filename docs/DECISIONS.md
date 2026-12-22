@@ -2159,3 +2159,82 @@ cuts at the freeform band of the transition are left, as "The operation produced
   184/4, L1 21/0, L2 62/4/16), the selftest of the .deb gives 174 PASS (171 checks; the check of step 62 is made in each of the four layouts of the panel of
   a report) and 0 failures;
 * clippy on Linux and for Windows, rustfmt and cargo deny are clean.
+
+## R3-6b. A round that never ended, the window that could not be closed, and the meshes made again in every frame (0.5.0-rc.3)
+
+An extra step of rc.3 (D180: fixes only) after a report: a round ran for minutes, Esc did nothing, the window could not be closed even by force, and the log had thousands of lines
+of display meshes made again.
+
+**Why the round never ended.** The round itself fails in a second. Before it is made, `blend_edges_keeping` takes out the rounds that touch the ends of its edges, to make them again
+together with it. The recognition of rounds took a big round wall of the body with many cuts in it for such a round, and
+`BRepAlgoAPI_Defeaturing` extended all the neighbours of the wall and cut each with each (`FillGap`, `BOPAlgo_PaveFiller::PerformVF` and `PerformEE`) without an end and without a look
+at the flag of a cancel. Two changes: a face with more than 32 edges is a wall and is never taken out (`WALL_EDGES` in rounds.rs), and taking rounds out may last 20 s (`TAKE_OUT_LIMIT`),
+then the round is made without it.
+
+**Why the window froze.** A call of the kernel holds one lock. The window asks the kernel about the face or edge under the pointer, so the first move of the pointer over the
+model during the calculation waited for that lock for ever; without a move Esc worked, but the thread that was given up (D177) went on at full load. A window that does not draw
+does not answer the window manager either.
+
+**2c: the calculations can be ended from outside.** The possibilities:
+
+* a flag that the kernel looks at: it is there and is not enough, since parts of Open CASCADE look at nothing;
+* a patch of the library that looks at the flag in every loop: there is no end to such places, and each new version of the library would need it again;
+* ending the thread: the memory and the locks of the process stay in an unknown state;
+* the whole document in another process: a rewrite of the program, and every question of the window about a body would cross the border;
+* **the single heavy call in a helper process (chosen):** the program started again with `--kernel-worker` (as the mesher since D179) gets the shapes as binary BREP and the numbers
+  of the call and gives back the shape and the history of its faces (`remote.rs`). A cancel ends the process with all its threads and its memory (measured 13 ms); the system
+  guarantees that nothing goes on. The document and its rules stay where they were, and the window holds no lock during the calculation. The exact numbers and the order of
+  the faces and edges are kept by the binary format, so the results are the same: 12 kinds of operations are compared by the volume, the place, kind and area of every face in its
+  order and the history (`helper_process.rs`), and the verification L0 to L2 gives the same counts with the helper as without it.
+
+24 calls go to the helper: booleans, unification, near faces and thin parts, rounds, chamfers, taking faces out, shells, offsets, sweeps, lofts, and of the questions the volume,
+the check of validity, the contact and the distance of bodies of 200 faces and more. One helper is started ahead; at most four compute at once, two wait; a helper keeps the
+last eight shapes, so a search does not send the body at every try. A helper whose program ended in any way ends itself (the end of its input). A fault of the kernel caught in a
+helper replaces the helper. What the library prints goes to the standard error, never among the answers. Only the window turns the helper on; the command line, the MCP server and the
+tests compute in their own process as before (`ROLIDIUM_KERNEL_PROCESS=0` turns it off in the window, `=1` turns it on for `--verify`).
+
+*Cost:* the shapes are written and read (a few milliseconds for a body of a few hundred faces), and one or two more processes of the same name wait beside the window; the guard of the
+memory counts them to the program.
+
+*What stays in the process of the window:* the display meshes, sewing, the section of the view and the recognition of rounds. For them, and for a helper that cannot be started,
+there is a second line: a question of the thread of the window waits for the lock at most 0.8 s, then it is refused, and so are the next ones at once until the lock is free. The window
+draws and takes Esc, and the cancel gives the call up after a second (D177). The lock is never taken from a call that holds it (a first version of this step did so after 1.5 s; a
+long healthy call would have run beside the questions of the window). An answer worked out while questions were refused is not kept (the map of rounds, the chains of edges). The
+thread of a call that was given up can go on computing until the program ends; it cannot be stopped.
+
+**Limits of time.** A round or a chamfer: 5 minutes, then a message in every language; a try of a search: 30 s (the search then stops and says so, it does not take the size for one that does not fit); taking rounds out: 20 s; the preview of a round 10 s, of a shell or a
+loft 60 s. The offer to cancel after 30 s (D177) covers every command, as before.
+
+**The end of the program.** From the moment the closing is accepted the process has 2.5 s, then it ends with `_exit`, without the destructors of the library (the waiting for a cancelled
+mesh from D179 and R3-1 could hold the end for up to 10 minutes). The end after the window is closed is always made this way. The question about unsaved changes was covered by the
+panel of the tool, so "Save" could not be pressed; it is drawn above the panels now, and "Save" during a calculation cancels it, saves the document as it is and closes. The
+signals TERM, INT and HUP ended the program at once, without the unsaved work; now a thread writes it for the next start first (3.5 s at most, from a snapshot of the document kept at every
+change) and then ends the program by the signal; a second signal ends it at once. The autosave also runs while an operation computes. A forced end by the window manager ends the
+connection to the display; the last autosave is offered then, as before.
+
+**The search of the largest size** says which try runs ("Try 3 of at most 15"), looks at the cancel between the tries (a cancelled try was taken for a size that does not fit before) and
+ends as cancelled.
+
+**The meshes made again in every frame.** The mesher could not make a few small faces finer, or covered them only in part, so the old mesh of the face stayed (as it should), but the
+note "asked for at this zoom" stayed at the old value too. The next frame asked again, got the same triangles in 20 ms, put them in place, built the structure for the pointer and the
+buffers of the graphics card and wrote the lines into the log, sixty times a second. A face that was tried is noted now as asked for, whatever came out; and an answer with the same
+triangles changes nothing on the screen and writes nothing. The other lines of the log that came with each frame (the scene, the hierarchy of boxes) were the consequence of this one.
+
+**Tests with a simulated call that never returns** (`ROLIDIUM_TEST_HANG`, full load, looks at nothing). t193: a round, a chamfer, a pull, a cut, a merge and a shell are cancelled
+in 0.2 to 1.1 s with the pointer moving over the model, the request is in the log, the load of the processor falls back and the same operation then works, no defunct process. t194: the cross
+1.5 s, "Save" 2.0 s, TERM, INT, HUP 0.1 to 0.2 s, the forced end 0.3 to 0.6 s, both with the helper and with the call in the process of the window that holds the lock; with
+that call also Esc 1.0 to 1.3 s and the offer to cancel after the limit of Settings 1.6 s; the unsaved work is whole after the signal; a clean document closes in 0.2 to 0.4 s and the next start offers nothing.
+Xvfb has no window manager: Alt+F4 is the same request to close as the cross. t195: 5 s at rest and 5 s of the pointer moving, on a new and a restored document and with the panel of the report open, nothing is made again; a zoom makes the
+meshes finer twice. t196: the tries of the search and its cancel (0.4 s).
+
+**The closing checks:**
+
+* the tests of the kernel, the document, the command line and the window program pass (about 870; `cancel_mesh.rs` failed once under the load and passed in four repeats, see the
+  roadmap);
+* the verification with the helper process on (`ROLIDIUM_KERNEL_PROCESS=1`) and without it (from the package) gives the same counts as before: L0 184/4, L1 21/0, L2 62/4/16;
+* 78 window tests of pull, cuts, rounds, shells, the analysis, meshes, cancelling and closing: 77 pass; t173 fails only in its limits of the time of a frame (6 to 15 ms measured on a
+  machine loaded by other programs), and the program of R3-6 fails there the same way;
+* the nine example scripts give the same volumes and bodies to the last digit with the helper process and without it;
+* on a copy of the model of the report: the round that never ended is refused after 1.1 s with a message, Esc during another round takes 0.3 s, and nothing is made again at rest, with the pointer
+  moving and with the panel of the report open;
+* clippy on Linux and for Windows, rustfmt and cargo deny are clean.

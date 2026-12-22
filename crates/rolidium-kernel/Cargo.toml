@@ -19,3 +19,8 @@ cxx-build = "1"
 flate2 = "1"
 tar = "0.4"
 sha2 = "0.10"
+
+# a test without the harness: it starts itself as the helper process of the kernel (R3-6b)
+[[test]]
+name = "helper_process"
+harness = false
