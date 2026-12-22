@@ -21,6 +21,9 @@ impl App {
     /// Bookkeeping once a frame: since when the program has been busy.
     pub(super) fn busy_tick(&mut self) {
         self.take_chain_answers();
+        if let Some(t) = crate::numfield::take_report() {
+            self.set_status(t, true);
+        }
         self.warm_big_bodies();
         // a fault inside the kernel was caught and the operation ended with an error: the memory of the kernel may be damaged, so the person is told to save and restart
         let caught = rolidium_kernel::journal::crashes_caught();
@@ -141,12 +144,18 @@ impl App {
     /// The result of a cancelled calculation arrived (or the text is something else: `false`).
     pub(super) fn was_cancelled(&mut self, msg: &str) -> bool {
         if msg == CANCELLED {
-            if crate::memwatch::take_stopped() {
+            if let Some(why) = crate::memwatch::take_stopped() {
                 self.set_status(
-                    trf(
-                        "The calculation needed too much memory (more than {} MB) and was stopped. The model is unchanged. A smaller or simpler shape needs less",
-                        &[crate::memwatch::limit_mb().to_string()],
-                    ),
+                    match why {
+                        crate::memwatch::Stop::Limit(mb) => trf(
+                            "The calculation needed too much memory (more than {} MB) and was stopped. The model is unchanged. A smaller or simpler shape needs less",
+                            &[mb.to_string()],
+                        ),
+                        crate::memwatch::Stop::Free(mb) => trf(
+                            "The calculation was stopped because the computer was running out of memory ({} MB free). The model is unchanged. Close other programs or use a simpler shape",
+                            &[mb.to_string()],
+                        ),
+                    },
                     true,
                 );
             } else if std::mem::take(&mut self.gave_up) {

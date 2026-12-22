@@ -79,10 +79,11 @@ impl App {
     pub(super) fn probe_tick(&mut self, ctx: &egui::Context) {
         let Some(mut p) = self.probe.take() else { return };
         p.frame += 1;
+        let numbers = crate::numfield::take_drawn();
         p.ppp = ctx.pixels_per_point();
         if p.idle || p.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(120)) {
             p.last = Some(Instant::now());
-            let v = self.probe_json(&p);
+            let v = self.probe_json(&p, &numbers);
             self.probe_widgets.borrow_mut().clear();
             let tmp = p.path.with_extension("tmp");
             if std::fs::write(&tmp, v.to_string()).is_ok() {
@@ -95,7 +96,7 @@ impl App {
         self.probe = Some(p);
     }
 
-    fn probe_json(&self, p: &Probe) -> Value {
+    fn probe_json(&self, p: &Probe, numbers: &[crate::numfield::Drawn]) -> Value {
         let ppp = p.ppp;
         let r = self.viewport_rect;
         let points: serde_json::Map<String, Value> = p
@@ -247,6 +248,7 @@ impl App {
             "edge_dims": edge_dims,
             "points": points,
             "widgets": self.probe_widgets.borrow().iter().map(|(n, r)| (n.clone(), json!([(r.center().x * ppp).round(), (r.center().y * ppp).round()]))).collect::<serde_json::Map<String, Value>>(),
+            "number_fields": numbers.iter().map(|f| json!({"at": f.made_at, "text": f.text, "enabled": f.enabled, "place": [(f.rect.center().x * ppp).round(), (f.rect.center().y * ppp).round()]})).collect::<Vec<_>>(),
             "derived_ask": self.derived_ask.is_some(),
             "helpers_hidden": self.helpers_hidden(),
             "circles": self.probe_circles(),
@@ -334,6 +336,9 @@ impl App {
             "remeshes": self.remesh.count,
             "meshes_set": self.meshes_set,
             "helpers_ended": rolidium_kernel::remote::ended_early(),
+            // where the heavy calls of the kernel run ("On": in a helper process), and how many calls a helper answered
+            "helper": format!("{:?}", rolidium_kernel::remote::state()),
+            "helper_calls": rolidium_kernel::remote::served(),
             "search_try": rolidium_doc::progress::tries().map(|t| [t.0, t.1]),
             "body_dims_bodies": self.dims_bodies_for_probe(),
             "quick_tool": self.quick_tool.map(|t| format!("{t:?}")),
@@ -379,7 +384,7 @@ impl App {
             "sk_pattern": json!({"open": self.link_ui.sk_open.map(|m| format!("{m:?}")), "want": self.link_ui.sk_want.map(|w| format!("{w:?}")), "guided": self.link_ui.sk_guided, "preview": self.link_ui.sk_preview.len(), "drawn": self.drawn_sk_preview, "all": self.link_ui.sk_all, "second": self.link_ui.sk_second, "path": self.link_ui.sk_path.as_ref().map(|p| p.0.len()), "path_closed": self.link_ui.sk_path.as_ref().map(|p| p.1), "full": self.link_ui.sk_full, "fit": self.link_ui.sk_fit, "step": round3(self.link_ui.sk_step_angle), "count": self.link_ui.sk_count, "angle": round3(self.link_ui.sk_angle), "centre": [round3(self.link_ui.sk_cx), round3(self.link_ui.sk_cy)]}),
             "shell": json!({"body": self.shell.body, "open": self.shell.open.len(), "thickness": self.shell.thickness, "side": format!("{:?}", self.shell.side), "editing": self.shell.editing, "preview": self.shell.preview_on, "calculating": self.shell.job_running(), "error": self.shell.error, "notes": self.shell.notes, "heavier": self.shell.heavier.len()}),
             "text": json!({"target": self.text.target.map(|t| format!("{t:?}")), "text": self.text.text, "outline": self.text.outline.len(), "engrave": self.text.engrave, "height": self.text.height, "depth": self.text.depth, "error": self.text.error, "editing": self.text.editing, "family": self.text.family, "origin": [self.text.origin.x, self.text.origin.y, self.text.origin.z], "x_dir": [round3(self.text.x_dir.x), round3(self.text.x_dir.y), round3(self.text.x_dir.z)]}),
-            "perf": json!({"window_ms": round3(self.work_ms[0] as f64), "viewport_ms": round3(self.work_ms[1] as f64), "pointer_ms": round3(self.work_ms[2] as f64), "frame_ms": round3(self.frame_ms as f64), "worst_frame_ms": round3(f64::from(self.work_peak.replace(0.0))), "faces": self.meshes.iter().map(|m| m.faces.len()).sum::<usize>(), "parts": crate::prof::all_text(), "worst_kernel": format!("{:?}", crate::prof::worst_kernel_call()), "kernel_calls": crate::prof::kernel_calls(), "kernel_calls_peak": crate::prof::kernel_calls_peak()}),
+            "perf": json!({"window_cpu_ms": round3(crate::prof::frame_cpu_ms()), "window_ms": round3(self.work_ms[0] as f64), "viewport_ms": round3(self.work_ms[1] as f64), "pointer_ms": round3(self.work_ms[2] as f64), "frame_ms": round3(self.frame_ms as f64), "worst_frame_ms": round3(f64::from(self.work_peak.replace(0.0))), "faces": self.meshes.iter().map(|m| m.faces.len()).sum::<usize>(), "parts": crate::prof::all_text(), "worst_kernel": format!("{:?}", crate::prof::worst_kernel_call()), "kernel_calls": crate::prof::kernel_calls(), "kernel_calls_peak": crate::prof::kernel_calls_peak()}),
             "props": self.prop_cache.as_ref().map(|(_, v)| v.iter().map(|p| json!([p.label, p.value])).collect::<Vec<_>>()),
             "long_beeps": self.long_beeps,
             "round_size": self.edge_size_text,

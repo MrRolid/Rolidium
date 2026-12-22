@@ -320,7 +320,10 @@ impl App {
         }
         if autosave {
             self.autosave_inflight = false;
-            self.autosave_state = Some(state);
+            // (the setup of the analysis is not in the state: when it changed meanwhile, the autosave is not of the document as it is now)
+            let current = self.doc.extras.manifest.get("analysis") == self.autosave_setup.as_ref();
+            self.autosave_state = current.then_some(state);
+            self.analysis_after_backup(Ok(()));
             return;
         }
         self.doc.mark_saved_state(state);
@@ -369,6 +372,26 @@ impl App {
         {
             return;
         }
+        self.autosave_now();
+    }
+
+    /// Whether the document has changes that are in no file and in no autosave.
+    pub(super) fn work_at_risk(&self) -> bool {
+        self.doc.is_dirty()
+            && !self
+                .autosave_state
+                .as_ref()
+                .is_some_and(|s| Arc::ptr_eq(s, self.doc.state()))
+    }
+
+    /// An autosave could not be written.
+    pub(super) fn autosave_failed(&mut self, msg: String) {
+        self.set_status(msg.clone(), true);
+        self.analysis_after_backup(Err(msg));
+    }
+
+    /// Writes the autosave of the document as it is now (on its own thread).
+    pub(super) fn autosave_now(&mut self) {
         self.last_autosave = Instant::now();
         let _ = std::fs::create_dir_all(data_dir());
         rotate_autosave();
@@ -382,8 +405,11 @@ impl App {
             meshes: self.meshes.clone(),
             autosave: true,
         };
+        self.autosave_setup = self.doc.extras.manifest.get("analysis").cloned();
         if self.worker.send(w) {
             self.autosave_inflight = true;
+        } else {
+            self.autosave_failed("the autosave could not be started".into());
         }
     }
 

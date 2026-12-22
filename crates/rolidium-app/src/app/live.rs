@@ -1537,7 +1537,7 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(tr("Shortest time between steps (s)"));
-                    let r = ui.add(egui::Slider::new(&mut self.live.pace, 0.0..=5.0).step_by(0.1));
+                    let r = ui.add(crate::numfield::slider(&mut self.live.pace, 0.0..=5.0).step_by(0.1));
                     self.probe_widget("live_pace", r.rect);
                 });
                 ui.horizontal(|ui| {

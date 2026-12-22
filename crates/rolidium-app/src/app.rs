@@ -702,6 +702,10 @@ pub struct App {
     last_title: String,
     autosave_state: Option<Arc<rolidium_doc::State>>,
     autosave_inflight: bool,
+    /// Where the number field of the menu of a body is (R3-7).
+    ctx_field: Option<Rect>,
+    /// The setup of the strength analysis in the autosave that was written last.
+    autosave_setup: Option<serde_json::Value>,
     /// The state of the document that is kept for a signal that closes the program (`ending`), as an address.
     kept_unsaved: Option<usize>,
     /// The document is saved as soon as the cancelled operation ends (the window is being closed).
@@ -1065,6 +1069,8 @@ impl App {
             last_title: String::new(),
             autosave_state: None,
             autosave_inflight: false,
+            ctx_field: None,
+            autosave_setup: None,
             kept_unsaved: None,
             save_when_idle: false,
             preview_running: false,
@@ -1291,8 +1297,13 @@ impl App {
                         }
                         self.saved(path, state, auto);
                     }
-                    Err(msg) => {
+                    // (an autosave runs beside an operation: its failure ends nothing else)
+                    Err((msg, true)) => {
                         self.autosave_inflight = false;
+                        self.recovery_save = None;
+                        self.autosave_failed(msg);
+                    }
+                    Err((msg, false)) => {
                         self.busy = Busy::No;
                         self.after_save = None;
                         self.set_status(msg, true);
@@ -4326,14 +4337,15 @@ impl App {
                         "Faces of the same kind (planes, cylinders, cones, spheres) that are at most the tolerance apart are put on one surface: operations over them then work. The volume changes only by what the move takes",
                     ));
                     self.probe_widget("ctx_repair_faces", repair.rect);
-                    ui.add(
-                        egui::DragValue::new(&mut self.repair_tolerance)
+                    let field = ui.add(
+                        crate::numfield::drag(&mut self.repair_tolerance)
                             .range(0.0001..=1.0)
                             .speed(0.001)
                             .max_decimals(4)
                             .suffix(" mm"),
-                    )
-                    .on_hover_text(tr("The tolerance: how far apart faces may be to be put on one surface"));
+                    );
+                    self.ctx_field = Some(field.rect);
+                    field.on_hover_text(tr("The tolerance: how far apart faces may be to be put on one surface"));
                     if repair.clicked() {
                         let marked = self.marked_bodies();
                         let bodies = if marked.len() > 1 && marked.contains(&body) {
@@ -4932,7 +4944,21 @@ impl App {
             self.ctx_face = raw_face;
         }
         if !no_menu {
-            resp.context_menu(|ui| self.context_menu_ui(ui));
+            // a menu closes at any click; a click into its number field (the tolerance of Repair faces) is for typing, so there only a click outside closes it (R3-7)
+            let in_field = self
+                .ctx_field
+                .zip(ui.input(|i| i.pointer.interact_pos()))
+                .is_some_and(|(r, p)| r.contains(p));
+            egui::Popup::context_menu(&resp)
+                .close_behavior(if in_field {
+                    egui::PopupCloseBehavior::CloseOnClickOutside
+                } else {
+                    egui::PopupCloseBehavior::CloseOnClick
+                })
+                .show(|ui| {
+                    self.ctx_field = None;
+                    self.context_menu_ui(ui);
+                });
         }
 
         let before = self.tool_mark();
@@ -6370,7 +6396,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(tr("Brightness"));
                     let r = ui
-                        .add(egui::Slider::new(&mut self.settings.brightness, theme::MIN..=theme::MAX).show_value(false))
+                        .add(crate::numfield::slider(&mut self.settings.brightness, theme::MIN..=theme::MAX).show_value(false))
                         .on_hover_text(tr("Moves the grey of the panels and of the model area; the text and the icons keep their contrast"));
                     if r.changed() {
                         theme::apply(ctx, &self.settings.theme, self.settings.brightness);
@@ -6480,7 +6506,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(tr("Autosave every (minutes, 0 = off)"));
                     let mut m = self.settings.autosave_minutes;
-                    if ui.add(egui::DragValue::new(&mut m).range(0..=240)).changed() {
+                    if ui.add(crate::numfield::drag(&mut m).range(0..=240)).changed() {
                         self.settings.autosave_minutes = m;
                         changed = true;
                     }
@@ -6489,7 +6515,7 @@ impl App {
                     // D177: also the time limit of a call of an agent connected to the window
                     ui.label(tr("Offer to cancel an operation after (seconds, 0 = never)"));
                     let mut s = self.settings.op_limit_secs;
-                    if ui.add(egui::DragValue::new(&mut s).range(0..=3600)).changed() {
+                    if ui.add(crate::numfield::drag(&mut s).range(0..=3600)).changed() {
                         self.settings.op_limit_secs = s;
                         changed = true;
                     }
@@ -6634,7 +6660,7 @@ impl App {
                     ui.add_enabled_ui(self.settings.long_beep, |ui| {
                         let mut secs = self.settings.long_beep_secs;
                         if ui
-                            .add(egui::DragValue::new(&mut secs).range(1..=3600).suffix(" s"))
+                            .add(crate::numfield::drag(&mut secs).range(1..=3600).suffix(" s"))
                             .on_hover_text(tr("An operation that takes longer than this ends with a tone"))
                             .changed()
                         {
@@ -6648,7 +6674,7 @@ impl App {
                         ui.label(tr("Sound volume"));
                         let mut pct = (self.settings.volume * 100.0).round();
                         if ui
-                            .add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %"))
+                            .add(crate::numfield::slider(&mut pct, 0.0..=100.0).suffix(" %"))
                             .changed()
                         {
                             self.settings.volume = pct / 100.0;
@@ -6785,13 +6811,18 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // the time of the whole frame function is noted when it ends (also on an early return) and taken into account by the next frame
-        struct Timer(Instant, std::rc::Rc<std::cell::Cell<f32>>);
+        struct Timer(Instant, std::rc::Rc<std::cell::Cell<f32>>, f64);
         impl Drop for Timer {
             fn drop(&mut self) {
                 self.1.set(self.0.elapsed().as_secs_f32() * 1000.0);
+                crate::prof::set_frame_cpu(crate::prof::thread_cpu_ms() - self.2);
             }
         }
-        let _timer = Timer(Instant::now(), self.last_ui_ms.clone());
+        let _timer = Timer(
+            Instant::now(),
+            self.last_ui_ms.clone(),
+            crate::prof::thread_cpu_ms(),
+        );
         crate::prof::next_frame();
         crate::viewlabel::begin_frame();
         crate::prof::take_kernel();

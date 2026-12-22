@@ -2187,7 +2187,7 @@ impl App {
                             let mut changed = false;
                             for (k, n) in ["dx", "dy", "dz"].iter().enumerate() {
                                 ui.label(*n);
-                                changed |= ui.add(egui::DragValue::new(&mut v[k]).speed(0.02).max_decimals(4)).changed();
+                                changed |= ui.add(crate::numfield::drag(&mut v[k]).speed(0.02).max_decimals(4)).changed();
                             }
                             if changed && v.iter().any(|x| x.abs() > 1e-9) {
                                 *dir = DVec3::new(v[0], v[1], v[2]);
@@ -2211,18 +2211,18 @@ impl App {
                     probe_w.borrow_mut().push(("link_more", more.header_response.rect));
                     ui.horizontal(|ui| {
                         ui.label(tr("Pieces"));
-                        ui.add(egui::DragValue::new(&mut p.count).range(1..=1000).speed(0.2));
+                        ui.add(crate::numfield::drag(&mut p.count).range(1..=1000).speed(0.2));
                         ui.label(if p.by_total { tr("Length") } else { tr("Spacing") });
-                        ui.add(egui::DragValue::new(&mut p.spacing).speed(0.5).suffix(" mm"));
+                        ui.add(crate::numfield::drag(&mut p.spacing).speed(0.5).suffix(" mm"));
                     });
                     ui.checkbox(&mut p.by_total, tr("The spacing is the whole length"));
                     if p.second {
                         dir_row(ui, &mut ui_state.pick, LinkPick::Direction2, &mut p.dir2, &mut p.dir2_label);
                         ui.horizontal(|ui| {
                             ui.label(tr("Pieces"));
-                            ui.add(egui::DragValue::new(&mut p.count2).range(1..=1000).speed(0.2));
+                            ui.add(crate::numfield::drag(&mut p.count2).range(1..=1000).speed(0.2));
                             ui.label(if p.by_total2 { tr("Length") } else { tr("Spacing") });
-                            ui.add(egui::DragValue::new(&mut p.spacing2).speed(0.5).suffix(" mm"));
+                            ui.add(crate::numfield::drag(&mut p.spacing2).speed(0.5).suffix(" mm"));
                         });
                         ui.checkbox(&mut p.by_total2, tr("The spacing is the whole length"));
                     }
@@ -2231,16 +2231,16 @@ impl App {
                     ui.weak(trf("The curve: {}", std::slice::from_ref(&p.path_label)));
                     ui.horizontal(|ui| {
                         ui.label(tr("Pieces"));
-                        ui.add_enabled(p.pitch <= 0.0, egui::DragValue::new(&mut p.count).range(1..=1000).speed(0.2));
+                        ui.add_enabled(p.pitch <= 0.0, crate::numfield::drag(&mut p.count).range(1..=1000).speed(0.2));
                         ui.label(tr("or the distance between pieces"));
-                        ui.add(egui::DragValue::new(&mut p.pitch).range(0.0..=100000.0).speed(0.5).suffix(" mm"));
+                        ui.add(crate::numfield::drag(&mut p.pitch).range(0.0..=100000.0).speed(0.5).suffix(" mm"));
                     });
                     if !p.path_closed {
                         ui.horizontal(|ui| {
                             ui.label(tr("Free at the start"));
-                            ui.add(egui::DragValue::new(&mut p.start).range(0.0..=100000.0).speed(0.5).suffix(" mm"));
+                            ui.add(crate::numfield::drag(&mut p.start).range(0.0..=100000.0).speed(0.5).suffix(" mm"));
                             ui.label(tr("at the end"));
-                            ui.add(egui::DragValue::new(&mut p.end).range(0.0..=100000.0).speed(0.5).suffix(" mm"));
+                            ui.add(crate::numfield::drag(&mut p.end).range(0.0..=100000.0).speed(0.5).suffix(" mm"));
                         });
                     } else {
                         ui.weak(tr("A closed curve: the pieces are spread evenly over the whole length"));
@@ -2296,7 +2296,7 @@ impl App {
                     ));
                     ui.horizontal(|ui| {
                         ui.label(tr("Pieces"));
-                        ui.add(egui::DragValue::new(&mut p.count).range(1..=1000).speed(0.2));
+                        ui.add(crate::numfield::drag(&mut p.count).range(1..=1000).speed(0.2));
                         ui.checkbox(&mut p.full, tr("Round the whole circle"));
                     });
                     ui.checkbox(&mut p.keep_orientation, tr("Keep the orientation of the copies"));
@@ -2315,7 +2315,7 @@ impl App {
                     ui.add_enabled_ui(!p.full, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(tr("Angle between pieces"));
-                            ui.add(egui::DragValue::new(&mut p.angle).speed(0.5).suffix("°"));
+                            ui.add(crate::numfield::drag(&mut p.angle).speed(0.5).suffix("°"));
                         });
                     });
                 }
@@ -2327,19 +2327,19 @@ impl App {
                     if ui_state.grid {
                         ui.horizontal(|ui| {
                             ui.label(tr("Columns"));
-                            ui.add(egui::DragValue::new(&mut ui_state.columns).range(1..=200).speed(0.2));
+                            ui.add(crate::numfield::drag(&mut ui_state.columns).range(1..=200).speed(0.2));
                             ui.label(tr("Rows"));
-                            ui.add(egui::DragValue::new(&mut ui_state.rows).range(1..=200).speed(0.2));
+                            ui.add(crate::numfield::drag(&mut ui_state.rows).range(1..=200).speed(0.2));
                             ui.label(tr("Margin"));
-                            ui.add(egui::DragValue::new(&mut ui_state.margin).range(0.0..=1000.0).speed(0.2).suffix(" mm"));
+                            ui.add(crate::numfield::drag(&mut ui_state.margin).range(0.0..=1000.0).speed(0.2).suffix(" mm"));
                         });
                     }
                     if let Some((na, nb)) = ui_state.near.as_mut() {
                         // a link that follows a rectangle: the distances of the pieces to the edges
                         ui.horizontal(|ui| {
                             ui.label(tr("Distance from the edges"));
-                            ui.add(egui::DragValue::new(na).range(0.0..=10000.0).speed(0.1).suffix(" mm"));
-                            ui.add(egui::DragValue::new(nb).range(0.0..=10000.0).speed(0.1).suffix(" mm"));
+                            ui.add(crate::numfield::drag(na).range(0.0..=10000.0).speed(0.1).suffix(" mm"));
+                            ui.add(crate::numfield::drag(nb).range(0.0..=10000.0).speed(0.1).suffix(" mm"));
                         });
                         ui.weak(tr("The pieces follow the rectangle: pull an edge of the plate or change the rectangle of the sketch and the distances stay."));
                     } else {
@@ -2384,7 +2384,7 @@ impl App {
                         ui.label(tr("Offset"));
                         let n = p.plane.dir.normalize_or_zero();
                         let mut off = p.plane.origin.dot(n);
-                        if ui.add(egui::DragValue::new(&mut off).speed(0.5).suffix(" mm")).changed() {
+                        if ui.add(crate::numfield::drag(&mut off).speed(0.5).suffix(" mm")).changed() {
                             p.plane.origin = n * off + (p.plane.origin - n * p.plane.origin.dot(n));
                             p.plane_label = tr("as set");
                         }
@@ -3208,7 +3208,7 @@ impl App {
                     Some(LinkMode::Linear) => {
                         ui.horizontal(|ui| {
                             ui.label(tr("Direction"));
-                            ui.add(egui::DragValue::new(&mut u.sk_angle).speed(1.0).suffix("°"));
+                            ui.add(crate::numfield::drag(&mut u.sk_angle).speed(1.0).suffix("°"));
                             if !lines.is_empty() {
                                 egui::ComboBox::from_id_salt("sk_dir_from")
                                     .selected_text(tr("From a line"))
@@ -3223,22 +3223,22 @@ impl App {
                         });
                         ui.horizontal(|ui| {
                             ui.label(tr("Pieces"));
-                            ui.add(egui::DragValue::new(&mut u.sk_count).range(1..=1000).speed(0.2));
+                            ui.add(crate::numfield::drag(&mut u.sk_count).range(1..=1000).speed(0.2));
                             ui.label(if u.sk_by_total {
                                 tr("Length")
                             } else {
                                 tr("Spacing")
                             });
-                            ui.add(egui::DragValue::new(&mut u.sk_spacing).speed(0.5).suffix(" mm"));
+                            ui.add(crate::numfield::drag(&mut u.sk_spacing).speed(0.5).suffix(" mm"));
                         });
                         ui.checkbox(&mut u.sk_by_total, tr("The spacing is the whole length"));
                         ui.checkbox(&mut u.sk_second, tr("A second row (a grid) at a right angle"));
                         if u.sk_second {
                             ui.horizontal(|ui| {
                                 ui.label(tr("Pieces"));
-                                ui.add(egui::DragValue::new(&mut u.sk_count2).range(1..=1000).speed(0.2));
+                                ui.add(crate::numfield::drag(&mut u.sk_count2).range(1..=1000).speed(0.2));
                                 ui.label(tr("Spacing"));
-                                ui.add(egui::DragValue::new(&mut u.sk_spacing2).speed(0.5).suffix(" mm"));
+                                ui.add(crate::numfield::drag(&mut u.sk_spacing2).speed(0.5).suffix(" mm"));
                             });
                         }
                     }
@@ -3263,11 +3263,11 @@ impl App {
                             ui.label(tr("Pieces"));
                             ui.add_enabled(
                                 u.sk_pitch <= 0.0,
-                                egui::DragValue::new(&mut u.sk_count).range(1..=1000).speed(0.2),
+                                crate::numfield::drag(&mut u.sk_count).range(1..=1000).speed(0.2),
                             );
                             ui.label(tr("or the distance between pieces"));
                             ui.add(
-                                egui::DragValue::new(&mut u.sk_pitch)
+                                crate::numfield::drag(&mut u.sk_pitch)
                                     .range(0.0..=100000.0)
                                     .speed(0.5)
                                     .suffix(" mm"),
@@ -3280,14 +3280,14 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.label(tr("Free at the start"));
                                 ui.add(
-                                    egui::DragValue::new(&mut u.sk_free_start)
+                                    crate::numfield::drag(&mut u.sk_free_start)
                                         .range(0.0..=100000.0)
                                         .speed(0.5)
                                         .suffix(" mm"),
                                 );
                                 ui.label(tr("at the end"));
                                 ui.add(
-                                    egui::DragValue::new(&mut u.sk_free_end)
+                                    crate::numfield::drag(&mut u.sk_free_end)
                                         .range(0.0..=100000.0)
                                         .speed(0.5)
                                         .suffix(" mm"),
@@ -3323,8 +3323,8 @@ impl App {
                     Some(LinkMode::Circular) => {
                         ui.horizontal(|ui| {
                             ui.label(tr("Centre"));
-                            ui.add(egui::DragValue::new(&mut u.sk_cx).speed(0.5));
-                            ui.add(egui::DragValue::new(&mut u.sk_cy).speed(0.5));
+                            ui.add(crate::numfield::drag(&mut u.sk_cx).speed(0.5));
+                            ui.add(crate::numfield::drag(&mut u.sk_cy).speed(0.5));
                             if !centres.is_empty() {
                                 egui::ComboBox::from_id_salt("sk_centre_from")
                                     .selected_text(tr("From a shape"))
@@ -3339,7 +3339,7 @@ impl App {
                         });
                         ui.horizontal(|ui| {
                             ui.label(tr("Pieces"));
-                            ui.add(egui::DragValue::new(&mut u.sk_count).range(1..=1000).speed(0.2));
+                            ui.add(crate::numfield::drag(&mut u.sk_count).range(1..=1000).speed(0.2));
                             ui.checkbox(&mut u.sk_full, tr("Round the whole circle"));
                         });
                         if let Some(sp) = u.sk_span {
@@ -3360,19 +3360,19 @@ impl App {
                         ui.add_enabled_ui(!u.sk_full, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(tr("Angle between pieces"));
-                                ui.add(egui::DragValue::new(&mut u.sk_step_angle).speed(0.5).suffix("°"));
+                                ui.add(crate::numfield::drag(&mut u.sk_step_angle).speed(0.5).suffix("°"));
                             });
                         });
                     }
                     _ => {
                         ui.horizontal(|ui| {
                             ui.label(tr("Mirror line through"));
-                            ui.add(egui::DragValue::new(&mut u.sk_cx).speed(0.5));
-                            ui.add(egui::DragValue::new(&mut u.sk_cy).speed(0.5));
+                            ui.add(crate::numfield::drag(&mut u.sk_cx).speed(0.5));
+                            ui.add(crate::numfield::drag(&mut u.sk_cy).speed(0.5));
                         });
                         ui.horizontal(|ui| {
                             ui.label(tr("Direction"));
-                            ui.add(egui::DragValue::new(&mut u.sk_angle).speed(1.0).suffix("°"));
+                            ui.add(crate::numfield::drag(&mut u.sk_angle).speed(1.0).suffix("°"));
                         });
                         if !lines.is_empty() {
                             egui::ComboBox::from_id_salt("sk_mirror_from")

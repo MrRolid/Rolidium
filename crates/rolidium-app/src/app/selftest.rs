@@ -73,6 +73,55 @@ impl SelfTest {
     }
 }
 
+/// The same operations by the helper process of the kernel and in this process (R3-7): the results are equal, and the lines say which way was used. A helper that was switched off is a
+/// warning with the reason, not a failure: the program works without it.
+fn helper_checks() -> Vec<(String, bool)> {
+    use rolidium_kernel::{remote, Solid};
+    let work = || -> Result<(u64, usize, usize), rolidium_kernel::KernelError> {
+        let a = Solid::cuboid(DVec3::ZERO, DVec3::new(40.0, 30.0, 20.0))?;
+        let hole = Solid::cylinder(6.0, 40.0, DVec3::new(20.0, 15.0, -10.0), DVec3::Z)?;
+        let cut = a.boolean(&hole, rolidium_kernel::BooleanOp::Cut)?.solid;
+        let r = cut.fillet(&[rolidium_kernel::EdgeId(0)], 2.0)?.solid;
+        let m = r.mesh(0.1, 0.3)?;
+        Ok((r.volume()?.to_bits(), r.face_count(), m.indices.len()))
+    };
+    let state = remote::wait_ready();
+    let n0 = remote::served();
+    let there = work();
+    let by_helper = remote::served() - n0;
+    let n1 = remote::served();
+    let here = remote::in_this_process(work);
+    let mut out = Vec::new();
+    let text = |r: &Result<(u64, usize, usize), rolidium_kernel::KernelError>| match r {
+        Ok((v, f, i)) => format!("{:.6} mm3, {f} faces, {} triangles", f64::from_bits(*v), i / 3),
+        Err(e) => e.to_string(),
+    };
+    println!("selftest: the kernel in this process: {}", text(&here));
+    match &state {
+        remote::State::On => {
+            println!(
+                "selftest: the kernel in the helper process ({by_helper} calls): {}",
+                text(&there)
+            );
+            out.push((
+                "a cut and a round were computed by the helper process of the kernel".into(),
+                by_helper >= 2,
+            ));
+        }
+        remote::State::Failed(why) => println!(
+            "selftest: WARNING the helper process of the kernel is switched off in this run ({why}); everything is calculated in the process of the window"
+        ),
+        other => println!(
+            "selftest: WARNING the helper process of the kernel is not used in this run ({other:?}); everything is calculated in the process of the window"
+        ),
+    }
+    out.push((
+        "the kernel gives the same cut and round in this process as the way the window computes".into(),
+        remote::served() == n1 && here.is_ok() && matches!((&here, &there), (Ok(a), Ok(b)) if a == b),
+    ));
+    out
+}
+
 /// Window sizes (in physical pixels) and scales of the left column layout check.
 const LAYOUTS: [(f32, f32, f32); 5] = [
     (1280.0, 720.0, 1.0),
@@ -3138,6 +3187,9 @@ impl App {
                     txt.starts_with("solid") && txt.contains("facet normal"),
                 );
                 let _ = std::fs::remove_file("rolidium-selftest-export.stl");
+                for (name, ok) in helper_checks() {
+                    check(&mut st, &name, ok);
+                }
                 println!("selftest: {} failure(s)", st.failures.len());
                 crate::startup::finish();
                 std::process::exit(if st.failures.is_empty() { 0 } else { 1 });

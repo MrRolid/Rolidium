@@ -509,7 +509,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(tr("Height of capitals"));
                     let r = ui.add(
-                        egui::DragValue::new(&mut u.height)
+                        crate::numfield::drag(&mut u.height)
                             .speed(0.1)
                             .range(0.2..=500.0)
                             .suffix(" mm"),
@@ -528,9 +528,9 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.label(tr("Turn"));
-                    ui.add(egui::DragValue::new(&mut u.rotation).speed(1.0).suffix("°"));
+                    ui.add(crate::numfield::drag(&mut u.rotation).speed(1.0).suffix("°"));
                     ui.label(tr("Letter spacing"));
-                    ui.add(egui::DragValue::new(&mut u.spacing).speed(0.05).suffix(" mm"));
+                    ui.add(crate::numfield::drag(&mut u.spacing).speed(0.05).suffix(" mm"));
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -546,7 +546,7 @@ impl App {
                     }
                     ui.label(tr("by"));
                     let r = ui.add(
-                        egui::DragValue::new(&mut u.depth)
+                        crate::numfield::drag(&mut u.depth)
                             .speed(0.05)
                             .range(0.05..=200.0)
                             .suffix(" mm"),

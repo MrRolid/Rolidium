@@ -817,4 +817,23 @@ mod tests {
         assert!(dpkg_lt("0.2.1~dev.1.gabc", "0.2.1+dev.52dd204"));
         assert!(dpkg_lt("0.2.1~dev.1.gabc", "0.2.1"));
     }
+
+    /// R3-7: the development builds of a release candidate stand between the candidate before and their own: `rc.2` is not offered to them, `rc.3` is.
+    #[test]
+    fn a_build_of_rc3_is_not_offered_rc2() {
+        for (published, offered) in [("0.5.0-rc.2", false), ("0.5.0-rc.3", true), ("0.5.0-rc.4", true)] {
+            let r = parse_version_reply(
+                format!(r#"{{"latest":"0.4.2","released":"2026-11-20","prerelease":"{published}"}}"#)
+                    .as_bytes(),
+            )
+            .unwrap();
+            let got = version_to_offer(&r, "0.5.0-rc.3-dev.438", "");
+            assert_eq!(got.is_some(), offered, "{published}: {got:?}");
+        }
+        let r = parse_version_reply(br#"{"latest":"0.5.0"}"#).unwrap();
+        assert_eq!(
+            version_to_offer(&r, "0.5.0-rc.3-dev.438", ""),
+            Some("0.5.0".into())
+        );
+    }
 }

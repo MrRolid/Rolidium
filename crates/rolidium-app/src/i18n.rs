@@ -741,6 +741,12 @@ pub(crate) mod coverage {
 
     /// `format!` texts that are lines of the log, of the journal of the kernel or of a report for the developers, not messages for the person.
     const NOT_MESSAGES: &[&str] = &[
+        // R3-7: only in the log (why there is no helper process of the kernel)
+        "the greeting of the process cannot be read",
+        "the helper process was lost during a call: {}; the operation ends and is not made again",
+        "the process cannot be started ({})",
+        "the process did not greet within {} s",
+        "there is no helper process in this run, everything is calculated in this process: {}",
         "distance {} edges {} on {} faces",
         "face {} distance {} on {} faces",
         "face {} to {} on {} faces",
@@ -866,6 +872,14 @@ pub(crate) mod coverage {
         rolidium_cli::analyze::MEMORY_LINE,
         rolidium_fea::refusal::ANYWAY_WARNING,
         rolidium_fea::refusal::NEVER_NOTE,
+        // R3-7: the helper process of the kernel, the guard of the memory, the copy before "Calculate anyway"
+        rolidium_kernel::remote::HELPER_LOST,
+        rolidium_fea::refusal::LOW_MEMORY,
+        "“{}” cannot be read as a number: {} stays",
+        "The calculation was stopped because the computer was running out of memory ({} MB free). The model is unchanged. Close other programs or use a simpler shape",
+        "The rounds ended: the computer was running out of memory ({} free) and the calculation was stopped; the result of the meshes made stays",
+        "Saving a copy of the unsaved work before the calculation…",
+        "The calculation was not started: the copy of the unsaved work could not be written ({}). Save the document, or press “Calculate anyway” once more to calculate without the copy",
         rolidium_cli::verdict::MARK_SAFETY_ACROSS,
         rolidium_cli::verdict::MULTIPLES_ACROSS,
         rolidium_cli::verdict::MULTIPLES_ACROSS_NO_FORCE,

@@ -80,18 +80,30 @@ def empty_point(p):
     return v[0] + 70, v[1] + 70
 
 
+def frames_pass(n=2, limit=10.0):
+    """Waits until the program drew `n` more frames (what was sent to it before was read by then, however slow the machine is)."""
+    f0, t0 = probe()["frame"], time.time()
+    while probe()["frame"] < f0 + n and time.time() - t0 < limit:
+        time.sleep(0.02)
+
+
 def ctrl_click(x=None, y=None):
-    """A click with Ctrl held."""
+    """A click with Ctrl held, as a hand does it: Ctrl is down before the button and is let go when the program has seen the click. (Pressed and released within one slow frame, Ctrl
+    is up again when the program reads the click, and it is a plain click: t53 and t154 on a busy machine.)"""
     if x is not None:
         move(x, y)
         time.sleep(0.25)
+        frames_pass()
     c = keycode("Control_L")
     xtst.XTestFakeKeyEvent(D, c, 1, 0)
     sync(0.1)
+    frames_pass()
     button(1, True)
     button(1, False)
+    frames_pass()
     xtst.XTestFakeKeyEvent(D, c, 0, 0)
     sync(0.1)
+    frames_pass()
     time.sleep(0.25)
 
 
@@ -971,6 +983,21 @@ def shape_drag_checks(view):
     shot(f"{view}-02-after-the-drags")
 
 
+def czech(text):
+    """The Czech text of a message (from the file of the translation: no Czech text stands in the sources)."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "lang", "cs.txt"), encoding="utf-8") as f:
+        for line in f:
+            en, sep, cs = line.rstrip("\n").partition(" => ")
+            if sep and en == text:
+                return cs
+    raise RuntimeError(f"no Czech text for: {text}")
+
+
+def helper_ready():
+    """Waits until it is known whether the helper process of the kernel works: until it greets, everything is calculated in the process of the window (R3-7)."""
+    return wait_for(lambda q: q["extra"].get("helper") != "Waiting", "the helper process greeted or was switched off", 15)["extra"].get("helper")
+
+
 class Launched:
     """A copy of the program of its own, with a folder of its own for the settings, the state and the probe (for the tests that close or end it). From `use` on the helpers of this
     file (probe, click, settle, ...) speak to it; the window of the test itself stays behind it."""
@@ -985,7 +1012,7 @@ class Launched:
             os.remove(self.probe)
         e = dict(os.environ)
         e.update(HOME=self.dir, XDG_CONFIG_HOME=self.dir, XDG_STATE_HOME=self.dir + "/state", XDG_DATA_HOME=self.dir + "/data", ROLIDIUM_PROBE=self.probe)
-        for k in ("ROLIDIUM_TEST_HANG", "ROLIDIUM_KERNEL_PROCESS"):
+        for k in ("ROLIDIUM_TEST_HANG", "ROLIDIUM_TEST_HELPER", "ROLIDIUM_KERNEL_PROCESS"):
             e.pop(k, None)
         e.update(env or {})
         args = [os.environ["ROLIDIUM_APP_BIN"]] + ([model] if model else [])
@@ -997,6 +1024,7 @@ class Launched:
         PROBE = self.probe
         time.sleep(1.0)
         focus_app_window()
+        helper_ready()
         return self
 
     def log(self):
@@ -1037,3 +1065,93 @@ def cpu_load(pid, seconds=2.0):
     a = cpu_time(pid)
     time.sleep(seconds)
     return max(0.0, cpu_time(pid) - a) / seconds
+
+
+# ---- a limit of the memory of a real group of processes (R3-7) ----
+BALLAST = '''
+import os, sys, time
+parent, wanted, block = os.getppid(), sys.argv[1], []
+while os.getppid() == parent:
+    try:
+        n = int(open(wanted).read() or 0) // 50
+    except (OSError, ValueError):
+        n = 0
+    while len(block) < n:
+        block.append(bytearray(os.urandom(1024)) * (50 * 1024))
+    del block[n:]
+    time.sleep(0.05)
+'''
+
+
+class Limited(Launched):
+    """The program in a group of processes with a limit of the memory (cgroup, by `systemd-run --user`, no rights needed), without swap, together with a process that takes as much
+    memory as the test says (`ballast`)."""
+
+    def __init__(self, name, gigabytes, model=None, env=None, folder=None, settings=""):
+        work = os.environ["ROLIDIUM_WORK"]
+        self.wanted = f"{work}/{name}-ballast.txt"
+        open(self.wanted, "w").write("0")
+        open(f"{work}/ballast.py", "w").write(BALLAST)
+        run = f"{work}/{name}-limited.sh"
+        program = os.environ["ROLIDIUM_APP_BIN"]
+        with open(run, "w") as f:
+            f.write(f'#!/bin/sh\npython3 "{work}/ballast.py" "{self.wanted}" &\nexec "{program}" "$@"\n')
+        os.chmod(run, 0o755)
+        start = f"{work}/{name}-scope.sh"
+        with open(start, "w") as f:
+            f.write(f'#!/bin/sh\nexec systemd-run --user --scope -q -p MemoryMax={gigabytes}G -p MemorySwapMax=0 "{run}" "$@"\n')
+        os.chmod(start, 0o755)
+        os.environ["ROLIDIUM_APP_BIN"] = start
+        try:
+            super().__init__(name, model, env, folder, settings)
+        finally:
+            os.environ["ROLIDIUM_APP_BIN"] = program
+
+    @staticmethod
+    def possible():
+        return subprocess.run(["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=1G", "true"], capture_output=True).returncode == 0
+
+    def ballast(self, mb):
+        with open(self.wanted + ".new", "w") as f:
+            f.write(str(mb))
+        os.replace(self.wanted + ".new", self.wanted)
+
+    def group(self, name):
+        """A number of the group of processes (memory.max, memory.current, memory.peak) in MB."""
+        path = open(f"/proc/{self.pid}/cgroup").read().strip().split("::", 1)[1]
+        return round(int(open(f"/sys/fs/cgroup{path}/{name}").read()) / 1048576)
+
+
+def analysis_of_the_top(held, loaded, size):
+    """Sets up a strength analysis in the panel: the face at the point `held` is held, the one at `loaded` has a force."""
+    if "analysis_hold" not in probe()["widgets"]:
+        click(*steady("analysis_header"))
+        settle(0.8)
+    for point, button, count in ((held, "analysis_hold", "fixed"), (loaded, "analysis_force", "loads")):
+        for _ in range(4):   # (on a loaded machine the view may still turn when the point is read)
+            click(*steady(point))
+            settle(0.8)
+            analysis_down()
+            click(*steady(button))
+            settle(0.8)
+            if probe()["analysis"][count]:
+                break
+    check(probe()["analysis"]["fixed"] == 1 and probe()["analysis"]["loads"] == 1, f"one face held, one load: {probe()['analysis']['fixed']}, {probe()['analysis']['loads']}")
+    analysis_size(size)
+
+
+def analysis_down():
+    """The right column scrolls: the lower part of the panel Analysis is brought into view."""
+    v = probe()["viewport"]
+    for _ in range(3):
+        scroll(-15, v[0] + v[2] + 60, 420)
+        settle(0.4)
+
+
+def analysis_size(size):
+    analysis_down()
+    click(*steady("analysis_size"))
+    key("a", ctrl=True)
+    type_text(size)
+    settle(0.6)
+    analysis_down()

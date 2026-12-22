@@ -509,7 +509,7 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     ui.label(tr("Seconds per step"));
-                    ui.add(egui::Slider::new(&mut self.replay.pace, 0.1..=5.0).step_by(0.1));
+                    ui.add(crate::numfield::slider(&mut self.replay.pace, 0.1..=5.0).step_by(0.1));
                 });
                 ui.horizontal(|ui| {
                     let label = if self.replay.playing {

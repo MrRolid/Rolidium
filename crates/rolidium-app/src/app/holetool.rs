@@ -455,7 +455,7 @@ impl App {
                 } else {
                     ui.horizontal(|ui| {
                         ui.label(tr("Diameter"));
-                        let r = ui.add(egui::DragValue::new(&mut u.diameter).speed(0.1).range(0.1..=1000.0).suffix(" mm"));
+                        let r = ui.add(crate::numfield::drag(&mut u.diameter).speed(0.1).range(0.1..=1000.0).suffix(" mm"));
                         probe_w.borrow_mut().push(("hole_diameter".into(), r.rect));
                     });
                 }
@@ -471,7 +471,7 @@ impl App {
                         u.through = false;
                     }
                     if !u.through {
-                        let r = ui.add(egui::DragValue::new(&mut u.depth).speed(0.1).range(0.01..=1.0e5).suffix(" mm"));
+                        let r = ui.add(crate::numfield::drag(&mut u.depth).speed(0.1).range(0.01..=1.0e5).suffix(" mm"));
                         probe_w.borrow_mut().push(("hole_depth".into(), r.rect));
                     }
                 });

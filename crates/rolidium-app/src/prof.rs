@@ -19,6 +19,37 @@ thread_local! {
     static CALLS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
 }
 
+thread_local! {
+    static FRAME_CPU: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// The time that the processor worked for this thread so far (ms): other programs do not lengthen it as they do the time on the clock (R3-7, for the window tests). 0 where the system
+/// is not asked.
+#[allow(unsafe_code)]
+pub fn thread_cpu_ms() -> f64 {
+    #[cfg(target_os = "linux")]
+    {
+        let mut t = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `t` is a valid structure for the call
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0 {
+            return t.tv_sec as f64 * 1.0e3 + t.tv_nsec as f64 / 1.0e6;
+        }
+    }
+    0.0
+}
+
+pub fn set_frame_cpu(ms: f64) {
+    FRAME_CPU.with(|c| c.set(ms));
+}
+
+/// The work of the processor for the last frame of the window (ms).
+pub fn frame_cpu_ms() -> f64 {
+    FRAME_CPU.with(|c| c.get())
+}
+
 /// The native calls of the window thread in the last frame.
 pub fn kernel_calls() -> u64 {
     CALLS.with(|c| c.get().0)

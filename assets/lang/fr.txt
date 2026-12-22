@@ -2511,3 +2511,12 @@ the calculation ended unexpectedly (its process is gone) => le calcul s'est term
 the answer of the helper process cannot be read => la réponse du processus auxiliaire est illisible
 This size does not fit these edges. The search for the largest one was stopped, because one try did not end within 30 seconds; try a smaller size => Cette taille ne convient pas à ces arêtes. La recherche de la plus grande a été arrêtée, car un essai n'a pas abouti en 30 secondes ; essayez une taille plus petite
 the kernel is busy with a calculation => le noyau est occupé par un calcul
+
+# ---- R3-7: the helper process of the kernel, the guard of the memory ----
+The calculation ended unexpectedly: its process crashed or ran out of memory. The model is unchanged; the next operation gets a new process => Le calcul s'est terminé de façon inattendue : son processus a planté ou a manqué de mémoire. Le modèle est inchangé ; la prochaine opération reçoit un nouveau processus
+The calculation was stopped because the computer was running out of memory ({} MB free). The model is unchanged. Close other programs or use a simpler shape => Le calcul a été arrêté parce que l'ordinateur manquait de mémoire ({} Mo libres). Le modèle est inchangé. Fermez d'autres programmes ou utilisez une forme plus simple
+The strength analysis was stopped: the computer was running out of memory ({} free). Use larger elements, or close other programs => L'analyse de résistance a été arrêtée : l'ordinateur manquait de mémoire ({} libres). Utilisez des éléments plus grands ou fermez d'autres programmes
+The rounds ended: the computer was running out of memory ({} free) and the calculation was stopped; the result of the meshes made stays => Les tours se sont arrêtés : l'ordinateur manquait de mémoire ({} libres) et le calcul a été arrêté ; le résultat des maillages faits est conservé
+Saving a copy of the unsaved work before the calculation… => Enregistrement d'une copie du travail non enregistré avant le calcul…
+The calculation was not started: the copy of the unsaved work could not be written ({}). Save the document, or press “Calculate anyway” once more to calculate without the copy => Le calcul n'a pas été lancé : la copie du travail non enregistré n'a pas pu être écrite ({}). Enregistrez le document, ou appuyez encore une fois sur « Calculer quand même » pour calculer sans la copie
+“{}” cannot be read as a number: {} stays => « {} » ne peut pas être lu comme un nombre : {} est conservé

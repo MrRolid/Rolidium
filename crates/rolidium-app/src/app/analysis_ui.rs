@@ -295,6 +295,16 @@ pub(super) struct Job {
     body: BodyId,
 }
 
+/// The copy of the unsaved work before a calculation that does not fit in the free memory.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(super) enum Backup {
+    #[default]
+    None,
+    Writing,
+    /// It could not be written, and the person was told.
+    Failed,
+}
+
 /// What is shown of the last result.
 pub(super) struct Shown {
     pub(super) settled: Settled,
@@ -385,6 +395,9 @@ pub struct AnalysisUi {
     pub(super) job: Option<Job>,
     /// The body that the check before the analysis refused: the button Repair the body is shown under the message.
     repair_offer: Option<BodyId>,
+    /// The copy of the unsaved work before "Calculate anyway" (R3-7), and what is said when it could not be written.
+    backup: Backup,
+    error_note: Option<String>,
     pub(super) shown: Option<Shown>,
     error: Option<String>,
     /// Why the last calculation was refused, with the size to offer and the parts of the mesh to show (D179).
@@ -455,6 +468,8 @@ impl Default for AnalysisUi {
             pressure_mpa: "1".into(),
             job: None,
             repair_offer: None,
+            backup: Backup::None,
+            error_note: None,
             shown: None,
             error: None,
             written: None,
@@ -536,13 +551,13 @@ fn parse_pressure(text: &str) -> Option<f64> {
 }
 
 fn parse_with_unit(text: &str, units: &[(&str, f64)], default: f64) -> Option<f64> {
-    let t = text.trim().replace(',', ".").to_lowercase();
+    let t = text.trim().to_lowercase();
     for (u, f) in units {
         if let Some(num) = t.strip_suffix(u) {
-            return num.trim().parse::<f64>().ok().map(|v| v * f);
+            return crate::numfield::parse(num).map(|v| v * f);
         }
     }
-    t.parse::<f64>().ok().map(|v| v * default)
+    crate::numfield::parse(&t).map(|v| v * default)
 }
 
 /// The size of a load in the unit that reads well, and the index of that unit: N below a kilonewton, kN below a meganewton, MN above (a
@@ -586,7 +601,7 @@ fn load_row_fields(app: &App, ui: &mut egui::Ui, i: usize, l: &mut LoadSpec) -> 
     };
     let speed = (shown.abs() * 0.01).max(0.01);
     let r = ui.add(
-        egui::DragValue::new(&mut shown)
+        crate::numfield::drag(&mut shown)
             .speed(speed)
             .max_decimals(4)
             .update_while_editing(false),
@@ -656,6 +671,7 @@ impl App {
             self.analysis.written = Some(self.analysis.saved.clone());
         } else if self.analysis.written.as_ref() != Some(&self.analysis.saved) {
             let empty = self.analysis.saved.fixed.is_empty() && self.analysis.saved.loads.is_empty();
+            let before = self.doc.extras.manifest.get("analysis").cloned();
             if empty {
                 self.doc.extras.manifest.remove("analysis");
             } else {
@@ -663,6 +679,12 @@ impl App {
                     .extras
                     .manifest
                     .insert("analysis".into(), self.analysis.saved.to_json());
+            }
+            // the setup is work of the person too (R3-7): the document has an unsaved change, for the autosave and for the question at the end (the setup is not in its state)
+            if self.doc.extras.manifest.get("analysis") != before.as_ref() {
+                self.doc.mark_dirty();
+                self.autosave_state = None;
+                self.kept_unsaved = None;
             }
             self.analysis.written = Some(self.analysis.saved.clone());
             self.layers_changed = true;
@@ -762,6 +784,50 @@ impl App {
         self.analysis_start_with(None, false);
     }
 
+    /// "Calculate anyway" (R3-7): the system may end the program in such a calculation, so the unsaved work is written as an autosave first, and the calculation starts when it is on the
+    /// disk. When it cannot be written the person is told before anything starts; the next press starts without it.
+    fn analysis_start_anyway(&mut self) {
+        if self.analysis.job.is_some() || self.analysis.backup == Backup::Writing {
+            return;
+        }
+        self.analysis_sync();
+        if !self.work_at_risk() || self.analysis.backup == Backup::Failed {
+            self.analysis.backup = Backup::None;
+            self.analysis_start_with(None, true);
+            return;
+        }
+        self.analysis.backup = Backup::Writing;
+        self.set_status("Saving a copy of the unsaved work before the calculation…", false);
+        // (an autosave that is being written now is of an older state: this one follows it)
+        if !self.autosave_inflight {
+            self.autosave_now();
+        }
+    }
+
+    /// An autosave ended: the calculation that waited for it starts, or the person is told why it did not.
+    pub(super) fn analysis_after_backup(&mut self, written: Result<(), String>) {
+        if self.analysis.backup != Backup::Writing {
+            return;
+        }
+        match written {
+            Ok(()) if self.work_at_risk() => self.autosave_now(),
+            Ok(()) => {
+                self.analysis.backup = Backup::None;
+                crate::logging::log_sync("analysis: the unsaved work was written before the calculation that does not fit in the free memory");
+                self.analysis_start_with(None, true);
+            }
+            Err(e) => {
+                self.analysis.backup = Backup::Failed;
+                let text = trf(
+                    "The calculation was not started: the copy of the unsaved work could not be written ({}). Save the document, or press “Calculate anyway” once more to calculate without the copy",
+                    &[e],
+                );
+                self.analysis.error_note = Some(text.clone());
+                self.set_status(text, true);
+            }
+        }
+    }
+
     /// The line under the size: how many elements, how long and how much memory the calculation is expected to need, and a button for a coarser size when it would not fit in the memory.
     fn analysis_forecast_ui(&mut self, ui: &mut egui::Ui) {
         let Some(sf) = self.analysis.saved.setup_file().ok() else {
@@ -844,7 +910,7 @@ impl App {
                     if b.on_hover_text(tr(rolidium_fea::refusal::ANYWAY_WARNING))
                         .clicked()
                     {
-                        self.analysis_start_with(None, true);
+                        self.analysis_start_anyway();
                     }
                 }
             });
@@ -890,6 +956,7 @@ impl App {
             return;
         }
         self.analysis.error = None;
+        self.analysis.error_note = None;
         self.analysis.refusal = None;
         self.analysis.repair_offer = None;
         let sf = match self.analysis.saved.setup_file() {
@@ -1213,14 +1280,24 @@ impl App {
                 }
                 self.analysis.summary_scroll = true;
                 self.analysis.report_note = None;
-                self.set_status("The strength analysis is done", false);
+                match self.analysis.shown.as_ref().map(|s| s.settled.ended) {
+                    // (the guard of the memory ended a finer mesh: why, and that the result of the others stays)
+                    Some(e @ rolidium_cli::analyze::Ended::LowMemory { .. }) => {
+                        self.set_status(trf(e.text(), &e.values()), true);
+                    }
+                    _ => self.set_status("The strength analysis is done", false),
+                }
             }
             Ok(Err(e)) => {
                 let body = self.analysis.job.as_ref().map(|j| j.body).unwrap_or_default();
                 self.analysis.job = None;
                 self.analysis.shown = None;
                 // D181: the status line says that the calculation did not run and why (it said "Calculating ..." on)
-                if !e.contains("Cancelled") {
+                let low = rolidium_fea::refusal::refusal_for(&e)
+                    .filter(|r| r.pattern == rolidium_fea::refusal::LOW_MEMORY);
+                if let Some(r) = low {
+                    self.set_status(trf(r.pattern, &r.values), true);
+                } else if !e.contains("Cancelled") {
                     let memory = rolidium_fea::refusal::refusal_for(&e).is_some_and(|r| r.memory.is_some());
                     self.set_status(
                         if memory {
@@ -1524,17 +1601,15 @@ impl App {
                 | LoadSpec::Span { newtons, dir, .. }
                 | LoadSpec::Near { newtons, dir, .. } => {
                     let speed = (newtons.abs() * 0.01).max(1.0);
-                    let r = ui.add(
-                        egui::DragValue::new(newtons)
-                            .speed(speed)
-                            .custom_formatter(|n, _| rolidium_cli::verdict::force_text(n))
-                            .custom_parser(parse_force),
-                    );
+                    let r = ui.add(crate::numfield::drag(newtons).speed(speed).text(
+                        |n, _| crate::i18n::local_number(&rolidium_cli::verdict::force_text(n)),
+                        parse_force,
+                    ));
                     self.probe_widget("analysis_edit_value", r.rect);
                     changed |= r.changed();
                     for (k, n) in ["x", "y", "z"].iter().enumerate() {
                         ui.label(*n);
-                        let r = ui.add(egui::DragValue::new(&mut dir[k]).speed(0.02).range(-1.0..=1.0));
+                        let r = ui.add(crate::numfield::drag(&mut dir[k]).speed(0.02).range(-1.0..=1.0));
                         self.probe_widget(&format!("analysis_edit_dir_{n}"), r.rect);
                         if r.changed() {
                             let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
@@ -1549,12 +1624,10 @@ impl App {
                 }
                 LoadSpec::Pressure { mpa, .. } => {
                     let speed = (mpa.abs() * 0.01).max(1e-6);
-                    let r = ui.add(
-                        egui::DragValue::new(mpa)
-                            .speed(speed)
-                            .custom_formatter(|n, _| pressure_text(n))
-                            .custom_parser(parse_pressure),
-                    );
+                    let r = ui.add(crate::numfield::drag(mpa).speed(speed).text(
+                        |n, _| crate::i18n::local_number(&pressure_text(n)),
+                        parse_pressure,
+                    ));
                     self.probe_widget("analysis_edit_value", r.rect);
                     changed |= r.changed();
                 }
@@ -1850,7 +1923,7 @@ impl App {
                 let mut changed = false;
                 for (i, n) in ["x", "y", "z"].iter().enumerate() {
                     ui.label(*n);
-                    let r = ui.add(egui::DragValue::new(&mut self.analysis.vector[i]).speed(0.02));
+                    let r = ui.add(crate::numfield::drag(&mut self.analysis.vector[i]).speed(0.02));
                     self.probe_widget(&format!("analysis_vec_{n}"), r.rect);
                     changed |= r.changed();
                 }
@@ -1867,13 +1940,13 @@ impl App {
                 let mut changed = false;
                 ui.label(tr("angle"));
                 let r1 = ui.add(
-                    egui::DragValue::new(&mut self.analysis.angles[0])
+                    crate::numfield::drag(&mut self.analysis.angles[0])
                         .speed(1.0)
                         .suffix(" deg"),
                 );
                 ui.label(tr("elevation"));
                 let r2 = ui.add(
-                    egui::DragValue::new(&mut self.analysis.angles[1])
+                    crate::numfield::drag(&mut self.analysis.angles[1])
                         .speed(1.0)
                         .range(-90.0..=90.0)
                         .suffix(" deg"),
@@ -2102,6 +2175,9 @@ impl App {
         let result = a.shown.as_ref().and_then(|s| s.settled.levels.last());
         json!({
             "running": a.job.is_some(),
+            "progress": a.job.as_ref().and_then(|j| j.progress.lock().ok().map(|p| p.clone())),
+            "backup": format!("{:?}", a.backup),
+            "error_note": a.error_note,
             "material": a.saved.material,
             "lost_faces": a.saved.fixed.iter().chain(a.saved.loads.iter().flat_map(|l| match l {
                 LoadSpec::Force { faces, .. } | LoadSpec::Pressure { faces, .. } | LoadSpec::Span { faces, .. } => faces.iter(),
@@ -2244,7 +2320,7 @@ impl App {
                             });
                         ui.label(tr("Strength across the layers"));
                         ui.add(
-                            egui::DragValue::new(&mut self.analysis.saved.print_percent)
+                            crate::numfield::drag(&mut self.analysis.saved.print_percent)
                                 .range(5.0..=100.0)
                                 .suffix(" %"),
                         );
@@ -2557,6 +2633,9 @@ impl App {
                         }
                     }
                 });
+                if let Some(e) = &self.analysis.error_note {
+                    ui.colored_label(crate::theme::rgb(240, 120, 110), e);
+                }
                 if let Some(e) = self.analysis.error.clone() {
                     ui.colored_label(crate::theme::rgb(240, 120, 110), tr(&e));
                     let anyway = self.analysis.refusal.as_ref().is_some_and(|r| r.anyway);
@@ -2575,9 +2654,7 @@ impl App {
                             let b = ui.add_enabled(!busy, egui::Button::new(tr("Calculate anyway")));
                             self.probe_widget("analysis_anyway", b.rect);
                             if b.on_hover_text(tr(rolidium_fea::refusal::ANYWAY_WARNING)).clicked() {
-                                self.analysis.error = None;
-                                self.analysis.refusal = None;
-                                self.analysis_start_with(None, true);
+                                self.analysis_start_anyway();
                             }
                         }
                     });
@@ -3038,7 +3115,7 @@ impl App {
         let mut slider: Option<Rect> = None;
         ui.horizontal(|ui| {
             ui.label(tr("Deformation"));
-            let r = ui.add(egui::Slider::new(&mut s.exaggeration, 0.0..=3.0).show_value(false));
+            let r = ui.add(crate::numfield::slider(&mut s.exaggeration, 0.0..=3.0).show_value(false));
             slider = Some(r.rect);
         });
         // not settled: the check can go on from the meshes that are there (it has the time again)

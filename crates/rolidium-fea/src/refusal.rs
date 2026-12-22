@@ -24,6 +24,9 @@ pub const ANYWAY_WARNING: &str = "The calculation does not fit in the free memor
 /// The estimate is larger than the physical memory of the machine: nothing to start anyway (the values: the memory needed, the physical memory).
 pub const NEVER_NOTE: &str = "The calculation needs about {} and the machine has {} of memory in all: it cannot be calculated here with these elements";
 
+/// The guard of the memory ended the calculation before its first mesh was done (R3-7; the values: the memory that was still free).
+pub const LOW_MEMORY: &str = "The strength analysis was stopped: the computer was running out of memory ({} free). Use larger elements, or close other programs";
+
 /// The thread of the factorisation ended without a result (the values: what it said).
 pub const STOPPED: &str =
     "The calculation stopped without a result ({}): the memory may have run out. Use larger elements";

@@ -123,6 +123,40 @@ pub fn memory_use_mb() -> Option<(u64, u64, u64)> {
     Some((s.total_phys / mb, s.avail_phys / mb, c.working_set as u64 / mb))
 }
 
+/// The working set of another process of this program (MB), None when it is gone.
+pub fn memory_of_mb(pid: u32) -> Option<u64> {
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn CloseHandle(h: isize) -> i32;
+        #[link_name = "K32GetProcessMemoryInfo"]
+        fn info_of(process: isize, counters: *mut ProcessMemoryCounters, cb: u32) -> i32;
+    }
+    const QUERY_LIMITED: u32 = 0x1000;
+    let mut c = ProcessMemoryCounters {
+        cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
+        page_faults: 0,
+        peak_working_set: 0,
+        working_set: 0,
+        quota_peak_paged: 0,
+        quota_paged: 0,
+        quota_peak_non_paged: 0,
+        quota_non_paged: 0,
+        pagefile: 0,
+        peak_pagefile: 0,
+    };
+    // SAFETY: the handle is checked and closed; `c` is a structure of the size it says
+    let ok = unsafe {
+        let h = OpenProcess(QUERY_LIMITED, 0, pid);
+        if h == 0 {
+            return None;
+        }
+        let ok = info_of(h, &mut c, c.cb);
+        CloseHandle(h);
+        ok
+    };
+    (ok != 0).then_some(c.working_set as u64 / (1024 * 1024))
+}
+
 /// The physical memory in megabytes.
 pub fn memory_mb() -> Option<u64> {
     let mut s = MemoryStatusEx {

@@ -8,7 +8,12 @@
 //!
 //! What crosses the border is a shape in the binary format of the files (exact numbers, the order of the faces and edges is kept) and the numbers of the call; a helper keeps
 //! the last shapes it saw, so a body is sent once and not at every try. The functions have the names and the parameters of the native ones and run in this process when no
-//! helper is set up ([`enable`]: only the window does) or when it cannot be started.
+//! helper is set up ([`enable`]: only the window does).
+//!
+//! The first thing a helper sends is a greeting (a mark and the version of the program, R3-7). Until the first one came the calls run in this process; when it does not come within
+//! [`HELLO_LIMIT`], cannot be read, is of another version or the process ends before it, there is no helper for the rest of this run of the program, the reason is in the log
+//! ([`state`]) and everything is calculated in this process. A helper that greeted and is gone in the middle of a call is another matter: the call may be what ended it, so it is
+//! not made again in this process; the operation ends with [`HELPER_LOST`] and the next one gets a new helper.
 
 use crate::occt::ffi as native;
 use crate::KernelError;
@@ -18,14 +23,22 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::SeqCst};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// The first argument of the program when it is started as the helper process of the kernel.
 pub const WORKER_ARG: &str = "--kernel-worker";
+
+/// The most a helper may take to greet after it was started.
+pub const HELLO_LIMIT: Duration = Duration::from_secs(10);
+/// What an operation says whose helper process ended in the middle of it.
+pub const HELPER_LOST: &str = "The calculation ended unexpectedly: its process crashed or ran out of memory. The model is unchanged; the next operation gets a new process";
+/// The greeting starts with this; then the length of the version (4 bytes) and the version.
+const MAGIC: &[u8; 8] = b"RLDKERN1";
+const MOST_VERSION: usize = 200;
 
 type Res<T> = std::result::Result<T, KernelError>;
 
@@ -110,6 +123,16 @@ static IDLE: Mutex<Vec<Helper>> = Mutex::new(Vec::new());
 static LIVE: Mutex<Vec<Arc<Proc>>> = Mutex::new(Vec::new());
 static BUSY: AtomicU32 = AtomicU32::new(0);
 static ENDED_BY_CANCEL: AtomicU32 = AtomicU32::new(0);
+/// The version of this program, which a helper has to say too.
+static VERSION: Mutex<String> = Mutex::new(String::new());
+/// A helper greeted since `enable`.
+static GREETED: AtomicBool = AtomicBool::new(false);
+/// Why there is no helper for the rest of this run (empty: there is one, or it was not asked for).
+static WHY_OFF: Mutex<String> = Mutex::new(String::new());
+/// A helper is being started ahead of its use.
+static PREPARING: AtomicBool = AtomicBool::new(false);
+/// The calls that a helper answered.
+static SERVED: AtomicU32 = AtomicU32::new(0);
 /// How far the helper that computes says it is (the bits of an f64).
 static FRACTION: AtomicU64 = AtomicU64::new(0);
 /// For the tests: the next operation never returns (1 in the helper, 2 in this process, as the calls that have no helper).
@@ -117,6 +140,10 @@ static HANG: AtomicU8 = AtomicU8::new(0);
 
 thread_local! {
     static LIMIT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// In an operation that is watched ([`watched`]): whether its helper was lost.
+    static WATCHED: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The calls of this thread stay in this process ([`in_this_process`]).
+    static HERE: Cell<bool> = const { Cell::new(false) };
 }
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -139,10 +166,20 @@ impl Proc {
     }
 }
 
+/// What the thread that reads the helper passes on.
+enum Said {
+    /// The version in its greeting, or what is wrong with it.
+    Hello(std::result::Result<String, String>),
+    Frame(Vec<u8>),
+}
+
 struct Helper {
     proc: Arc<Proc>,
-    to: ChildStdin,
-    from: Receiver<Vec<u8>>,
+    /// To the thread that writes to the helper: a process that does not read must not keep the caller from looking at a cancel (R3-7).
+    to: Sender<Vec<u8>>,
+    /// The helper takes nothing any more (its input is closed).
+    broken: Arc<AtomicBool>,
+    from: Receiver<Said>,
     /// The numbers of the shapes the helper keeps, the oldest first.
     known: Vec<u64>,
     /// The number that the shape of the last answer got here (the helper has it without being sent it).
@@ -155,21 +192,116 @@ impl Drop for Helper {
     }
 }
 
-/// From now on the heavy calls run in a helper process, a new process of `program` (which calls [`worker_main`] when its first argument is [`WORKER_ARG`]).
-pub fn enable(program: PathBuf) {
+/// From now on the heavy calls run in a helper process, a new process of `program` (which calls [`worker_main`] when its first argument is [`WORKER_ARG`]), as soon as the first
+/// one has greeted with the same `version`.
+pub fn enable(program: PathBuf, version: &str) {
     *locked(&PROGRAM) = Some(program);
+    *locked(&VERSION) = version.to_string();
+    locked(&WHY_OFF).clear();
+    GREETED.store(false, SeqCst);
     ON.store(true, SeqCst);
     prepare();
 }
 
-/// Whether the heavy calls run in a helper process.
+/// Whether the heavy calls run in a helper process (or will, when the first one has greeted).
 pub fn enabled() -> bool {
     ON.load(SeqCst)
+}
+
+/// Where the heavy calls run now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// In this process; no helper was asked for.
+    Off,
+    /// In this process until the first helper greets.
+    Waiting,
+    /// In a helper process.
+    On,
+    /// In this process for the rest of this run, because the helper did not work: why.
+    Failed(String),
+}
+
+pub fn state() -> State {
+    let why = locked(&WHY_OFF).clone();
+    if !why.is_empty() {
+        State::Failed(why)
+    } else if !enabled() {
+        State::Off
+    } else if GREETED.load(SeqCst) {
+        State::On
+    } else {
+        State::Waiting
+    }
+}
+
+/// Waits until it is known whether the helper works (at most a little more than [`HELLO_LIMIT`]): for the tests and for the runs that are to use it from the first call on.
+pub fn wait_ready() -> State {
+    let end = Instant::now() + HELLO_LIMIT + Duration::from_secs(2);
+    while state() == State::Waiting && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    state()
+}
+
+/// The calls that a helper answered since the start.
+pub fn served() -> u32 {
+    SERVED.load(SeqCst)
+}
+
+/// There is no helper for the rest of this run.
+fn turn_off(why: String) {
+    if !ON.swap(false, SeqCst) || ENDING.load(SeqCst) {
+        return;
+    }
+    crate::journal::note("helper", || {
+        format!("there is no helper process in this run, everything is calculated in this process: {why}")
+    });
+    *locked(&WHY_OFF) = why;
+    let all: Vec<Arc<Proc>> = locked(&LIVE).clone();
+    locked(&IDLE).clear();
+    for p in all {
+        p.end();
+    }
+}
+
+/// Runs an operation. When the helper process ends in the middle of one of its calls, the calls after it end at once as cancelled ones do (another way of the same calculation would
+/// end the next helper too), and the flag is true: whatever the operation made of that, its answer is [`HELPER_LOST`].
+pub fn watched<T>(f: impl FnOnce() -> T) -> (T, bool) {
+    let before = WATCHED.with(|w| w.replace(Some(false)));
+    struct Back(Option<bool>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            WATCHED.with(|w| w.set(self.0));
+        }
+    }
+    let _back = Back(before);
+    let r = f();
+    (r, WATCHED.with(|w| w.get()) == Some(true))
+}
+
+/// For the threads that work for one operation (`par`): what the thread that started them passes on, and what they pass back.
+pub(crate) fn watched_here() -> Option<bool> {
+    WATCHED.with(|w| w.get())
+}
+pub(crate) fn set_watched(v: Option<bool>) {
+    WATCHED.with(|w| w.set(v));
 }
 
 /// The helper processes that live now (the guard of the memory counts them to the program).
 pub fn pids() -> Vec<u32> {
     locked(&LIVE).iter().map(|p| p.pid).collect()
+}
+
+/// Runs `f` with its heavy calls in this process, whatever the state of the helper is (the selftest compares the two ways).
+pub fn in_this_process<T>(f: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            HERE.with(|h| h.set(self.0));
+        }
+    }
+    let _back = Back(HERE.with(|h| h.replace(true)));
+    f()
 }
 
 /// How many helpers were ended by a cancel or by the limit of their time since the start (for the probe of the window tests).
@@ -220,19 +352,40 @@ pub fn with_limit<T>(limit: Duration, f: impl FnOnce() -> T) -> T {
 
 /// A helper is started ahead, so that the next operation does not wait for it.
 fn prepare() {
-    let _ = std::thread::Builder::new()
+    if PREPARING.swap(true, SeqCst) {
+        return;
+    }
+    let started = std::thread::Builder::new()
         .name("kernel-helper".into())
         .spawn(|| {
             if enabled() && locked(&IDLE).is_empty() {
-                if let Some(h) = start() {
-                    give_back(h);
+                match start(false) {
+                    Ok(h) => give_back(h),
+                    Err(Start::Failed(why)) => turn_off(why),
+                    Err(Start::Stopped) => {}
                 }
             }
+            PREPARING.store(false, SeqCst);
         });
+    if started.is_err() {
+        PREPARING.store(false, SeqCst);
+    }
 }
 
-fn start() -> Option<Helper> {
-    let program = locked(&PROGRAM).clone()?;
+/// Why no helper was started.
+enum Start {
+    /// The call was cancelled (or the program ends).
+    Stopped,
+    /// It does not work: why (for the log and the selftest).
+    Failed(String),
+}
+
+/// Starts a helper and waits for its greeting. `call`: for a call that waits for it (it can be cancelled).
+fn start(call: bool) -> std::result::Result<Helper, Start> {
+    let failed = |t: &str| Start::Failed(t.to_string());
+    let program = locked(&PROGRAM)
+        .clone()
+        .ok_or_else(|| failed("the program is not known"))?;
     let mut command = Command::new(program);
     // the name in the lists of processes (the program may be given as /proc/self/exe)
     #[cfg(unix)]
@@ -242,35 +395,108 @@ fn start() -> Option<Helper> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .ok()?;
-    let (to, mut out) = (child.stdin.take()?, child.stdout.take()?);
+        .map_err(|e| Start::Failed(format!("the process cannot be started ({e})")))?;
+    let pipes = (child.stdin.take(), child.stdout.take());
     let proc = Arc::new(Proc {
         pid: child.id(),
         child: Mutex::new(Some(child)),
     });
     locked(&LIVE).push(proc.clone());
-    if ENDING.load(SeqCst) {
-        proc.end();
-        return None;
-    }
     let (tx, from) = channel();
-    let reader = std::thread::Builder::new()
-        .name("kernel-answers".into())
-        .spawn(move || {
-            while let Some(frame) = read_frame(&mut out) {
-                if tx.send(frame).is_err() {
-                    break;
-                }
-            }
-        });
+    let (to, calls) = channel::<Vec<u8>>();
+    let broken = Arc::new(AtomicBool::new(false));
+    // from here on the process is ended when this function fails
     let h = Helper {
         proc,
         to,
+        broken: broken.clone(),
         from,
         known: Vec::new(),
         last_made: 0,
     };
-    reader.ok().map(|_| h)
+    if ENDING.load(SeqCst) {
+        return Err(Start::Stopped);
+    }
+    let (Some(mut to), Some(mut out)) = pipes else {
+        return Err(failed("the process has no pipes"));
+    };
+    let reader = std::thread::Builder::new()
+        .name("kernel-answers".into())
+        .spawn(move || {
+            let hello = read_hello(&mut out);
+            let good = hello.is_ok();
+            if tx.send(Said::Hello(hello)).is_err() || !good {
+                return;
+            }
+            while let Some(frame) = read_frame(&mut out) {
+                if tx.send(Said::Frame(frame)).is_err() {
+                    break;
+                }
+            }
+        });
+    let writer = std::thread::Builder::new()
+        .name("kernel-calls".into())
+        .spawn(move || {
+            for v in calls {
+                if write_frame(&mut to, &v).is_err() {
+                    broken.store(true, SeqCst);
+                    break;
+                }
+            }
+        });
+    if reader.is_err() || writer.is_err() {
+        return Err(failed("a thread cannot be started"));
+    }
+    let end = Instant::now() + HELLO_LIMIT;
+    loop {
+        if ENDING.load(SeqCst) || (call && stopped()) {
+            return Err(Start::Stopped);
+        }
+        match h.from.recv_timeout(Duration::from_millis(10)) {
+            Ok(Said::Hello(Ok(v))) => {
+                let own = locked(&VERSION).clone();
+                if v != own {
+                    return Err(Start::Failed(format!(
+                        "the process is of another version ({v:?}, this program is {own:?})"
+                    )));
+                }
+                GREETED.store(true, SeqCst);
+                return Ok(h);
+            }
+            Ok(Said::Hello(Err(why))) => return Err(Start::Failed(why)),
+            Ok(Said::Frame(_)) => {}
+            Err(RecvTimeoutError::Timeout) if Instant::now() < end => {}
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(Start::Failed(format!(
+                    "the process did not greet within {} s",
+                    HELLO_LIMIT.as_secs()
+                )))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(failed("the process ended before its greeting"))
+            }
+        }
+    }
+}
+
+/// The greeting: a mark, the length of the version, the version. Nothing of what a wrong program may send is taken for a length before the mark is right.
+fn read_hello(from: &mut impl Read) -> std::result::Result<String, String> {
+    let mut head = [0u8; 12];
+    from.read_exact(&mut head)
+        .map_err(|_| "the process ended before its greeting".to_string())?;
+    let n = u32::from_ne_bytes([head[8], head[9], head[10], head[11]]) as usize;
+    if &head[..8] != MAGIC || n > MOST_VERSION {
+        return Err("the greeting of the process cannot be read".into());
+    }
+    let mut v = vec![0u8; n];
+    from.read_exact(&mut v)
+        .map_err(|_| "the process ended before its greeting".to_string())?;
+    String::from_utf8(v).map_err(|_| "the greeting of the process cannot be read".into())
+}
+
+fn hello(version: &str) -> Vec<u8> {
+    let v = &version.as_bytes()[..version.len().min(MOST_VERSION)];
+    [&MAGIC[..], &(v.len() as u32).to_ne_bytes(), v].concat()
 }
 
 fn give_back(h: Helper) {
@@ -284,7 +510,10 @@ fn give_back(h: Helper) {
 }
 
 fn stopped() -> bool {
-    native::cancel_requested() || native::job_abandoned() || ENDING.load(SeqCst)
+    native::cancel_requested()
+        || native::job_abandoned()
+        || ENDING.load(SeqCst)
+        || watched_here() == Some(true)
 }
 
 fn out_of_time() -> bool {
@@ -331,13 +560,73 @@ struct Answer {
     f: Vec<f64>,
 }
 
-/// One call in a helper. `None`: it has to run in this process (no helper is set up, or it could not be started).
-fn call(op: Op, shapes: &[&Shape], u: &[u32], f: &[f64]) -> Option<Res<Answer>> {
-    let hang = if op.makes() { HANG.swap(0, SeqCst) } else { 0 };
-    if hang == 2 {
-        let _ = native::provoke_fault(9);
+/// An idle helper that lives, the one that knows the most of the shapes.
+fn idle_helper(shapes: &[&Shape]) -> Option<Helper> {
+    loop {
+        let h = {
+            let mut idle = locked(&IDLE);
+            let best = (0..idle.len()).max_by_key(|i| {
+                shapes
+                    .iter()
+                    .filter(|s| idle[*i].has(native::shape_uid(s)))
+                    .count()
+            });
+            best.map(|i| idle.swap_remove(i))?
+        };
+        if h.alive() {
+            return Some(h);
+        }
+        // it ended while it had nothing to do (the system took its memory, somebody ended it): nothing is lost
+        crate::journal::note("helper", || {
+            "a waiting helper process is gone; it is replaced".to_string()
+        });
+    }
+}
+
+/// A helper for a call. `Ok(None)`: the call has to run in this process (none greeted yet, or it does not work).
+fn helper_for(shapes: &[&Shape]) -> Res<Option<Helper>> {
+    if let Some(h) = idle_helper(shapes) {
+        return Ok(Some(h));
+    }
+    if !GREETED.load(SeqCst) {
+        prepare();
+        return Ok(None);
+    }
+    // the program has a helper that works, only it is not here now (it was cancelled a moment ago): the one that is being started is waited for
+    while PREPARING.load(SeqCst) {
+        if stopped() {
+            return Err(KernelError::Cancelled);
+        }
+        if out_of_time() {
+            return Err(too_long());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        if let Some(h) = idle_helper(shapes) {
+            return Ok(Some(h));
+        }
     }
     if !enabled() {
+        return Ok(None);
+    }
+    match start(true) {
+        Ok(h) => Ok(Some(h)),
+        Err(Start::Stopped) => Err(KernelError::Cancelled),
+        Err(Start::Failed(why)) => {
+            turn_off(why);
+            Ok(None)
+        }
+    }
+}
+
+/// One call in a helper. `None`: it has to run in this process (no helper is set up, none has greeted yet, or it does not work).
+fn call(op: Op, shapes: &[&Shape], u: &[u32], f: &[f64]) -> Option<Res<Answer>> {
+    if op.makes() && HANG.compare_exchange(2, 0, SeqCst, SeqCst).is_ok() {
+        let _ = native::provoke_fault(9);
+    }
+    if ENDING.load(SeqCst) || watched_here() == Some(true) {
+        return Some(Err(KernelError::Cancelled));
+    }
+    if !enabled() || HERE.with(|h| h.get()) {
         return None;
     }
     if !op.makes() {
@@ -359,22 +648,18 @@ fn call(op: Op, shapes: &[&Shape], u: &[u32], f: &[f64]) -> Option<Res<Answer>> 
         Ok(b) => b,
         Err(e) => return Some(Err(e)),
     };
-    // the helper that knows the most of the shapes
-    let found = {
-        let mut idle = locked(&IDLE);
-        let best = (0..idle.len()).max_by_key(|i| {
-            shapes
-                .iter()
-                .filter(|s| idle[*i].has(native::shape_uid(s)))
-                .count()
-        });
-        best.map(|i| idle.swap_remove(i))
+    let mut h = match helper_for(shapes) {
+        Ok(Some(h)) => h,
+        Ok(None) => return None,
+        Err(e) => return Some(Err(e)),
     };
-    let mut h = found.or_else(start)?;
-    let r = h.ask(op, shapes, u, f, hang == 1);
+    // (a hang that a test asked for waits for a call that a helper takes)
+    let hang = op.makes() && HANG.compare_exchange(1, 0, SeqCst, SeqCst).is_ok();
+    let r = h.ask(op, shapes, u, f, hang);
     drop(busy);
     match r {
         Ok((answer, healthy)) => {
+            SERVED.fetch_add(1, SeqCst);
             if healthy {
                 give_back(h);
             } else {
@@ -400,6 +685,31 @@ fn call(op: Op, shapes: &[&Shape], u: &[u32], f: &[f64]) -> Option<Res<Answer>> 
 impl Helper {
     fn has(&self, uid: u64) -> bool {
         self.known.contains(&uid) || self.last_made == uid
+    }
+
+    /// Whether the process is still there (a frame that came late, how far the last call was, is thrown away).
+    fn alive(&self) -> bool {
+        loop {
+            match self.from.try_recv() {
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => return !self.broken.load(SeqCst),
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+    }
+
+    /// The process ended in the middle of a call, or what it said cannot be read.
+    fn lost(&self, how: &str) -> KernelError {
+        crate::journal::note("helper", || {
+            format!(
+                "the helper process was lost during a call: {how}; the operation ends and is not made again"
+            )
+        });
+        if watched_here().is_some() {
+            set_watched(Some(true));
+            return KernelError::Cancelled;
+        }
+        KernelError::Native(HELPER_LOST.into())
     }
 
     /// `Err`: the helper cannot be used any more (it was cancelled, ran out of its time or ended by itself). The flag of `Ok`: it can be used again.
@@ -447,7 +757,7 @@ impl Helper {
         }
         m.u32s(u);
         m.f64s(f);
-        let sent = write_frame(&mut self.to, &m.0);
+        let sent = self.to.send(m.0).is_ok();
         loop {
             if stopped() {
                 ENDED_BY_CANCEL.fetch_add(1, SeqCst);
@@ -457,25 +767,16 @@ impl Helper {
                 ENDED_BY_CANCEL.fetch_add(1, SeqCst);
                 return Err(too_long());
             }
-            let got = if sent.is_err() {
-                Err(RecvTimeoutError::Disconnected)
-            } else {
-                self.from.recv_timeout(Duration::from_millis(10))
-            };
-            let frame = match got {
-                Ok(f) => f,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => {
-                    crate::journal::note("helper", || {
-                        "the helper process ended by itself during a call".to_string()
-                    });
-                    return Err(KernelError::Native(
-                        "the calculation ended unexpectedly (its process is gone)".into(),
-                    ));
-                }
+            if !sent || self.broken.load(SeqCst) {
+                return Err(self.lost("it takes no calls"));
+            }
+            let frame = match self.from.recv_timeout(Duration::from_millis(10)) {
+                Ok(Said::Frame(f)) => f,
+                Ok(Said::Hello(_)) | Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return Err(self.lost("it ended")),
             };
             let mut r = Reader(&frame);
-            let bad = || KernelError::Native("the answer of the helper process cannot be read".into());
+            let bad = || self.lost("its answer cannot be read");
             match r.u32().ok_or_else(bad)? {
                 0 => {
                     let p = r.f64().ok_or_else(bad)?;
@@ -502,7 +803,7 @@ impl Helper {
                     let shape = if brep.is_empty() {
                         SharedPtr::null()
                     } else {
-                        let s = native::read_brep(brep)?;
+                        let s = native::read_brep(brep).map_err(|_| bad())?;
                         if let Some(s) = s.as_ref() {
                             self.last_made = native::shape_uid(s);
                         }
@@ -581,10 +882,15 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// No body is this large (a length above it is no length).
+const MOST_FRAME: usize = 16 << 30;
+
 fn read_frame(from: &mut impl Read) -> Option<Vec<u8>> {
     let mut n = [0u8; 8];
     from.read_exact(&mut n).ok()?;
-    let n = usize::try_from(u64::from_ne_bytes(n)).ok()?;
+    let n = usize::try_from(u64::from_ne_bytes(n))
+        .ok()
+        .filter(|n| *n <= MOST_FRAME)?;
     let mut v = Vec::new();
     from.take(n as u64).read_to_end(&mut v).ok()?;
     (v.len() == n).then_some(v)
@@ -602,6 +908,25 @@ extern "C" {
     fn _exit(code: i32) -> !;
     #[cfg_attr(windows, link_name = "_dup2")]
     fn dup2(from: i32, to: i32) -> i32;
+    #[cfg(windows)]
+    #[link_name = "_open"]
+    fn open_file(name: *const std::os::raw::c_char, flags: i32) -> i32;
+}
+
+/// Where the standard output of the library goes in the helper: to the standard error. A window of Windows that was started by a double click has no standard error, neither has
+/// its helper, and the C library may end a process that duplicates a descriptor that is not open: the nothing device is opened then.
+fn not_an_answer() -> i32 {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle as _;
+        let h = std::io::stderr().as_raw_handle();
+        if h.is_null() || h as isize == -1 {
+            const O_WRONLY: i32 = 1;
+            // SAFETY: a name that ends with zero; the answer is a descriptor or -1
+            return unsafe { open_file(c"NUL".as_ptr(), O_WRONLY) };
+        }
+    }
+    2
 }
 
 /// The channel of the answers: a copy of the standard output, and the standard output itself goes to the standard error from now on (what the library prints there would
@@ -616,9 +941,12 @@ fn answers() -> Option<std::fs::File> {
     #[cfg(windows)]
     let copy = std::io::stdout().as_handle().try_clone_to_owned();
     let copy = copy.ok()?;
-    // SAFETY: 1 and 2 are the standard output and the standard error; nothing was written yet
-    unsafe {
-        dup2(2, 1);
+    let other = not_an_answer();
+    if other >= 0 {
+        // SAFETY: both are open descriptors of this process; nothing was written yet
+        unsafe {
+            dup2(other, 1);
+        }
     }
     Some(copy.into())
 }
@@ -629,8 +957,8 @@ fn end_now(code: i32) -> ! {
 }
 
 /// The helper process: it answers the calls that come on the standard input until that is closed (the program ended, in whatever way) and then ends at once, also in the middle of a
-/// calculation. Never returns while the program lives.
-pub fn worker_main() -> i32 {
+/// calculation. Never returns while the program lives. `version` is what [`enable`] was given: it is said in the greeting.
+pub fn worker_main(version: &str) -> i32 {
     let (tx, rx) = channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut from = std::io::stdin().lock();
@@ -645,6 +973,12 @@ pub fn worker_main() -> i32 {
     // the answers go to the standard output, one writer at a time (the progress is told by a thread of its own)
     static OUT: Mutex<Option<std::fs::File>> = Mutex::new(None);
     *locked(&OUT) = answers();
+    if !locked(&OUT)
+        .as_mut()
+        .is_some_and(|o| o.write_all(&hello(version)).and_then(|()| o.flush()).is_ok())
+    {
+        end_now(1);
+    }
     fn say(v: &[u8]) {
         let mut out = locked(&OUT);
         if !out.as_mut().is_some_and(|o| write_frame(o, v).is_ok()) {
@@ -855,7 +1189,7 @@ fn number(r: Res<Answer>) -> Res<f64> {
     r.and_then(|a| {
         a.f.first()
             .copied()
-            .ok_or_else(|| KernelError::Native("the answer of the helper process cannot be read".into()))
+            .ok_or_else(|| KernelError::Native(HELPER_LOST.into()))
     })
 }
 

@@ -594,7 +594,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(tr("Wall thickness"));
                 let r = ui.add(
-                    egui::DragValue::new(&mut ui_state.thickness)
+                    crate::numfield::drag(&mut ui_state.thickness)
                         .speed(0.1)
                         .range(0.05..=500.0)
                         .suffix(" mm"),
@@ -619,13 +619,13 @@ impl App {
             ui.horizontal(|ui| {
                 ui.checkbox(&mut ui_state.round_inner, tr("Round the inner edges"));
                 if ui_state.round_inner {
-                    ui.add(egui::DragValue::new(&mut ui_state.inner_radius).speed(0.1).range(0.1..=200.0).suffix(" mm"));
+                    ui.add(crate::numfield::drag(&mut ui_state.inner_radius).speed(0.1).range(0.1..=200.0).suffix(" mm"));
                 }
             });
             ui.horizontal(|ui| {
                 ui.checkbox(&mut ui_state.round_outer, tr("Round the outer edges"));
                 if ui_state.round_outer {
-                    ui.add(egui::DragValue::new(&mut ui_state.outer_radius).speed(0.1).range(0.1..=200.0).suffix(" mm"));
+                    ui.add(crate::numfield::drag(&mut ui_state.outer_radius).speed(0.1).range(0.1..=200.0).suffix(" mm"));
                 }
             });
             if ui_state.round_inner || ui_state.round_outer {
@@ -679,7 +679,7 @@ impl App {
                 );
                 ui.horizontal(|ui| {
                     ui.label(tr("Thicker (negative: thinner) by"));
-                    ui.add(egui::DragValue::new(&mut ui_state.extra).speed(0.1).suffix(" mm"));
+                    ui.add(crate::numfield::drag(&mut ui_state.extra).speed(0.1).suffix(" mm"));
                 });
                 if ui
                     .add_enabled(!ui_state.walls.is_empty() && ui_state.extra.abs() > 1e-9, egui::Button::new(tr("Apply to the chosen walls")))

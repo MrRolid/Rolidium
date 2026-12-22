@@ -131,7 +131,8 @@ pub type StepSolids = (Vec<(Solid, String)>, Vec<String>);
 #[allow(clippy::large_enum_variant)]
 pub enum Done {
     /// Saved: the path, the state that was written and whether it was an autosave.
-    Saved(Result<(PathBuf, Arc<State>, bool), String>),
+    /// Not saved: why, and whether it was an autosave.
+    Saved(Result<(PathBuf, Arc<State>, bool), (String, bool)>),
     Opened(Result<(PathBuf, Box<Loaded>), String>),
     StepRead(Result<StepSolids, String>),
     StlRead(Vec<Result<StlLoaded, String>>),
@@ -413,7 +414,11 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
             let _ = rolidium_kernel::timing::take();
             let mut run_ms = 0.0;
             let command = job.command.clone();
-            let ran = job.run();
+            let (ran, lost) = rolidium_kernel::remote::watched(|| job.run());
+            // the helper process of the kernel ended in the middle of the operation (R3-7): whatever the operation made of that, the document stays as it was
+            if lost && !rolidium_kernel::cancel_requested() {
+                return Done::Command(Err(rolidium_kernel::remote::HELPER_LOST.into()));
+            }
             // a cancel that came during the operation is a cancel, whatever the operation made of it (a search that was cut short, a step that went another way)
             if rolidium_kernel::cancel_requested() {
                 return Done::Command(Err("Cancelled".into()));
@@ -499,19 +504,22 @@ fn handle(work: Work, cache: &mut MeshCache) -> Done {
             gpu,
             meshes,
             autosave,
-        } => Done::Saved((|| {
-            let preview = gpu.and_then(|g| preview_png(&g, &meshes));
-            let bytes =
-                rolidium_doc::file::save_to_bytes(&doc, preview.as_deref(), env!("CARGO_PKG_VERSION"))
-                    .map_err(|e| e.to_string())?;
-            if autosave {
-                if let Some(dir) = path.parent() {
-                    let _ = std::fs::create_dir_all(dir);
+        } => Done::Saved(
+            (|| -> Result<_, String> {
+                let preview = gpu.and_then(|g| preview_png(&g, &meshes));
+                let bytes =
+                    rolidium_doc::file::save_to_bytes(&doc, preview.as_deref(), env!("CARGO_PKG_VERSION"))
+                        .map_err(|e| e.to_string())?;
+                if autosave {
+                    if let Some(dir) = path.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
                 }
-            }
-            rolidium_doc::file::save_atomic(&path, &bytes).map_err(|e| e.to_string())?;
-            Ok((path, doc.state().clone(), autosave))
-        })()),
+                rolidium_doc::file::save_atomic(&path, &bytes).map_err(|e| e.to_string())?;
+                Ok((path, doc.state().clone(), autosave))
+            })()
+            .map_err(|e| (e, autosave)),
+        ),
         Work::OpenFile { path } => Done::Opened(
             rolidium_doc::file::load_file(&path)
                 .map(|l| (path, Box::new(l)))

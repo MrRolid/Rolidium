@@ -27,6 +27,7 @@ pub fn available_memory_mb() -> Option<f64> {
         let line = t.lines().find(|l| l.starts_with("MemAvailable:"))?;
         let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
         let system = kb / 1024.0;
+        // the system and the group: whichever leaves less
         Some(match group_left_mb() {
             Some(g) => system.min(g),
             None => system,
@@ -149,7 +150,8 @@ fn group_limit_mb() -> Option<f64> {
 }
 
 /// What the limit of the memory of the group of processes (cgroup v2) leaves to its processes, in MB: the limits of the group and of the groups above it, less what the group
-/// holds. None without a limit.
+/// holds and cannot give back (the pages of files that the system drops when somebody needs the memory are counted by the group and are no use of memory, R3-7). None without a
+/// limit.
 #[cfg(target_os = "linux")]
 fn group_left_mb() -> Option<f64> {
     let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
@@ -169,7 +171,18 @@ fn group_left_mb() -> Option<f64> {
                 .ok()
         };
         if let (Some(max), Some(used)) = (read("memory.max"), read("memory.current")) {
-            let l = ((max - used) / (1024.0 * 1024.0)).max(0.0);
+            let files: f64 = std::fs::read_to_string(dir.join("memory.stat"))
+                .map(|t| {
+                    t.lines()
+                        .filter_map(|l| {
+                            l.strip_prefix("inactive_file ")
+                                .or(l.strip_prefix("active_file "))
+                        })
+                        .filter_map(|v| v.trim().parse::<f64>().ok())
+                        .sum()
+                })
+                .unwrap_or(0.0);
+            let l = ((max - (used - files).max(0.0)) / (1024.0 * 1024.0)).max(0.0);
             left = Some(left.map_or(l, |x: f64| x.min(l)));
         }
         if dir == std::path::Path::new("/sys/fs/cgroup") || !dir.pop() {
@@ -253,6 +266,69 @@ pub fn release_memory() {
     unsafe {
         libc::malloc_trim(0);
     }
+}
+
+// ---- the analyses that run now (R3-7): the guard of the memory of the window ends them when the computer runs out of memory ----
+
+type Stopped = std::sync::Arc<std::sync::atomic::AtomicU64>;
+static RUNNING: std::sync::Mutex<Vec<Stopped>> = std::sync::Mutex::new(Vec::new());
+
+fn running() -> std::sync::MutexGuard<'static, Vec<Stopped>> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An analysis that runs, from its start to its end; it asks [`Running::stopped_with`] whether it has to end.
+pub struct Running(Stopped);
+
+impl Running {
+    pub fn new() -> Running {
+        let r: Stopped = Default::default();
+        running().push(r.clone());
+        Running(r)
+    }
+
+    /// The memory that was free (MB) when the guard of the memory ended this analysis; None: it may go on.
+    pub fn stopped_with(&self) -> Option<u32> {
+        match self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            0 => None,
+            v => Some((v - 1) as u32),
+        }
+    }
+}
+
+impl Default for Running {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        running().retain(|r| !std::sync::Arc::ptr_eq(r, &self.0));
+        // the pages of the matrix go back to the system also after a cancel, not only between the meshes
+        release_memory();
+    }
+}
+
+/// How many analyses run in this process.
+pub fn analyses_running() -> usize {
+    running().len()
+}
+
+/// Ends every analysis that runs, because only `free_mb` of memory is left; false when none had to be told.
+pub fn stop_analyses(free_mb: u64) -> bool {
+    let mut told = false;
+    for r in running().iter() {
+        told |= r
+            .compare_exchange(
+                0,
+                free_mb + 1,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_ok();
+    }
+    told
 }
 
 /// What a calculation is expected to cost, the whole of it: the first mesh and the finer ones of the check of the settling.

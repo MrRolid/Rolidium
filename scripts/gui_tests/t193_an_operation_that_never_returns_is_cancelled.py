@@ -13,6 +13,7 @@ from guitest import *
 time.sleep(1.0)
 focus_app_window()
 p = wait_for(lambda q: len(q["bodies"]) == 3 and not q["busy"], "the three bodies", 60)
+check(helper_ready() == "On", "the helper process greeted")
 pid = app_pid()
 LOG = os.environ["XDG_STATE_HOME"] + "/rolidium/rolidium.log"
 times = []

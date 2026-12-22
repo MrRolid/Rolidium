@@ -7,13 +7,14 @@
 //! through the middle of the longest side of their box, the nodes of one half that touch the other half are the separator, the halves are ordered the same way, and the separator comes last. The unknowns of one
 //! node stay together. The default ordering of the library (approximate minimum degree) is the other candidate; `ROLIDIUM_FEA_ORDER=amd` takes it.
 //!
-//! **The thread.** The factorisation cannot be interrupted from inside, so it runs on a thread of its own and the caller waits for it in small steps, asking whether to stop; a calculation that is stopped is let
-//! go (the thread finishes and frees its memory by itself), and the window does not wait for it.
+//! **The thread.** The factorisation runs on a thread of its own and the caller waits for it in small steps, asking whether to stop; a calculation that is stopped is told so and let go: the thread ends at its
+//! next look at the flag (between the stages and at every supernode) and gives its memory back (R3-7), and the window does not wait for it.
 
 use crate::mesh::TetMesh;
 use faer::sparse::linalg::cholesky::{factorize_symbolic_cholesky, SymmetricOrdering};
 use faer::sparse::SparseColMat;
 use faer::Side;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The nodes of the mesh in the order of a nested dissection by coordinates (a node of the list is a node of the mesh).
 pub fn nested_dissection(mesh: &TetMesh) -> Vec<u32> {
@@ -418,11 +419,19 @@ pub fn solve_spd(
     stop: &dyn Fn() -> bool,
 ) -> Result<(Vec<f64>, SolveTimes), SolveError> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let left = std::sync::Arc::new(AtomicBool::new(false));
+    let left_there = left.clone();
     std::thread::Builder::new()
         .name("rolidium-factorisation".into())
         .stack_size(64 << 20)
         .spawn(move || {
-            let _ = tx.send(factor_and_solve(triplets, n, rhs, order, limit_mb));
+            let r = factor_and_solve(triplets, n, rhs, order, limit_mb, &left_there);
+            let let_go = left_there.load(Ordering::Relaxed);
+            let _ = tx.send(r);
+            if let_go {
+                // nobody waits any more: what the factorisation held goes back to the system
+                crate::machine::release_memory();
+            }
         })
         .map_err(|e| SolveError::Failed(e.to_string()))?;
     loop {
@@ -430,6 +439,8 @@ pub fn solve_spd(
             Ok(r) => return r,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if stop() {
+                    // the thread ends at its next look (R3-7: it was let go without a word before, computed to the end at full load and its memory went on growing)
+                    left.store(true, Ordering::Relaxed);
                     return Err(SolveError::Stopped);
                 }
             }
@@ -448,7 +459,12 @@ fn factor_and_solve(
     rhs: Vec<f64>,
     order: OrderJob,
     limit_mb: Option<f64>,
+    cancel: &AtomicBool,
 ) -> Result<(Vec<f64>, SolveTimes), SolveError> {
+    let go_on = || match cancel.load(Ordering::Relaxed) {
+        true => Err(SolveError::Stopped),
+        false => Ok(()),
+    };
     // the matrix is made from its entries here, on the thread that can be left (it takes seconds for a big mesh)
     let t_build = std::time::Instant::now();
     let build_threads = threads_for_assembly(n / 3);
@@ -468,9 +484,11 @@ fn factor_and_solve(
     let build_s = t_build.elapsed().as_secs_f64();
     let mat = &mat;
     let par = faer::get_global_parallelism();
+    go_on()?;
     let t_order = std::time::Instant::now();
     let order = order();
     let order_s = t_order.elapsed().as_secs_f64();
+    go_on()?;
     let t0 = std::time::Instant::now();
     let mut inverse: Vec<usize>;
     let ordering = match &order {
@@ -490,6 +508,7 @@ fn factor_and_solve(
     let symbolic = factorize_symbolic_cholesky(mat.symbolic(), Side::Lower, ordering, Default::default())
         .map_err(|e| SolveError::Failed(format!("{e:?}")))?;
     let symbolic_s = t0.elapsed().as_secs_f64();
+    go_on()?;
     // the size of the factor is known now, before it is made: with what the process holds it must stay within the limit (the estimate from the nodes was checked before; this is exact)
     if let Some(limit) = limit_mb {
         let held = crate::machine::resident_memory_mb().unwrap_or(0.0);
@@ -526,8 +545,7 @@ fn factor_and_solve(
             }
             let pm = csc_from_triplets(&permuted, n, build_threads);
             drop(permuted);
-            let cancel = std::sync::atomic::AtomicBool::new(false);
-            match crate::parfactor::factorize_llt(sn, pm.as_ref(), &mut values, threads_wanted, &cancel) {
+            match crate::parfactor::factorize_llt(sn, pm.as_ref(), &mut values, threads_wanted, cancel) {
                 Ok(info) => {
                     if std::env::var_os("ROLIDIUM_FEA_DEBUG").is_some() {
                         eprintln!("parfactor: {info:?}");
@@ -535,7 +553,8 @@ fn factor_and_solve(
                     par_info = Some(info);
                     done = true;
                 }
-                Err(_) => return Err(SolveError::Failed(NOT_POSITIVE.into())),
+                Err(None) => return Err(SolveError::Stopped),
+                Err(Some(_)) => return Err(SolveError::Failed(NOT_POSITIVE.into())),
             }
         }
     }
@@ -588,4 +607,81 @@ fn factor_and_solve(
             threads,
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The matrix of a grid of `m` x `m` x `m` points (every point 6 and its neighbours -1), the lower triangle.
+    #[cfg(target_os = "linux")]
+    fn grid(m: usize) -> (Vec<faer::sparse::Triplet<usize, usize, f64>>, usize) {
+        let mut t = Vec::new();
+        for i in 0..m * m * m {
+            t.push(faer::sparse::Triplet {
+                row: i,
+                col: i,
+                val: 6.1,
+            });
+            for (step, there) in [(1, i % m), (m, i / m % m), (m * m, i / m / m)] {
+                if there + 1 < m {
+                    t.push(faer::sparse::Triplet {
+                        row: i + step,
+                        col: i,
+                        val: -1.0,
+                    });
+                }
+            }
+        }
+        (t, m * m * m)
+    }
+
+    /// A solution that is stopped stops (R3-7): its thread ends soon and its memory goes back. It used to compute to the end with nobody waiting for it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stopped_factorisation_ends_and_gives_its_memory_back() {
+        let works = || {
+            std::fs::read_dir("/proc/self/task")
+                .unwrap()
+                .flatten()
+                .filter(|t| {
+                    std::fs::read_to_string(t.path().join("comm"))
+                        .is_ok_and(|n| n.starts_with("rolidium-factor"))
+                })
+                .count()
+        };
+        let order = || -> OrderJob { Box::new(|| None) };
+        // (the threads of the pool of the library are made by the first solution, take its name and stay)
+        let (t, n) = grid(12);
+        solve_spd(vec![t], n, vec![1.0; n], order(), None, &|| false).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let pool = works();
+        let (t, n) = grid(56);
+        let before = crate::machine::resident_memory_mb().unwrap();
+        // it is stopped when the factor is being filled: the memory grew by 300 MB
+        let t0 = std::time::Instant::now();
+        let grown = std::cell::Cell::new(0.0);
+        let r = solve_spd(vec![t], n, vec![1.0; n], order(), None, &|| {
+            grown.set(crate::machine::resident_memory_mb().unwrap() - before);
+            grown.get() > 300.0
+        });
+        assert!(
+            matches!(r, Err(SolveError::Stopped)),
+            "it was stopped in the middle ({:?} s)",
+            t0.elapsed()
+        );
+        assert!(works() > pool, "it computes on threads of its own");
+        let t0 = std::time::Instant::now();
+        while works() > pool && t0.elapsed().as_secs() < 60 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let took = t0.elapsed().as_secs_f64();
+        let after = crate::machine::resident_memory_mb().unwrap() - before;
+        println!(
+            "grown by {:.0} MB, the thread ended after {took:.2} s, {after:.0} MB are left",
+            grown.get()
+        );
+        assert!(took < 5.0, "the thread went on for {took:.1} s");
+        assert!(after < 100.0, "{after:.0} MB stay");
+    }
 }

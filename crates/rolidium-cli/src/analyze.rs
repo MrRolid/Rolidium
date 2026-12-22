@@ -2015,6 +2015,8 @@ pub enum Ended {
     Elements,
     /// A finer mesh would not fit in the free memory (D181: what it would need and what is free, MB).
     Memory { need_mb: u32, free_mb: u32 },
+    /// The guard of the memory stopped a finer mesh: the computer was running out of memory (what was still free, MB; R3-7).
+    LowMemory { free_mb: u32 },
     /// The time of the check is used up.
     Time,
     /// A finer mesh could not be made.
@@ -2036,6 +2038,9 @@ impl Ended {
             Ended::Memory { .. } => {
                 "The rounds ended: a further refinement would not fit in the memory (needs about {} with 15 % added and 1 GB for the system, {} free); the result of the meshes made stays"
             }
+            Ended::LowMemory { .. } => {
+                "The rounds ended: the computer was running out of memory ({} free) and the calculation was stopped; the result of the meshes made stays"
+            }
             Ended::Time => "The rounds ended: the time for the check is used up",
             Ended::Failed => "The rounds ended: a finer mesh could not be made",
             Ended::Rounds => "The rounds ended: the most that the check makes (three finer meshes) were made",
@@ -2048,6 +2053,7 @@ impl Ended {
             Ended::Memory { need_mb, free_mb } => {
                 vec![memory_text(need_mb as f64), memory_text(free_mb as f64)]
             }
+            Ended::LowMemory { free_mb } => vec![memory_text(free_mb as f64)],
             _ => Vec::new(),
         }
     }
@@ -2162,6 +2168,9 @@ pub fn solve_settled_with(
     stop: &dyn Fn() -> bool,
 ) -> Result<Settled, String> {
     let started = std::time::Instant::now();
+    // the guard of the memory of the window may end the analysis (R3-7): a cancel for the parts below, with an end of its own here
+    let running = rolidium_fea::machine::Running::new();
+    let stop: &dyn Fn() -> bool = &|| stop() || running.stopped_with().is_some();
     if options.resume.is_none() {
         check_body(solid)?;
     }
@@ -2205,7 +2214,17 @@ pub fn solve_settled_with(
                 tries += 1;
                 size *= 0.6;
             }
-            Err(e) => return Err(e),
+            Err(e) => match running.stopped_with().filter(|_| e.contains("Cancelled")) {
+                Some(free) => {
+                    return Err(rolidium_fea::refusal::refuse(rolidium_fea::refusal::Refusal {
+                        pattern: rolidium_fea::refusal::LOW_MEMORY,
+                        values: vec![memory_text(f64::from(free))],
+                        ..Default::default()
+                    })
+                    .to_string())
+                }
+                None => return Err(e),
+            },
         }
     };
     let size = first.2;
@@ -2299,6 +2318,15 @@ pub fn solve_settled_with(
                     let k = levels.len();
                     levels[k - 2].1.slim();
                     rolidium_fea::machine::release_memory();
+                }
+                // the memory ran out (R3-7): the result of the meshes that are there stays
+                Err(e) if e.contains("Cancelled") && running.stopped_with().is_some() => {
+                    wasted_s += attempt.elapsed().as_secs_f64();
+                    ended = Ended::LowMemory {
+                        free_mb: running.stopped_with().unwrap_or_default(),
+                    };
+                    end_for_memory(&mut verdict, &mut settled_flag, &levels, ended);
+                    break;
                 }
                 Err(e) if e.contains("Cancelled") => return Err(e),
                 // the real finer mesh did not fit (it had more nodes than the estimate said): the rounds end as above, the result stays

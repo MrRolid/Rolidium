@@ -2511,3 +2511,12 @@ the calculation ended unexpectedly (its process is gone) => 計算が予期せ�
 the answer of the helper process cannot be read => 補助プロセスの応答を読み取れません
 This size does not fit these edges. The search for the largest one was stopped, because one try did not end within 30 seconds; try a smaller size => このサイズはこれらのエッジに収まりません。1回の試行が30秒以内に終わらなかったため、最大サイズの検索を停止しました。より小さいサイズを試してください
 the kernel is busy with a calculation => カーネルは計算中です
+
+# ---- R3-7: the helper process of the kernel, the guard of the memory ----
+The calculation ended unexpectedly: its process crashed or ran out of memory. The model is unchanged; the next operation gets a new process => 計算が予期せず終了しました：プロセスが異常終了したか、メモリが不足しました。モデルは変更されていません。次の操作には新しいプロセスが使われます
+The calculation was stopped because the computer was running out of memory ({} MB free). The model is unchanged. Close other programs or use a simpler shape => コンピューターのメモリが不足してきたため、計算を停止しました（空き {} MB）。モデルは変更されていません。ほかのプログラムを閉じるか、より単純な形状を使ってください
+The strength analysis was stopped: the computer was running out of memory ({} free). Use larger elements, or close other programs => 強度解析を停止しました：コンピューターのメモリが不足してきました（空き {}）。要素を大きくするか、ほかのプログラムを閉じてください
+The rounds ended: the computer was running out of memory ({} free) and the calculation was stopped; the result of the meshes made stays => ラウンド終了：コンピューターのメモリが不足してきた（空き {}）ため計算を停止しました。作成済みメッシュの結果は残ります
+Saving a copy of the unsaved work before the calculation… => 計算の前に、未保存の作業のコピーを保存しています…
+The calculation was not started: the copy of the unsaved work could not be written ({}). Save the document, or press “Calculate anyway” once more to calculate without the copy => 計算を開始しませんでした：未保存の作業のコピーを書き込めませんでした（{}）。文書を保存するか、「それでも計算する」をもう一度押してコピーなしで計算してください
+“{}” cannot be read as a number: {} stays => 「{}」を数値として読み取れません：{} のままです

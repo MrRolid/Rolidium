@@ -17,8 +17,8 @@ p = settle(1.0)
 
 
 def frames():
-    """50 frames as the hand of the user makes them (small moves of the pointer over an empty part of the view): the most calls of the kernel in one frame and the median
-    work of the window."""
+    """50 frames as the hand of the user makes them (small moves of the pointer over an empty part of the view): the most calls of the kernel in one frame and the
+    work of the window: the time of the processor for a frame (not the time on the clock, which other programs lengthen, R3-7), the one that a tenth of the frames stay under (a cost of every frame is in it, a burst of the machine is not)."""
     p = settle(2.0)
     x0, y0 = empty_point(p)
     vals = []
@@ -27,7 +27,8 @@ def frames():
         time.sleep(0.03)
         vals.append(probe()["extra"]["perf"])
     calls = max(v["kernel_calls_peak"] for v in vals)
-    w = sorted(v["window_ms"] for v in vals)[len(vals) // 2]
+    w = sorted(v["window_cpu_ms"] for v in vals)[len(vals) // 10]
+    check(w > 0, "the time of the processor is measured")
     return calls, w, vals[-1]["parts"]
 
 

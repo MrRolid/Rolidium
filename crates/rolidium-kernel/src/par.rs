@@ -119,11 +119,14 @@ fn run<T: Sync, R: Send>(items: &[T], groups: &[Vec<usize>], f: &(impl Fn(&T) ->
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
+    // the threads work for the operation of this one: the end of a helper process in one of them ends it (R3-7)
+    let watched = crate::remote::watched_here();
     let mut results: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
-    let parts: Vec<Vec<(usize, R)>> = std::thread::scope(|s| {
+    let parts: Vec<(Vec<(usize, R)>, Option<bool>)> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..n)
             .map(|_| {
                 s.spawn(|| {
+                    crate::remote::set_watched(watched);
                     let mut mine = Vec::new();
                     loop {
                         let g = next.fetch_add(1, Ordering::Relaxed);
@@ -132,7 +135,7 @@ fn run<T: Sync, R: Send>(items: &[T], groups: &[Vec<usize>], f: &(impl Fn(&T) ->
                             mine.push((i, f(&items[i])));
                         }
                     }
-                    mine
+                    (mine, crate::remote::watched_here())
                 })
             })
             .collect();
@@ -141,7 +144,10 @@ fn run<T: Sync, R: Send>(items: &[T], groups: &[Vec<usize>], f: &(impl Fn(&T) ->
             .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             .collect()
     });
-    for part in parts {
+    for (part, lost) in parts {
+        if lost == Some(true) {
+            crate::remote::set_watched(lost);
+        }
         for (i, r) in part {
             results[i] = Some(r);
         }

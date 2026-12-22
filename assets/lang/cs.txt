@@ -2511,3 +2511,12 @@ the calculation ended unexpectedly (its process is gone) => výpočet nečekaně
 the answer of the helper process cannot be read => odpověď pomocného procesu nelze přečíst
 This size does not fit these edges. The search for the largest one was stopped, because one try did not end within 30 seconds; try a smaller size => Tato velikost se k těmto hranám nevejde. Hledání největší bylo zastaveno, protože jeden pokus neskončil do 30 sekund; zkuste menší velikost
 the kernel is busy with a calculation => jádro je zaneprázdněné výpočtem
+
+# ---- R3-7: the helper process of the kernel, the guard of the memory ----
+The calculation ended unexpectedly: its process crashed or ran out of memory. The model is unchanged; the next operation gets a new process => Výpočet nečekaně skončil: jeho proces spadl nebo mu došla paměť. Model je beze změny; další operace dostane nový proces
+The calculation was stopped because the computer was running out of memory ({} MB free). The model is unchanged. Close other programs or use a simpler shape => Výpočet byl zastaven, protože počítači docházela paměť (volných {} MB). Model je beze změny. Zavřete jiné programy nebo použijte jednodušší tvar
+The strength analysis was stopped: the computer was running out of memory ({} free). Use larger elements, or close other programs => Pevnostní analýza byla zastavena: počítači docházela paměť (volných {}). Použijte větší prvky nebo zavřete jiné programy
+The rounds ended: the computer was running out of memory ({} free) and the calculation was stopped; the result of the meshes made stays => Kola skončila: počítači docházela paměť (volných {}) a výpočet byl zastaven; výsledek hotových sítí zůstává
+Saving a copy of the unsaved work before the calculation… => Před výpočtem se ukládá záloha neuložené práce…
+The calculation was not started: the copy of the unsaved work could not be written ({}). Save the document, or press “Calculate anyway” once more to calculate without the copy => Výpočet se nespustil: zálohu neuložené práce se nepodařilo zapsat ({}). Uložte dokument, nebo stiskněte „Spočítat přesto“ ještě jednou a počítejte bez zálohy
+“{}” cannot be read as a number: {} stays => „{}“ nelze přečíst jako číslo: zůstává {}

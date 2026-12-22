@@ -297,11 +297,11 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     ui.label(tr("Position"));
-                    let r = ui.add(egui::DragValue::new(&mut s.pos).speed(0.5).suffix(" mm"));
+                    let r = ui.add(crate::numfield::drag(&mut s.pos).speed(0.5).suffix(" mm"));
                     probe_w.borrow_mut().push(("section_pos", r.rect));
                 });
                 let (lo, hi) = (s.lo, s.hi.max(s.lo + 1e-6));
-                ui.add(egui::Slider::new(&mut s.pos, lo..=hi).show_value(false));
+                ui.add(crate::numfield::slider(&mut s.pos, lo..=hi).show_value(false));
                 ui.horizontal(|ui| {
                     let r = ui.checkbox(&mut s.flip, tr("The other side"));
                     probe_w.borrow_mut().push(("section_flip", r.rect));
@@ -411,8 +411,9 @@ impl App {
             self.layers_changed = true;
             ui.close();
         }
-        let r =
-            ui.add(egui::Slider::new(&mut self.xray_transparency, 0.0..=0.95).text(tr("X-ray transparency")));
+        let r = ui.add(
+            crate::numfield::slider(&mut self.xray_transparency, 0.0..=0.95).text(tr("X-ray transparency")),
+        );
         self.probe_widget("ctx_xray_transparency", r.rect);
         if r.changed() {
             self.layers_changed = true;

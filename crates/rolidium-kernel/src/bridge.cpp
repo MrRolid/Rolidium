@@ -508,18 +508,26 @@ struct StageTimer {
 };
 
 
+// Only for the tests (`provoke_fault`): the number of the look at the cancel flag that finds a cancel, counted from now (0: none).
+static std::atomic<int64_t> g_cancel_at_look{0};
+
 class CancelIndicator : public Message_ProgressIndicator {
 public:
     // `hit` is the memory of this indicator (a mesh run has its own), `g_hit` that of the locked call
     std::atomic<bool> hit{false};
     // an indicator of a calculation that was given up (D177) says "stop" for ever; it does not mark the cancel of the calls after it
     std::atomic<bool> stopped{false};
+    // an indicator of one run only: a cancel it saw once holds to its end, also when the next job cleared the flag meanwhile (the other faces of a mesh ran on for seconds, R3-7)
+    bool one_run = false;
     bool UserBreak() override {
+        if (one_run && hit.load()) return true;
         if (stopped.load()) {
             hit.store(true);
             return true;
         }
-        const bool b = g_cancel.load();
+        bool b = g_cancel.load();
+        // for the tests: a cancel that only this one look at the flag sees (it was cleared at once)
+        if (g_cancel_at_look.load() > 0 && g_cancel_at_look.fetch_sub(1) == 1) b = true;
         if (b) { hit.store(true); g_hit.store(true); }
         return b;
     }
@@ -1154,6 +1162,82 @@ static bool has_curve_wall(const TopoDS_Shape& s) {
     return false;
 }
 
+// Whether the triangles of a face lie far off it (R3-7). The mesher can hand back a face whose middle it did not divide, without any mark of an error: on a round wire wound on a
+// cone, asked for 0.003 mm, triangles went straight across the tube and the face had 75 % of its area; no edge was open, so nothing noticed. The largest triangles of the face are
+// looked at (those that go across are the largest): when the surface is more than five times the asked deviation from the middle of one, the area of the face decides, which the
+// triangles must have to 3 %. A coarse mesh of a small round face stays within its deviation and is left alone.
+static bool triangles_off(const TopoDS_Face& f, double linear) {
+    TopLoc_Location loc;
+    Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(f, loc);
+    if (tri.IsNull() || !tri->HasUVNodes() || tri->NbTriangles() < 8) return false;
+    BRepAdaptor_Surface sf(f, Standard_False);
+    if (sf.GetType() == GeomAbs_Plane) return false;
+    const gp_Trsf tr = loc.Transformation();
+    const double k = std::abs(tr.ScaleFactor());
+    double area = 0.0;
+    std::array<std::pair<double, int>, 12> largest;
+    largest.fill({0.0, 0});
+    for (int t = 1; t <= tri->NbTriangles(); ++t) {
+        int a, b, c;
+        tri->Triangle(t).Get(a, b, c);
+        const gp_Pnt pa = tri->Node(a);
+        const double s = 0.5 * gp_Vec(pa, tri->Node(b)).Crossed(gp_Vec(pa, tri->Node(c))).Magnitude();
+        area += s;
+        auto least = std::min_element(largest.begin(), largest.end());
+        if (s > least->first) *least = {s, t};
+    }
+    area *= k * k;
+    double off = 0.0;
+    for (const auto& l : largest) {
+        if (l.second == 0) continue;
+        int a, b, c;
+        tri->Triangle(l.second).Get(a, b, c);
+        const gp_XY uv = (tri->UVNode(a).XY() + tri->UVNode(b).XY() + tri->UVNode(c).XY()) / 3.0;
+        const gp_XYZ m = (tri->Node(a).XYZ() + tri->Node(b).XYZ() + tri->Node(c).XYZ()) / 3.0;
+        off = std::max(off, sf.Value(uv.X(), uv.Y()).Distance(gp_Pnt(m).Transformed(tr)));
+    }
+    if (off <= 5.0 * linear) return false;
+    GProp_GProps g;
+    BRepGProp::SurfaceProperties(f, g, 1e-3);
+    return area < 0.97 * std::abs(g.Mass());
+}
+
+// The mesher, and the faces it left far off (`triangles_off`) once more. What makes it leave them is the coarse angle that the middle of a face is allowed (`AngleInterior`): with the
+// angle of the edges the same faces come out right (a middle asked for up to 30 % finer with the coarse angle did not help). That angle for every face would make the long swept
+// faces of a thread several times as heavy, so only the faces that need it get it. The other faces and the divided edges stay as they are, so the mesh stays closed. One try: the
+// call always ends. Returns how many faces are still off.
+template <typename I>
+static int run_mesher(const TopoDS_Shape& s, IMeshTools_Parameters mp, const opencascade::handle<I>& ind) {
+    BRepMesh_IncrementalMesh(s, mp, ind->Start());
+    if (ind->UserBreak()) return 0;
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(s, TopAbs_FACE, faces);
+    std::vector<TopoDS_Face> bad;
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Face& f = TopoDS::Face(faces.FindKey(i));
+        if (triangles_off(f, mp.Deflection)) bad.push_back(f);
+    }
+    if (bad.empty() || ind->UserBreak()) return 0;
+    BRep_Builder bb;
+    TopLoc_Location loc;
+    std::vector<Handle(Poly_Triangulation)> before;
+    for (const TopoDS_Face& f : bad) {
+        before.push_back(BRep_Tool::Triangulation(f, loc));
+        bb.UpdateFace(f, Handle(Poly_Triangulation)());
+    }
+    mp.AngleInterior = mp.Angle;
+    BRepMesh_IncrementalMesh(s, mp, ind->Start());
+    if (ind->UserBreak()) return 0;
+    int left = 0;
+    for (size_t i = 0; i < bad.size(); ++i) {
+        if (BRep_Tool::Triangulation(bad[i], loc).IsNull()) bb.UpdateFace(bad[i], before[i]);
+        if (triangles_off(bad[i], mp.Deflection)) left += 1;
+    }
+    journal_append("kernel mesh: " + std::to_string(bad.size()) + " faces came back far off their surface at " + std::to_string(mp.Deflection) + " mm; made again, " +
+                   std::to_string(left) + " still off");
+    return left;
+}
+
 // A copy of the shape with triangles on it (`part` of its size is the largest distance of a triangle from the surface).
 static TopoDS_Shape with_triangles(const TopoDS_Shape& s, double part) {
     BRepBuilderAPI_Copy copy(s, Standard_True, Standard_False);
@@ -1173,7 +1257,7 @@ static TopoDS_Shape with_triangles(const TopoDS_Shape& s, double part) {
     // a measurement nobody waits for any more stops
     Handle(AbandonIndicator) ind = new AbandonIndicator();
     ind->flag = t_abandoned;
-    BRepMesh_IncrementalMesh mesh(c, mp, ind->Start());
+    run_mesher(c, mp, ind);
     check_abandoned();
     return c;
 }
@@ -3133,6 +3217,7 @@ MeshData mesh_shape_regions(const Shape& sh, double linear, double angular, doub
     return guarded_free("mesh", [&] {
         // an indicator of its own: the shared one keeps the state of one run and meshing runs for many bodies at once
         Handle(CancelIndicator) ind = new CancelIndicator();
+        ind->one_run = true;
         BRepTools::Clean(sh.s);
         const bool partial = fine.size() > 0;
         auto is_fine = [&](int fi) { return !partial || (fi - 1 < (int)fine.size() && fine[fi - 1] != 0); };
@@ -3148,8 +3233,9 @@ MeshData mesh_shape_regions(const Shape& sh, double linear, double angular, doub
         std::unique_lock<std::recursive_timed_mutex> pool;
         mp.InParallel = run_parallel() && !t_mesh_serial && pool_for_mesh(pool, 50, "view mesh");
         StageTimer st("mesh");
+        int left = 0;
         if (!partial) {
-            BRepMesh_IncrementalMesh im(sh.s, mp, ind->Start());
+            left = run_mesher(sh.s, mp, ind);
         } else {
             BRep_Builder bb;
             TopoDS_Compound comp;
@@ -3157,7 +3243,7 @@ MeshData mesh_shape_regions(const Shape& sh, double linear, double angular, doub
             for (int fi = 1; fi <= sh.faces.Extent(); ++fi) {
                 if (is_fine(fi)) bb.Add(comp, sh.faces.FindKey(fi));
             }
-            BRepMesh_IncrementalMesh im(comp, mp, ind->Start());
+            left = run_mesher(comp, mp, ind);
         }
         // a run that was stopped has left faces without triangles: it is not a mesh, whatever the flag says now
         if (ind->hit.load() || g_cancel.load()) fail("cancelled");
@@ -3906,6 +3992,11 @@ void provoke_fault(int32_t kind) {
     if (kind == 10) throw Standard_Failure("a test failure outside a guard");
     if (kind == 11) throw 42;
     if (kind == 12) throw std::bad_alloc();
+    // 1000 + n: the n-th look of a calculation at the cancel flag finds a cancel, the ones after it find none (0: no such look any more)
+    if (kind >= 1000) {
+        g_cancel_at_look.store(kind - 1000);
+        return;
+    }
     guarded("provoke_fault", [&] {
         volatile int* nothing = nullptr;
         volatile int zero = 0;

@@ -143,23 +143,248 @@ fn cpu(pid: &str) -> f64 {
     (f[11].parse::<f64>().unwrap() + f[12].parse::<f64>().unwrap()) / 100.0
 }
 
+/// The version that the helper has to say.
+const VERSION: &str = "test 1";
+/// What the program started as the helper does instead (R3-7), for the cases below; empty: it is the real one.
+const FAKE: &str = "ROLIDIUM_TEST_FAKE_HELPER";
+
+/// The programs that are no helper. Each is this binary, so that the test needs no other program.
+fn fake(kind: &str) -> i32 {
+    use std::io::{Read as _, Write as _};
+    let hello = |version: &str| {
+        let mut out = std::io::stdout();
+        out.write_all(b"RLDKERN1").unwrap();
+        out.write_all(&(version.len() as u32).to_ne_bytes()).unwrap();
+        out.write_all(version.as_bytes()).unwrap();
+        out.flush().unwrap();
+    };
+    // (it ends by itself when the test that started it was ended)
+    let sleep = || std::thread::sleep(Duration::from_secs(45));
+    match kind {
+        "ends at once" => {}
+        "is silent" => sleep(),
+        // a program that writes without an end: a length must not be read out of it
+        "talks nonsense" => {
+            let line = [0x7fu8; 4096];
+            while std::io::stdout().write_all(&line).is_ok() {}
+        }
+        "is of another version" => {
+            hello("test 0");
+            sleep();
+        }
+        "ends in the first call" => {
+            hello(VERSION);
+            let mut one = [0u8; 1];
+            let _ = std::io::stdin().read_exact(&mut one);
+        }
+        "answers nonsense" => {
+            hello(VERSION);
+            let mut one = [0u8; 1];
+            let _ = std::io::stdin().read_exact(&mut one);
+            let mut out = std::io::stdout();
+            out.write_all(&12u64.to_ne_bytes()).unwrap();
+            out.write_all(&[9u8; 12]).unwrap();
+            out.flush().unwrap();
+            sleep();
+        }
+        "reads nothing" => {
+            hello(VERSION);
+            sleep();
+        }
+        other => panic!("no such helper: {other}"),
+    }
+    0
+}
+
+/// One case with a program that is no helper; each runs in a process of its own (what is decided about the helper holds for a run of the program).
+fn case(kind: &str) {
+    let (plate, cube) = (
+        plate(14),
+        Solid::cuboid(DVec3::ZERO, p(30.0, 20.0, 10.0)).unwrap(),
+    );
+    let here = looks(&cube.fillet(&[EdgeId(0)], 3.0).unwrap());
+    let log = std::env::temp_dir().join(format!(
+        "helper-{}-{}.log",
+        kind.replace(' ', "-"),
+        std::process::id()
+    ));
+    rolidium_kernel::journal::set_file(&log);
+    std::env::set_var(FAKE, kind);
+    let t = Instant::now();
+    remote::enable(std::env::current_exe().unwrap(), VERSION);
+    let before_greeting = matches!(
+        kind,
+        "ends at once" | "is silent" | "talks nonsense" | "is of another version"
+    );
+    if before_greeting {
+        // the operation is the same as in this process, at once (it does not wait for a greeting), and after the helper was given up
+        same(kind, &here, &looks(&cube.fillet(&[EdgeId(0)], 3.0).unwrap()));
+        let first = t.elapsed();
+        assert!(
+            first < Duration::from_secs(3),
+            "{kind}: the first operation took {first:.2?}"
+        );
+        let state = remote::wait_ready();
+        let known = t.elapsed();
+        let remote::State::Failed(why) = &state else {
+            panic!("{kind}: {state:?}");
+        };
+        assert!(
+            known < remote::HELLO_LIMIT + Duration::from_secs(2),
+            "{kind}: known after {known:.2?}"
+        );
+        same(kind, &here, &looks(&cube.fillet(&[EdgeId(0)], 3.0).unwrap()));
+        assert_eq!(remote::served(), 0);
+        assert!(remote::pids().is_empty(), "{kind}: a process is left");
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            text.contains("there is no helper process in this run") && text.contains(why.as_str()),
+            "{text}"
+        );
+        println!("ok: the helper {kind}: first operation {first:.2?}, given up after {known:.2?} ({why})");
+    } else {
+        assert_eq!(remote::wait_ready(), remote::State::On);
+        let t = Instant::now();
+        if kind == "reads nothing" {
+            // a body larger than what a pipe holds: the call waits in the writing, and a cancel ends it all the same
+            assert!(
+                plate.write_brep().unwrap().len() > 100_000,
+                "the body fits into the pipe"
+            );
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(700));
+                request_cancel();
+            });
+            let r = plate.shell(&[plate.faces().next().unwrap()], 1.0, true, false);
+            assert!(matches!(r, Err(KernelError::Cancelled)), "{:?}", r.err());
+            let took = t.elapsed();
+            assert!(took < Duration::from_millis(1700), "cancelled after {took:.2?}");
+            reset_cancel();
+            // and so does the end of the program
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(700));
+                remote::shutdown();
+            });
+            let t = Instant::now();
+            assert!(plate
+                .shell(&[plate.faces().next().unwrap()], 1.0, true, false)
+                .is_err());
+            assert!(
+                t.elapsed() < Duration::from_millis(1700),
+                "ended after {:.2?}",
+                t.elapsed()
+            );
+            println!(
+                "ok: the helper {kind}: cancelled {took:.2?} after the start, 0.7 s of it before the request"
+            );
+        } else {
+            // the operation ends with a message, it is not made in this process, and the ways of an operation that is watched end with it
+            let e = cube.fillet(&[EdgeId(0)], 3.0).err().expect("the helper is gone");
+            assert_eq!(e.to_string(), remote::HELPER_LOST);
+            let (r, lost) = remote::watched(|| {
+                let a = cube.fillet(&[EdgeId(0)], 3.0).err();
+                let t = Instant::now();
+                let b = rolidium_kernel::par::map(&[1, 2, 3], |_| cube.chamfer(&[EdgeId(0)], 2.0).err());
+                assert!(t.elapsed() < Duration::from_millis(100), "another way was tried");
+                (a, b)
+            });
+            assert!(lost && matches!(r.0, Some(KernelError::Cancelled)));
+            assert!(r.1.iter().all(|e| matches!(e, Some(KernelError::Cancelled))));
+            // a loss in a thread that works for the operation is known to it
+            let ((), lost) = remote::watched(|| {
+                rolidium_kernel::par::map(&[1, 2, 3], |_| cube.fillet(&[EdgeId(0)], 3.0).is_err());
+            });
+            assert!(lost);
+            assert_eq!(
+                remote::state(),
+                remote::State::On,
+                "it greeted: the next operation gets a new process"
+            );
+            std::env::remove_var(FAKE);
+            // the processes started before are the wrong ones still: the operation after them passes
+            let good = (0..6).any(|_| {
+                cube.fillet(&[EdgeId(0)], 3.0).is_ok_and(|r| {
+                    same(kind, &here, &looks(&r));
+                    true
+                })
+            });
+            assert!(
+                good && remote::served() > 0,
+                "no operation passes with a new process"
+            );
+            println!("ok: the helper {kind}: the message, and the next process works");
+        }
+    }
+    remote::shutdown();
+    let _ = std::fs::remove_file(&log);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some(remote::WORKER_ARG) {
-        std::process::exit(remote::worker_main());
+        std::process::exit(match std::env::var(FAKE) {
+            Ok(kind) => fake(&kind),
+            Err(_) => remote::worker_main(VERSION),
+        });
+    }
+    if args.first().map(String::as_str) == Some("--case") {
+        case(&args[1]);
+        std::process::exit(0);
     }
     // the list of tests that some runners ask for
     if args.iter().any(|a| a == "--list") {
         println!("helper_process: test");
         return;
     }
+    // the programs that are no helper, all at once: each in a process of its own
+    let kinds = [
+        "ends at once",
+        "is silent",
+        "talks nonsense",
+        "is of another version",
+        "ends in the first call",
+        "answers nonsense",
+        "reads nothing",
+    ];
+    let cases: Vec<_> = kinds
+        .iter()
+        .map(|k| {
+            let c = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--case", k])
+                .spawn()
+                .unwrap();
+            (k, c)
+        })
+        .collect();
+    let end = Instant::now() + Duration::from_secs(60);
+    for (k, mut c) in cases {
+        let status = loop {
+            if let Some(s) = c.try_wait().unwrap() {
+                break s;
+            }
+            if Instant::now() > end {
+                let _ = c.kill();
+                let _ = c.wait();
+                panic!("the case of a helper that {k} did not end");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "the case of a helper that {k} failed");
+    }
+
     let (plate, cube) = (plate(9), Solid::cuboid(DVec3::ZERO, p(30.0, 20.0, 10.0)).unwrap());
     assert!(!remote::enabled());
     let here = all(&plate, &cube);
 
-    remote::enable(std::env::current_exe().unwrap());
+    remote::enable(std::env::current_exe().unwrap(), VERSION);
+    assert_eq!(remote::wait_ready(), remote::State::On);
     let t = Instant::now();
     let there = all(&plate, &cube);
+    assert!(
+        remote::served() >= 12,
+        "the helper answered {} calls",
+        remote::served()
+    );
     println!("the operations in the helper: {:.2?}", t.elapsed());
     assert!(!remote::pids().is_empty(), "a helper runs");
     for ((name, a), (_, b)) in here.iter().zip(&there) {
