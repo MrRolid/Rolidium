@@ -279,7 +279,7 @@ fn case(kind: &str) {
             );
         } else {
             // the operation ends with a message, it is not made in this process, and the ways of an operation that is watched end with it
-            let e = cube.fillet(&[EdgeId(0)], 3.0).err().expect("the helper is gone");
+            let e = cube.fillet(&[EdgeId(0)], 3.0).expect_err("the helper is gone");
             assert_eq!(e.to_string(), remote::HELPER_LOST);
             let (r, lost) = remote::watched(|| {
                 let a = cube.fillet(&[EdgeId(0)], 3.0).err();

@@ -406,13 +406,33 @@ Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECIS
   round or a chamfer that does not end within 5 minutes ends with a message; the end of the program waits for nothing (2.5 s at most), and a signal writes the unsaved work first.
 - [x] The search of the largest radius, chamfer or wall says which try runs, and a cancel ends it between and in the tries (R3-6b).
 - [x] The display meshes made again in every frame (R3-6b). *Cause:* a face that cannot be made finer kept the note that it still has to be made finer, so every frame asked again.
-- [ ] The calls that stay in the process of the window (the display meshes, sewing, the section of the view, the recognition of rounds) cannot be ended from outside. The window
-  goes on, can cancel them and be closed (tested with a simulated one, t194), but the thread of such a call computes until the program ends. None was seen to run without an end.
-- [ ] The helper process and the end of the program on Windows were only compiled and checked by clippy, not run (no Windows machine here). *Stays: a machine of the author.*
-- [ ] A mesh cancelled while the flag is cleared at once came out incomplete and was taken for a finished one once in four runs of `cancel_mesh.rs` on an overloaded machine (a face
-  with 75 % of its area). In the window the mesh of a cancelled operation is thrown away, so it is not shown. **Half a step**, risk low.
+- [x] The helper process on Windows (R3-7): the Windows program ran under Wine: `--selftest`, an operation that never returns cancelled, the window closed during one, an analysis, and
+  the same after a start without standard handles (a double click); no process is left. *Stays: a real Windows computer of the author.*
+- [x] A helper process that does not start, says nothing, is another program or ends in the middle of a calculation (R3-7): a greeting with the version, else everything in the window.
+- [x] The guard of the memory during an analysis, the autosave before "Calculate anyway", a real limit of 8 GB (R3-7). *Found on the way:* a cancelled factorisation went on to its end.
+- [x] The decimal comma in the fields for numbers (R3-7): one field for all panels, guarded by a test of the source.
+- [x] A mesh with 75 % of a face (`cancel_mesh.rs`, R3-6b). *Cause (R3-7):* not a cancel: the mesher gives such a face back also when nobody cancels, at some finenesses. Found by its
+  triangles and made again; the test does not depend on the clock and passed 50 times under load.
+- [x] The window tests t53, t154 and t173 on a busy machine (R3-7).
+
+*Moved to 0.5.1 (R3-7):* the two cuts at the freeform band and the other items of [the list there](#051-the-import-of-meshes).
 
 ## 0.5.1: the import of meshes
+
+Moved from rc.3 (R3-7), all of them faults or limits that are known and written down:
+
+- [ ] **Two cuts at a transition with freeform faces** (R3-6): a cut that crosses edges lying 0.01 to 0.04 mm off their faces fails with "invalid solid", with and without Repair faces. The
+  proposal is under 0.5.0-rc.3: the edges made again as the intersections of the surfaces. **1 to 2 steps**, risk medium.
+- [ ] **A round of an edge that a cut interrupts** (R3-6b): the parts of the edge are rounded one by one today, and the round beside a cut may fail. **1 to 2 steps**, risk medium.
+- [ ] **A big wall told from a round by something better than 32 edges** (R3-6b): the count is a rule of thumb; the share of the wall in the body or its angle would say more. **Half a step**, risk low.
+- [ ] **The calls that stay in the process of the window** (the display meshes, sewing, the section of the view, the recognition of rounds): they can be cancelled and the window goes on, but
+  the thread of a call that never returns computes until the program ends. None was seen to do so. **1 to 2 steps**, risk medium.
+- [ ] **The helper process also for the MCP server and the command line**, which compute in their own process. **1 step**, risk low.
+- [ ] **The 90 cases of the helix matrix** that pass in rc.1 and not in rc.2 (the check of a freeform volume by its triangles, D162). **1 to 2 steps**, risk medium.
+- [ ] **The numbers of the PDF report in the language** of the report (they have a point today). **Under half a step**, risk low.
+- [ ] **The axes of a sketch on a face along its edges** (R3-6; the proposal is under [the smaller items](#smaller-improvements)). **1 step.**
+- [ ] **A curve behind a body is chosen through it** (seen in R3-7): a click on the end of a threaded tube takes the hidden helix instead of the face, so the face cannot be held in the analysis
+  until the curve is hidden or deleted. **Under half a step**, risk low.
 
 - [ ] **The exact helix of a thread** (variant b) of [design/thread-cuts.md](design/thread-cuts.md)): the crests and the roots of a thread made by the program become
   pieces of the real cylinder (or cone) bounded by helical edges that are exact lines on it, the flanks ruled surfaces between those edges, sewn into a closed solid and

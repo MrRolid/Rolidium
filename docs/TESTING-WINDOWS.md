@@ -8,6 +8,16 @@ no DLL of theirs). What is left is what only a real computer can show. Each poin
 1. Unpack `rolidium-0.5.0-windows-x86_64.zip` to a folder, start `rolidium.exe` (no installer). If the graphics start fails, `rolidium.exe --diagnose` writes a zip with what is needed. Check the checksums against `SHA256SUMS`.
 2. Settings: the language, and "Calculation threads" (Auto).
 
+## The helper process of the kernel (R3-7)
+
+Heavy operations run in a second process of the same program (`rolidium.exe --kernel-worker`), so that Cancel can end one that never returns. Checked under Wine with `scripts/wine-tests.sh`; on a real computer:
+
+1. Start by a double click. The Task Manager (Details) shows `rolidium.exe` twice or three times: the window and the helpers that wait.
+2. Round an edge of a body and press Esc in a long one: the operation ends within a second or two, the model is unchanged, the next one works.
+3. Close the window during a long operation, answer Discard: after a few seconds no `rolidium.exe` is left in the Task Manager.
+4. An antivirus may hold the second process back. The program then works without it; the log (`%LOCALAPPDATA%\rolidium\rolidium.log`) has the line "there is no helper process in this run" with the reason. Send that line.
+5. `rolidium.exe --selftest C:\temp\selftest`: the lines "the kernel in the helper process" and "the kernel in this process" have the same numbers; a WARNING says that the helper was switched off and why.
+
 ## The strength analysis (Netgen and METIS)
 
 1. File > Open `examples/models/01-bracket.rolidium` (from the zip of the demos). Open **Analysis** in the document column, mark the bottom of the plate (a click on it), **Hold the marked faces**, mark the wall, **Force on the marked faces** (100 N, +X), **Calculate**.

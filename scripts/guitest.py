@@ -26,8 +26,12 @@ def sync(t=0.12):
     time.sleep(t)
 
 
+# where the inside of the window begins on the screen (not at the corner when somebody draws a frame round it: Wine)
+OFFSET = (0, 0)
+
+
 def move(x, y):
-    xtst.XTestFakeMotionEvent(D, 0, int(x), int(y), 0)
+    xtst.XTestFakeMotionEvent(D, 0, int(x) + OFFSET[0], int(y) + OFFSET[1], 0)
     sync()
 
 
@@ -52,6 +56,8 @@ def click(x=None, y=None):
     if x is not None:
         move(x, y)
         time.sleep(0.25)  # the program picks what is under the pointer one frame later
+        if os.path.exists(PROBE):
+            frames_pass(3)  # (on a busy machine a frame may take longer than that)
     button(1, True)
     button(1, False)
     time.sleep(0.25)
@@ -203,15 +209,17 @@ def focus_app_window():
         except Exception:
             pass
         time.sleep(0.2)
-    x11.XDefaultRootWindow.restype = ctypes.c_ulong
-    root = x11.XDefaultRootWindow(D)
-    r, p = ctypes.c_ulong(), ctypes.c_ulong()
-    kids = ctypes.POINTER(ctypes.c_ulong)()
-    n = ctypes.c_uint()
-    x11.XQueryTree(D, ctypes.c_ulong(root), ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n))
-    if n.value:
-        x11.XSetInputFocus(D, ctypes.c_ulong(kids[n.value - 1]), 2, 0)
+    win = app_window()
+    if win:
+        x11.XSetInputFocus(D, ctypes.c_ulong(win), 2, 0)
         sync()
+
+
+class WindowAttributes(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int), ("height", ctypes.c_int), ("border", ctypes.c_int), ("depth", ctypes.c_int),
+                ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong), ("class_", ctypes.c_int), ("bit_gravity", ctypes.c_int), ("win_gravity", ctypes.c_int),
+                ("backing_store", ctypes.c_int), ("planes", ctypes.c_ulong), ("pixel", ctypes.c_ulong), ("save_under", ctypes.c_int), ("colormap", ctypes.c_ulong),
+                ("installed", ctypes.c_int), ("map_state", ctypes.c_int), ("rest", ctypes.c_long * 16)]
 
 
 def app_window():
@@ -222,7 +230,12 @@ def app_window():
     kids = ctypes.POINTER(ctypes.c_ulong)()
     n = ctypes.c_uint()
     x11.XQueryTree(D, ctypes.c_ulong(root), ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n))
-    return kids[n.value - 1] if n.value else None
+    # (Wine has windows of its own that are not on the screen: the last one that is, and is not a point)
+    for i in reversed(range(n.value)):
+        a = WindowAttributes()
+        if x11.XGetWindowAttributes(D, ctypes.c_ulong(kids[i]), ctypes.byref(a)) and a.map_state == 2 and a.width > 100:
+            return kids[i]
+    return None
 
 
 def close_app_window():

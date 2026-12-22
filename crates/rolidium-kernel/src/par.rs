@@ -122,7 +122,9 @@ fn run<T: Sync, R: Send>(items: &[T], groups: &[Vec<usize>], f: &(impl Fn(&T) ->
     // the threads work for the operation of this one: the end of a helper process in one of them ends it (R3-7)
     let watched = crate::remote::watched_here();
     let mut results: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
-    let parts: Vec<(Vec<(usize, R)>, Option<bool>)> = std::thread::scope(|s| {
+    // (the results of one thread by their items, and what its operation saw of the helper)
+    type Part<R> = (Vec<(usize, R)>, Option<bool>);
+    let parts: Vec<Part<R>> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..n)
             .map(|_| {
                 s.spawn(|| {

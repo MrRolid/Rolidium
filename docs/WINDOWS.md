@@ -1,13 +1,13 @@
 # Windows build (cross-compiled from Linux)
 
-Status: `rolidium.exe` is one program with the window and the `cli` and `mcp` modes. The command-line modes are checked under Wine. The window (`rolidium.exe`) was verified on a real Windows 10 machine with a
+Status: `rolidium.exe` is one program with the window and the `cli` and `mcp` modes. The command-line modes are checked under Wine, since R3-7 also the window and `--selftest` (`scripts/wine-tests.sh`, with `--backend vulkan` on the software driver of Mesa). The window (`rolidium.exe`) was verified on a real Windows 10 machine with a
 Radeon RX 580: grid, axes, sketches and the dark theme draw correctly. Without a graphics-card driver (software rendering, "Microsoft
 Basic Render Driver") the grid and sketches may not draw; that is a known limitation.
 
 ## Prerequisites (Debian / Ubuntu / Linux Mint)
 
     rustup target add x86_64-pc-windows-gnu
-    sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 wine64     # wine is only for testing the command-line modes
+    sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 wine64     # wine is only for testing
 
 The mingw-w64 compiler must use the **posix** thread model. The Debian default (`win32`) lacks `std::mutex`, so `.cargo/config.toml`
 names the `-posix` variants of the compiler and the linker explicitly; no `update-alternatives` change is needed.

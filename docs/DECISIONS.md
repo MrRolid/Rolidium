@@ -177,7 +177,7 @@ too (kernel: `LoftInput::Edge`, a planar face built from the wire of that edge).
 ## D21. Graphics diagnostics and the Windows drawing problems
 
 A report from Windows 10 (grid, axes and committed sketch lines missing, software adapter "Microsoft Basic Render Driver") could not be
-reproduced on Linux: the Linux Vulkan and OpenGL backends draw everything, and Wine has no usable GPU path in this environment. Changes that
+reproduced on Linux: the Linux Vulkan and OpenGL backends draw everything, and Wine had no usable GPU path in this environment then (since R3-7 the window runs under Wine with `--backend vulkan` on the software driver of Mesa). Changes that
 remove the likely causes without changing the picture on Linux: the grid and thick-line vertex shaders no longer use dynamically indexed
 local arrays, and the grid fragment shader has no early return before its derivative calls (uniform control flow). Everything else is
 made observable instead of guessed: all graphics errors (validation, pipeline creation, device loss) go to the log; a real adapter beats a
@@ -2238,3 +2238,62 @@ meshes finer twice. t196: the tries of the search and its cancel (0.4 s).
 * on a copy of the model of the report: the round that never ended is refused after 1.1 s with a message, Esc during another round takes 0.3 s, and nothing is made again at rest, with the pointer
   moving and with the panel of the report open;
 * clippy on Linux and for Windows, rustfmt and cargo deny are clean.
+
+## R3-7. The helper process on Windows and when it fails, the memory of the analysis, the decimal comma in the fields, the mesh that was not whole (0.5.0-rc.3)
+
+A step of fixes (D180) found by reading the code. Each point was first tested on the code before it; what was not confirmed is said so.
+
+**1. The helper process of the kernel** (`remote.rs`). *Confirmed:* a program in the place of the helper that ends, says nothing or says nonsense cost an operation or held it. Now:
+
+* The helper greets with a mark and the version of the program. Until the first greeting came the calls are made in the window. No greeting within 10 s (`HELLO_LIMIT`), one that cannot be read or of
+  another version, or an end before it: there is no helper for this run, the log says why, everything is calculated in the window.
+* A helper that greeted and ends in the middle of a call: the call may be what ended it, so it is not made again in the window, where it would end the program. The operation ends with
+  `HELPER_LOST`; the calls that the operation would still make end at once (`watched`), so that its other ways are not tried on the next helper. The document is unchanged, the next operation gets
+  a new process.
+* A thread writes to the helper, so a process that lives and does not read keeps nobody from looking at a cancel (17 ms after the request) or from closing.
+* Tests: `helper_process.rs` with programs that end, say nothing, talk nonsense, greet with another version, end in the first call, read nothing; the window test t197. `--selftest` makes a cut and a
+  round by the helper and in the window, compares them and says which way was used; a helper that was switched off is a warning with the reason.
+
+**2. The Windows program under Wine 10** (`scripts/wine-tests.sh`): `--selftest`, and in the window an operation that never returns cancelled (0.2 s), the window closed during one (gone after
+0.2 s), an analysis; each also after a start without standard handles and (all but the analysis) with handles that are not valid (`scripts/wine/bare-start.c`). No `rolidium.exe` is left. On
+Windows the helper gives its error output to NUL when there is none (`dup2` on a handle that does not exist). Two limits of Wine, not of the program: a Wine server started without a display gives no
+window, and the automatic choice takes the DirectX 12 of Wine, on which the window does not come up (`--backend vulkan` does). A real Windows computer was not at hand.
+
+**3. The memory of the analysis.** *Confirmed:* the guard (`memwatch.rs`) looked only while an operation of the kernel ran, and it charged that operation with the memory of an analysis beside it.
+
+* An analysis is known to the guard while it runs (`machine::Running`). It has no share of the memory (D181 decides whether it may start); it ends when the free memory goes below 300 MB plus what goes
+  in half a second at the present speed, looked at every 40 ms. Free is what the computer has or what the group of processes leaves (cgroup), whichever is less; the pages of files that the group
+  holds count as free. The end is one of its own (`Ended::LowMemory`): the meshes that are done stay as the result and the status line says why; before the first mesh the message is a refusal.
+* An operation is charged with what this process grew by since its start, when an analysis ran, and with its helper. When both run and the memory runs out, the analysis ends first.
+* **Found by the test with the real limit:** the flag of a cancel was never given to the factorisation. After every Cancel it went on at full load to its end and held its memory (20.8 s and the whole
+  factor in the test), so the guard could not have helped. It looks at the flag between its stages and at every supernode now (ended after 0.3 s, the memory given back).
+* "Calculate anyway" writes the unsaved work first. The setup of an analysis is not part of the state of the document, so a change of it alone was not unsaved work: no autosave, no question at the end.
+  It marks the document as changed now.
+
+A threaded tube of our own (D 40/28 x 50, pitch 3) in a real group with 8 GB and no swap (`systemd-run --user --scope`, no rights needed; t198 to t200):
+
+| Elements | Nodes | Estimate | Free at the start | Peak of the group | What happened |
+|---|---|---|---|---|---|
+| 1.2 mm | 93 622 | 1.9 GB | 7.9 GB | 1.94 GB | calculated (command line, one mesh) |
+| 0.9 mm | 195 002 | 4.9 GB (6.3 GB before the mesh) | 7.9 GB | 5.02 GB | calculated (command line, one mesh) |
+| 0.7 mm | 447 307 | 15.4 GB (18.1 GB before the mesh) | 7.7 GB | 0.5 GB | refused with the numbers, 1.1 mm offered, no "anyway" (more than the limit) |
+| 1.1 mm, as offered | 106 330, 127 031, 194 099 | - | 7.7 GB | 5.26 GB | three meshes, settled |
+| 0.9 mm, "Calculate anyway", another process holds 3.6 GB | 195 002 | 6.3 GB before the mesh | 4.2 GB | 7.88 GB | stopped at 0.31 to 0.33 GB free with the message; the program and the document stay |
+| 1.4 mm, another process takes the rest during the second mesh | - | - | - | - | stopped, the result of the first mesh stays |
+
+The program killed during "Calculate anyway" (SIGKILL): the next start offers the whole work with the last change (t200).
+
+**4. The decimal comma in the fields.** *Confirmed:* `egui::DragValue` reads only a point. All 56 uses are `numfield::drag` now, the four sliders `numfield::slider`; a test of the source allows no
+other. The text is read at every key, so `1.2.3` left 1.2: a text that cannot be read gives back the number before the typing, and the status line says so when the field is left. t201 types a comma and
+a point into every field that the panels draw in the Czech window. The MCP, the command line and the files keep the point.
+
+**5. The mesh with 75 % of a face.** *Not confirmed as it was worded:* no cancelled mesh passed for a finished one. The mesher gives such faces back when nobody cancels: a long face of a round wire on a
+cone at 0.004, 0.0035, 0.003 and 0.0025 mm came back with 61 to 91 % of its area, always the same, without a status and without an open edge; the test saw it when a mesh ran to its end on a slow machine.
+It went into exports and into volumes measured by triangles too. The cause is the coarser angle inside a face that we give (`AngleInterior` 0.5). A face whose largest triangles lie more than five times the
+deviation off its surface, or whose area is under 97 %, is made again with the fine angle (`run_mesher`); a finer deviation alone did not help. Also: a cancel seen by one thread and cleared at once let the
+others run on for 10 s; a mesh remembers it now (`one_run`). The test cancels at a counted look instead of a time and passed 50 of 50 runs under load.
+
+**6. The window tests on a busy machine.** All three failed in nearly every run beside 14 processes at full load. t53 and t154: Ctrl was let go within the same slow frame as the click, so the click was a plain one;
+the test waits for the frames, as a hand does. t173: the work of a frame is measured by the time of the processor, not by the clock; the count of the calls of the kernel at rest stays exactly 0. 5 of 5 each.
+
+**7. Versions.** The builds are `0.5.0-rc.3-dev.N`; `0.5.0~rc.3~dev.N` is higher than `0.5.0~rc.2` and lower than `0.5.0~rc.3` for dpkg, and such a build is not offered rc.2 (a test in `rolidium-net`).

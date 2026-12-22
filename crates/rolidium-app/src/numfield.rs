@@ -83,13 +83,13 @@ pub struct Num<'a>(egui::DragValue<'a>, &'static std::panic::Location<'static>);
 /// A field for the number `value`.
 #[track_caller]
 pub fn drag<'a, N: Numeric>(value: &'a mut N) -> Num<'a> {
-    Num(egui::DragValue::new(value), std::panic::Location::caller()).text(|v, d| shown(v, d), parse)
+    Num(egui::DragValue::new(value), std::panic::Location::caller()).text(shown, parse)
 }
 
 /// A slider with the number beside it.
 pub fn slider<'a, N: Numeric>(value: &'a mut N, range: RangeInclusive<N>) -> egui::Slider<'a> {
     egui::Slider::new(value, range)
-        .custom_formatter(|v, d| shown(v, d))
+        .custom_formatter(shown)
         .custom_parser(parse)
 }
 
