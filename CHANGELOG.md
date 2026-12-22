@@ -6,7 +6,9 @@ version numbers follow [Semantic Versioning](https://semver.org/) (before 1.0, a
 Versions 0.0.0 to 0.1.13 were internal development versions and were not published; they are summarised so that the history of the
 features is visible. 0.2.0 is the first public release.
 
-## [Unreleased] - 0.5.0-rc.3 (fixes only)
+## [0.5.0-rc.3] - release candidate (2026-12-22)
+
+The third release candidate of 0.5.0: fixes only, no new functions. What 0.5.0 still waits for is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 - **No defunct processes:** the window and the MCP server collect the end of every process they start (the mesher of a cancelled or refused calculation, a window started by the bridge, a folder opened from the diagnosis); a mesher still running when the program ends is ended and collected. A cancel of a call of the agent no longer leaves the next calculations cancelled at once (R3-1).
 - **New bodies are named in the language of the program** (a cylinder is "Zylinder" in German); names in files stay as they are.
@@ -42,6 +44,7 @@ features is visible. 0.2.0 is the first public release.
 - **A decimal comma in every number field (R3-7):** the fields of the panels (56 of them) read a comma and a point in every language and show the mark of the language; a typed `12,5` was thrown away without a word. What cannot be read is said in the status line and the number stays. The tolerance of Repair faces in the menu of a body can be typed (the click into it closed the menu).
 - **A mesh with a hole in a face (R3-7):** at some finenesses the mesher gave a long face of a coil back with 61 to 91 % of its area, without an error; such a face is found and made again. A cancel of a mesh is seen by all its threads at once.
 - **A merge that lost a body on a slow computer (R3-7):** when the calculation took more than 1.5 s, a merge that came back as the larger body alone (a spring wound on a cylinder) was applied without a word; it is checked by the other ways now, like a quick one.
+- **A slow cut, merge or common part with a wrong volume (R3-8):** an operation of more than 1.5 s was applied when its volume was a possible one, also when it was not the right one (a cut of a cylinder by a coil of 12 turns took 60 mm³ instead of 50). It is compared with an estimate of what the two bodies share, made from points instead of another boolean, and one that disagrees is calculated again or refused. A merge that lost the smaller body is no longer confirmed by a second merge that lost it in the same way.
 - **Trim (R3-7):** a quick click was lost when a frame of the window was slow (pressed and let go within one frame); it trims now.
 - **Known:** the helix matrix passes fewer cases than in rc.1; the cause is written in the roadmap (the check of a freeform volume by its triangles, D162). The exact helix of a thread (variant b) is planned for 0.5.1.
 

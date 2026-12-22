@@ -334,19 +334,17 @@ network only through a VPN or an SSH tunnel.
 6. **The mesh that is not made again in every round** and a faster mesh: Netgen makes the whole mesh again for every round of the check (25 to 77 s of 326 s for the tunnel model on a busy machine); a local refinement of a mesh that exists, or a mesh with a size field made once, would cut the time to a half. The parallel factorisation by the subtrees is done (D135); the preconditioned conjugate gradients for the largest sizes were not compared.
 7. **The merge of many bodies** (77 bodies took 104 s and were refused after tolerances up to 0.25 mm: D139) by a tree of the groups that touch, **the faces of the analysis in the setup of the MCP by the numbers that last**, and a 100 000 element calculation on a faster computer with the table of the threads.
 
-## 0.5.0-rc.3: fixes only
+## 0.5.0-rc.3: fixes only (closed, published 2026-12-22)
 
-Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECISIONS.md) took the small things of rc.2 that do not concern Pull and cuts:
+Only fixes of faults went into rc.3, no new functions (D180). What stayed open is under [0.5.0: what the release waits for](#050-what-the-release-waits-for) and [0.5.1](#051-the-import-of-meshes). The step R3-1 (DECISIONS.md) took the small things of rc.2 that do not concern Pull and cuts:
 
 - [x] A cut whose sketch lies in the plane of a face of the body (a circle on the top face cut downwards) fails with "a body turned inside out". The start of the tool on the face is not the cause: 300 generic cuts from the plane of the top face (a cylinder, a block, a tube, a blind and a stepped hole; to a length, up to a face, through; Remove and Auto; on a free plane and on the body) give the same as the same cut started 1 mm above, and the cylinder cut at half its height by a larger circle is divided into two bodies of the right volumes. The failures on the model of the author come from its faces: walls whose axes are a hundredth of a millimetre apart, and the faces of its thread. A cut that fails as an invalid or inside-out body is calculated again by the checked ways of the merge (D174), and a cut whose result lost more than its tool holds is refused instead of applied (a model lost nine tenths of its volume to a tool that held half of it). The start above the face was not made: it would change nothing on the generic bodies and not cure the cases of the model (R3-2).
 - [x] Bodies left whole on the path of a cut: the offer "Delete also ..." names every such body, and the button deletes them all in the step of the cut, one Undo brings back the cut and the bodies (the document and the window already did so; tests of three bodies inside and one cut in part, R3-2).
 - [x] Faces of one body that nearly coincide (two faces of radius 22.5 with axes 0.0099 mm apart): "Repair faces" in the menu of a body (a tolerance, 0.02 mm by default) and `repair_faces` of the MCP put faces of the same kind (plane, cylinder, cone, sphere) that lie within the tolerance on one surface; the body stays valid and its volume changes only by what the move takes. A pull, a cut or a merge that fails and would pass after the repair offers it in the status line (`repair` in a script). On the model of the author a circle of the radius of its outside through the body takes the wall cleanly after the repair (four lugs instead of a crescent a hundredth of a millimetre thick) (R3-2).
-- [ ] The flicker of the window after maximising, if it comes back. *Stays: not seen again.*
 - [x] The names of new bodies in the language of the interface (Ring, Cylinder, Extrusion): the window names a new body in its language (a cylinder is "Zylinder" in German), the command line and the server keep English names, and a name a body has (given, or in a file) does not change (R3-1).
 - [x] Numbers in the messages of the analysis formatted by the language (a decimal comma in Czech): the lines of the memory and of the first mesh, the refusals, the summary, the list of the meshes, the marks and the scale of the view, the hint of the pointer; a point of three numbers is written "(1,5; 2,0; 3,0)" in Czech, German, Spanish and French. The answers of the MCP and the command line keep the decimal point, and so does the report (a document with tables of numbers) (R3-1).
 - [x] The line of the first mesh in the output of `rolidium analyze` (the same line as the MCP: the elements, the nodes, the memory by the nodes and the forecast) (R3-1).
 - [x] The list of computed meshes says how many places were refined in each round ("2. 3.00 mm, finer at 222 places, 3330 elements, ...") (R3-1).
-- [ ] The guard of the memory of the analysis (D181) checked on real machines: 16 and 32 GB, with part of the memory in the swap, with "Calculate anyway". *Stays: the machines of the author.*
 - [x] The results of a round of tests of Pull and of cuts: made by the agent in the window (R3-5), in Czech, with the mouse and the keyboard on the program from the
   package, 69 runs of nine generic scenarios (a circle cut through a cylinder, from a plane above it up to the bottom, a rectangle over an edge, a boss added and pulled
   back, two boxes cut at once, a ring on the end of a tube, a rounded top pulled, a circle on a chamfer, a star cut and added; Auto and a mode chosen, a number, Up to
@@ -407,7 +405,7 @@ Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECIS
 - [x] The search of the largest radius, chamfer or wall says which try runs, and a cancel ends it between and in the tries (R3-6b).
 - [x] The display meshes made again in every frame (R3-6b). *Cause:* a face that cannot be made finer kept the note that it still has to be made finer, so every frame asked again.
 - [x] The helper process on Windows (R3-7): the Windows program ran under Wine: `--selftest`, an operation that never returns cancelled, the window closed during one, an analysis, and
-  the same after a start without standard handles (a double click); no process is left. *Stays: a real Windows computer of the author.*
+  the same after a start without standard handles (a double click); no process is left. *A real Windows computer: under 0.5.0.*
 - [x] A helper process that does not start, says nothing, is another program or ends in the middle of a calculation (R3-7): a greeting with the version, else everything in the window.
 - [x] The guard of the memory during an analysis, the autosave before "Calculate anyway", a real limit of 8 GB (R3-7). *Found on the way:* a cancelled factorisation went on to its end.
 - [x] The decimal comma in the fields for numbers (R3-7): one field for all panels, guarded by a test of the source.
@@ -418,6 +416,14 @@ Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECIS
 - [x] A slow merge that lost the smaller body was applied, and a quick click of Trim was lost in a slow frame (both found by the tests of R3-7 on a busy machine, both older than rc.3).
 
 *Moved to 0.5.1 (R3-7):* the two cuts at the freeform band and the other items of [the list there](#051-the-import-of-meshes).
+
+## 0.5.0: what the release waits for
+
+Nothing new is added; the release candidate becomes 0.5.0 when these are done (moved from rc.3):
+
+- [ ] **A real Windows computer.** The Windows program ran only under Wine, drawn by software: the list of what to try is [TESTING-WINDOWS.md](TESTING-WINDOWS.md) (DirectX 12 on a real card, a start by a double click, an antivirus and the helper process, the consoles, the sounds, the named pipe of the live MCP, the analysis).
+- [ ] **The guard of the memory of the analysis on real computers with 16 and 32 GB**, with part of the memory in the swap and with "Calculate anyway". It was tried in a group of processes with a real limit of 8 GB and with simulated amounts.
+- [ ] **The flicker of the window after maximising:** not seen again since it was reported, and its cause is not known. A maximised window on a real graphics card is to be watched for it.
 
 ## 0.5.1: the import of meshes
 

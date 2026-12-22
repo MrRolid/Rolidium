@@ -8,10 +8,10 @@
 * **Strength analysis (experimental):** hold some faces, load others, and the program shows the stress on the body and says whether the part holds, with what safety and how accurate that number is. [More below](#strength-analysis-experimental).
 * **Live MCP for AI agents:** an assistant builds and measures the model in the running window while you watch. [docs/MCP-LIVE.md](docs/MCP-LIVE.md)
 
-Release candidate with the strength analysis: [0.5.0-rc.1](https://github.com/MrRolid/Rolidium/releases/tag/v0.5.0-rc.1).
+Release candidate with the strength analysis: [0.5.0-rc.3](https://github.com/MrRolid/Rolidium/releases/tag/v0.5.0-rc.3).
 
 Rolidium is a direct modeling CAD: you push and pull faces instead of editing a feature history.
-Today it models parts and exports STL and STEP (3D printing, input for manufacturing); CAM for CNC machines (toolpaths for milling) and output for laser cutting will come later.
+Today it models parts, reads STEP, STL and 3MF, and exports STL, 3MF and STEP (3D printing, input for manufacturing); CAM for CNC machines (toolpaths for milling) and output for laser cutting will come later.
 Written in Rust on the Open CASCADE geometry kernel, with an egui/wgpu interface. Free and open source under the AGPL-3.0.
 
 Web: [rolidium.com](https://rolidium.com) · Support forum: [rolidium.com/forum](https://rolidium.com/forum) · Download: [rolidium.com/download](https://rolidium.com/download)
@@ -31,29 +31,29 @@ Check the download against the checksums: `sha256sum -c SHA256SUMS` (Linux), `ce
 
 **Debian, Ubuntu, Linux Mint (the `.deb`)**
 
-    sudo apt install ./rolidium_0.2.0_amd64.deb
+    sudo apt install ./rolidium_0.5.0-rc.3_amd64.deb
 
 This puts `rolidium` (and the links `rolidium-cli` and `rolidium-mcp`) into `/usr/bin`, adds a menu entry with its icons and makes `.rolidium`
 files open in Rolidium. Remove it with `sudo apt remove rolidium`. In Cinnamon (Linux Mint) the icon in the menu may appear only after the panel is restarted (Alt+F2, `r`, Enter) or after you log in again.
 
 **Any Linux (the `.AppImage`)**
 
-    chmod +x Rolidium-0.2.0-x86_64.AppImage
-    ./Rolidium-0.2.0-x86_64.AppImage
+    chmod +x Rolidium-0.5.0-rc.3-x86_64.AppImage
+    ./Rolidium-0.5.0-rc.3-x86_64.AppImage
 
-Without FUSE (some containers and minimal systems): `./Rolidium-0.2.0-x86_64.AppImage --appimage-extract-and-run`. The AppImage uses the libraries
+Without FUSE (some containers and minimal systems): `./Rolidium-0.5.0-rc.3-x86_64.AppImage --appimage-extract-and-run`. The AppImage uses the libraries
 of the system like the other Linux packages; nothing is installed.
 
 **Any Linux (the `.tar.gz`)**
 
-    tar xzf rolidium-0.2.0-linux-x86_64.tar.gz
-    cd rolidium-0.2.0
+    tar xzf rolidium-0.5.0-rc.3-linux-x86_64.tar.gz
+    cd rolidium-0.5.0-rc.3
     ./rolidium
     ./install-desktop-entry.sh      # optional: a menu entry and the icon for the current user, no root needed
 
 **Windows**
 
-Unpack `rolidium-0.2.0-windows-x86_64.zip` into a folder you choose and start `rolidium.exe`. There is no installer and nothing is written
+Unpack `rolidium-0.5.0-rc.3-windows-x86_64.zip` into a folder you choose and start `rolidium.exe`. There is no installer and nothing is written
 outside the folder, except the settings (`%APPDATA%\rolidium`) and the log and autosave (`%LOCALAPPDATA%\rolidium`).
 
 **Minimum requirements**
@@ -119,14 +119,13 @@ Everything listed here works today.
 * **Join ends** (`J`): connects open lines, arcs and 3D lines whose ends are closer than a chosen gap, from the closest pairs; tiny gaps are
   welded, larger ones get a line; live dashed preview, one step of Undo.
 * Revolve a profile about an axis.
-* Loft between two or more profiles (sketch regions, flat faces or circular edges), ruled or smooth, with rings and holes; a ruled loft
+* Loft between two or more profiles (sketch regions, flat faces or circular edges), ruled or smooth, with rings and holes; a ruled loft between coaxial circles is a real cone.
 * Shapes in a sketch (`E` opens their section in the top bar, one icon each): an ellipse, a superellipse, a wing profile of the four-digit or the five-digit series, a profile from your file of coordinates, a regular polygon, a star, a slot, a rounded rectangle, an annulus; *Offset* beside *Trim* offsets an outline; a smooth curve of a sketch gives ONE face on the body made from it.
 * Shapes in an open sketch are dragged by their outline or, when selected, by their inside or by the handle of the move in their middle; the grips at the quadrants, ends and corners change the size.
 * A skin through sections with guide curves, round ends and a wall (a fuselage, a wing), the offset of a body, a body split by a plane, the sections of a body as sketches (ribs, frames): tools of the agent and of scripts.
 * An elbow between two tubes: a loft of two profiles with *tangent* ends leaves each profile square to its plane and goes on from the walls of the tubes (an exact part of a torus when one arc fits, a smooth path otherwise; profiles with a hole give a hollow elbow).
 * The diameter of a round face is changed in the panel, by a pull or by the agent: the outside or the bore of a tube, a hole, a pin, a round of a corner, also with a chamfer or a round on its end; a change that cannot be made says why and gives the limit.
 * Copies of bodies: Ctrl+C / Ctrl+V (also between documents), Ctrl+D, *Duplicate* in the menu of a body, `duplicate_body` for the agent.
-  between coaxial circles is a real cone.
 * Sweep a profile along a path: a 3D line, a helix, a chain of sketch lines and arcs or a chain of edges; hollow profiles (pipes), sharp or rounded corners,
   Add / Cut / New body. Threads and springs come from a helix; results are checked and a self-intersecting sweep is refused.
 * 3D lines (points that snap to vertices, edge midpoints, circle centres and points of sketches; X, Y, Z locks, typed length, corner radius) and helices
@@ -149,6 +148,7 @@ Everything listed here works today.
 * Native `.rolidium` documents (a zip archive; format described in [`docs/FILE-FORMAT.md`](docs/FILE-FORMAT.md)) with atomic saving,
   automatic recovery after a crash and recent files.
 * STEP import and export, binary or ASCII STL export with fineness presets and a live size estimate. STL has no units: Rolidium always writes it in millimetres (a test checks that a cube of 20 mm is 20 mm in the file: run `scripts/stl-scale-check.sh`, it prints the expected and the measured box).
+* STL and 3MF import as a mesh that can be edited and converted to a solid (planes, cylinders, cones, spheres and tori are recognised; not every mesh can be converted), 3MF export; see [docs/MESH.md](docs/MESH.md).
 * A built-in file dialog with places, mounted disks, a folder tree, sortable columns, a typed path with completion and a filter.
 
 **Interface**
@@ -197,7 +197,7 @@ Select a body, hold some faces, load some faces, press **Calculate**: the window
 
 **How well it works.** It was checked against solutions that can be worked out by hand and against uniformly fine meshes: a cantilever beam within 1 % (deflection -0.8 %, stress +0.2 %), a cantilever under an even pressure -0.8 %, a force on the edge of the end -0.9 %, a load along the span +0.1 to +0.5 %, a strain gauge -0.5 %, a printed bar across the layers -0.6 %; a plate with a hole and a thick pipe under pressure within 1 % away from the stress concentration, 6 to 10 % at the concentration on a coarse mesh. The bracket of the examples checked against a uniform mesh of 85 000 elements: +1.7 %. In a round **the accuracy is about 5 %**. The numbers and the cases are in [docs/SIMULATION.md](docs/SIMULATION.md); the plan of the verification, with the reference cases and their tolerances, is published in [docs/verification/](docs/verification/). From 0.5.0-rc.2 the program runs it: `rolidium --verify` checks the formulas, the cross sections cut from the geometry of a body and the solver on the solid bars of the document (62 of 66 values of the solver pass; the others, and what the solver cannot do yet, are listed in [docs/SIMULATION.md](docs/SIMULATION.md)), and ready files of the cases are in [`examples/verification/`](examples/verification/).
 
-**Main limits.** Linear statics only: no plasticity, no contact, no large deflection, no buckling, no vibration, no shells. Over the yield strength the numbers are only a guide. A printed material is an estimate. A big task takes minutes (the mesh is made again in every round; the mesher uses one thread). The analysis on Windows is little tried. The full list is in [docs/SIMULATION.md](docs/SIMULATION.md) and in the notes of the release.
+**Main limits.** Linear statics only: no plasticity, no contact, no large deflection, no buckling, no vibration, no shells. Over the yield strength the numbers are only a guide. A printed material is an estimate. A big task takes minutes (the mesh is made again in every round; the mesher uses one thread). On Windows the analysis was tried under Wine only. The full list is in [docs/SIMULATION.md](docs/SIMULATION.md) and in the notes of the release.
 
 ## First steps
 
@@ -226,22 +226,24 @@ About window has "Run the guide again". Opening a file, restoring after a crash,
 * **Operations that are refused.** Rolidium checks every result (valid solid, volume, self-intersection) and refuses an operation whose
   result fails the check, leaving the model unchanged. Combining a body swept along a helix (a spring, a thread) with a cylinder can
   therefore be refused in some cases, typically when the spring sticks out through the end faces of the cylinder. Try a different
-  order, a cut instead of a merge, or a slightly different size. An exact construction of helical bodies is the next step on the roadmap.
-* **Not verified yet:** the command-line modes of `rolidium.exe` (`cli`, `mcp-config`) in an interactive Windows console (cmd.exe, PowerShell). The MCP mode over pipes, which is what AI clients use, was checked only under Wine. Reports are welcome.
+  order, a cut instead of a merge, or a slightly different size. An exact construction of threads is planned for 0.5.1 (see the [roadmap](docs/ROADMAP.md)).
+* **Windows is tried under Wine, not on a real computer.** The Windows program of 0.5.0-rc.3 is built on Linux. Under Wine its self-test passes, and in the window an operation is cancelled, the window is closed during one
+  and an analysis is calculated (drawn by software through Vulkan; the DirectX 12 of Wine does not bring the window up). The command line and the MCP mode over pipes were checked under Wine too. **Not verified on a real
+  Windows computer:** this version as a whole, the command-line modes in cmd.exe and PowerShell, the sounds, and the local channel of the live MCP. Reports are welcome.
 * **Speed limits.** In a big document the kernel still does some work one call at a time: the facts about the faces and the validity check of a body wait for one lock of the kernel, so opening the router does not
   get faster beyond about 4 threads, and the checks of touching and overlapping bodies (and the slow test of the demos) do not use more than one core. A big document uses a lot of memory (the router: about 400 MB). Measured only
   with software graphics and under load; the numbers on a real graphics card are not measured by me.
-* **The new-version notice and the sending of diagnostics need a server.** The server at rolidium.com may not answer yet; then nothing is shown for the notice, and the report panel offers to save the report to a file and to
-  send it by e-mail.
+* **The new-version notice and the sending of reports need the network.** The server at rolidium.com answers both. Without a connection nothing is shown for the notice, and the report panel offers to save the report
+  to a file and to send it by e-mail.
 * **The hand-made demo.** The router in `examples/demos/10-cnc-router` was built by a script and then edited by hand; its shapes are the author's. Some bodies of it overlap or touch nothing (the balls of the bearings,
   the nuts, the belt and the pulleys by design; five overlaps of screws with plates), see its README.
 * **No CAM yet.** Toolpaths and G-code are planned (see the [roadmap](docs/ROADMAP.md)), but not part of this version.
-* No permanent dimensions, constraints, drawings or STL import yet.
+* No permanent dimensions, constraints or drawings yet.
 * Units: millimetres only for now.
 
 ## Measuring the speed on your computer
 
-`rolidium --bench model.rolidium` opens the file in the window, times the first frame, turns the view for 5 seconds and prints the time of a frame (median and worst) with the name of the graphics adapter and the interface (Vulkan, Metal, DX12 or OpenGL); the result is also written to `rolidium.log`. After that it makes small changes to a small body of the document (a move, a pull, a rename, a selection, Undo and Redo) and prints how long each took from the confirmation to the frame that shows the result. The demo models in `examples/demos` are good files to try (the CNC router has 340 bodies).
+`rolidium --bench model.rolidium` opens the file in the window, times the first frame, turns the view for 5 seconds and prints the time of a frame (median and worst) with the name of the graphics adapter and the interface (Vulkan, Metal, DX12 or OpenGL); the result is also written to `rolidium.log`. After that it makes small changes to a small body of the document (a move, a pull, a rename, a selection, Undo and Redo) and prints how long each took from the confirmation to the frame that shows the result. The demo models in `examples/demos` are good files to try (the CNC router has 338 bodies).
 
 `rolidium cli times` prints a table of the times of the main operations with their stages, and `rolidium cli times machine` the stages of a small operation in a big document (the router if its file is found, else a synthetic document of 340 bodies) next to the same operation on the body alone.
 
@@ -317,19 +319,18 @@ up too. Corrections of the existing translations are very welcome as issues.
 A rough order, with no dates. Details and design notes are in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 **Next**
-* Pulling cylindrical and conical faces (change the diameter of a hole or a shaft) and a draft of a face by a given angle.
+* 0.5.0: the release, when the open points of the release candidates are closed (real Windows computers, the memory of the analysis on more machines).
+* 0.5.1: a better import of meshes (more of them become a solid), measuring a mesh, exact threads.
 
 **Then**
-* Exact helix geometry and a Thread tool (metric threads on cylindrical faces).
-* Permanent dimensions, units (inches), text on a body, corner fillet and trim in sketches.
-* A notice of a new version (at most one request a day; only the program version and the system; the person decides; never in `cli` and `mcp`).
+* More kinds of simulation, one family per version.
+* A Thread tool (metric threads on cylindrical faces), a draft of a face by a given angle.
+* Permanent dimensions, units (inches), corner fillets in sketches.
 
 **Later**
-* Import STL and recognise faces so a mesh becomes an editable solid.
 * 2D sections and laser cutting output.
 * Drawings: 2D views and sections with dimensions, exported to PDF, SVG and DXF.
 * CAM: 2.5D toolpaths first, then 3D, with safety checks and a G-code simulator.
-* Connect the MCP server to a running window so the changes can be watched live. *(Done in 0.4.1; the snapshot has the section and the X-ray since 0.4.2, see docs/MCP-LIVE.md. Left: a shadow in the pictures of the snapshot, the mesh tools in the live window, a test of the named pipe on Windows.)*
 
 ## Feedback
 

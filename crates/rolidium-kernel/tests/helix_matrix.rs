@@ -230,3 +230,37 @@ fn a_few_matrix_cases() {
         run_case(&c).unwrap_or_else(|e| panic!("{c:?}: {e}"));
     }
 }
+
+/// The merge of a cylinder and a coil that comes back as the cylinder alone, and does so with a tolerance too: the second loss does not confirm the first (R3-8). Refused or right.
+#[test]
+fn a_merge_that_loses_the_coil_twice_is_not_taken() {
+    let c = Case {
+        turns: 4.0,
+        pitch: 3.0,
+        wire: 2.0,
+        right: true,
+        cone: 0.0,
+        trapezoid: false,
+        short: true,
+    };
+    for right in [true, false] {
+        let c = Case { right, ..c };
+        let coil = build(&c, 10.0).unwrap();
+        let full = c.pitch * c.turns + c.wire + 2.0;
+        let cylinder =
+            Solid::cylinder(10.0, full * 0.6, DVec3::new(0.0, 0.0, full * 0.15), DVec3::Z).unwrap();
+        let (shared, off) = cylinder.common_estimate(&coil, 200_000).unwrap();
+        let (vc, vs) = (cylinder.volume().unwrap(), coil.volume().unwrap());
+        assert!((200.0..350.0).contains(&shared), "{shared} +- {off}");
+        match cylinder.boolean_checked(&coil, BooleanOp::Fuse) {
+            Ok(r) => {
+                let v = r.solid.volume().unwrap();
+                assert!(
+                    (vc + vs - v - shared).abs() <= off + 0.05 * shared,
+                    "merged {v:.3} of {vc:.3} and {vs:.3}, which share {shared:.3} +- {off:.3}"
+                );
+            }
+            Err(e) => println!("right {right}: refused: {e}"),
+        }
+    }
+}

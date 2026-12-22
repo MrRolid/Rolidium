@@ -54,7 +54,7 @@ def points_of(run):
 
 
 def one(run, binary, out, results, model=None, memory=None, timeout=900):
-    w = tempfile.mkdtemp(prefix=f"r35-{run['id']}-", dir="/tmp")
+    w = tempfile.mkdtemp(prefix=f"r35-{run['id']}-")
     mdl = os.path.join(w, "model.rolidium")
     if model:
         shutil.copy(model, mdl)

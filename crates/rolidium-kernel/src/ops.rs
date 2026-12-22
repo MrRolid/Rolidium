@@ -217,6 +217,9 @@ impl Alternatives {
     }
 }
 
+/// The points of the estimate that a slow boolean is compared with.
+const COMMON_POINTS: usize = 60_000;
+
 impl Solid {
     /// Extrudes a planar profile lying on the plane `(origin, normal, x_dir)` by `distance` along the normal.
     pub fn extrude_profile(
@@ -813,23 +816,33 @@ impl Solid {
         }
         // a merge with the volume of the larger body alone while the smaller one does not lie in it has lost the smaller one: its volume is a possible one, so it gets the second
         // opinion however slow the operation was (R3-7: a machine under load took a merge that lost a spring for good, because it had needed more than the time below)
-        let lost = op == BooleanOp::Fuse
-            && v1.is_some_and(|v| v <= va.max(vb) + tol)
-            && !(if va >= vb {
+        let swallows = || {
+            if va >= vb {
                 self.fully_contains(other)
             } else {
                 other.fully_contains(self)
-            });
-        // a slow operation is not repeated: a plausible result stands; one that is not goes to the fuzzy alternatives only
+            }
+        };
+        let lost = op == BooleanOp::Fuse && v1.is_some_and(|v| v <= va.max(vb) + tol) && !swallows();
+        // a slow operation is not repeated when a quick estimate of the common part (points against the meshes of the two bodies) agrees with its result; one that the
+        // estimate contradicts gets the second opinion like a quick operation, and one with an impossible volume goes to the fuzzy alternatives only
         let slow_from = std::env::var("ROLIDIUM_SLOW_BOOLEAN_MS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(1500);
-        let slow = !lost && t0.elapsed() >= std::time::Duration::from_millis(slow_from);
+        let mut slow = !lost && t0.elapsed() >= std::time::Duration::from_millis(slow_from);
         if slow {
             if let Some(v) = v1 {
                 if plausible(implied(v)) && op_volume_ok(op, va, vb, v, tol) {
-                    return first;
+                    let near = self.common_estimate(other, COMMON_POINTS);
+                    lap(&format!(
+                        "the estimate of the common part {near:?}, the result implies {:.6}",
+                        implied(v)
+                    ));
+                    if near.is_some_and(|(x, err)| (implied(v) - x).abs() <= err + tol) {
+                        return first;
+                    }
+                    slow = false;
                 }
             }
         }
@@ -971,8 +984,14 @@ impl Solid {
             return Err(KernelError::InvalidResult);
         }
         let mut candidates: Vec<(f64, Option<OpResult>, f64)> = Vec::new();
+        // a merge that lost the smaller body is no candidate: the same merge with a tolerance can lose it in the same way, and the two would confirm each other (R3-8)
+        let mut inside: Option<bool> = lost.then_some(false);
+        let mut lost_one =
+            |v: f64| op == BooleanOp::Fuse && v <= va.max(vb) + tol && !*inside.get_or_insert_with(swallows);
         if let (Some(x), Ok(r)) = (x1, first) {
-            candidates.push((x, Some(r), 0.0));
+            if !lost {
+                candidates.push((x, Some(r), 0.0));
+            }
         }
         if let Some(x) = x_other {
             candidates.push((x, None, 0.0));
@@ -984,7 +1003,7 @@ impl Solid {
                     let tol_here = if fuzzy.is_some() { fuzzy_tol } else { tol };
                     let x = implied(v);
                     let ok_here = x.is_finite() && x >= -tol_here && x <= va.min(vb) + tol_here;
-                    if ok_here && op_volume_ok(op, va, vb, v, tol_here) {
+                    if ok_here && op_volume_ok(op, va, vb, v, tol_here) && !lost_one(v) {
                         r.history = History::default();
                         candidates.push((x.max(0.0), Some(r), fuzzy.unwrap_or(0.0)));
                     }
@@ -992,7 +1011,14 @@ impl Solid {
             }
         }
         // the exact way failed and the independent one gave nothing (the bodies only touch, their common part is empty): a fuzzy or glued merge whose volume is the sum of the two is the answer
-        if op == BooleanOp::Fuse && x1.is_none() && x_other.is_none() {
+        // (of a slow operation the independent one was not made: the estimate says whether they only touch)
+        let only_touch = || {
+            !slow
+                || self
+                    .common_estimate(other, COMMON_POINTS)
+                    .is_some_and(|(x, err)| x <= err + tol)
+        };
+        if op == BooleanOp::Fuse && x1.is_none() && x_other.is_none() && only_touch() {
             if let Some(i) = candidates
                 .iter()
                 .position(|(x, r, _)| r.is_some() && x.abs() <= 10.0 * tol)
@@ -1018,6 +1044,48 @@ impl Solid {
             }
         }
         Err(KernelError::InvalidResult)
+    }
+
+    /// An estimate of the volume the two bodies share, and how far off it may be: `points` evenly spread points of the box they have in common are asked whether they lie in
+    /// the display meshes of both. It costs a fraction of a second once the bodies have their meshes, and it does not go through the booleans, so it cannot repeat their mistake (R3-8).
+    /// `None` when there is no mesh to ask.
+    pub fn common_estimate(&self, other: &Solid, points: usize) -> Option<(f64, f64)> {
+        let (ma, mb) = (self.display_mesh().ok()?, other.display_mesh().ok()?);
+        let box_of = |m: &crate::Mesh| {
+            m.positions.iter().fold((DVec3::MAX, DVec3::MIN), |(lo, hi), p| {
+                (lo.min(p.as_dvec3()), hi.max(p.as_dvec3()))
+            })
+        };
+        let ((la, ha), (lb, hb)) = (box_of(&ma), box_of(&mb));
+        if ma.positions.is_empty() || mb.positions.is_empty() || points == 0 {
+            return None;
+        }
+        let (lo, size) = (la.max(lb), ha.min(hb) - la.max(lb));
+        if size.min_element() <= 0.0 {
+            return Some((0.0, 0.0));
+        }
+        let (ta, tb) = (
+            crate::meshdist::MeshTree::new(&ma),
+            crate::meshdist::MeshTree::new(&mb),
+        );
+        // the additive sequence of the plastic number: even in space and the same in every run
+        let step = DVec3::new(
+            0.819_172_513_396_164_4,
+            0.671_043_606_703_789_3,
+            0.549_700_477_901_970_4,
+        );
+        let mut hits = 0usize;
+        for i in 0..points {
+            let p = lo + size * (DVec3::splat(0.5) + step * (i + 1) as f64).fract();
+            if ta.contains(p) && tb.contains(p) {
+                hits += 1;
+            }
+        }
+        let whole = size.x * size.y * size.z;
+        let share = hits as f64 / points as f64;
+        // the spread of random points (these are more even), and the difference between the meshes and the bodies
+        let spread = (share.max(1.0 / points as f64) * (1.0 - share) / points as f64).sqrt();
+        Some((share * whole, 4.0 * spread * whole + 0.02 * share * whole))
     }
 
     /// True if every sampled vertex of `other` lies inside or on this solid (used to tell a merge that adds nothing from
