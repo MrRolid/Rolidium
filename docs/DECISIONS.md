@@ -2297,3 +2297,19 @@ others run on for 10 s; a mesh remembers it now (`one_run`). The test cancels at
 the test waits for the frames, as a hand does. t173: the work of a frame is measured by the time of the processor, not by the clock; the count of the calls of the kernel at rest stays exactly 0. 5 of 5 each.
 
 **7. Versions.** The builds are `0.5.0-rc.3-dev.N`; `0.5.0~rc.3~dev.N` is higher than `0.5.0~rc.2` and lower than `0.5.0~rc.3` for dpkg, and such a build is not offered rc.2 (a test in `rolidium-net`).
+
+**8. Two older faults found by running all the tests on a busy machine.**
+
+* *A merge that lost a body.* `boolean_checked` gives an operation of more than 1.5 s no second opinion when its volume is a possible one. The volume of the larger body alone is a possible one for a merge (the smaller
+  body could lie in the larger), so a slow merge that came back without the spring wound on a cylinder was applied. A quick one is checked and made another way; that is why it was seen only under load, but
+  a big body is slow on any computer. A merge with no more volume than the larger body, whose smaller one does not lie in the larger, gets the second opinion now however slow it was
+  (`slow_merge.rs`, which failed before with 15708.0 of 15708.0 + 4342.6 mm3).
+* *Trim lost a quick click:* it looked whether the button is down, and a click pressed and let go within one slow frame never is. The spline tool, the only other one that looks, takes the press.
+
+Not faults of the program, seen in the same runs: the timer of the other ways of a boolean cancels the kernel of the whole process, so two tests of one test program can cancel each other when both take more than
+20 s (the program and the server make one operation at a time); the loader of Vulkan crashed once in a test program that drew from many threads at the same time (`scenarios`, the stack lies in `libvulkan`; 2 of 2 passed when
+repeated).
+
+**Checks of the step.** All 206 window tests, side by side on a machine with a load of 40 to 80 (other programs too): 15 failed at least once, each of them passed when repeated with the final code (five were the click of Trim,
+the others waits by the clock; a click of the tests waits for the frames of the program now). The tests of all crates; those that failed beside others passed alone. The verification is unchanged: L0 184/4, L1 21/0, L2 62/4/16.
+`--selftest` of the Windows program under Wine 176 passed, 0 failed.

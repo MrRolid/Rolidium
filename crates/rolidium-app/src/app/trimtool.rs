@@ -180,7 +180,8 @@ impl App {
         if pressed && resp.hovered() {
             self.trim.down = true;
         }
-        if !down {
+        // (a quick click may be pressed and let go within one slow frame: it trims too)
+        if !down && !pressed {
             self.trim.down = false;
         }
         if self.trim.down {

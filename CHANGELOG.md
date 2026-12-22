@@ -41,6 +41,8 @@ features is visible. 0.2.0 is the first public release.
 - **"Calculate anyway" (R3-7)** writes the unsaved work as an autosave first and starts when it is on the disk; when it cannot be written, that is said before anything starts. The setup of an analysis (the held faces, the loads, the size of the elements) counts as unsaved work now: the autosave and the question at the end miss it no more.
 - **A decimal comma in every number field (R3-7):** the fields of the panels (56 of them) read a comma and a point in every language and show the mark of the language; a typed `12,5` was thrown away without a word. What cannot be read is said in the status line and the number stays. The tolerance of Repair faces in the menu of a body can be typed (the click into it closed the menu).
 - **A mesh with a hole in a face (R3-7):** at some finenesses the mesher gave a long face of a coil back with 61 to 91 % of its area, without an error; such a face is found and made again. A cancel of a mesh is seen by all its threads at once.
+- **A merge that lost a body on a slow computer (R3-7):** when the calculation took more than 1.5 s, a merge that came back as the larger body alone (a spring wound on a cylinder) was applied without a word; it is checked by the other ways now, like a quick one.
+- **Trim (R3-7):** a quick click was lost when a frame of the window was slow (pressed and let go within one frame); it trims now.
 - **Known:** the helix matrix passes fewer cases than in rc.1; the cause is written in the roadmap (the check of a freeform volume by its triangles, D162). The exact helix of a thread (variant b) is planned for 0.5.1.
 
 ## [0.5.0-rc.2] - release candidate (2026-12-13)

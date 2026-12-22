@@ -811,9 +811,21 @@ impl Solid {
                 return first;
             }
         }
-        // a slow operation is not repeated: only the plausibility of the volume is checked
+        // a merge with the volume of the larger body alone while the smaller one does not lie in it has lost the smaller one: its volume is a possible one, so it gets the second
+        // opinion however slow the operation was (R3-7: a machine under load took a merge that lost a spring for good, because it had needed more than the time below)
+        let lost = op == BooleanOp::Fuse
+            && v1.is_some_and(|v| v <= va.max(vb) + tol)
+            && !(if va >= vb {
+                self.fully_contains(other)
+            } else {
+                other.fully_contains(self)
+            });
         // a slow operation is not repeated: a plausible result stands; one that is not goes to the fuzzy alternatives only
-        let slow = t0.elapsed() > std::time::Duration::from_millis(1500);
+        let slow_from = std::env::var("ROLIDIUM_SLOW_BOOLEAN_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1500);
+        let slow = !lost && t0.elapsed() >= std::time::Duration::from_millis(slow_from);
         if slow {
             if let Some(v) = v1 {
                 if plausible(implied(v)) && op_volume_ok(op, va, vb, v, tol) {

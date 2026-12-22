@@ -415,6 +415,8 @@ Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECIS
   triangles and made again; the test does not depend on the clock and passed 50 times under load.
 - [x] The window tests t53, t154 and t173 on a busy machine (R3-7).
 
+- [x] A slow merge that lost the smaller body was applied, and a quick click of Trim was lost in a slow frame (both found by the tests of R3-7 on a busy machine, both older than rc.3).
+
 *Moved to 0.5.1 (R3-7):* the two cuts at the freeform band and the other items of [the list there](#051-the-import-of-meshes).
 
 ## 0.5.1: the import of meshes
@@ -431,6 +433,8 @@ Moved from rc.3 (R3-7), all of them faults or limits that are known and written 
 - [ ] **The 90 cases of the helix matrix** that pass in rc.1 and not in rc.2 (the check of a freeform volume by its triangles, D162). **1 to 2 steps**, risk medium.
 - [ ] **The numbers of the PDF report in the language** of the report (they have a point today). **Under half a step**, risk low.
 - [ ] **The axes of a sketch on a face along its edges** (R3-6; the proposal is under [the smaller items](#smaller-improvements)). **1 step.**
+- [ ] **The first point of a sketch started from the 3D view** (seen in R3-7): when a frame takes a good part of a second, the point is placed a few millimetres beside the click, because the
+  view has begun to turn (t37 in the debug build on an overloaded machine; right in the packages). **Under half a step**, risk low.
 - [ ] **A curve behind a body is chosen through it** (seen in R3-7): a click on the end of a threaded tube takes the hidden helix instead of the face, so the face cannot be held in the analysis
   until the curve is hidden or deleted. **Under half a step**, risk low.
 
