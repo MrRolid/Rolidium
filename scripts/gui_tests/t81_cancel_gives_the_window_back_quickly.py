@@ -30,8 +30,11 @@ def start_pull(p, dist):
 p = start_pull(p, 5)
 p = wait_for(lambda q: "busy_cancel" in q["widgets"], "the Cancel button is there", 15)
 shot("01-computing")
-t0 = time.time()
-click(*screen(p, "busy_cancel"))
+move(*screen(p, "busy_cancel"))
+time.sleep(0.25)
+frames_pass(3)
+t0 = time.time()  # (from the press, not from the way of the pointer)
+click()
 p = wait_for(lambda q: not q["busy"], "the window is free again", 5)
 dt = time.time() - t0
 shot("02-cancelled")

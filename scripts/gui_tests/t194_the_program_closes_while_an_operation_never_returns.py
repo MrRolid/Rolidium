@@ -109,9 +109,11 @@ for name, settings in (("here-esc", ""), ("here-offer", "op_limit_secs=6\n")):
     a, model = started(name, {"ROLIDIUM_TEST_HANG": "here", "ROLIDIUM_KERNEL_PROCESS": "0"}, settings)
     if settings:
         wait_for(lambda q: "limit_cancel" in q["widgets"], f"{name}: the offer to cancel comes", 15)
-        x, y = steady("limit_cancel")
-        t0 = time.time()
-        click(x, y)
+        move(*steady("limit_cancel"))
+        time.sleep(0.25)
+        frames_pass(3)
+        t0 = time.time()  # (from the press, not from the way of the pointer)
+        click()
     else:
         t0 = time.time()
         key("Escape")

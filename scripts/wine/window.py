@@ -80,6 +80,7 @@ def close_window(app, name):
     while left() and time.time() - t0 < 20:
         time.sleep(0.1)
     took = time.time() - t0
+    time.sleep(3.0)  # (nor does one come up or show itself later)
     rest = left()
     check(not rest and took < 6.0, f"{name}: no rolidium.exe is left {took:.1f} s after the window was closed: {rest}")
     try:
@@ -115,15 +116,14 @@ for how in ("usual", "null", "invalid"):
     key("Escape")
     settle(0.3)
     key("s")
-    if how != "invalid":
-        analysis_of_the_top("top", "front", "4")
-        analysis_down()
-        click(*steady("analysis_run"))
-        wait_for(lambda q: q["analysis"]["running"] or q["analysis"]["levels"], f"{how}: the analysis runs", 20)
-        q = wait_for(lambda q: not q["analysis"]["running"], f"{how}: the analysis ends", 240)
-        r = q["analysis"]
-        check(r["error"] is None and r["levels"] >= 1, f"{how}: the analysis has a result: {r['levels']} meshes, {r['error']}, {(r.get('verdict') or {}).get('accuracy')}")
-        shot(f"analysis-{how}")
+    analysis_of_the_top("top", "front", "4")
+    analysis_down()
+    click(*steady("analysis_run"))
+    wait_for(lambda q: q["analysis"]["running"] or q["analysis"]["levels"], f"{how}: the analysis runs", 20)
+    q = wait_for(lambda q: not q["analysis"]["running"], f"{how}: the analysis ends", 240)
+    r = q["analysis"]
+    check(r["error"] is None and r["levels"] >= 1, f"{how}: the analysis has a result: {r['levels']} meshes, {r['error']}, {(r.get('verdict') or {}).get('accuracy')}")
+    shot(f"analysis-{how}")
     close_window(app, f"cancel-{how}")
 
     # the window is closed while an operation never returns

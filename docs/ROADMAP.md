@@ -376,7 +376,7 @@ Only fixes of faults go into rc.3, no new functions (D180). The step R3-1 (DECIS
   guard it (R3-6).
 - [x] The sign in a mode chosen by hand is still dropped, and the status line says so ("In the mode Add the sign is not used: added 15 mm", R3-6).
 - [x] The selftest printed 176 or 174 passed lines for the same 171 checks (two checks printed again while the view turned); they are printed once now (R3-6).
-- [ ] Cuts near the outer wall of the model of the author after Repair faces. *State after R3-6:* measured again on copies with the code of this step (22 cuts of
+- *Moved to 0.5.1 (R3-7), the state and the proposal stay here:* cuts near the outer wall of the model of the author after Repair faces. *State after R3-6:* measured again on copies with the code of this step (22 cuts of
   the study each, 8 GB of memory at most): without the repair 16 pass, 3 pass with the tool moved, the cross hole is refused correctly and the same two fail; after
   the repair the same: 16, 3, 1 and the same two ("The operation produced an invalid solid"). The three rings from the thread outwards through the wall, which
   failed after the repair, pass with the start (the seam) of the circles of the tool on the other side (the retry of R3-6, seen in the journal of the kernel), so
@@ -433,6 +433,8 @@ Moved from rc.3 (R3-7), all of them faults or limits that are known and written 
 - [ ] **The 90 cases of the helix matrix** that pass in rc.1 and not in rc.2 (the check of a freeform volume by its triangles, D162). **1 to 2 steps**, risk medium.
 - [ ] **The numbers of the PDF report in the language** of the report (they have a point today). **Under half a step**, risk low.
 - [ ] **The axes of a sketch on a face along its edges** (R3-6; the proposal is under [the smaller items](#smaller-improvements)). **1 step.**
+- [ ] **The time of the other ways of a boolean** (20 s) ends them by the flag of the cancel, which the whole process shares (seen in R3-7: two tests of one test program): what the window calculates beside
+  the operation, a display mesh for example, may see it too and has to be asked for again. A flag of its own for the operation. **Half a step**, risk low.
 - [ ] **The first point of a sketch started from the 3D view** (seen in R3-7): when a frame takes a good part of a second, the point is placed a few millimetres beside the click, because the
   view has begun to turn (t37 in the debug build on an overloaded machine; right in the packages). **Under half a step**, risk low.
 - [ ] **A curve behind a body is chosen through it** (seen in R3-7): a click on the end of a threaded tube takes the hidden helix instead of the face, so the face cannot be held in the analysis

@@ -2255,7 +2255,7 @@ A step of fixes (D180) found by reading the code. Each point was first tested on
   round by the helper and in the window, compares them and says which way was used; a helper that was switched off is a warning with the reason.
 
 **2. The Windows program under Wine 10** (`scripts/wine-tests.sh`): `--selftest`, and in the window an operation that never returns cancelled (0.2 s), the window closed during one (gone after
-0.2 s), an analysis; each also after a start without standard handles and (all but the analysis) with handles that are not valid (`scripts/wine/bare-start.c`). No `rolidium.exe` is left. On
+0.2 s), an analysis; each also after a start without standard handles and after one with handles that are not valid (`scripts/wine/bare-start.c`). No `rolidium.exe` is left. On
 Windows the helper gives its error output to NUL when there is none (`dup2` on a handle that does not exist). Two limits of Wine, not of the program: a Wine server started without a display gives no
 window, and the automatic choice takes the DirectX 12 of Wine, on which the window does not come up (`--backend vulkan` does). A real Windows computer was not at hand.
 
@@ -2306,10 +2306,14 @@ the test waits for the frames, as a hand does. t173: the work of a frame is meas
   (`slow_merge.rs`, which failed before with 15708.0 of 15708.0 + 4342.6 mm3).
 * *Trim lost a quick click:* it looked whether the button is down, and a click pressed and let go within one slow frame never is. The spline tool, the only other one that looks, takes the press.
 
-Not faults of the program, seen in the same runs: the timer of the other ways of a boolean cancels the kernel of the whole process, so two tests of one test program can cancel each other when both take more than
-20 s (the program and the server make one operation at a time); the loader of Vulkan crashed once in a test program that drew from many threads at the same time (`scenarios`, the stack lies in `libvulkan`; 2 of 2 passed when
+Seen in the same runs and not changed: a test of `helix_advice` was once told "Cancelled" that nobody asked for. Likely the timer of the other ways of a boolean, which cancels the kernel of the whole process after 20 s, so
+that two tests of one test program meet (with the time cut to 3 s one of two runs failed, with 1 s none: not proven). The window and the server make one operation at a time, but what is calculated beside it reads the
+same flag (the roadmap of 0.5.1). The loader of Vulkan crashed once in a test program that drew from many threads at the same time (`scenarios`, the stack lies in `libvulkan`; 2 of 2 passed when
 repeated).
 
-**Checks of the step.** All 206 window tests, side by side on a machine with a load of 40 to 80 (other programs too): 15 failed at least once, each of them passed when repeated with the final code (five were the click of Trim,
-the others waits by the clock; a click of the tests waits for the frames of the program now). The tests of all crates; those that failed beside others passed alone. The verification is unchanged: L0 184/4, L1 21/0, L2 62/4/16.
-`--selftest` of the Windows program under Wine 176 passed, 0 failed.
+**Checks of the step.** All 206 window tests once, four to six side by side on a machine with a load of 40 to 80 (other programs too): 15 failed at least once and each passed when repeated with the final code. Five
+were the lost click of Trim, the others waits by the clock in the tests (a click of the tests waits for the frames of the program now; t81 and t194 count from the press; t30 and t153 wait until the thing they
+click stands still). The 68 tests of pulls, cuts, rounds, merges, the analysis, cancelling and closing were run again on the final code: 63 passed at once, the other five when repeated. t53, t154 and t173 passed 5 of 5
+under a load of 55. The tests of all crates passed, those that measure time and failed beside others when run alone (the smoke test too). From the package: L0 184/4, L1 21/0, L2 62/4/16 as before; `--selftest` 176 passed with
+the helper, 175 and a warning with the reason without it and with a broken one. Two selftests side by side: the drawing during a sweep gave 9 frames where 10 are asked for (19 alone). The Windows
+program from the zip under Wine: `--selftest` 176 passed, the window test whole. Not done: a real Windows computer; the helix matrix was not measured again.
