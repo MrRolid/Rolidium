@@ -334,7 +334,7 @@ network only through a VPN or an SSH tunnel.
 6. **The mesh that is not made again in every round** and a faster mesh: Netgen makes the whole mesh again for every round of the check (25 to 77 s of 326 s for the tunnel model on a busy machine); a local refinement of a mesh that exists, or a mesh with a size field made once, would cut the time to a half. The parallel factorisation by the subtrees is done (D135); the preconditioned conjugate gradients for the largest sizes were not compared.
 7. **The merge of many bodies** (77 bodies took 104 s and were refused after tolerances up to 0.25 mm: D139) by a tree of the groups that touch, **the faces of the analysis in the setup of the MCP by the numbers that last**, and a 100 000 element calculation on a faster computer with the table of the threads.
 
-## 0.5.0-rc.3: fixes only (closed, published 2026-12-22)
+## 0.5.0-rc.3: fixes only (closed, published 2026-12-23)
 
 Only fixes of faults went into rc.3, no new functions (D180). What stayed open is under [0.5.0: what the release waits for](#050-what-the-release-waits-for) and [0.5.1](#051-the-import-of-meshes). The step R3-1 (DECISIONS.md) took the small things of rc.2 that do not concern Pull and cuts:
 
@@ -414,6 +414,7 @@ Only fixes of faults went into rc.3, no new functions (D180). What stayed open i
 - [x] The window tests t53, t154 and t173 on a busy machine (R3-7).
 
 - [x] A slow merge that lost the smaller body was applied, and a quick click of Trim was lost in a slow frame (both found by the tests of R3-7 on a busy machine, both older than rc.3).
+- [x] The button "Save to a file" of the Live MCP panel jumped when "Copied" went away, and a click missed it (R3-8, R3-9).
 
 *Moved to 0.5.1 (R3-7):* the two cuts at the freeform band and the other items of [the list there](#051-the-import-of-meshes).
 
@@ -437,6 +438,15 @@ Moved from rc.3 (R3-7), all of them faults or limits that are known and written 
   the thread of a call that never returns computes until the program ends. None was seen to do so. **1 to 2 steps**, risk medium.
 - [ ] **The helper process also for the MCP server and the command line**, which compute in their own process. **1 step**, risk low.
 - [ ] **The 90 cases of the helix matrix** that pass in rc.1 and not in rc.2 (the check of a freeform volume by its triangles, D162). **1 to 2 steps**, risk medium.
+- [ ] **The volumes of coils and threads joined with a cylinder** (measured in R3-8, 1056 cases of the helix matrix through the checked boolean): in 238 cases the merge, the cut and the common part are
+  all taken although the volume they say the two bodies share differs (by at most 0.43 % of the cylinder); 16 operations are refused only when they are slow (more than 1.5 s) and 36 only when they are quick.
+  No other volume is applied in one of the two ways only. The cure is the exact helix below; the springs stay a general sweep, so for them the checks are to be looked at. **1 to 2 steps**, risk medium.
+- [ ] **The estimate that a slow boolean is compared with** (R3-9): it makes the display meshes of both bodies again (the larger part of its time) and asks 60 000 points one by one, which adds 15 to 35 s to an operation
+  of 20 to 60 s on a body with hundreds of faces. The mesh of a long thin coil is coarse and lies inside the wire (it holds 2302 of its 2990 mm3 at 60 turns), so the estimate is too low and a right cut goes to
+  the second opinion, which can refuse it. The proposal: the meshes that are already made are kept and used, the coil gets a mesh whose volume agrees with the body, and the points run on more threads;
+  then the comparison of R3-8 again. **1 step**, risk medium.
+- [ ] **The fixed paths of the window tests in `/tmp`** (`/tmp/rolidium-tNN.sock`, `/tmp/hover-trace-*.jsonl`, `/tmp/big-*.stl`): they are to be in the folder of the run, so that two runs do not meet and nothing
+  stays behind. **Under half a step**, risk low.
 - [ ] **The numbers of the PDF report in the language** of the report (they have a point today). **Under half a step**, risk low.
 - [ ] **The axes of a sketch on a face along its edges** (R3-6; the proposal is under [the smaller items](#smaller-improvements)). **1 step.**
 - [ ] **The time of the other ways of a boolean** (20 s) ends them by the flag of the cancel, which the whole process shares (seen in R3-7: two tests of one test program): what the window calculates beside

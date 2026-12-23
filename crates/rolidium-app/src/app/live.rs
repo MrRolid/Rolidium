@@ -1500,25 +1500,12 @@ impl App {
                 ui.label(egui::RichText::new(tr("1. Claude Code: paste this in a terminal (once)")).strong());
                 let mut shown = code.clone();
                 ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(2).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
-                let r = ui.button(tr("Copy"));
-                self.probe_widget("live_copy_code", r.rect);
-                if r.clicked() {
-                    ctx.copy_text(code.clone());
-                    self.live.copied = Some(("code", Instant::now()));
-                }
+                self.live_copy_row(ui, "code", &code);
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(tr("2. Claude Desktop: add this to claude_desktop_config.json")).strong());
                 let mut shown = json.clone();
                 ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(7).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
-                let r = ui.button(tr("Copy"));
-                self.probe_widget("live_copy_json", r.rect);
-                if r.clicked() {
-                    ctx.copy_text(json.clone());
-                    self.live.copied = Some(("json", Instant::now()));
-                }
-                if self.live.copied.is_some_and(|(_, t)| t.elapsed().as_secs() < 3) {
-                    ui.label(egui::RichText::new(tr("Copied")).color(Color32::from_rgb(60, 190, 90)));
-                }
+                self.live_copy_row(ui, "json", &json);
                 // a backup for a computer where the clipboard does not work: the same text in a file in the home folder
                 ui.horizontal(|ui| {
                     let r = ui.button(tr("Save to a file"));
@@ -1551,6 +1538,32 @@ impl App {
         if !open {
             self.live.panel_open = false;
         }
+    }
+
+    /// A button Copy; "Copied" stands beside the one that was pressed for 3 s. In a line of its own it moved what is below it, and a click there missed (t88).
+    fn live_copy_row(&mut self, ui: &mut egui::Ui, which: &'static str, text: &str) {
+        const SHOWN: std::time::Duration = std::time::Duration::from_secs(3);
+        let (button, note) = match which {
+            "code" => ("live_copy_code", "live_copied_code"),
+            _ => ("live_copy_json", "live_copied_json"),
+        };
+        ui.horizontal(|ui| {
+            let r = ui.button(tr("Copy"));
+            self.probe_widget(button, r.rect);
+            if r.clicked() {
+                ui.ctx().copy_text(text.to_string());
+                self.live.copied = Some((which, Instant::now()));
+            }
+            let left = match self.live.copied {
+                Some((w, t)) if w == which => SHOWN.saturating_sub(t.elapsed()),
+                _ => return,
+            };
+            if !left.is_zero() {
+                let r = ui.label(egui::RichText::new(tr("Copied")).color(Color32::from_rgb(60, 190, 90)));
+                self.probe_widget(note, r.rect);
+                ui.ctx().request_repaint_after(left);
+            }
+        });
     }
 
     /// Writes the commands to `rolidium-live-mcp.txt` in the home folder; the path comes back.

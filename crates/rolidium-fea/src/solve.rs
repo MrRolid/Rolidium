@@ -609,12 +609,12 @@ fn factor_and_solve(
     ))
 }
 
-#[cfg(test)]
+// (what these tests read, the threads and the memory of the process, is told in /proc)
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
     /// The matrix of a grid of `m` x `m` x `m` points (every point 6 and its neighbours -1), the lower triangle.
-    #[cfg(target_os = "linux")]
     fn grid(m: usize) -> (Vec<faer::sparse::Triplet<usize, usize, f64>>, usize) {
         let mut t = Vec::new();
         for i in 0..m * m * m {
@@ -637,7 +637,6 @@ mod tests {
     }
 
     /// A solution that is stopped stops (R3-7): its thread ends soon and its memory goes back. It used to compute to the end with nobody waiting for it.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_stopped_factorisation_ends_and_gives_its_memory_back() {
         let works = || {

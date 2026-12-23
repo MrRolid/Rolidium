@@ -1047,7 +1047,8 @@ impl Solid {
     }
 
     /// An estimate of the volume the two bodies share, and how far off it may be: `points` evenly spread points of the box they have in common are asked whether they lie in
-    /// the display meshes of both. It costs a fraction of a second once the bodies have their meshes, and it does not go through the booleans, so it cannot repeat their mistake (R3-8).
+    /// the display meshes of both. It does not go through the booleans, so it cannot repeat their mistake (R3-8). It makes the two meshes again, which takes most of its time: seconds, on a body
+    /// with hundreds of faces tens of seconds. The mesh of a long thin coil is coarse and lies inside the wire, so the estimate is too low there and a right result gets the second opinion (R3-9).
     /// `None` when there is no mesh to ask.
     pub fn common_estimate(&self, other: &Solid, points: usize) -> Option<(f64, f64)> {
         let (ma, mb) = (self.display_mesh().ok()?, other.display_mesh().ok()?);

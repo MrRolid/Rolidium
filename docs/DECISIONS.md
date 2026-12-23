@@ -2318,7 +2318,7 @@ under a load of 55. The tests of all crates passed, those that measure time and 
 the helper, 175 and a warning with the reason without it and with a broken one. Two selftests side by side: the drawing during a sweep gave 9 frames where 10 are asked for (19 alone). The Windows
 program from the zip under Wine: `--selftest` 176 passed, the window test whole. Not done: a real Windows computer; the helix matrix was not measured again.
 
-## R3-8: slow booleans and the whole closing before 0.5.0-rc.3 (not released: t88)
+## R3-8: slow booleans and the whole closing before 0.5.0-rc.3 (stopped by t88, released in R3-9)
 
 **1. Slow booleans.** `boolean_checked` gave an operation of more than 1.5 s no second opinion when its volume was a possible one; R3-7 mended only the merge that lost the whole smaller body.
 `ROLIDIUM_SLOW_BOOLEAN_MS` makes every operation slow (0) or none (600000). The same work was done in both ways and the volumes compared call by call:
@@ -2359,3 +2359,20 @@ program from the zip under Wine: `--selftest` 176 passed, the window test whole.
 * **t88 is a fault of the window.** In the panel of the Live MCP the line "Copied" goes away 3 s after Copy, and the button "Save to a file" below it jumps up by 18 points; a click at that moment misses it and no file is
   written. Measured in the release and in the debug build; three of three runs failed, and three of three passed when the click came after the jump. The proposal: the line keeps its place when it is empty.
 * The release was stopped by it: no tag, no packages, nothing sent to GitHub.
+
+## R3-9: the button that jumped, the price of the check of slow booleans, 0.5.0-rc.3
+
+* **t88.** "Copied" stands for 3 s beside the button Copy that was pressed, on its line, so its going away moves nothing, and the note of the first button no longer appears under the second. The test compares the place of
+  "Save to a file" before the copying, while "Copied" is shown and after it, for both buttons: 5 of 5 runs passed, and so did the 18 other window tests that use the Live MCP.
+* **The import that only Linux used** in a test of `rolidium-fea`: the whole module of tests is for Linux now (it reads `/proc`); clippy with `--all-targets` is clean for Linux and Windows.
+* **What the check of R3-8 costs.** The code before it and with it, run beside each other, twice, on a machine that was busy with other work:
+
+| Operation | Before | With the check |
+|---|---|---|
+| A plate with 900 holes less a comb of 30 teeth (3606 faces) | 64 s, 32 s | 91 s, 66 s |
+| Two stars of 500 and 480 teeth merged (2922 faces) | 31 s, 19 s | 57 s, 34 s |
+| A cylinder less a thin coil of 60 turns | 14 s, 10 s | 55 s (refused), 45 s (applied) |
+
+* **A right cut that is refused.** The cut of the coil was right (1087.50 mm3 taken, 1087.52 by calculation). The estimate said 623 +- 121, because the display mesh of a long thin coil is coarse and lies inside the wire, so
+  the second opinion was asked, and with its limit of time it refuses or confirms by the load of the machine (refused in 3 of 4 runs). The quick way refused such cuts before as well. It is a refusal with a message and the model stays
+  as it was; the estimate was not changed in this step, because that needs the whole comparison of R3-8 again. It is among the known limits of the release and in the roadmap (0.5.1).
