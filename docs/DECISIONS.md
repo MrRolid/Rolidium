@@ -2375,4 +2375,4 @@ program from the zip under Wine: `--selftest` 176 passed, the window test whole.
 
 * **A right cut that is refused.** The cut of the coil was right (1087.50 mm3 taken, 1087.52 by calculation). The estimate said 623 +- 121, because the display mesh of a long thin coil is coarse and lies inside the wire, so
   the second opinion was asked, and with its limit of time it refuses or confirms by the load of the machine (refused in 3 of 4 runs). The quick way refused such cuts before as well. It is a refusal with a message and the model stays
-  as it was; the estimate was not changed in this step, because that needs the whole comparison of R3-8 again. It is among the known limits of the release and in the roadmap (0.5.1).
+  as it was; the estimate was not changed in this step, because that needs the whole comparison of R3-8 again. It is among the known limits of the release and in the roadmap (a condition of 0.5.0).

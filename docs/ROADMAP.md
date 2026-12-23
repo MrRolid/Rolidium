@@ -420,11 +420,18 @@ Only fixes of faults went into rc.3, no new functions (D180). What stayed open i
 
 ## 0.5.0: what the release waits for
 
-Nothing new is added; the release candidate becomes 0.5.0 when these are done (moved from rc.3):
+Nothing new is added; the release candidate becomes 0.5.0 when these are done (the first three moved from rc.3):
 
 - [ ] **A real Windows computer.** The Windows program ran only under Wine, drawn by software: the list of what to try is [TESTING-WINDOWS.md](TESTING-WINDOWS.md) (DirectX 12 on a real card, a start by a double click, an antivirus and the helper process, the consoles, the sounds, the named pipe of the live MCP, the analysis).
 - [ ] **The guard of the memory of the analysis on real computers with 16 and 32 GB**, with part of the memory in the swap and with "Calculate anyway". It was tried in a group of processes with a real limit of 8 GB and with simulated amounts.
 - [ ] **The flicker of the window after maximising:** not seen again since it was reported, and its cause is not known. A maximised window on a real graphics card is to be watched for it.
+- [ ] **The estimate that a slow boolean is compared with** (R3-9, moved from 0.5.1): it makes the display meshes of both bodies again (the larger part of its time) and asks 60 000 points one by one, which adds 15 to
+  35 s to an operation of 20 to 60 s on a body with hundreds of faces. The mesh of a long thin coil is coarse and lies inside the wire (it holds 2302 of its 2990 mm3 at 60 turns), so the estimate is too low and a
+  right cut goes to the second opinion, which refuses or confirms it by the load of the machine. **Done when:** a right cut by a long thin coil is not refused by the load of the machine, and the delay of operations on
+  large bodies is shorter. The proposal: the meshes that are already made are kept and used, the coil gets a mesh whose volume agrees with the body, and the points run on more threads; then the comparison of R3-8
+  again. **1 step**, risk medium.
+- [ ] **No paths of the building machine in the programs:** the built programs (Linux and Windows) are to hold no paths of folders and no name of the account of the machine they were made on. They hold paths of source
+  files today, in rc.2 and rc.3 too.
 
 ## 0.5.1: the import of meshes
 
@@ -441,10 +448,6 @@ Moved from rc.3 (R3-7), all of them faults or limits that are known and written 
 - [ ] **The volumes of coils and threads joined with a cylinder** (measured in R3-8, 1056 cases of the helix matrix through the checked boolean): in 238 cases the merge, the cut and the common part are
   all taken although the volume they say the two bodies share differs (by at most 0.43 % of the cylinder); 16 operations are refused only when they are slow (more than 1.5 s) and 36 only when they are quick.
   No other volume is applied in one of the two ways only. The cure is the exact helix below; the springs stay a general sweep, so for them the checks are to be looked at. **1 to 2 steps**, risk medium.
-- [ ] **The estimate that a slow boolean is compared with** (R3-9): it makes the display meshes of both bodies again (the larger part of its time) and asks 60 000 points one by one, which adds 15 to 35 s to an operation
-  of 20 to 60 s on a body with hundreds of faces. The mesh of a long thin coil is coarse and lies inside the wire (it holds 2302 of its 2990 mm3 at 60 turns), so the estimate is too low and a right cut goes to
-  the second opinion, which can refuse it. The proposal: the meshes that are already made are kept and used, the coil gets a mesh whose volume agrees with the body, and the points run on more threads;
-  then the comparison of R3-8 again. **1 step**, risk medium.
 - [ ] **The fixed paths of the window tests in `/tmp`** (`/tmp/rolidium-tNN.sock`, `/tmp/hover-trace-*.jsonl`, `/tmp/big-*.stl`): they are to be in the folder of the run, so that two runs do not meet and nothing
   stays behind. **Under half a step**, risk low.
 - [ ] **The numbers of the PDF report in the language** of the report (they have a point today). **Under half a step**, risk low.
