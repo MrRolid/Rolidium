@@ -2317,3 +2317,45 @@ click stands still). The 68 tests of pulls, cuts, rounds, merges, the analysis, 
 under a load of 55. The tests of all crates passed, those that measure time and failed beside others when run alone (the smoke test too). From the package: L0 184/4, L1 21/0, L2 62/4/16 as before; `--selftest` 176 passed with
 the helper, 175 and a warning with the reason without it and with a broken one. Two selftests side by side: the drawing during a sweep gave 9 frames where 10 are asked for (19 alone). The Windows
 program from the zip under Wine: `--selftest` 176 passed, the window test whole. Not done: a real Windows computer; the helix matrix was not measured again.
+
+## R3-8: slow booleans and the whole closing before 0.5.0-rc.3 (not released: t88)
+
+**1. Slow booleans.** `boolean_checked` gave an operation of more than 1.5 s no second opinion when its volume was a possible one; R3-7 mended only the merge that lost the whole smaller body.
+`ROLIDIUM_SLOW_BOOLEAN_MS` makes every operation slow (0) or none (600000). The same work was done in both ways and the volumes compared call by call:
+
+| What | Calls in each way | Another volume without a message | Refused in one way only |
+|---|---|---|---|
+| All tests of the kernel, the document and the command line, L0 to L2 | about 2010 | 0 | 0 |
+| The study of the cuts through threads (`thread_cuts.rs`, 264 cuts) | 264 | 0 | 0 |
+| The helix matrix through the checked boolean (1056 cases, merge, cut and common part), before the fix | 3168 | 39 that the quick way refuses and the slow one would have taken | - |
+| The same after the fix, all slow | 3168 | 0 | 16 by the slow way, 36 by the quick one |
+| Pull and cuts in the window (`scripts/pull_round`, 85 runs) | 85 | 0 | 0 |
+
+* **A real one.** A cut of a cylinder by a coil (12 turns, pitch 3, wire 2, cone 4 degrees) took 60.0 or 65.7 mm3 where the two bodies share about 48.5 (counted by points) and the common part says 49.9. The quick
+  way refuses it with a message; the slow way applied it. `slow_cut.rs` failed before with 60.015 mm3. Most of the 39 were right to a few cubic millimetres and only refused too strictly by the quick way.
+* **The fix.** A slow result is compared with an estimate of what the two bodies share (`Solid::common_estimate`: 60 000 evenly spread points against the display meshes of both, with the error it can have). It does not
+  come from a boolean, so it cannot repeat its mistake. Only a result that disagrees gets the full second opinion. The full second opinion for every slow operation was measured too: 779 s instead of 559 s for the 78
+  slow operations of the tests, so it was not taken. Operations below 1.5 s are as they were. A merge taken because the bodies "only touch" is asked the same when it was slow.
+  (That last sentence was written after the run of the whole matrix and tried on the 11 cases it could concern.)
+* **A fault of both ways.** A merge that lost the smaller body was confirmed by a second merge with a tolerance that lost it in the same way (a coil of 4 turns on a cylinder, 1 of 1056 cases). Such a result is no
+  candidate now (`a_merge_that_loses_the_coil_twice_is_not_taken`).
+* **What stays, the same in both ways.** In 238 of the 1056 cases the merge, the cut and the common part of a coil and a cylinder were all taken although what they say the two share differs: by 1.6 % of the shared part
+  in the middle of the list, by at most 0.43 % of the cylinder. That is the weakness the matrix has measured since rc.2. In 5 cases the cut gave the cylinder untouched; the document says "nothing to remove" there, or
+  refuses, and nothing is changed. Both belong to the exact helix of 0.5.1.
+
+**3. The closing** (on the code of the commit 0cacff4, built without the optimisation across crates; the packages would have it):
+
+| Check | Before | Now |
+|---|---|---|
+| Tests of all crates | 1010 passed, 0 failed, 53 ignored | 1081 passed, 0 failed, 57 ignored (75 tests more since rc.2, 4 of them ignored) |
+| Window tests | - | 205 of 206; t88 failed twice |
+| Helix matrix | 723 of 1056 | 723 of 1056 |
+| L0, L1, L2 | 184/4, 21/0, 62/4/16 | the same |
+| The window at rest for 60 s, a body with a thread and the router demo | - | no call of the kernel, no line in the log |
+| clippy on Linux and for Windows, rustfmt, cargo deny | clean | clean (for Windows the programs; a test has an import that only Linux uses) |
+
+* Three programs of tests failed beside others and passed alone: the helper process (a limit of 60 s), the pace of the frames, the smoke test (two times of a frame).
+* Of the window tests 13 failed at first: ten were started outside the root of the repository and did not find their mesh, t27 and t39 passed alone.
+* **t88 is a fault of the window.** In the panel of the Live MCP the line "Copied" goes away 3 s after Copy, and the button "Save to a file" below it jumps up by 18 points; a click at that moment misses it and no file is
+  written. Measured in the release and in the debug build; three of three runs failed, and three of three passed when the click came after the jump. The proposal: the line keeps its place when it is empty.
+* The release was stopped by it: no tag, no packages, nothing sent to GitHub.
