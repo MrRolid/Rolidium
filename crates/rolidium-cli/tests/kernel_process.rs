@@ -226,3 +226,28 @@ fn a_script_gives_the_same_with_the_helper_and_without_it() {
     assert_eq!(run(("ROLIDIUM_THREADS", "2")), here);
     assert_eq!(run(("ROLIDIUM_TEST_HELPER", "/bin/false")), here);
 }
+
+/// The first operation of a script is made by the helper already.
+#[test]
+fn a_script_survives_the_crash_of_its_first_operation() {
+    let c = Command::new(env!("CARGO_BIN_EXE_rolidium-cli"))
+        .args(["exec", "box 40 30 10", "round 2 near 0 0 5"])
+        .env_remove("ROLIDIUM_KERNEL_PROCESS")
+        .env("ROLIDIUM_TEST_HANG", "helper")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let id = c.id();
+    std::thread::sleep(Duration::from_secs(4));
+    let helpers = children(id);
+    // (the operation hangs in the helper, so both processes are here)
+    assert!(!helpers.is_empty(), "the operation runs in a helper");
+    for p in helpers {
+        let _ = Command::new("kill").args(["-9", &p.to_string()]).status();
+    }
+    let o = c.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("ended unexpectedly"), "{said}");
+}

@@ -230,7 +230,10 @@ impl App {
                         let _ = std::fs::write(&path, png);
                         println!("selftest: wrote {}", path.display());
                     }
-                    Err(e) => st.failures.push(format!("png: {e}")),
+                    Err(e) => {
+                        println!("selftest: FAIL png: {e}");
+                        st.failures.push(format!("png: {e}"));
+                    }
                 }
             }
         }

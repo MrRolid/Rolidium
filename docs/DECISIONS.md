@@ -2490,3 +2490,8 @@ What stays for 0.5.0: a real Windows computer, the guard of the memory on comput
 * **Back to zero closed a pocket.** Taking out a round of 7 mm that ran across a pocket 5 mm deep made the pocket disappear as well (360 mm3 more, a valid body, no message). The volume that comes back is compared with what the corner can hold,
   and more is refused, also when rounds are taken out beside a new round or a pulled face.
 * What stays: one part of an interrupted rim rounded deeper than the cut is refused as before, and a round that swallowed most of a pocket cannot be taken out (Undo gives it back).
+
+*An independent review of items 3 and 4 found nine faults, all closed.* Two were serious. The wedge also ran along an edge that nothing interrupts, after the kernel had refused the round: a round of 10 mm on a box with 2 mm walls opened its hollow
+and the answer was a valid body. The wedge is now only for interrupted edges, and right behind the new face there has to be the body. And the bound on the volume was too tight where the end of a body leans over both faces of the edge (the
+sharp edge is longer than its round): such a round could no longer be changed. The rest: the first operation of a script is made in the helper process as well, the sides of a chamfer are not looked for among thousands of cones, a failure that
+the self test counts without a line about it is an error, a window that got smaller is not "larger", and the folder of the program is masked in the zip.

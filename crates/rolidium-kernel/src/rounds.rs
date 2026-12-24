@@ -301,7 +301,11 @@ impl Solid {
             // a slot or a hole across the chamfer cuts one of its sides (and the face behind it) into parts: they are one side (R4-2)
             let mut sides: Vec<(f64, &Neighbour, Vec<u32>)> = Vec::new();
             for (l, x) in long {
-                match sides.iter_mut().find(|s| self.same_plane(s.1 .1, x.1)) {
+                // (only flat faces are looked for among the others: a plate can have thousands of countersunk holes)
+                let flat = self
+                    .face_info(FaceId(x.1))
+                    .is_ok_and(|i| i.kind == crate::FaceKind::Plane);
+                match sides.iter_mut().find(|s| flat && self.same_plane(s.1 .1, x.1)) {
                     Some(s) => {
                         s.0 += l;
                         s.2.push(x.1);
@@ -617,7 +621,6 @@ impl Solid {
     fn taken_out_at_most(&self, components: &[&RoundComponent]) -> Option<f64> {
         let mut sum = 0.0;
         for c in components {
-            let alone = c.faces.len() == 1;
             for r in &c.roundings {
                 // the two flat faces that a face of the round separates: any pair of the round whose edge runs along it
                 let mut corners = Vec::new();
@@ -662,7 +665,8 @@ impl Solid {
                                 to = to.max(p.dot(*along));
                             }
                         }
-                        let one = area * (to - from + if alone { 0.0 } else { 2.0 * reach });
+                        // (the sharp edge is longer than the round where an end of the body leans over both faces)
+                        let one = area * (to - from + 2.0 * reach);
                         most = Some(most.map_or(one, |m| m.max(one)));
                     }
                     sum += most?;
@@ -716,6 +720,7 @@ impl Solid {
                 let at = |j: usize| common(*e, &r.stretches[j]);
                 *k = (0..r.pairs.len()).fold(*k, |b, j| if at(j) > at(b) + 1e-6 { j } else { b });
             }
+            let mut sharp_here = None;
             for (k, stretch) in r.stretches.iter().enumerate() {
                 if out.iter().any(|(_, j)| *j == k) {
                     continue;
@@ -729,7 +734,8 @@ impl Solid {
                 let (Some(a), Some(b)) = (one(|p| p.0), one(|p| p.1)) else {
                     continue;
                 };
-                for (e, [fa, fb], _) in self.sharp_two_faced().unwrap_or_default() {
+                let all = sharp_here.get_or_insert_with(|| self.sharp_two_faced().unwrap_or_default());
+                for &(e, [fa, fb], _) in all.iter() {
                     let of_pair = (self.same_plane(fa.0, a.0) && self.same_plane(fb.0, b.0))
                         || (self.same_plane(fa.0, b.0) && self.same_plane(fb.0, a.0));
                     if !of_pair || out.iter().any(|(x, _)| *x == e) {

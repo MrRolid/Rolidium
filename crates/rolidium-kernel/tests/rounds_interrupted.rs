@@ -294,3 +294,82 @@ fn a_flange_under_an_interrupted_rim_is_not_undercut() {
     assert!(body.fillet(&edges, 4.0).is_err());
     assert!(body.chamfer(&edges, 4.0).is_err());
 }
+
+/// The wedge is for edges that a cut interrupts: where the kernel refuses a round because it would open the hollow of the body, the answer stays a refusal.
+#[test]
+fn a_round_never_opens_the_hollow_of_a_thin_box() {
+    let hollow = plate()
+        .boolean(
+            &Solid::cuboid(DVec3::new(2.0, 2.0, 2.0), DVec3::new(58.0, 38.0, 30.0)).unwrap(),
+            BooleanOp::Cut,
+        )
+        .unwrap()
+        .solid;
+    let slotted = hollow
+        .boolean(
+            &Solid::cuboid(DVec3::new(-5.0, -5.0, 9.0), DVec3::new(9.0, 9.0, 12.0)).unwrap(),
+            BooleanOp::Cut,
+        )
+        .unwrap()
+        .solid;
+    for (name, body) in [("whole", hollow), ("slotted", slotted)] {
+        let upright: Vec<EdgeId> = body
+            .edges()
+            .filter(|e| {
+                body.edge_info(*e).is_ok_and(|i| {
+                    [i.start, i.end]
+                        .iter()
+                        .all(|p| p.x.abs() < 1e-6 && p.y.abs() < 1e-6)
+                })
+            })
+            .collect();
+        assert!(!upright.is_empty());
+        for chamfer in [false, true] {
+            // the middle of the round comes 2.34 mm deep, the chamfer 2.1 mm: the walls are 2 mm thick, but their inner corner is 2.83 mm from the outer one
+            let deep = if chamfer { 4.5 } else { 10.0 };
+            assert!(
+                blend(&body, &upright, deep, chamfer).is_err(),
+                "{name}: {deep} opens the hollow"
+            );
+            let r = blend(&body, &upright, 1.5, chamfer).unwrap();
+            assert!(r.solid.is_valid(), "{name}");
+        }
+    }
+}
+
+/// The end of the body leans over both faces of the edge: the sharp edge is longer than its round, and taking the round out changes more than the length of the round says.
+#[test]
+fn a_round_that_ends_in_a_tip_is_changed_and_taken_out() {
+    let n = DVec3::new(1.0, 1.0, -1.0).normalize();
+    // the end x = 20 + z - y, with the edge along x at y = 0, z = 20
+    let tip = Solid::cuboid(DVec3::ZERO, DVec3::new(40.0, 15.0, 20.0)).unwrap();
+    let x = n.any_orthonormal_vector();
+    let tip = tip
+        .boolean(
+            &Solid::extrude_profile(
+                &rolidium_kernel::Profile::rectangle(200.0, 200.0),
+                DVec3::new(40.0, 0.0, 20.0) - (x + n.cross(x)) * 100.0,
+                n,
+                x,
+                60.0,
+            )
+            .unwrap(),
+            BooleanOp::Cut,
+        )
+        .unwrap()
+        .solid;
+    let volume = tip.volume().unwrap();
+    for chamfer in [false, true] {
+        let r = blend(&tip, &parts(&tip), 2.0, chamfer).unwrap().solid;
+        assert!(r.volume().unwrap() < volume - 10.0);
+        let face = r
+            .faces()
+            .find(|f| r.blend_map().component_of(*f).is_some())
+            .expect("the round is known");
+        let back = r.resize_blend(face, 0.0, true, None).unwrap().solid;
+        assert!((back.volume().unwrap() - volume).abs() < TOL, "chamfer {chamfer}");
+        let more = r.resize_blend(face, 3.0, true, None).unwrap().solid;
+        let direct = blend(&tip, &parts(&tip), 3.0, chamfer).unwrap().solid;
+        assert!((more.volume().unwrap() - direct.volume().unwrap()).abs() < TOL);
+    }
+}

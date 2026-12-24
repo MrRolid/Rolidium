@@ -350,9 +350,17 @@ impl App {
                 self.computer_round();
             }
             6 if c.since.elapsed().as_secs_f32() > 0.7 => {
-                c.results.note(
-                    "Okno se zavřelo, zatímco v pomocném procesu běžela operace, která nikdy neskončí.",
-                );
+                if self.idle() {
+                    c.results.row(
+                        crate::computer::Status::Warning,
+                        "zavření okna při operaci",
+                        "operace, která nikdy neskončí, neběžela, takže zavření při ní se nevyzkoušelo",
+                    );
+                } else {
+                    c.results.note(
+                        "Okno se zavřelo, zatímco v pomocném procesu běžela operace, která nikdy neskončí.",
+                    );
+                }
                 return true;
             }
             _ => {}
@@ -451,7 +459,11 @@ impl App {
                 let back = c
                     .start
                     .is_some_and(|s| (0..2).all(|i| (now.window[i] - s.window[i]).abs() <= 2));
-                if (c.step == 1) != back {
+                let larger = c.start.is_some_and(|s| {
+                    (0..2).all(|i| now.window[i] >= s.window[i] - 2)
+                        && (0..2).any(|i| now.window[i] > s.window[i] + 2)
+                });
+                if if c.step == 1 { larger } else { back } {
                     c.sizes_right += 1;
                 } else {
                     c.sizes_wrong.push(format!(

@@ -735,19 +735,28 @@ fn selftest_rows(d: &Done) -> Vec<Row> {
     let mut rows = Vec::new();
     let name = "kontroly selftestu".to_string();
     let finished = d.log.contains("failure(s)");
+    // the self test counts its failures: more of them than lines about them are failures as well
+    let counted = d
+        .log
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("selftest: ")?.split_once(" failure(s)"))
+        .filter_map(|(n, _)| n.trim().parse::<usize>().ok())
+        .max()
+        .unwrap_or(0);
+    let unsaid = counted.saturating_sub(bad.len() + slow.len());
     if bad.is_empty() && !finished && d.ending == Ending::TimedOut && d.silent < 60.0 {
         rows.push(Row {
             status: Status::Warning,
             name,
             detail: format!("prošlo {pass}, na zbytek nezbyl čas"),
         });
-    } else if !bad.is_empty() || !finished {
+    } else if !bad.is_empty() || !finished || unsaid > 0 {
         rows.push(Row {
             status: Status::Error,
             name,
             detail: format!(
                 "prošlo {pass}, neprošlo {}{}{}",
-                bad.len(),
+                bad.len() + unsaid,
                 if finished {
                     ""
                 } else {
@@ -880,6 +889,9 @@ fn cleaned(text: &str, folder: &Path) -> String {
     folder_text(folder, "<složka zkoušky>");
     if let Ok(c) = folder.canonicalize() {
         folder_text(&c, "<složka zkoušky>");
+    }
+    if let Some(p) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        folder_text(p, "<složka programu>");
     }
     if let Some(h) = crate::browser::places::home_dir() {
         folder_text(&h, "~");
@@ -1830,6 +1842,8 @@ mod tests {
             worst("selftest: PASS a\nselftest: FAIL ASCII STL file written\nselftest: 1 failure(s)"),
             Status::Error
         );
+        // a failure that no line tells about
+        assert_eq!(worst("selftest: PASS a\nselftest: 1 failure(s)"), Status::Error);
         // it did not get to its end
         assert_eq!(worst("selftest: PASS a"), Status::Error);
     }

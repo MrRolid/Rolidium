@@ -108,6 +108,8 @@ fn report(r: Result<(), crate::CliError>) -> i32 {
 
 /// Runs a script, optionally on top of a document file; the file is written afterwards only when `save` is set (`--save`).
 fn work(file: Option<&std::path::Path>, save: bool, script: &str) -> Result<(), crate::CliError> {
+    // the first operation of a script is as likely to crash as any other: the helper has to be there (a tenth of a second; without one the state is known at once)
+    rolidium_kernel::remote::wait_ready();
     let mut r = Runner::new();
     if let Some(f) = file {
         if f.exists() {

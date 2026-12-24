@@ -182,6 +182,7 @@ impl Solid {
         parts: &[&'a Straight],
         corner: Corner,
     ) -> Result<Made<'a>> {
+        let mut interrupted = false;
         let mut spans: Vec<(&Straight, f64, f64)> = Vec::new();
         // the ends in the middle of a gap, with the part beyond it
         let mut middles: Vec<(&Straight, f64, &'a Straight)> = Vec::new();
@@ -197,6 +198,7 @@ impl Solid {
                     .filter(|(_, gap)| *gap > SAME)
                     .min_by(|a, b| a.1.total_cmp(&b.1));
                 let rounded = self.round_beyond(p, end, side, corner)?;
+                interrupted |= next.is_some() || rounded.is_some();
                 match (next, rounded) {
                     (n, Some(gap)) if n.is_none_or(|n| gap < n.1) => ends[k] += side * gap,
                     (Some((o, gap)), _) => {
@@ -215,6 +217,10 @@ impl Solid {
                 }
             }
             spans.push((p, ends[0], ends[1]));
+        }
+        // an edge that nothing interrupts is the kernel's: what it refuses there stays refused
+        if !interrupted {
+            return Ok(Made::Not);
         }
         // one tool for the parts that meet in a gap
         spans.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -265,7 +271,37 @@ impl Solid {
                 }
             }
         }
+        for p in parts {
+            if !self.whole_behind(&r.solid, p, corner)? {
+                return Ok(Made::Not);
+            }
+        }
         Ok(Made::Body(Box::new(r)))
+    }
+
+    /// Whether the new face stands whole along the middle of the part: right behind a round there is the body (behind one that fills a corner there is none). A wall thinner than the round is
+    /// deep would be opened by it.
+    fn whole_behind(&self, after: &Solid, p: &Straight, corner: Corner) -> Result<bool> {
+        let ([d0, d1], (half, reach), _) = section(p, corner);
+        let middle = (d0 + d1).normalize();
+        for along in [0.35, 0.5, 0.65] {
+            let edge = p.point(p.from + (p.to - p.from) * along);
+            for k in 1..10 {
+                let s = f64::from(k) / 10.0;
+                let chord = (d0 * (1.0 - s) + d1 * s) * reach;
+                let behind = match corner {
+                    Corner::Round(r) => {
+                        let centre = middle * (r / half.sin());
+                        centre + (chord - centre).normalize() * (r - 0.01 * r.min(2.0))
+                    }
+                    Corner::Chamfer(d) => chord + middle * (0.01 * d.min(2.0)),
+                };
+                if after.contains_point(edge + behind)? != p.convex {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Whether `after` has more area than this body in the plane at `d` along `n`, turned the way of `n`.
