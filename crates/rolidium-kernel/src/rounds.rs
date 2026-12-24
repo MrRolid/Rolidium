@@ -223,6 +223,21 @@ impl Solid {
             if tangent.len() < 2 {
                 continue;
             }
+            // a round of a straight edge meets its two faces along straight lines; a round wall that the rounds of its rims continue meets them in circles, and it is no round (R4-2: it was
+            // taken out with them, and the plug of a hole was all that stayed of the body)
+            if sc.kind[f] == 1 {
+                let sides = nb[f]
+                    .iter()
+                    .filter(|x| x.2 < TANGENT)
+                    .filter(|x| {
+                        self.edge_info(EdgeId(x.0 as u32))
+                            .map_or(true, |i| i.kind != crate::EdgeKind::Circle)
+                    })
+                    .count();
+                if sides < 2 {
+                    continue;
+                }
+            }
             // two planes that are parallel (the end of a slot) are not a round of an edge
             let planes: Vec<u32> = tangent
                 .iter()
@@ -676,9 +691,23 @@ impl Solid {
         Some(sum * (1.0 + 1e-6) + 1e-6)
     }
 
+    /// The same for rounds of any edges, only roughly: the corner that a round filled or cut off is no bigger than its face times twice its size (a fourteenth of that where the two faces are
+    /// square to each other). It tells when Open CASCADE took the body away with the round: a disc with a hole through the round of its rim came back as the plug of the hole.
+    fn taken_out_loosely(&self, components: &[&RoundComponent]) -> Option<f64> {
+        let mut sum = 0.0;
+        for c in components {
+            let size = c.roundings.iter().map(|r| r.size).fold(0.0, f64::max);
+            for f in &c.faces {
+                sum += self.face_info(*f).ok()?.area * 2.0 * size;
+            }
+        }
+        Some(sum + 1e-6)
+    }
+
     /// Whether taking out the rounds changed the volume more than their corners can hold.
     fn took_too_much(&self, components: &[&RoundComponent], change: f64) -> bool {
         self.taken_out_at_most(components)
+            .or_else(|| self.taken_out_loosely(components))
             .is_some_and(|most| change.abs() > most)
     }
 
@@ -1124,6 +1153,10 @@ impl Solid {
         let moved = crate::timing::stage("rounds: move the face", || {
             open.solid.pull_face_plain(p0, distance)
         })?;
+        // a face that moves out never takes material away, and one that moves in never adds any
+        if (moved.solid.volume()? - open.solid.volume()?) * distance < 0.0 {
+            return Err(KernelError::InvalidResult);
+        }
         let sharp = &moved.solid;
         // planar faces are found by their plane (the moved one by the plane it moved to), others through the history
         let plane_faces = |normal: DVec3, offset: f64| -> Vec<FaceId> {

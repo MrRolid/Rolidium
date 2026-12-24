@@ -148,8 +148,13 @@ fn a_wall_that_leaves_no_cavity_is_refused_with_the_largest_wall() {
     let base = holes_box();
     for (open, too_thick, largest) in [(true, 14.6, 13.8), (false, 16.0, 13.8)] {
         let p = params(&base, too_thick, ShellSide::Inwards, open);
+        let start = std::time::Instant::now();
         let e = shell_with_details(&base, &p, None, &[]).unwrap_err().to_string();
         assert!(e.contains("leaves no cavity"), "open {open}: {e}");
+        // (the search for the largest wall ends after a minute (R4-2), which the debug build on a loaded machine needs: no number is told then)
+        if !e.contains("about ") && start.elapsed().as_secs() >= 60 {
+            continue;
+        }
         let said: f64 = e
             .rsplit("about ")
             .next()

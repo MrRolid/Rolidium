@@ -2495,3 +2495,30 @@ What stays for 0.5.0: a real Windows computer, the guard of the memory on comput
 and the answer was a valid body. The wedge is now only for interrupted edges, and right behind the new face there has to be the body. And the bound on the volume was too tight where the end of a body leans over both faces of the edge (the
 sharp edge is longer than its round): such a round could no longer be changed. The rest: the first operation of a script is made in the helper process as well, the sides of a chamfer are not looked for among thousands of cones, a failure that
 the self test counts without a line about it is an error, a window that got smaller is not "larger", and the folder of the program is masked in the zip.
+
+**5. The volume of a freeform body over its triangles (D162).** The volume that the kernel integrates over freeform faces is wrong now and then, so it is compared with the volume of the triangles. But the triangles of a round face lie inside
+it: those of a thin wire hold 0.4 to 1 % less than the wire however fine they are asked for, and right results were refused for that (90 cases of the helix matrix that rc.1 passed). What lies between a triangle and its surface is now
+added from one point of the surface over its middle, and the two volumes may differ by 0.2 % instead of 0.5 %, so the check has become stricter for the wrong ones as well.
+**The helix matrix: 801 of 1056, before 723** (rc.1: 813, without the check). No case is accepted without the merge, the cut and the common part giving one volume.
+
+**6. Random sequences** (`crates/rolidium-cli/tests/random_sequences.rs`). Every sequence comes from a number and is a list of lines of the command line, so a fault can be read and replayed: boxes, cylinders, cones, sketches on faces and planes with
+their pulls, pulls of faces, rounds and chamfers, another size and back to zero, merges, cuts, common parts, shells, holes, patterns, mirrors, moves, turns, divisions, Undo and Redo, saving and opening.
+
+* **What is checked after every line, worked out in another way than the kernel does it:** 160 places round the bodies are asked whether they lie in them, and the answer is compared with what the line has to do with the bodies that were there
+  (a merge is the one or the other, a pull adds the slab between the two planes and nothing outside it, a mirror is the place mirrored back, what a shell took out lies a wall deep). A refused line changed nothing and left no step, Undo and
+  Redo give the very same solids, the file opens to the same document to the last bit of a sketch, every solid is valid with a positive volume, bodies that have nothing to do with the line are untouched, and no line runs over its time.
+* 24 sequences run with every `cargo test`, thousands with `--ignored thousands`; `shorten` makes a fault as short as it goes. The shortest cases of the faults are tests (`FOUND`).
+* In the window the same is done with the mouse and the keyboard on a smaller scale (window test t204): random pulls by number and by the arrow, rounds, circles on faces, tools left in the middle, Undo, Redo and saving.
+
+*Found and fixed (the wrong results without a message first):*
+
+| What | Cause | Now |
+|---|---|---|
+| A pull of the flat end of a rounded disc with a hole left 45 mm3 of 6539, valid | with the hole in it the round wall of the disc was taken for one more round (it runs smoothly into the rounds of both rims) and was taken out with them; the plug of the hole stayed | a round of a straight edge meets its faces along lines, not circles; what taking out a round may change is bounded for every kind of edge; a pull outwards that takes material away is refused |
+| A hole at the corner of a body, and a cut by Combine that divides it: the chip kept the name, the links and the material, the rest was "Body 4" | the first piece the kernel named was kept, not the largest (D174 was made for the cuts from a sketch only) | the largest keeps the body; the command says that the body was divided and how much was removed |
+| A shell of a body that is hollow already: a negative volume, or nothing but more faces, or a cavity counted twice; a shell with rounds smaller than the wall: empty places in the wall | Open CASCADE answers with such bodies and calls them valid | places in the wall and behind the cavity are asked, the volume is compared with places spread over the body; rounds smaller than the wall are left out of the cavity (it has sharp corners there), so the common case works |
+| A shell that never ends (`BRepOffset_Inter2d`) | the kernel compares edges with each other without end | stopped after a minute and half a second for every face, with a message |
+| The remark "the round next to the wall could not be kept" was shown in the window only | the command line and the MCP server told the remarks of some commands | the document keeps the remarks and every line tells them |
+| The last bit of numbers in sketches changed when a file was opened | the reader of JSON rounds | it reads the number that was written |
+
+*What stays* (in the roadmap): a shell of a disc with a chamfer wider than the wall is refused although it could be made; some rounds and pulls beside rounds take 40 s to 5 minutes before they are refused.

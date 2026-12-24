@@ -814,6 +814,19 @@ impl Runner {
     }
 
     fn run_line_here(&mut self, line: &str) -> Result<(), String> {
+        self.doc.remarks.clear();
+        let said = self.log.len();
+        let r = self.run_line_numbered(line);
+        // what a command remarked (a round that could not be kept) is said, unless the line said it already
+        for t in std::mem::take(&mut self.doc.remarks) {
+            if r.is_ok() && !self.log.iter().skip(said).any(|l| l.contains(&t)) {
+                self.say(t);
+            }
+        }
+        r
+    }
+
+    fn run_line_numbered(&mut self, line: &str) -> Result<(), String> {
         if !self.stable_regions {
             return self.run_line_inner(line);
         }

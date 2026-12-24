@@ -452,3 +452,50 @@ fn a_wall_is_told_from_a_round_by_its_share_of_the_body() {
     println!("pulled in {:.2?}", t.elapsed());
     assert!(up.is_valid() && (up.volume().unwrap() - v - 5.0 * section).abs() < 0.05);
 }
+
+/// R4-2 (random sequences): a hole near the rim of a rounded disc goes through the round. Taking the round out gave the plug of the hole for the body, and the pull of the end said it was done.
+#[test]
+fn a_disc_with_a_hole_through_its_round_is_not_lost_by_a_pull() {
+    let disc = Solid::cylinder(12.5, 14.161, DVec3::ZERO, DVec3::X).unwrap();
+    let rims: Vec<EdgeId> = disc
+        .edges()
+        .filter(|e| disc.edge_info(*e).unwrap().kind == rolidium_kernel::EdgeKind::Circle)
+        .collect();
+    let round = disc.fillet(&rims, 3.5).unwrap().solid;
+    let drill = Solid::cylinder(0.75, 40.0, DVec3::new(-10.0, 5.5, 0.0), DVec3::X).unwrap();
+    let body = round.boolean(&drill, BooleanOp::Cut).unwrap().solid;
+    // (across the round of both rims, up to the flat face)
+    let drill = Solid::cylinder(0.75, 40.0, DVec3::new(-10.0, 9.0, 0.0), DVec3::X).unwrap();
+    let across = round.boolean(&drill, BooleanOp::Cut).unwrap().solid;
+    for (name, b) in [("beside", body), ("across", across)] {
+        let end = b
+            .faces()
+            .find(|f| {
+                b.face_info(*f)
+                    .is_ok_and(|i| i.kind == FaceKind::Plane && i.normal.x > 0.99)
+            })
+            .unwrap();
+        let volume = b.volume().unwrap();
+        for d in [4.0, 11.3288, -2.0] {
+            for (way, r) in [
+                ("kept", b.pull_face(end, d)),
+                ("dropped", b.pull_face_dropping_blends(end, d)),
+            ] {
+                match r {
+                    Ok(r) => {
+                        let v = r.solid.volume().unwrap();
+                        println!(
+                            "{name} {way} {d}: {volume:.1} -> {v:.1}, {} faces",
+                            r.solid.face_count()
+                        );
+                        assert!(
+                            (v - volume).abs() < 500.0 * d.abs() + 700.0,
+                            "{name} {way} {d}: {volume} -> {v}"
+                        );
+                    }
+                    Err(e) => println!("{name} {way} {d}: {e}"),
+                }
+            }
+        }
+    }
+}

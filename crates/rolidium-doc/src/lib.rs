@@ -4823,27 +4823,13 @@ impl Job {
                         st.face_colors.push(tc);
                     }
                 }
+                let mut parts = Vec::new();
                 if pieces.is_empty() {
                     st.bodies[tpos].solid = cur;
                     st.bodies[tpos].features = features;
                 } else {
-                    // the target fell into several bodies: the first keeps the name, the others are new
-                    let mut it = pieces.into_iter();
-                    st.bodies[tpos].solid = it.next().unwrap();
-                    st.bodies[tpos].features = Vec::new();
-                    let color = st.bodies[tpos].color;
-                    for (k, p) in it.enumerate() {
-                        st.body_counter += 1;
-                        st.bodies.push(Body {
-                            id: self.next_id + k as u64,
-                            name: format!("{} {}", name_word("Body"), st.body_counter),
-                            solid: p,
-                            color,
-                            visible: true,
-                            features: Vec::new(),
-                            material: None,
-                        });
-                    }
+                    // the target fell into several bodies: the largest keeps the name, as with every other cut (R4-2: it was the first one the kernel named, which could be a chip)
+                    parts = split_body(&mut st, tpos, pieces, self.next_id);
                 }
                 st.bodies.retain(|b| !consumed(&b.id) || b.id == *target);
                 for s in st.sketches.iter_mut() {
@@ -4853,6 +4839,9 @@ impl Job {
                 }
                 let mut c = self.done(st, "Combine");
                 c.touched_body = Some(first);
+                if !parts.is_empty() {
+                    c.split.push((first, parts));
+                }
                 if used_tolerance > 0.01 {
                     c.notice = Some(format!("Merged with a tolerance of {used_tolerance:.2} mm (the bodies did not touch exactly)"));
                 }
@@ -6839,6 +6828,8 @@ pub struct Document {
     saved: Option<Arc<State>>,
     /// File content this program does not know; written back unchanged on save.
     pub extras: file::Extras,
+    /// The remarks of the commands since somebody took them (R4-2: the command line and the MCP server say every one, also those of commands that nothing else is told about).
+    pub remarks: Vec<String>,
     /// Which document this is (a new one, an opened file): Undo and Redo keep it. The numbers of the bodies and links of the MCP are bound to it.
     lineage: u64,
 }
@@ -7172,6 +7163,9 @@ impl Document {
                 self.merge_undo_steps(2);
             }
         }
+        // (nobody takes them in the window, which shows them itself)
+        self.remarks.truncate(20);
+        self.remarks.extend(c.notice);
         self.redo.clear();
         self.next_id = self.next_id.max(max_id + 1);
         self.revision += 1;

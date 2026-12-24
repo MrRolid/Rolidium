@@ -442,7 +442,7 @@ Moved from rc.3 (R3-7), all of them faults or limits that are known and written 
 - [ ] **The calls that stay in the process of the window** (the display meshes, sewing, the section of the view, the recognition of rounds): they can be cancelled and the window goes on, but
   the thread of a call that never returns computes until the program ends. None was seen to do so. **1 to 2 steps**, risk medium.
 - [x] (R4-2) **The helper process also for the MCP server and the command line**, which compute in their own process. **1 step**, risk low.
-- [ ] **The 90 cases of the helix matrix** that pass in rc.1 and not in rc.2 (the check of a freeform volume by its triangles, D162). **1 to 2 steps**, risk medium.
+- [x] (R4-2: 801 of 1056 cases, 723 before, 813 in rc.1) **The 90 cases of the helix matrix** that pass in rc.1 and not in rc.2 (the check of a freeform volume by its triangles, D162).
 - [ ] **The volumes of coils and threads joined with a cylinder** (measured in R3-8, 1056 cases of the helix matrix through the checked boolean): in 238 cases the merge, the cut and the common part are
   all taken although the volume they say the two bodies share differs (by at most 0.43 % of the cylinder); 16 operations are refused only when they are slow (more than 1.5 s) and 36 only when they are quick.
   No other volume is applied in one of the two ways only. The cure is the exact helix below; the springs stay a general sweep, so for them the checks are to be looked at. **1 to 2 steps**, risk medium.
@@ -456,6 +456,9 @@ Moved from rc.3 (R3-7), all of them faults or limits that are known and written 
   view has begun to turn (t37 in the debug build on an overloaded machine; right in the packages). **Under half a step**, risk low.
 - [x] (R4-2) **A curve behind a body is chosen through it** (seen in R3-7): a click on the end of a threaded tube takes the hidden helix instead of the face, so the face cannot be held in the analysis
   until the curve is hidden or deleted. **Under half a step**, risk low.
+
+- [ ] **What the random sequences left** (R4-2): a closed shell of a disc whose chamfer is wider than the wall is refused although it could be made (the message names a wall that works); a round beside rounds or a pull of
+  their face can take 40 s to 5 minutes before it is refused, because the rounds are taken out and made again in several ways (an end of the search as soon as the first way says why would do). **1 step**, risk medium.
 
 - [ ] **The exact helix of a thread** (variant b) of [design/thread-cuts.md](design/thread-cuts.md)): the crests and the roots of a thread made by the program become
   pieces of the real cylinder (or cone) bounded by helical edges that are exact lines on it, the flanks ruled surfaces between those edges, sewn into a closed solid and

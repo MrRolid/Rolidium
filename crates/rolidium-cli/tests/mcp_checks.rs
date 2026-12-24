@@ -426,9 +426,12 @@ fn a_shell_that_cannot_be_meshed_without_gaps_is_refused() {
         )
         .unwrap();
     if o.is_error {
-        // (with the walls of the wing as rows of narrow faces the wall of 0.6 mm left gaps in the mesh and was refused)
+        // (with the walls of the wing as rows of narrow faces the wall of 0.6 mm left gaps in the mesh and was refused; since R4-2 the places in its wall are asked first, and the kernel says
+        // of a body with such faces that some of them are empty)
         assert!(
-            o.text.contains("not a closed solid") || o.text.contains("leaves no cavity"),
+            ["not a closed solid", "leaves no cavity", "not where it should be"]
+                .iter()
+                .any(|w| o.text.contains(w)),
             "{}",
             o.text
         );

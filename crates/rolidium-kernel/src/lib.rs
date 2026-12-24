@@ -88,7 +88,7 @@ pub use elbow::{
 pub use ops::{
     BlendCombo, BlendGroup, BlendInput, ConeInfo, Contact, CylinderInfo, EdgeSpec, FaceSpec, JoinMade,
     Joined, LoftInput, LoftJoin, Profile, ProfileSegment, SectionCurve, SurfaceSpec, TangentPreview,
-    HOLES_DIFFER, JOIN_GAP, LOFT_TOO_SHARP, ROUND_NEVER_ENDS,
+    HOLES_DIFFER, JOIN_GAP, LOFT_TOO_SHARP, ROUND_NEVER_ENDS, SHELL_NEVER_ENDS,
 };
 pub use sweep::{
     estimated_sweep_seconds, polyline_segments, HelixDef, Path, PathSeg, PathSource, SweepOptions,

@@ -161,6 +161,9 @@ const ROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 /// What is said when a round or a chamfer did not end within [`ROUND_LIMIT`].
 pub const ROUND_NEVER_ENDS: &str = "The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them";
 
+/// What is said when a shell did not end in the time it may take: a minute and half a second for every face (R4-2; `BRepOffset` can compare the edges of a face with each other without end).
+pub const SHELL_NEVER_ENDS: &str = "The shell did not end in the time it may take, so it was stopped; the model is unchanged. Try another wall thickness, or make the shell before the small details";
+
 /// One round or chamfer with [`ROUND_LIMIT`]; a limit that was set outside (a try of a search, a preview) is shorter and its error stays as it is.
 fn limited<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     let start = std::time::Instant::now();
@@ -1380,12 +1383,22 @@ impl Solid {
         }
         let ids: Vec<u32> = open.iter().map(|f| f.0).collect();
         let signed = if inwards { -thickness } else { thickness };
-        finish(crate::remote::shell_solid(
-            self.raw(),
-            &ids,
-            signed,
-            round_corners,
-        )?)
+        let limit = std::time::Duration::from_secs(60 + self.face_count() as u64 / 2);
+        let start = std::time::Instant::now();
+        crate::remote::with_limit(limit, || {
+            finish(crate::remote::shell_solid(
+                self.raw(),
+                &ids,
+                signed,
+                round_corners,
+            )?)
+        })
+        .map_err(|e| match e {
+            KernelError::Native(_) if start.elapsed() >= limit => {
+                KernelError::Invalid(SHELL_NEVER_ENDS.into())
+            }
+            e => e,
+        })
     }
 
     /// A hollow body whose walls lie half inside and half outside the surface of the body (`thickness` in all).

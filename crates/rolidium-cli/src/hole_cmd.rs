@@ -309,11 +309,18 @@ impl Runner {
             self.doc = backup;
             return Err(e);
         }
-        let after = self
+        // (a hole at a border can divide the body: the parts are new bodies)
+        let parts: Vec<BodyId> = self
             .doc
-            .body(id)
-            .and_then(|b| b.solid.volume().ok())
-            .unwrap_or(0.0);
+            .bodies()
+            .iter()
+            .map(|b| b.id)
+            .filter(|b| backup.body(*b).is_none())
+            .collect();
+        let after: f64 = std::iter::once(&id)
+            .chain(&parts)
+            .filter_map(|b| self.doc.body(*b)?.solid.volume().ok())
+            .sum();
         if before - after < 1e-6 * before.max(1.0) {
             self.doc = backup;
             return Err(format!(
@@ -350,6 +357,12 @@ impl Runner {
             before - after,
             self.body_label(id)
         );
+        if !parts.is_empty() {
+            notes.push(format!(
+                "the holes divided the body: {} more bodies were made of its smaller parts",
+                parts.len()
+            ));
+        }
         for n in notes {
             text.push_str(&format!(". Note: {n}"));
         }

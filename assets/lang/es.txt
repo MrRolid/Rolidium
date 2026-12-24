@@ -2505,6 +2505,7 @@ There is nothing to remove here: the shape only touches the body (it shares no v
 Try {} of at most {} => Intento {} de {} como máximo
 Looking for the largest chamfer that fits => Se busca el chaflán más grande que cabe
 Looking for the largest wall that fits => Se busca el grosor de pared más grande que cabe
+The shell did not end in the time it may take, so it was stopped; the model is unchanged. Try another wall thickness, or make the shell before the small details => El vaciado no terminó en el tiempo previsto y se detuvo; el modelo no cambió. Pruebe otro espesor de pared o haga el vaciado antes de los detalles pequeños
 The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them => El redondeo o chaflán no terminó en 5 minutos y se detuvo; el modelo no cambió. Pruebe otro tamaño o redondee estas aristas antes de los cortes que las interrumpen
 The result could not be checked in time (another way of calculating it did not finish within the time limit), so it was not applied; the model is unchanged. Try again when the computer is less busy => El resultado no se pudo comprobar a tiempo (otra forma de calcularlo no terminó dentro del límite de tiempo), por lo que no se aplicó; el modelo no cambió. Inténtelo de nuevo cuando el equipo esté menos ocupado
 stopped after the time limit of this step => detenido al agotarse el tiempo de este paso

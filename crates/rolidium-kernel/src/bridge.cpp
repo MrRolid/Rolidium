@@ -1306,6 +1306,46 @@ static TopoDS_Shape polynomial_pieces(const TopoDS_Shape& s) {
     return cut.Result();
 }
 
+// The volume between the triangles of a shape and its surfaces (R4-2). The triangles of a round face lie inside it: with the angle that the mesher allows, those of a thin wire hold 0.4 to
+// 1 % less than the wire however fine the deviation asked for is, and right volumes were thrown away for that. Over a small triangle the surface is a quadratic bump that is zero at the
+// corners; its mean height is three quarters of its height over the middle, so one point of the surface for every triangle gives what is missing, two orders finer than the triangles.
+static double over_triangles(const TopoDS_Shape& c) {
+    double sum = 0.0;
+    for (TopExp_Explorer ex(c, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face& f = TopoDS::Face(ex.Current());
+        TopLoc_Location loc;
+        Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(f, loc);
+        if (tri.IsNull() || !tri->HasUVNodes()) continue;
+        BRepAdaptor_Surface sf(f, Standard_False);
+        if (sf.GetType() == GeomAbs_Plane) continue;
+        const gp_Trsf tr = loc.Transformation();
+        double face = 0.0;
+        for (int t = 1; t <= tri->NbTriangles(); ++t) {
+            int a, b, d;
+            tri->Triangle(t).Get(a, b, d);
+            const gp_XYZ pa = tri->Node(a).Transformed(tr).XYZ(), pb = tri->Node(b).Transformed(tr).XYZ(), pd = tri->Node(d).Transformed(tr).XYZ();
+            const gp_XY uv = (tri->UVNode(a).XY() + tri->UVNode(b).XY() + tri->UVNode(d).XY()) / 3.0;
+            const gp_XYZ up = sf.Value(uv.X(), uv.Y()).XYZ() - (pa + pb + pd) / 3.0;
+            face += 0.375 * up.Dot((pb - pa).Crossed(pd - pa));
+        }
+        sum += f.Orientation() == TopAbs_REVERSED ? -face : face;
+    }
+    return sum;
+}
+
+// The volume by the triangles of `c`, completed by `over_triangles`; `v` gets the properties of the triangles, scaled to it.
+static double triangle_volume(const TopoDS_Shape& c, GProp_GProps& v) {
+    GProp_GProps t;
+    BRepGProp::VolumeProperties(c, t, Standard_False, Standard_False, Standard_True);
+    const double flat = t.Mass(), over = over_triangles(c);
+    // (a bump of more than a tenth is no small triangle any more: then the triangles speak for themselves)
+    const double whole = std::abs(over) < 0.1 * std::abs(flat) ? flat + over : flat;
+    v = GProp_GProps();
+    if (flat > 0.0 && whole > 0.0) v.Add(t, whole / flat);
+    else v = t;
+    return v.Mass();
+}
+
 // The shape to measure (see above) and whether it is to be measured by its triangles.
 static TopoDS_Shape measurable(const TopoDS_Shape& s, bool& by_triangles) {
     by_triangles = false;
@@ -1314,14 +1354,12 @@ static TopoDS_Shape measurable(const TopoDS_Shape& s, bool& by_triangles) {
         GProp_GProps plain, tri;
         BRepGProp::VolumeProperties(s, plain);
         TopoDS_Shape coarse = with_triangles(s, 1e-3);
-        BRepGProp::VolumeProperties(coarse, tri, Standard_False, Standard_False, Standard_True);
-        const double a = plain.Mass(), t = tri.Mass();
-        if (std::abs(a - t) <= 0.005 * std::abs(t)) return s;
+        const double a = plain.Mass(), t = triangle_volume(coarse, tri);
+        if (std::abs(a - t) <= 0.002 * std::abs(t)) return s;
         // they differ: the coarse triangles may be the ones that are off (a small round part), so finer ones decide
         TopoDS_Shape fine = with_triangles(s, 2.5e-4);
         GProp_GProps trif;
-        BRepGProp::VolumeProperties(fine, trif, Standard_False, Standard_False, Standard_True);
-        const double tf = trif.Mass();
+        const double tf = triangle_volume(fine, trif);
         const double within = 0.002 * std::abs(tf);
         if (std::abs(a - tf) <= within) return s;
         if (has_curve_wall(s)) try {
@@ -1343,7 +1381,7 @@ static TopoDS_Shape measurable(const TopoDS_Shape& s, bool& by_triangles) {
 static void volume_props(const TopoDS_Shape& s, GProp_GProps& v) {
     bool tri = false;
     TopoDS_Shape m = measurable(s, tri);
-    if (tri) BRepGProp::VolumeProperties(m, v, Standard_False, Standard_False, Standard_True);
+    if (tri) triangle_volume(m, v);
     else BRepGProp::VolumeProperties(m, v);
 }
 
@@ -3948,7 +3986,7 @@ Props props(const Shape& sh) {
         bool tri = false;
         TopoDS_Shape whole = measurable(sh.s, tri);
         if (tri) {
-            BRepGProp::VolumeProperties(whole, v, Standard_False, Standard_False, Standard_True);
+            triangle_volume(whole, v);
             BRepGProp::SurfaceProperties(whole, s, Standard_False, Standard_True);
         } else {
             BRepGProp::VolumeProperties(whole, v);

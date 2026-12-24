@@ -223,10 +223,147 @@ fn shell_once(base: &Solid, p: &ShellParams, open: &[FaceId]) -> Result<OpResult
     })
 }
 
+/// The largest triangles of the faces of a body with their middles and the direction out of the body: three of every face, `most` in all, taken evenly.
+fn places(s: &Solid, deviation: f64, but: &[FaceId], most: usize) -> Result<Vec<(DVec3, DVec3)>, DocError> {
+    let m = s.mesh_private(deviation, 0.3)?;
+    let mut faces: Vec<Vec<(f64, DVec3, DVec3)>> = vec![Vec::new(); s.face_count()];
+    for t in 0..m.tri_face.len() {
+        let f = m.tri_face[t] as usize;
+        if f >= faces.len() || but.iter().any(|b| b.0 as usize == f) {
+            continue;
+        }
+        let [a, b, c] = [0, 1, 2].map(|k| m.positions[m.indices[3 * t + k] as usize].as_dvec3());
+        let n = (b - a).cross(c - a);
+        let size = n.length();
+        if size > 1e-9 {
+            let list = &mut faces[f];
+            list.push((size, (a + b + c) / 3.0, n / size));
+            if list.len() > 8 {
+                list.sort_by(|x, y| y.0.total_cmp(&x.0));
+                list.truncate(3);
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for mut list in faces {
+        list.sort_by(|x, y| y.0.total_cmp(&x.0));
+        all.extend(list.into_iter().take(3).map(|x| (x.1, x.2)));
+    }
+    let step = (all.len() / most.max(1)).max(1);
+    Ok(all.into_iter().step_by(step).collect())
+}
+
+/// Whether the wall is there (R4-2): half a wall deep behind a face of the body there is material, and behind a face of the cavity nearly a whole wall of it. Open CASCADE answers a shell of a
+/// body that is hollow already, or of a round smaller than the wall, with a valid body whose cavity is turned inside out or cuts through the wall. One place of `part` may be empty.
+fn wall_stands(
+    base: &Solid,
+    p: &ShellParams,
+    open: &[FaceId],
+    made: &Solid,
+    part: usize,
+) -> Result<bool, DocError> {
+    let t = p.thickness;
+    let (lo, hi) = base.bounding_box()?;
+    let fine = (0.03 * t).min(0.002 * (hi - lo).length()).max(1e-4);
+    let (mut asked, mut wrong) = (0, 0);
+    let mut ask = |q: DVec3| {
+        asked += 1;
+        wrong += usize::from(!made.contains_point(q).unwrap_or(true));
+    };
+    let inside = |q: DVec3| base.contains_point(q).unwrap_or(false);
+    // a cavity that is there twice (a hollow body made hollow again) counts twice in the volume, not in space: places spread evenly over the body tell the two apart
+    if p.side != ShellSide::Outwards {
+        let (mut of_body, mut of_made) = (0, 0);
+        for k in 1..=400 {
+            // (an even spread without chance: multiples of three irrational steps)
+            let f = |a: f64| (f64::from(k) * a).fract();
+            let q =
+                lo + (hi - lo) * DVec3::new(f(0.819_172_513_396), f(0.671_043_606_704), f(0.549_700_477_901));
+            if inside(q) {
+                of_body += 1;
+                of_made += i32::from(made.contains_point(q).unwrap_or(false));
+                if of_body == 90 {
+                    break;
+                }
+            }
+        }
+        if of_body >= 25 {
+            let told = made.volume()? / base.volume()?;
+            let seen = f64::from(of_made) / f64::from(of_body);
+            if (told - seen).abs() > 0.3 {
+                rolidium_kernel::journal::note("shell", || {
+                    format!("the volume says {told:.2} of the body is left, its places say {seen:.2}")
+                });
+                return Ok(false);
+            }
+        }
+    }
+    if p.side == ShellSide::Outwards {
+        let planes: Vec<(DVec3, DVec3)> = open
+            .iter()
+            .filter_map(|f| base.face_info(*f).ok())
+            .map(|i| (i.origin, i.normal.normalize_or_zero()))
+            .collect();
+        for (c, n) in places(base, fine, open, 60)? {
+            let q = c + n * (0.5 * t);
+            // (the wall ends at the plane of an opening)
+            if base.point_is_outside(q) && !planes.iter().any(|(o, m)| (q - *o).dot(*m) > -0.05 * t) {
+                ask(q);
+            }
+        }
+    } else {
+        for (c, n) in places(base, fine, open, 60)? {
+            let q = c - n * (0.5 * t);
+            if inside(q) {
+                ask(q);
+            }
+        }
+        for (c, n) in places(made, fine, &[], 60)? {
+            if inside(c) && inside(c + n * (0.3 * t)) {
+                ask(c - n * (0.9 * t));
+            }
+        }
+    }
+    if wrong > 0 {
+        rolidium_kernel::journal::note("shell", || {
+            format!("{wrong} of {asked} places in the wall are empty")
+        });
+    }
+    Ok(wrong * part <= asked)
+}
+
+/// The shell of a body whose rounds and chamfers are smaller than the wall: the cavity has sharp corners there, so it is the cavity of the body without them (R4-2).
+fn shell_over_small_rounds(base: &Solid, p: &ShellParams) -> Option<(Solid, Vec<String>)> {
+    if p.side != ShellSide::Inwards || !p.heavier.is_empty() || p.inner_round > 0.0 || p.outer_round > 0.0 {
+        return None;
+    }
+    let faces: Vec<FaceId> = base
+        .blend_map()
+        .components
+        .iter()
+        .filter(|c| c.roundings.iter().all(|r| r.size <= p.thickness * (1.0 + 1e-9)))
+        .flat_map(|c| c.faces.iter().copied())
+        .collect();
+    if faces.is_empty() {
+        return None;
+    }
+    let sharp = base.remove_faces(&faces).ok()?.solid;
+    let (hollow, notes) = shell(&sharp, p).ok()?;
+    let made = hollow.boolean_checked(base, BooleanOp::Common).ok()?.solid;
+    let open: Vec<FaceId> = p.open.iter().filter_map(|a| a.find(base)).collect();
+    (open.len() == p.open.len() && made.is_valid() && shell_sanity(base, p, &open, &made).is_ok())
+        .then_some((made, notes))
+}
+
 /// Open Cascade sometimes answers a shell with the body it was given (a wall that is too thick for the details of the body, the faces that were to be taken away still there):
 /// the result is valid, so nothing else tells that it is not a shell. Such an answer is a failure, and the way that takes the details off is tried.
 fn shell_sanity(base: &Solid, p: &ShellParams, open: &[FaceId], made: &Solid) -> Result<(), DocError> {
     let (v0, v1) = (base.volume()?, made.volume()?);
+    if v1 <= 0.0 || (p.side == ShellSide::Inwards && v1 > v0 * (1.0 - 1e-9)) {
+        return Err(bad(
+            "the shell cannot be made (the wall leaves no cavity, or the small details of the body are thinner than the wall)",
+        ));
+    }
     let same_volume = (v1 - v0).abs() <= 1e-6 * v0.abs().max(1e-9);
     if same_volume && made.face_count() == base.face_count() && p.side != ShellSide::Outwards {
         return Err(bad(
@@ -243,6 +380,11 @@ fn shell_sanity(base: &Solid, p: &ShellParams, open: &[FaceId], made: &Solid) ->
             _ => corners.iter().any(|c| base.contains_point(*c).unwrap_or(false)),
         };
         if bad_place {
+            return Err(bad(
+                "the shell cannot be made (the wall is not where it should be)",
+            ));
+        }
+        if !wall_stands(base, p, open, made, 20)? {
             return Err(bad(
                 "the shell cannot be made (the wall is not where it should be)",
             ));
@@ -579,68 +721,94 @@ pub fn shell_with_details(
             if matches!(e, DocError::Kernel(KernelError::Cancelled)) || p.thickness <= 0.2 {
                 return Err(e);
             }
-            // Is it the cavity that is gone? The plain body (no holes, no pins, no text) made hollow with the same wall: when that does not work, the wall is thicker than
-            // the body allows. The holes of the body may leave no cavity too (the walls round them meet). The largest wall that does leave a cavity is told.
-            let start = plain.cloned().unwrap_or_else(|| base.clone());
-            let (stripped, _) = without_details(&start);
-            let plain_works = |t: f64| {
-                let mut q = p.clone();
-                q.thickness = t;
-                q.heavier.clear();
-                q.inner_round = 0.0;
-                q.outer_round = 0.0;
-                shell(&stripped, &q).is_ok()
-            };
-            let plain_fails = !plain_works(p.thickness);
-            let cap = if plain_fails {
-                largest_below(p.thickness, 12, plain_works)
-            } else {
-                p.thickness
-            };
-            if rolidium_kernel::cancel_requested() {
-                return Err(KernelError::Cancelled.into());
+            // the search for the largest wall may take this long, all tries together; what they do not finish says nothing about the wall, and the first error is the answer then
+            const SEARCH: std::time::Duration = std::time::Duration::from_secs(60);
+            if e.to_string() == rolidium_kernel::SHELL_NEVER_ENDS {
+                return Err(e);
             }
-            let works = |t: f64| {
-                let mut q = p.clone();
-                q.thickness = t;
-                shell_with_details_once(base, &q, plain, texts).is_ok()
-            };
-            // A cavity of a wall `t` needs a ball of the radius `t` inside the body, and that needs two walls apart by 2 t in every direction in which the body is closed: the body
-            // is certainly hollow no more when it is not that wide (the directions of the openings do not count).
-            let gone_for_sure = {
-                let t = if p.side == ShellSide::Centre {
-                    p.thickness / 2.0
-                } else {
-                    p.thickness
-                };
-                let opened: Vec<usize> = p
-                    .open
-                    .iter()
-                    .filter_map(|a| {
-                        let n = a.normal.normalize_or_zero();
-                        (0..3).find(|k| n[*k].abs() > 0.999)
-                    })
-                    .collect();
-                match stripped.bounding_box() {
-                    Ok((lo, hi)) if p.side != ShellSide::Outwards && opened.len() == p.open.len() => {
-                        let ext = hi - lo;
-                        (0..3)
-                            .filter(|k| !opened.contains(k))
-                            .map(|k| ext[k])
-                            .fold(f64::MAX, f64::min)
-                            <= 2.0 * t * 1.001
-                    }
-                    _ => false,
-                }
-            };
-            if (plain_fails && gone_for_sure) || e.to_string().contains("leaves no cavity") {
-                let lo = largest_below(cap, if plain_fails { 6 } else { 7 }, works);
-                let lo = if plain_fails { lo.max(0.0) } else { lo };
-                crate::progress::clear();
-                if rolidium_kernel::cancel_requested() {
-                    return Err(KernelError::Cancelled.into());
-                }
-                return Err(KernelError::Invalid(if lo >= 0.1 {
+            let first = e.to_string();
+            let start_of_search = std::time::Instant::now();
+            let found =
+                rolidium_kernel::remote::with_limit(SEARCH, || why_no_shell(base, p, plain, texts, e));
+            crate::progress::clear();
+            if start_of_search.elapsed() >= SEARCH && !rolidium_kernel::cancel_requested() {
+                return Err(bad(&first));
+            }
+            Err(found)
+        }
+    }
+}
+
+/// Why the shell cannot be made, with the largest wall that works.
+fn why_no_shell(
+    base: &Solid,
+    p: &ShellParams,
+    plain: Option<&Solid>,
+    texts: &[TextParams],
+    e: DocError,
+) -> DocError {
+    // Is it the cavity that is gone? The plain body (no holes, no pins, no text) made hollow with the same wall: when that does not work, the wall is thicker than
+    // the body allows. The holes of the body may leave no cavity too (the walls round them meet). The largest wall that does leave a cavity is told.
+    let start = plain.cloned().unwrap_or_else(|| base.clone());
+    let (stripped, _) = without_details(&start);
+    let plain_works = |t: f64| {
+        let mut q = p.clone();
+        q.thickness = t;
+        q.heavier.clear();
+        q.inner_round = 0.0;
+        q.outer_round = 0.0;
+        shell(&stripped, &q).is_ok()
+    };
+    let plain_fails = !plain_works(p.thickness);
+    let cap = if plain_fails {
+        largest_below(p.thickness, 12, plain_works)
+    } else {
+        p.thickness
+    };
+    if rolidium_kernel::cancel_requested() {
+        return KernelError::Cancelled.into();
+    }
+    let works = |t: f64| {
+        let mut q = p.clone();
+        q.thickness = t;
+        shell_with_details_once(base, &q, plain, texts).is_ok()
+    };
+    // A cavity of a wall `t` needs a ball of the radius `t` inside the body, and that needs two walls apart by 2 t in every direction in which the body is closed: the body
+    // is certainly hollow no more when it is not that wide (the directions of the openings do not count).
+    let gone_for_sure = {
+        let t = if p.side == ShellSide::Centre {
+            p.thickness / 2.0
+        } else {
+            p.thickness
+        };
+        let opened: Vec<usize> = p
+            .open
+            .iter()
+            .filter_map(|a| {
+                let n = a.normal.normalize_or_zero();
+                (0..3).find(|k| n[*k].abs() > 0.999)
+            })
+            .collect();
+        match stripped.bounding_box() {
+            Ok((lo, hi)) if p.side != ShellSide::Outwards && opened.len() == p.open.len() => {
+                let ext = hi - lo;
+                (0..3)
+                    .filter(|k| !opened.contains(k))
+                    .map(|k| ext[k])
+                    .fold(f64::MAX, f64::min)
+                    <= 2.0 * t * 1.001
+            }
+            _ => false,
+        }
+    };
+    if (plain_fails && gone_for_sure) || e.to_string().contains("leaves no cavity") {
+        let lo = largest_below(cap, if plain_fails { 6 } else { 7 }, works);
+        let lo = if plain_fails { lo.max(0.0) } else { lo };
+        crate::progress::clear();
+        if rolidium_kernel::cancel_requested() {
+            return KernelError::Cancelled.into();
+        }
+        return KernelError::Invalid(if lo >= 0.1 {
                     format!(
                         "A wall of {:.2} mm leaves no cavity in this body: the largest wall that does is about {:.1} mm",
                         p.thickness,
@@ -649,25 +817,23 @@ pub fn shell_with_details(
                 } else {
                     format!("A wall of {:.2} mm leaves no cavity in this body", p.thickness)
                 })
-                .into());
-            }
-            // the cavity is there, but the details of the body are in the way: the largest wall that works with them
-            let lo = largest_below(p.thickness, 5, works);
-            crate::progress::clear();
-            if rolidium_kernel::cancel_requested() {
-                return Err(KernelError::Cancelled.into());
-            }
-            if lo >= 0.1 {
-                let largest = (lo * 10.0).floor() / 10.0;
-                Err(KernelError::Invalid(format!(
+                .into();
+    }
+    // the cavity is there, but the details of the body are in the way: the largest wall that works with them
+    let lo = largest_below(p.thickness, 5, works);
+    crate::progress::clear();
+    if rolidium_kernel::cancel_requested() {
+        return KernelError::Cancelled.into();
+    }
+    if lo >= 0.1 {
+        let largest = (lo * 10.0).floor() / 10.0;
+        KernelError::Invalid(format!(
                     "A wall of {:.2} mm cannot be made round the details of this body: the largest wall that works is about {largest:.1} mm",
                     p.thickness
                 ))
-                .into())
-            } else {
-                Err(e)
-            }
-        }
+                .into()
+    } else {
+        e
     }
 }
 
@@ -712,6 +878,9 @@ fn shell_with_details_once(
     match shell(base, p) {
         Ok(r) => Ok(r),
         Err(first) => {
+            if let Some(r) = shell_over_small_rounds(base, p) {
+                return Ok(r);
+            }
             // half of the wall each way: the two hollow bodies made one
             if p.side == ShellSide::Centre {
                 let mut inner = p.clone();
@@ -816,6 +985,13 @@ fn shell_with_details_once(
                         return Err(bad("the wall leaves no cavity"));
                     }
                 }
+            }
+            // (the walls round small holes may be missing, and that is said; a body that lost its walls is no shell)
+            let open: Vec<FaceId> = p.open.iter().filter_map(|a| a.find(base)).collect();
+            if p.heavier.is_empty() && !wall_stands(base, p, &open, &s, 6)? {
+                return Err(bad(
+                    "the shell cannot be made (the wall is not where it should be)",
+                ));
             }
             Ok((s, notes))
         }

@@ -25,6 +25,10 @@ features is visible. 0.2.0 is the first public release.
 - **A curve behind a body is not chosen through it**, the first point of a sketch started from the 3D view is where the click was, the tables of the PDF report have the decimal mark of its language, and a slow boolean no longer cancels
   what the window computes beside it (R4-2).
 - **`near x y z` of the command line** takes the edge that passes closest; `--save` works with spaces in the path; `box` refuses words it does not know (R4-2).
+- **A pull of the end of a rounded disc with a hole in it** could leave only the plug of the hole. The rounds are kept now (R4-2).
+- **A hole or a cut by Combine that divides a body:** the largest part keeps the name, the links and the material; it could be a chip (R4-2).
+- **Shells:** a result without its wall or with a cavity that is counted twice is refused instead of applied, rounds smaller than the wall no longer spoil the shell, and a shell that never ends is stopped (R4-2).
+- **Remarks of an operation** (a round that could not be kept) are told by the command line and the MCP server as well (R4-2).
 - **`rolidium --selftest <folder> --computer`** tests a real computer and writes one zip without personal data (R4-2).
 
 ## [0.5.0-rc.3] - release candidate (2026-12-23)
