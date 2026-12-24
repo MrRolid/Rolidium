@@ -38,6 +38,12 @@ pub(super) struct ComputerPart {
     wrong_surface: Vec<String>,
     back_and_forth: Vec<String>,
     unsettled: u32,
+    /// How many times the size was right after the window was made larger and after it was made smaller again, and what was seen when it was not.
+    sizes_right: u32,
+    sizes_wrong: Vec<String>,
+    /// How many pictures were compared with the size of the window, and how many were asked for in the rest.
+    compared: u32,
+    asked: u32,
     settle_ms: Vec<f32>,
     count0: Counts,
     drawn: u32,
@@ -115,6 +121,10 @@ impl App {
             wrong_surface: Vec::new(),
             back_and_forth: Vec::new(),
             unsettled: 0,
+            sizes_right: 0,
+            sizes_wrong: Vec::new(),
+            compared: 0,
+            asked: 0,
             settle_ms: Vec::new(),
             count0: Counts::default(),
             drawn: 0,
@@ -432,9 +442,25 @@ impl App {
                     c.since = Instant::now();
                     return false;
                 }
-                let quiet = still(c) >= 12;
+                // (where a frame takes a third of a second there are not twelve in four seconds)
+                let quiet = still(c) >= 12 || (t >= 3.0 && still(c) >= 3 && c.layouts.len() < 24);
                 if !quiet && t < 4.0 {
                     return false;
+                }
+                // every round: larger than at the start, and back at the size of the start
+                let back = c
+                    .start
+                    .is_some_and(|s| (0..2).all(|i| (now.window[i] - s.window[i]).abs() <= 2));
+                if (c.step == 1) != back {
+                    c.sizes_right += 1;
+                } else {
+                    c.sizes_wrong.push(format!(
+                        "{}. {}: okno {} x {}",
+                        c.round + 1,
+                        if c.step == 1 { "zvětšení" } else { "obnovení" },
+                        now.window[0],
+                        now.window[1]
+                    ));
                 }
                 if !quiet {
                     c.unsettled += 1;
@@ -472,6 +498,7 @@ impl App {
             }
             2 | 4 => {
                 if let Some((name, img)) = c.images.pop() {
+                    c.compared += 1;
                     if [img.size[0] as i32, img.size[1] as i32] != now.window {
                         c.wrong_surface.push(format!(
                             "{name}: plocha {} x {}, okno {} x {}",
@@ -539,7 +566,16 @@ impl App {
             }
             6 => {
                 let n = c.images.len();
+                if n < 6 && c.asked >= 9 {
+                    c.results.row(
+                        Status::Warning,
+                        "po sobě jdoucí snímky stejné scény",
+                        format!("z 9 vyžádaných snímků přišlo jen {n}, neporovnalo se nic"),
+                    );
+                    return true;
+                }
                 if n < 6 {
+                    c.asked += 1;
                     self.computer_shot(c, ctx, &format!("klid-{n}"));
                     return false;
                 }
@@ -587,6 +623,16 @@ impl App {
             "maximalizace",
             how,
         );
+        let all = 2 * ROUNDS;
+        c.results.check(
+            c.sizes_wrong.is_empty() && c.sizes_right == all,
+            "velikost po zvětšení a po obnovení",
+            if c.sizes_wrong.is_empty() {
+                format!("{} z {all} správně", c.sizes_right)
+            } else {
+                format!("{} z {all} správně; {}", c.sizes_right, c.sizes_wrong.join("; "))
+            },
+        );
         let slowest = c.settle_ms.iter().copied().fold(0.0f32, f32::max);
         c.results.check(
             c.back_and_forth.is_empty() && c.unsettled == 0,
@@ -597,11 +643,17 @@ impl App {
                 format!("neustálilo se {}x, kolísalo: {}", c.unsettled, c.back_and_forth.join("; "))
             },
         );
-        c.results.check(
-            c.wrong_surface.is_empty(),
+        c.results.row(
+            if !c.wrong_surface.is_empty() {
+                Status::Error
+            } else if c.compared < all {
+                Status::Warning
+            } else {
+                Status::Ok
+            },
             "kreslicí plocha má velikost okna",
             if c.wrong_surface.is_empty() {
-                "10 snímků po změně velikosti".to_string()
+                format!("porovnáno {} z {all} snímků po změně velikosti", c.compared)
             } else {
                 c.wrong_surface.join("; ")
             },

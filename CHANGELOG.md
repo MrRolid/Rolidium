@@ -18,6 +18,14 @@ features is visible. 0.2.0 is the first public release.
   beside the examples, as the owner of the files in the tar.gz). The record of a crash has short paths (`crates/...`, `cargo/...`) with the numbers of the lines, and `scripts/package.sh` ends with an error when such a trace is
   found in any package (R4-1).
 - **One command for the test on Windows:** docs/TESTING-WINDOWS.md begins with a line for PowerShell that runs the self test and saves its output (R4-1).
+- **Rounds and chamfers of an edge that a hole, a slot or a peephole interrupts:** one part, all parts, another radius and back to zero. Where the kernel failed or made a wrong shape, the corner is cut by a wedge of our own, and the
+  result is the one of a round made before the cut (R4-2).
+- **Taking out a round could fill the pocket that it ran across.** This is refused now and the model stays as it was (R4-2).
+- **The command line and the MCP server compute in a helper process** as the window does, so an operation that never ends or crashes costs one step and not the session (R4-2).
+- **A curve behind a body is not chosen through it**, the first point of a sketch started from the 3D view is where the click was, the tables of the PDF report have the decimal mark of its language, and a slow boolean no longer cancels
+  what the window computes beside it (R4-2).
+- **`near x y z` of the command line** takes the edge that passes closest; `--save` works with spaces in the path; `box` refuses words it does not know (R4-2).
+- **`rolidium --selftest <folder> --computer`** tests a real computer and writes one zip without personal data (R4-2).
 
 ## [0.5.0-rc.3] - release candidate (2026-12-23)
 

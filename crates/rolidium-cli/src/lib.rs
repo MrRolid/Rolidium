@@ -792,6 +792,28 @@ impl Runner {
     }
 
     pub fn run_line(&mut self, line: &str) -> Result<(), String> {
+        if !rolidium_kernel::remote::enabled() {
+            return self.run_line_here(line);
+        }
+        // the helper process of the kernel may end in the middle of the line (it crashed, the system took its memory): whatever the line made of that, the document stays as it was, as in the
+        // window (R4-2)
+        // (for the tests: the first operation that a helper takes never returns)
+        static HANG: std::sync::Once = std::sync::Once::new();
+        HANG.call_once(|| {
+            if std::env::var("ROLIDIUM_TEST_HANG").is_ok_and(|v| v == "helper") {
+                rolidium_kernel::remote::hang_next(false);
+            }
+        });
+        let before = self.doc.clone();
+        let (r, lost) = rolidium_kernel::remote::watched(|| self.run_line_here(line));
+        if lost && !rolidium_kernel::cancel_requested() {
+            self.doc = before;
+            return Err(rolidium_kernel::remote::HELPER_LOST.into());
+        }
+        r
+    }
+
+    fn run_line_here(&mut self, line: &str) -> Result<(), String> {
         if !self.stable_regions {
             return self.run_line_inner(line);
         }
@@ -1056,6 +1078,12 @@ impl Runner {
             }
             "box" => {
                 let (x, y, z) = (num(1)?, num(2)?, num(3)?);
+                // (`box 8 60 10 at 26 0 14` made the box at the origin and said nothing, R4-2)
+                if let Some(o) = w.get(4) {
+                    return Err(format!(
+                        "unexpected '{o}' after the sizes: a box starts at the origin, 'move' puts it elsewhere"
+                    ));
+                }
                 self.doc
                     .apply(Command::AddBox {
                         name: String::new(),
@@ -1151,15 +1179,8 @@ impl Runner {
                         }
                         "near" => {
                             let target = DVec3::new(num(k + 1)?, num(k + 2)?, num(k + 3)?);
-                            let mut best: Option<(f64, u32)> = None;
-                            for e in solid.edges() {
-                                let Ok(i) = solid.edge_info(e) else { continue };
-                                let d = ((i.start + i.end) * 0.5).distance(target);
-                                if best.is_none_or(|(bd, _)| d < bd) {
-                                    best = Some((d, e.0));
-                                }
-                            }
-                            edges.push(best.ok_or("the body has no edges")?.1);
+                            let near = solid.nearest_edge(target).map_err(|e| e.to_string())?;
+                            edges.push(near.ok_or("the body has no edges")?.0);
                             k += 4;
                         }
                         o => {
@@ -1269,15 +1290,8 @@ impl Runner {
                         }
                         "near" => {
                             let target = DVec3::new(num(k + 1)?, num(k + 2)?, num(k + 3)?);
-                            let mut best: Option<(f64, u32)> = None;
-                            for e in solid.edges() {
-                                let Ok(i) = solid.edge_info(e) else { continue };
-                                let d = ((i.start + i.end) * 0.5).distance(target);
-                                if best.is_none_or(|(bd, _)| d < bd) {
-                                    best = Some((d, e.0));
-                                }
-                            }
-                            edges.push(best.ok_or("the body has no edges")?.1);
+                            let near = solid.nearest_edge(target).map_err(|e| e.to_string())?;
+                            edges.push(near.ok_or("the body has no edges")?.0);
                             k += 4;
                         }
                         "angle" => {

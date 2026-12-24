@@ -437,24 +437,24 @@ Moved from rc.3 (R3-7), all of them faults or limits that are known and written 
 
 - [ ] **Two cuts at a transition with freeform faces** (R3-6): a cut that crosses edges lying 0.01 to 0.04 mm off their faces fails with "invalid solid", with and without Repair faces. The
   proposal is under 0.5.0-rc.3: the edges made again as the intersections of the surfaces. **1 to 2 steps**, risk medium.
-- [ ] **A round of an edge that a cut interrupts** (R3-6b): the parts of the edge are rounded one by one today, and the round beside a cut may fail. **1 to 2 steps**, risk medium.
-- [ ] **A big wall told from a round by something better than 32 edges** (R3-6b): the count is a rule of thumb; the share of the wall in the body or its angle would say more. **Half a step**, risk low.
+- [x] (R4-2: one part of an interrupted *rim* deeper than the cut stays refused) **A round of an edge that a cut interrupts** (R3-6b): the parts of the edge are rounded one by one today, and the round beside a cut may fail. **1 to 2 steps**, risk medium.
+- [x] (R4-2) **A big wall told from a round by something better than 32 edges** (R3-6b): the count is a rule of thumb; the share of the wall in the body or its angle would say more. **Half a step**, risk low.
 - [ ] **The calls that stay in the process of the window** (the display meshes, sewing, the section of the view, the recognition of rounds): they can be cancelled and the window goes on, but
   the thread of a call that never returns computes until the program ends. None was seen to do so. **1 to 2 steps**, risk medium.
-- [ ] **The helper process also for the MCP server and the command line**, which compute in their own process. **1 step**, risk low.
+- [x] (R4-2) **The helper process also for the MCP server and the command line**, which compute in their own process. **1 step**, risk low.
 - [ ] **The 90 cases of the helix matrix** that pass in rc.1 and not in rc.2 (the check of a freeform volume by its triangles, D162). **1 to 2 steps**, risk medium.
 - [ ] **The volumes of coils and threads joined with a cylinder** (measured in R3-8, 1056 cases of the helix matrix through the checked boolean): in 238 cases the merge, the cut and the common part are
   all taken although the volume they say the two bodies share differs (by at most 0.43 % of the cylinder); 16 operations are refused only when they are slow (more than 1.5 s) and 36 only when they are quick.
   No other volume is applied in one of the two ways only. The cure is the exact helix below; the springs stay a general sweep, so for them the checks are to be looked at. **1 to 2 steps**, risk medium.
-- [ ] **The fixed paths of the window tests in `/tmp`** (`/tmp/rolidium-tNN.sock`, `/tmp/hover-trace-*.jsonl`, `/tmp/big-*.stl`): they are to be in the folder of the run, so that two runs do not meet and nothing
+- [x] (R4-2) **The fixed paths of the window tests in `/tmp`** (`/tmp/rolidium-tNN.sock`, `/tmp/hover-trace-*.jsonl`, `/tmp/big-*.stl`): they are to be in the folder of the run, so that two runs do not meet and nothing
   stays behind. **Under half a step**, risk low.
-- [ ] **The numbers of the PDF report in the language** of the report (they have a point today). **Under half a step**, risk low.
+- [x] (R4-2) **The numbers of the PDF report in the language** of the report (they have a point today). **Under half a step**, risk low.
 - [ ] **The axes of a sketch on a face along its edges** (R3-6; the proposal is under [the smaller items](#smaller-improvements)). **1 step.**
-- [ ] **The time of the other ways of a boolean** (20 s) ends them by the flag of the cancel, which the whole process shares (seen in R3-7: two tests of one test program): what the window calculates beside
+- [x] (R4-2) **The time of the other ways of a boolean** (20 s) ends them by the flag of the cancel, which the whole process shares (seen in R3-7: two tests of one test program): what the window calculates beside
   the operation, a display mesh for example, may see it too and has to be asked for again. A flag of its own for the operation. **Half a step**, risk low.
-- [ ] **The first point of a sketch started from the 3D view** (seen in R3-7): when a frame takes a good part of a second, the point is placed a few millimetres beside the click, because the
+- [x] (R4-2) **The first point of a sketch started from the 3D view** (seen in R3-7): when a frame takes a good part of a second, the point is placed a few millimetres beside the click, because the
   view has begun to turn (t37 in the debug build on an overloaded machine; right in the packages). **Under half a step**, risk low.
-- [ ] **A curve behind a body is chosen through it** (seen in R3-7): a click on the end of a threaded tube takes the hidden helix instead of the face, so the face cannot be held in the analysis
+- [x] (R4-2) **A curve behind a body is chosen through it** (seen in R3-7): a click on the end of a threaded tube takes the hidden helix instead of the face, so the face cannot be held in the analysis
   until the curve is hidden or deleted. **Under half a step**, risk low.
 
 - [ ] **The exact helix of a thread** (variant b) of [design/thread-cuts.md](design/thread-cuts.md)): the crests and the roots of a thread made by the program become

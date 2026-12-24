@@ -164,31 +164,41 @@ struct Part {
     limit: u64,
     /// It is made by the window (`--computer-window`), not by a process without one.
     window: bool,
-    /// The free memory of the computer is watched while it runs (`FLOOR_MB`).
+    /// It fills the memory on purpose, so the free memory of the computer is looked at more often (`FLOOR_MB`; it is watched for every part).
     heavy: bool,
+    /// The most memory it was seen to take, with a reserve (MB): with less free above the floor it is not started.
+    needs_mb: f64,
 }
 
-const fn part(id: &'static str, title: &'static str, limit: u64, window: bool, heavy: bool) -> Part {
+const fn part(
+    id: &'static str,
+    title: &'static str,
+    limit: u64,
+    window: bool,
+    heavy: bool,
+    needs_mb: f64,
+) -> Part {
     Part {
         id,
         title,
         limit,
         window,
         heavy,
+        needs_mb,
     }
 }
 
 const PARTS: [Part; 10] = [
-    part("selftest", "Dnešní selftest", 540, true, false),
-    part("graphics", "Grafika", 90, false, false),
-    part("helper", "Pomocný proces", 60, true, false),
-    part("maximise", "Maximalizace a klid", 80, true, false),
-    part("speed", "Rychlost kreslení", 40, true, false),
-    part("analysis", "Pevnostní analýza", 60, false, false),
-    part("memory", "Odhad paměti", 130, false, true),
-    part("guard", "Hlídač paměti", 75, false, true),
-    part("programs", "Příkazová řádka a MCP", 50, false, false),
-    part("sound", "Zvuk", 10, false, false),
+    part("selftest", "Dnešní selftest", 540, true, false, 2300.0),
+    part("graphics", "Grafika", 90, false, false, 400.0),
+    part("helper", "Pomocný proces", 60, true, false, 400.0),
+    part("maximise", "Maximalizace a klid", 80, true, false, 500.0),
+    part("speed", "Rychlost kreslení", 40, true, false, 700.0),
+    part("analysis", "Pevnostní analýza", 60, false, false, 500.0),
+    part("memory", "Odhad paměti", 130, false, true, 300.0),
+    part("guard", "Hlídač paměti", 75, false, true, 300.0),
+    part("programs", "Příkazová řádka a MCP", 50, false, false, 500.0),
+    part("sound", "Zvuk", 10, false, false, 60.0),
 ];
 
 /// All of it, with the start, the end and the zip.
@@ -209,6 +219,8 @@ enum Ending {
 struct Done {
     ending: Ending,
     seconds: f64,
+    /// How long before its end the part wrote its last line (s).
+    silent: f64,
     /// Processes of the part that lived when it had ended.
     left: usize,
     peak_mb: u64,
@@ -226,7 +238,15 @@ pub fn run(args: &[String], folder: &Path) -> i32 {
     let started = Instant::now();
     let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
     let work = folder.join(WORK);
+    // (what an interrupted run left would be read as results of this one)
     let _ = std::fs::remove_dir_all(&work);
+    if work.exists() {
+        eprintln!(
+            "Složku {} po dřívější zkoušce nejde smazat; zavřete programy, které ji používají.",
+            work.display()
+        );
+        return 2;
+    }
     if let Err(e) = std::fs::create_dir_all(work.join("tmp")) {
         eprintln!("Složku {} nejde vytvořit: {e}", work.display());
         return 2;
@@ -271,7 +291,22 @@ pub fn run(args: &[String], folder: &Path) -> i32 {
             continue;
         }
         say(&format!("  {} ...", p.title));
+        if let Some(free) = free_now().filter(|f| *f < FLOOR_MB + FLOOR_LOOK_MB + p.needs_mb) {
+            let r = Row {
+                status: Status::Skipped,
+                name: p.title.into(),
+                detail: format!(
+                    "volných je jen {}; tato část potřebuje {} a 4 GB musí zůstat volné",
+                    gb(free),
+                    gb(p.needs_mb)
+                ),
+            };
+            say(&format!("    {}: {}: {}", r.status.word(), r.name, r.detail));
+            table.push((p.title, vec![r]));
+            continue;
+        }
         let result = work.join(format!("{}.json", p.id));
+        let _ = std::fs::remove_file(&result);
         let done = run_part(p, &exe, args, &work, &result, limit);
         let (mut rows, more) = Results::read(&result);
         if p.id == "selftest" {
@@ -322,12 +357,32 @@ pub fn run(args: &[String], folder: &Path) -> i32 {
         env!("ROLIDIUM_VERSION_LABEL"),
         if cfg!(windows) { "windows" } else { "linux" }
     );
-    let path = folder.join(name);
+    let mut path = folder.join(&name);
     let refs: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
-    let written =
-        crate::diagnose::zip_of(&refs).and_then(|z| std::fs::write(&path, z).map_err(|e| e.to_string()));
+    // (a zip of an earlier run that another program holds open cannot be written over on Windows: another name then)
+    let written = crate::diagnose::zip_of(&refs).and_then(|z| {
+        let mut last = Ok(());
+        for k in 1..=5 {
+            if k > 1 {
+                path = folder.join(name.replace(".zip", &format!("-{k}.zip")));
+            }
+            last = std::fs::write(&path, &z).map_err(|e| e.to_string());
+            if last.is_ok() {
+                break;
+            }
+        }
+        last
+    });
+    if written.is_err() {
+        // the results are not thrown away: the same files without the zip
+        for (n, d) in &files {
+            let to = work.join("vysledky").join(n);
+            let _ = to.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(to, d);
+        }
+    }
     // (on Windows a file that a process of a part still held a moment ago may refuse at the first try)
-    for _ in 0..10 {
+    for _ in 0..if written.is_ok() { 10 } else { 0 } {
         if std::fs::remove_dir_all(&work).is_ok() || !work.exists() {
             break;
         }
@@ -341,8 +396,9 @@ pub fn run(args: &[String], folder: &Path) -> i32 {
     }
     if let Err(e) = written {
         say(&format!(
-            "Výsledek: CHYBA: soubor {} nejde zapsat: {e}",
-            path.display()
+            "Výsledek: CHYBA: soubor {} nejde zapsat: {e}. Výsledky jsou ve složce {}",
+            path.display(),
+            work.join("vysledky").display()
         ));
         return 2;
     }
@@ -494,6 +550,17 @@ fn channel() -> String {
     }
 }
 
+/// The part is ended this much above the floor: what it takes until it ends (MB).
+const FLOOR_LOOK_MB: f64 = 60.0;
+
+/// The free memory of the computer (MB); a test pretends another one.
+fn free_now() -> Option<f64> {
+    std::env::var("ROLIDIUM_TEST_COMPUTER_FREE_MB")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .or_else(rolidium_fea::machine::system_free_memory_mb)
+}
+
 fn run_part(p: &Part, exe: &Path, args: &[String], work: &Path, result: &Path, limit: Duration) -> Done {
     let log_path = work.join(format!("{}.log", p.id));
     let start = Instant::now();
@@ -512,6 +579,7 @@ fn run_part(p: &Part, exe: &Path, args: &[String], work: &Path, result: &Path, l
             return Done {
                 ending: Ending::CannotStart(e.to_string()),
                 seconds: 0.0,
+                silent: 0.0,
                 left: 0,
                 peak_mb: 0,
                 log: String::new(),
@@ -537,17 +605,20 @@ fn run_part(p: &Part, exe: &Path, args: &[String], work: &Path, result: &Path, l
         }
         let held = tree.memory_mb();
         peak = peak.max(held);
-        if p.heavy {
-            // the guard of the program is what is tested here, so this one does not depend on it
-            if let Some(free) = rolidium_fea::machine::system_free_memory_mb() {
-                if free < FLOOR_MB + 60.0 {
-                    break Ending::Memory(free);
-                }
+        // the guard of the program is one of the things tested, so this one does not depend on it
+        if let Some(free) = free_now() {
+            if free < FLOOR_MB + FLOOR_LOOK_MB {
+                break Ending::Memory(free);
             }
         }
         std::thread::sleep(Duration::from_millis(if p.heavy { 25 } else { 60 }));
     };
     let seconds = start.elapsed().as_secs_f64();
+    let silent = std::fs::metadata(&log_path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map_or(seconds, |d| d.as_secs_f64().min(seconds));
     // what the part started ends within a moment of it
     let left = if matches!(ending, Ending::Code(_) | Ending::Crash(_)) {
         let t = Instant::now();
@@ -562,6 +633,7 @@ fn run_part(p: &Part, exe: &Path, args: &[String], work: &Path, result: &Path, l
     Done {
         ending,
         seconds,
+        silent,
         left,
         peak_mb: peak,
         log: std::fs::read(&log_path)
@@ -578,6 +650,16 @@ fn signal_text(s: &std::process::ExitStatus) -> String {
     s.to_string()
 }
 
+/// Whether a part that ran out of its time was slow and not stuck: slow drawing and a slow self test are warnings (point g of the assignment). The self test says every finished check, so one
+/// that wrote something in the last minute goes on.
+fn slow_only(p: &Part, d: &Done) -> bool {
+    match p.id {
+        "speed" => true,
+        "selftest" => d.silent < 60.0 && !d.log.contains("selftest: FAIL "),
+        _ => false,
+    }
+}
+
 /// The line for a part that did not end as it should; None for one that did.
 fn ending_row(p: &Part, d: &Done, limit: Duration, nothing_said: bool) -> Option<Row> {
     let detail = match &d.ending {
@@ -587,6 +669,10 @@ fn ending_row(p: &Part, d: &Done, limit: Duration, nothing_said: bool) -> Option
         Ending::Code(1) if p.id == "selftest" => return None,
         Ending::Code(c) => format!("část skončila s kódem {c}"),
         Ending::Crash(what) => format!("část spadla ({what})"),
+        Ending::TimedOut if slow_only(p, d) => format!(
+            "nestihla se za {} s, je to pomalý počítač; do té chvíle běžela dál bez chyby",
+            limit.as_secs()
+        ),
         Ending::TimedOut => format!(
             "část se zasekla nebo je příliš pomalá: po {} s byla ukončena, zkouška pokračovala",
             limit.as_secs()
@@ -595,7 +681,8 @@ fn ending_row(p: &Part, d: &Done, limit: Duration, nothing_said: bool) -> Option
         Ending::CannotStart(e) => format!("část nejde spustit: {e}"),
     };
     Some(Row {
-        status: if matches!(d.ending, Ending::Memory(_)) {
+        status: if matches!(d.ending, Ending::Memory(_)) || (d.ending == Ending::TimedOut && slow_only(p, d))
+        {
             Status::Warning
         } else {
             Status::Error
@@ -648,7 +735,13 @@ fn selftest_rows(d: &Done) -> Vec<Row> {
     let mut rows = Vec::new();
     let name = "kontroly selftestu".to_string();
     let finished = d.log.contains("failure(s)");
-    if !bad.is_empty() || !finished {
+    if bad.is_empty() && !finished && d.ending == Ending::TimedOut && d.silent < 60.0 {
+        rows.push(Row {
+            status: Status::Warning,
+            name,
+            detail: format!("prošlo {pass}, na zbytek nezbyl čas"),
+        });
+    } else if !bad.is_empty() || !finished {
         rows.push(Row {
             status: Status::Error,
             name,
@@ -791,6 +884,12 @@ fn cleaned(text: &str, folder: &Path) -> String {
     if let Some(h) = crate::browser::places::home_dir() {
         folder_text(&h, "~");
     }
+    for var in ["APPDATA", "LOCALAPPDATA", "USERPROFILE"] {
+        if let Some(p) = std::env::var_os(var) {
+            folder_text(Path::new(&p), "~");
+        }
+    }
+    personal.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
     let t = without(text, &personal);
     // the names after the folders, whatever their case: Windows writes them as it likes
     let mut names: Vec<(String, &'static str)> = Vec::new();
@@ -809,11 +908,20 @@ fn cleaned(text: &str, folder: &Path) -> String {
     if let Ok(h) = std::fs::read_to_string("/etc/hostname") {
         names.push((h.trim().to_string(), "<počítač>"));
     }
+    // the folder of the person may have another name than the person, and Windows shortens long names (NOVAKJ~1)
+    if let Some(n) =
+        crate::browser::places::home_dir().and_then(|h| Some(h.file_name()?.to_string_lossy().into_owned()))
+    {
+        let short: String = n.chars().filter(|c| c.is_alphanumeric()).take(6).collect();
+        names.push((format!("{short}~1"), "<uživatel>"));
+        names.push((n, "<uživatel>"));
+    }
     names.retain(|(n, _)| {
         !n.is_empty() && !["rolidium", "linux", "windows"].contains(&n.to_lowercase().as_str())
     });
     names.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
-    without_addresses(&crate::diagnose::sanitize(&without_words(&t, &names)))
+    // (not `diagnose::sanitize`: it replaces the names inside other words too, and a user named "test" had a "Dnešní self<user>")
+    without_addresses(&crate::diagnose::mask_model_files(&without_words(&t, &names)))
 }
 
 /// Replaces the given texts, whatever the case of their letters.
@@ -938,9 +1046,11 @@ fn graphics(r: &mut Results, work: &Path, args: &[String]) {
     let settings = crate::settings::Settings::load();
     let chosen = crate::graphics::chosen_backend(args, &settings.backend);
     r.note(format!("Rozhraní zvolené v nastavení: {}", chosen.name()));
-    let all = crate::diagnose::run_isolated();
+    let Ok(exe) = std::env::current_exe() else { return };
     let mut works = 0;
-    for o in &all {
+    // one after the other, and what each found is written at once: a driver that hangs does not take the results of the others with it
+    for backend in crate::diagnose::child_backends() {
+        let o = &crate::diagnose::run_child(&exe, backend, Duration::from_secs(26));
         let title = crate::diagnose::backend_title(&o.backend);
         if o.adapters.is_empty() && o.ending == crate::diagnose::Ending::Finished {
             r.row(Status::Skipped, title, "na tomto počítači není");
@@ -956,6 +1066,14 @@ fn graphics(r: &mut Results, work: &Path, args: &[String]) {
         for a in &o.adapters {
             let card = a.description.lines().next().unwrap_or("").to_string();
             match &a.result {
+                Ok(how) if how.contains(rolidium_render::MISSING) => r.row(
+                    Status::Warning,
+                    title,
+                    format!(
+                        "{card}: ve vykresleném obraze něco chybí ({})",
+                        how.replace('\n', "; ")
+                    ),
+                ),
                 Ok(how) => {
                     works += 1;
                     r.row(
@@ -972,6 +1090,16 @@ fn graphics(r: &mut Results, work: &Path, args: &[String]) {
                     title,
                     format!("{card}: scéna se nevykreslila: {e}"),
                 ),
+            }
+            if let Some(e) = a.errors.first() {
+                r.row(
+                    Status::Warning,
+                    title,
+                    format!(
+                        "{card}: rozhraní při kreslení ohlásilo {}x chybu: {e}",
+                        a.errors.len()
+                    ),
+                );
             }
             for e in &a.errors {
                 r.note(format!("{title}: {e}"));
@@ -1511,6 +1639,18 @@ fn programs(r: &mut Results, work: &Path, args: &[String]) {
     live(r, &exe, work, args);
 }
 
+/// Whether the window of the test listens.
+fn channel_is_there(work: &Path) -> bool {
+    let name = std::env::var("ROLIDIUM_LIVE_CHANNEL").unwrap_or_else(|_| channel());
+    #[cfg(windows)]
+    {
+        let _ = work;
+        crate::winconsole::pipe_exists(&name)
+    }
+    #[cfg(not(windows))]
+    work.join(name).exists()
+}
+
 /// The live MCP: a window that listens on the channel of the test and an agent that builds one body in it.
 fn live(r: &mut Results, exe: &Path, work: &Path, args: &[String]) {
     let name = "živé MCP přes místní kanál";
@@ -1540,14 +1680,18 @@ fn live(r: &mut Results, exe: &Path, work: &Path, args: &[String]) {
             break;
         }
         // the bridge would start a window of its own when nobody listens: only when the channel is there
-        if !cfg!(windows) && !work.join(channel()).exists() {
+        if !channel_is_there(work) {
             continue;
         }
         let mut c = Command::new(exe);
-        c.args(["mcp", "--live", "--root"]).arg(work);
+        c.args(["mcp", "--live", "--root"])
+            .arg(work)
+            .env("ROLIDIUM_LIVE_PATIENCE_MS", "15000");
         said =
             Server::start(&mut c).and_then(|mut s| s.call(2, "add_box", json!({"x": 10, "y": 20, "z": 30})));
-        break;
+        if said.is_ok() {
+            break;
+        }
     }
     match said {
         Ok(t) => r.row(
@@ -1671,6 +1815,7 @@ mod tests {
         let done = |log: &str| Done {
             ending: Ending::Code(1),
             seconds: 1.0,
+            silent: 0.0,
             left: 0,
             peak_mb: 1,
             log: log.into(),
@@ -1702,5 +1847,49 @@ mod tests {
             allowance_mb(20000.0, 5000.0) < 700.0,
             "the real memory decides as well"
         );
+    }
+
+    #[test]
+    fn a_slow_part_is_a_warning_and_a_stuck_one_an_error() {
+        let part = |id: &str| PARTS.iter().find(|p| p.id == id).unwrap();
+        let out_of_time = |silent: f64, log: &str| Done {
+            ending: Ending::TimedOut,
+            seconds: 100.0,
+            silent,
+            left: 0,
+            peak_mb: 1,
+            log: log.into(),
+        };
+        let status = |id: &str, d: &Done| {
+            ending_row(part(id), d, Duration::from_secs(100), false)
+                .unwrap()
+                .status
+        };
+        assert_eq!(status("speed", &out_of_time(90.0, "")), Status::Warning);
+        assert_eq!(status("helper", &out_of_time(1.0, "")), Status::Error);
+        let going = out_of_time(5.0, "selftest: PASS a");
+        assert_eq!(status("selftest", &going), Status::Warning);
+        assert!(selftest_rows(&going).iter().all(|r| r.status == Status::Warning));
+        assert_eq!(
+            status("selftest", &out_of_time(80.0, "selftest: PASS a")),
+            Status::Error
+        );
+        let failed = out_of_time(5.0, "selftest: FAIL ASCII STL file written");
+        assert_eq!(status("selftest", &failed), Status::Error);
+        assert_eq!(selftest_rows(&failed)[0].status, Status::Error);
+    }
+
+    /// The whole way of a text into the zip: a short name of a user does not eat parts of other words.
+    #[test]
+    fn the_words_of_the_report_stay_whole() {
+        let folder = Path::new("/srv/zk");
+        for text in [
+            "Dnešní selftest",
+            "Maximalizace a klid",
+            "Pomocný proces",
+            "rolidium 0.5.0",
+        ] {
+            assert_eq!(cleaned(text, folder), text);
+        }
     }
 }

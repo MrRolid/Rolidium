@@ -9,6 +9,7 @@ pub struct Bench {
     pub first_frame_ms: f64,
     frames: Vec<f32>,
     skipped: u32,
+    warm: Option<Instant>,
     started: Option<Instant>,
     size: [f32; 2],
 }
@@ -24,8 +25,9 @@ impl App {
             self.bench = Some(b);
             return;
         }
-        if b.skipped < 30 {
-            b.skipped += 1; // warm-up
+        // the warm-up: thirty frames, or five seconds where a frame takes long
+        if b.skipped < 30 && b.warm.get_or_insert_with(Instant::now).elapsed().as_secs() < 5 {
+            b.skipped += 1;
             self.bench = Some(b);
             return;
         }

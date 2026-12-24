@@ -11,7 +11,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The children of `parent` by the table of the system: (number, state).
+/// The children of `parent` by the table of the system: (number, state). The helper process of the kernel (R4-2) is not one of them while it runs: it serves the server to its end. One that
+/// has ended and was not collected has no command line any more and is counted.
 fn children(parent: u32) -> Vec<(u32, char)> {
     let mut out = Vec::new();
     for e in std::fs::read_dir("/proc").unwrap().flatten() {
@@ -28,6 +29,10 @@ fn children(parent: u32) -> Vec<(u32, char)> {
         let mut f = rest.split_whitespace();
         let state = f.next().and_then(|s| s.chars().next()).unwrap_or('?');
         if f.next().and_then(|p| p.parse::<u32>().ok()) == Some(parent) {
+            let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            if line.split(|b| *b == 0).any(|a| a == b"--kernel-worker") {
+                continue;
+            }
             out.push((pid, state));
         }
     }

@@ -177,6 +177,9 @@ pub struct SceneCheck {
     pub body_pixels: u32,
 }
 
+/// What `SceneCheck::describe` ends with when a part of the picture was not drawn.
+pub const MISSING: &str = "SOMETHING IS MISSING";
+
 impl SceneCheck {
     pub fn ok(&self) -> bool {
         self.grid_pixels >= 200
@@ -194,11 +197,7 @@ impl SceneCheck {
             self.y_axis_pixels,
             self.sketch_pixels,
             self.body_pixels,
-            if self.ok() {
-                "all present"
-            } else {
-                "SOMETHING IS MISSING"
-            }
+            if self.ok() { "all present" } else { MISSING }
         )
     }
 }

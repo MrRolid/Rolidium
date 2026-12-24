@@ -8,7 +8,7 @@
 //!
 //! What crosses the border is a shape in the binary format of the files (exact numbers, the order of the faces and edges is kept) and the numbers of the call; a helper keeps
 //! the last shapes it saw, so a body is sent once and not at every try. The functions have the names and the parameters of the native ones and run in this process when no
-//! helper is set up ([`enable`]: only the window does).
+//! helper is set up ([`enable`]: the window does, and the command line and the MCP server since R4-2).
 //!
 //! The first thing a helper sends is a greeting (a mark and the version of the program, R3-7). Until the first one came the calls run in this process; when it does not come within
 //! [`HELLO_LIMIT`], cannot be read, is of another version or the process ends before it, there is no helper for the rest of this run of the program, the reason is in the log
@@ -201,6 +201,30 @@ pub fn enable(program: PathBuf, version: &str) {
     GREETED.store(false, SeqCst);
     ON.store(true, SeqCst);
     prepare();
+}
+
+/// [`enable`] with this program itself, which has to call [`worker_or_not`] first of all; nothing when `ROLIDIUM_KERNEL_PROCESS=0`. On Linux the helper is started from the image that
+/// runs now: the file may be replaced by an update meanwhile, and both ends have to be the same version.
+pub fn enable_this_program(version: &str) {
+    if std::env::var_os("ROLIDIUM_KERNEL_PROCESS").is_some_and(|v| v == "0") {
+        return;
+    }
+    // (for the tests: another program in the place of the helper)
+    if let Some(other) = std::env::var_os("ROLIDIUM_TEST_HELPER") {
+        enable(other.into(), version);
+        return;
+    }
+    let image = PathBuf::from("/proc/self/exe");
+    if cfg!(target_os = "linux") && image.exists() {
+        enable(image, version);
+    } else if let Ok(me) = std::env::current_exe() {
+        enable(me, version);
+    }
+}
+
+/// Whether the program was started as the helper process: then it does that work and gives the code to end with.
+pub fn worker_or_not(args: &[String], version: &str) -> Option<i32> {
+    (args.len() == 1 && args[0] == WORKER_ARG).then(|| worker_main(version))
 }
 
 /// Whether the heavy calls run in a helper process (or will, when the first one has greeted).

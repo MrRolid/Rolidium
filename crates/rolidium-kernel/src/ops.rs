@@ -1165,9 +1165,58 @@ impl Solid {
         });
         let chain = self.smooth_chain(edges, crate::blend::CHAIN_ANGLE_DEG);
         let ids: Vec<u32> = chain.iter().map(|e| e.0).collect();
-        let r = finish(limited(|| crate::remote::fillet_edges(self.raw(), &ids, radius))?)?;
-        self.check_blend(&r.solid, radius, self.edges_length(&chain), "round")?;
-        Ok(r)
+        let r = limited(|| crate::remote::fillet_edges(self.raw(), &ids, radius))
+            .and_then(finish)
+            .and_then(|r| {
+                self.check_blend(&r.solid, radius, self.edges_length(&chain), "round")?;
+                Ok(r)
+            });
+        self.or_by_the_wedge(r, &chain, edges, crate::blend_tool::Corner::Round(radius))
+    }
+
+    /// The round or the chamfer that the kernel made, or the one made by the wedge of the corner (`blend_tool`) when the kernel failed or gave a wrong result at an edge that a cut
+    /// interrupts. The error of the kernel stays the answer when that does not work either.
+    fn or_by_the_wedge(
+        &self,
+        r: Result<OpResult>,
+        chain: &[EdgeId],
+        edges: &[EdgeId],
+        corner: crate::blend_tool::Corner,
+    ) -> Result<OpResult> {
+        let failure = match r {
+            Ok(r) if self.blend_went_wrong(chain, &r.solid)? => KernelError::Invalid(
+                match corner {
+                    crate::blend_tool::Corner::Round(_) => {
+                        "The round could not be made cleanly, so the model was not changed. Try a smaller size or select the whole edge loop."
+                    }
+                    crate::blend_tool::Corner::Chamfer(_) => {
+                        "The chamfer could not be made cleanly, so the model was not changed. Try a smaller size or select the whole edge loop."
+                    }
+                }
+                .into(),
+            ),
+            Ok(r) => {
+                // along straight edges between flat faces the volume is known; where it is another one a cut lies in the way, and the kernel was seen to round only a piece or to leave
+                // out a part of the corner (R4-2)
+                if !self.differs_from_the_corner(chain, corner, &r.solid)? {
+                    return Ok(r);
+                }
+                return match self.blend_interrupted(edges, corner) {
+                    Ok(Some(w)) if !crate::blend_tool::same_volume(self.volume()?, r.solid.volume()?, w.solid.volume()?) => Ok(w),
+                    Err(KernelError::Cancelled) => Err(KernelError::Cancelled),
+                    _ => Ok(r),
+                };
+            }
+            Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
+            // the process of the kernel ended: that is the answer, nothing else is tried after it
+            Err(KernelError::Native(m)) if m == crate::remote::HELPER_LOST => return Err(KernelError::Native(m)),
+            Err(e) => e,
+        };
+        match self.blend_interrupted(edges, corner) {
+            Ok(Some(r)) => Ok(r),
+            Err(KernelError::Cancelled) => Err(KernelError::Cancelled),
+            _ => Err(failure),
+        }
     }
 
     /// All edges a round or chamfer of `edges` would really treat: OCCT always follows the chain of
@@ -1198,13 +1247,19 @@ impl Solid {
         let all = self.chain_map(edges);
         let ids: Vec<u32> = all.iter().map(|e| e.0 .0).collect();
         let radii: Vec<f64> = all.iter().map(|e| e.1).collect();
-        let r = finish(limited(|| {
-            crate::remote::fillet_edges_radii(self.raw(), &ids, &radii)
-        })?)?;
         let size = radii.iter().copied().fold(0.0, f64::max);
         let list: Vec<EdgeId> = all.iter().map(|e| e.0).collect();
-        self.check_blend(&r.solid, size, self.edges_length(&list), "round")?;
-        Ok(r)
+        let r = limited(|| crate::remote::fillet_edges_radii(self.raw(), &ids, &radii))
+            .and_then(finish)
+            .and_then(|r| {
+                self.check_blend(&r.solid, size, self.edges_length(&list), "round")?;
+                Ok(r)
+            });
+        if radii.iter().any(|r| (r - size).abs() > 1e-9) {
+            return r;
+        }
+        let chosen: Vec<EdgeId> = edges.iter().map(|e| e.0).collect();
+        self.or_by_the_wedge(r, &list, &chosen, crate::blend_tool::Corner::Round(size))
     }
 
     /// Chamfer with two distances: `distance` is measured on the reference face of each edge, `distance * tan(angle)`
@@ -1284,11 +1339,13 @@ impl Solid {
         });
         let chain = self.smooth_chain(edges, crate::blend::CHAIN_ANGLE_DEG);
         let ids: Vec<u32> = chain.iter().map(|e| e.0).collect();
-        let r = finish(limited(|| {
-            crate::remote::chamfer_edges(self.raw(), &ids, distance)
-        })?)?;
-        self.check_blend(&r.solid, distance, self.edges_length(&chain), "chamfer")?;
-        Ok(r)
+        let r = limited(|| crate::remote::chamfer_edges(self.raw(), &ids, distance))
+            .and_then(finish)
+            .and_then(|r| {
+                self.check_blend(&r.solid, distance, self.edges_length(&chain), "chamfer")?;
+                Ok(r)
+            });
+        self.or_by_the_wedge(r, &chain, edges, crate::blend_tool::Corner::Chamfer(distance))
     }
 
     /// Removes faces (such as the faces of a round or chamfer) and extends their neighbours so the

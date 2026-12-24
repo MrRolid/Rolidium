@@ -82,22 +82,6 @@ fn window_size(args: &[String]) -> [f32; 2] {
         .unwrap_or([1280.0, 800.0])
 }
 
-/// The heavy calls of the kernel run in a helper process, this same program. On Linux it is started from the image that runs now: the file may be replaced by an update while the
-/// window is open, and both ends have to be the same version.
-fn enable_kernel_process() {
-    // (for the tests: another program in the place of the helper)
-    if let Some(other) = std::env::var_os("ROLIDIUM_TEST_HELPER") {
-        rolidium_kernel::remote::enable(other.into(), &version_string());
-        return;
-    }
-    let image = std::path::PathBuf::from("/proc/self/exe");
-    if cfg!(target_os = "linux") && image.exists() {
-        rolidium_kernel::remote::enable(image, &version_string());
-    } else if let Ok(me) = std::env::current_exe() {
-        rolidium_kernel::remote::enable(me, &version_string());
-    }
-}
-
 /// One program, three modes: the window (default), `rolidium cli ...` (scripts, benchmarks) and `rolidium mcp ...` (the MCP server).
 /// A copy or a link named `rolidium-cli` or `rolidium-mcp` behaves like the mode of that name. These modes must not start the window,
 /// the logger or anything else that could write to the standard output, which the MCP protocol owns.
@@ -112,8 +96,8 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
         })
         .unwrap_or_default();
     // internal: the heavy calls of the kernel run in a child process of this kind, which a cancel can end (R3-6b, rolidium_kernel::remote)
-    if args.first().map(String::as_str) == Some(rolidium_kernel::remote::WORKER_ARG) && args.len() == 1 {
-        return Some(rolidium_kernel::remote::worker_main(&version_string()));
+    if let Some(code) = rolidium_kernel::remote::worker_or_not(args, &version_string()) {
+        return Some(code);
     }
     // internal: the mesh generator of the strength analysis runs in a child process of this kind (when the library ends the process, the program goes on; rolidium_fea::set_mesh_worker)
     if args.first().map(String::as_str) == Some(rolidium_netgen::WORKER_ARG) && args.len() == 3 {
@@ -122,9 +106,9 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
             std::path::Path::new(&args[2]),
         ));
     }
-    // the command line computes in its own process (a person ends it by ending it); ROLIDIUM_KERNEL_PROCESS=1 runs the verification with the helper process, as the window does
+    // the verification and the measurements of speed compute in this process; ROLIDIUM_KERNEL_PROCESS=1 runs them with the helper process, as the window does
     if std::env::var_os("ROLIDIUM_KERNEL_PROCESS").is_some_and(|v| v == "1") {
-        enable_kernel_process();
+        rolidium_kernel::remote::enable_this_program(&version_string());
         // from the first call on (and the person sees when it is not so)
         if let rolidium_kernel::remote::State::Failed(why) = rolidium_kernel::remote::wait_ready() {
             eprintln!("there is no helper process: {why}");
@@ -159,6 +143,10 @@ fn command_line_mode(args: &[String]) -> Option<i32> {
         .unwrap_or_else(|| settings::Settings::load().language);
     i18n::set_language(&language);
     rolidium_cli::summary::set_translator(i18n::trf);
+    // the heavy calls of a script and of the server run in a helper process, as those of the window do (R4-2)
+    if rolidium_cli::entry::wants_helper(mode, &rest) {
+        rolidium_kernel::remote::enable_this_program(&version_string());
+    }
     Some(match mode {
         "cli" => rolidium_cli::entry::cli(rest),
         "mcp" => rolidium_cli::entry::mcp(rest),
@@ -185,6 +173,7 @@ fn main() -> eframe::Result {
             rolidium_fea::netgen_mesh::exit(code);
         }
         if let Some(code) = command_line_mode(&args) {
+            rolidium_kernel::remote::shutdown();
             rolidium_fea::netgen_mesh::exit(code);
         }
     }
@@ -204,9 +193,7 @@ fn main() -> eframe::Result {
         rolidium_kernel::REFUSED_FACE.store(f, std::sync::atomic::Ordering::Relaxed);
     }
     // ROLIDIUM_KERNEL_PROCESS=0: every call of the kernel runs in this process (for the comparison and for the tests)
-    if std::env::var_os("ROLIDIUM_KERNEL_PROCESS").is_none_or(|v| v != "0") {
-        enable_kernel_process();
-    }
+    rolidium_kernel::remote::enable_this_program(&version_string());
     // the strength analysis says in the log what it starts before it starts it (the line is on the disk before the mesh generator runs)
     rolidium_fea::set_log(logging::log_sync);
     let args: Vec<String> = std::env::args().skip(1).collect();

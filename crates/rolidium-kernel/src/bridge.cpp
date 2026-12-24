@@ -37,6 +37,7 @@
 #include <BRepAdaptor_CompCurve.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <Law_S.hxx>
+#include <Extrema_ExtPC.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <BRepLib.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
@@ -1980,6 +1981,27 @@ EdgeInfo edge_info(const Shape& sh, uint32_t index) {
             default: ei.kind = 2;
         }
         return ei;
+    });
+}
+
+rust::Vec<double> edge_distances(const Shape& sh, std::array<double, 3> point) {
+    return guarded("edge_distances", [&] {
+        const gp_Pnt p(point[0], point[1], point[2]);
+        rust::Vec<double> out;
+        for (int i = 1; i <= sh.edges.Extent(); ++i) {
+            const TopoDS_Edge& e = TopoDS::Edge(sh.edges.FindKey(i));
+            if (BRep_Tool::Degenerated(e)) {
+                out.push_back(-1.0);
+                continue;
+            }
+            BRepAdaptor_Curve c(e);
+            double d = std::min(p.Distance(c.Value(c.FirstParameter())), p.Distance(c.Value(c.LastParameter())));
+            Extrema_ExtPC x(p, c);
+            if (x.IsDone())
+                for (int k = 1; k <= x.NbExt(); ++k) d = std::min(d, std::sqrt(x.SquareDistance(k)));
+            out.push_back(d);
+        }
+        return out;
     });
 }
 

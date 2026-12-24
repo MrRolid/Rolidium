@@ -44,7 +44,8 @@ pub fn attach() {
         use std::os::windows::io::IntoRawHandle;
         let open = |name: &str, write: bool| {
             std::fs::OpenOptions::new()
-                .read(!write)
+                // (the output is opened for reading too: without it the mode of the console cannot be asked, and texts with accents were written as if to a file)
+                .read(true)
                 .write(write)
                 .open(name)
                 .map(|f| f.into_raw_handle() as Handle)
@@ -199,3 +200,21 @@ pub fn test_access_violation() {
 
 #[cfg(not(windows))]
 pub fn test_access_violation() {}
+
+/// Whether a named pipe of this name exists, connected to or not.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn pipe_exists(name: &str) -> bool {
+    extern "system" {
+        fn WaitNamedPipeW(name: *const u16, timeout_ms: u32) -> i32;
+    }
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    const ERROR_SEM_TIMEOUT: i32 = 121;
+    const ERROR_PIPE_BUSY: i32 = 231;
+    // SAFETY: the name ends with a zero and lives over the call.
+    let free = unsafe { WaitNamedPipeW(wide.as_ptr(), 50) } != 0;
+    free || matches!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(ERROR_SEM_TIMEOUT | ERROR_PIPE_BUSY)
+    )
+}

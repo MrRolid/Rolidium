@@ -84,6 +84,7 @@ uint32_t face_count(const Shape& shape) noexcept;
 uint32_t edge_count(const Shape& shape) noexcept;
 FaceInfo face_info(const Shape& shape, uint32_t index);
 EdgeInfo edge_info(const Shape& shape, uint32_t index);
+rust::Vec<double> edge_distances(const Shape& shape, std::array<double, 3> point);
 std::shared_ptr<Shape> face_shape(const Shape& shape, uint32_t index);
 void face_outline(const Shape& shape, uint32_t index, double deflection, rust::Vec<float>& points, rust::Vec<uint32_t>& offsets);
 rust::Vec<uint32_t> face_edges(const Shape& shape, uint32_t index);

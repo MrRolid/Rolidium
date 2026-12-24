@@ -2457,6 +2457,10 @@ What stays for 0.5.0: a real Windows computer, the guard of the memory on comput
 * Slow drawing and the checks of time in the self test are warnings, not errors.
 * The analysis is compared with the numbers of Linux: 43.89969 MPa (3 % allowed) and 0.02693 mm (1 %) for a bracket with 1000 N.
 
+* An independent review of the code found places where it said OK without knowing, and they are closed: a picture that was drawn in part, a window that was not checked after every one of the five rounds, pictures that never came. The four free
+  gigabytes hold for every part, not only for those that fill the memory; each graphics interface is written down as soon as it is known; a slow self test that still goes on is a warning and a stuck one an error; and when the zip cannot
+  be written, the results stay beside it.
+
 **A fault found by it:** `rolidium cli exec ... --file "my part.rolidium" --save` cut the path at the first space and wrote the document to the file `my`, over whatever was there. It saves by the path now (`tests/file_with_spaces.rs`).
 
 **3. Small known faults.**
@@ -2468,3 +2472,21 @@ What stays for 0.5.0: a real Windows computer, the guard of the memory on comput
 * **The first point of a sketch started from the 3D view** is kept as a place in the model. It was worked out from the place on the screen one frame later, when the view had begun to turn.
 * **The numbers of the report** in the tables and beside the scale of the picture have the decimal mark of its language; those inside sentences had it before.
 * **The window tests** keep the channel of the live MCP, the trace of the pointer and the big meshes in the folder of the run.
+* **A big wall is told from a round** by its share of the surface of the body, not by 32 edges alone: a face of a fifth of the surface is a wall from 12 edges on, one of under a hundredth only from 96, the others from 32 as before.
+* **The helper process of the kernel serves the command line and the MCP server as well**, with the same guard as in the window: a line that runs over its time or whose helper ends leaves the document as it was and says so. The bridge
+  to an open window (`mcp --live`) has none, because the window computes. `ROLIDIUM_KERNEL_PROCESS=0` switches it off (`tests/kernel_process.rs`).
+* `round`, `chamfer` and `fill` with `near x y z` took the edge whose ends lay nearest on average, so a point on a long edge could choose a short one beside it. They take the edge that passes closest. `box 8 60 10 at 26 0 14` made the box at
+  the origin and said nothing; it is an error.
+
+**4. A round of an edge that a cut interrupts** (`blend_tool.rs`, `tests/rounds_interrupted.rs`). A round and a cut of a plate can be made in any order, so the round before the cut is the right answer for the round after it.
+
+* Measured on a plate with 14 kinds of cuts, 4 sizes, rounds and chamfers, one part and all parts (200 cases): the kernel refused 48, and one of its answers was wrong: a round of 7 mm beside a slanted peephole was valid and closed and had *added* material.
+* When the kernel fails, or when the volume of its result is not the one of the corner along straight edges, the corner is cut (or filled) by a wedge along the edge, the prism between the two faces and the round. It ends in the middle of the
+  gap when the next part stays sharp. A round deeper than the cut would leave a step there, so it goes on along the next part, as the kernel does it. A rim of a round wall is done the same way by a revolved wedge, when all its parts are rounded.
+* The wedge is refused where the gap is no cut but a tab or a flange, which it would saw through: a side of the wedge then stays in the result as a face turned the other way. The message of the kernel stays in that case.
+* All 200 cases are made now and give the volume of the round before the cut.
+* **Another radius and back to zero.** A round that runs across a cut has parts of faces on its sides; Open CASCADE names one new face for all parts, so the edge "could not be found". It is found by the planes and the stretch along the edge.
+  A chamfer cut by a slot was not recognized as one.
+* **Back to zero closed a pocket.** Taking out a round of 7 mm that ran across a pocket 5 mm deep made the pocket disappear as well (360 mm3 more, a valid body, no message). The volume that comes back is compared with what the corner can hold,
+  and more is refused, also when rounds are taken out beside a new round or a pulled face.
+* What stays: one part of an interrupted rim rounded deeper than the cut is refused as before, and a round that swallowed most of a pocket cannot be taken out (Undo gives it back).

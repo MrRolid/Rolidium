@@ -11,6 +11,7 @@
 //! * shapes are immutable, so a failed operation can never damage its inputs.
 
 mod blend;
+mod blend_tool;
 mod diameter;
 mod elbow;
 mod feature;
@@ -809,6 +810,26 @@ impl Solid {
             area: i.area,
             inner_wires: i.inner_wires,
         })
+    }
+
+    /// The edge that passes closest to the point (R4-2). Among edges that pass as close (they meet at the point) the one whose ends lie closer to it on average.
+    pub fn nearest_edge(&self, point: DVec3) -> Result<Option<EdgeId>> {
+        let d = native::edge_distances(&self.shape, point.to_array())?;
+        let least = d.iter().copied().filter(|d| *d >= 0.0).fold(f64::MAX, f64::min);
+        let mut best: Option<(f64, EdgeId)> = None;
+        for (i, _) in d
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| **d >= 0.0 && **d <= least + 1e-3)
+        {
+            let e = EdgeId(i as u32);
+            let at = self.edge_info(e)?;
+            let mid = ((at.start + at.end) * 0.5).distance(point);
+            if best.is_none_or(|b| mid < b.0) {
+                best = Some((mid, e));
+            }
+        }
+        Ok(best.map(|b| b.1))
     }
 
     pub fn edge_info(&self, edge: EdgeId) -> Result<EdgeInfo> {

@@ -16,7 +16,7 @@ mod sketch_view;
 pub use camera::{grid_levels, grid_step, Camera, StandardView};
 pub use diag::{
     adapter_rank, auto_order, backend_name, best_adapter_index, check_picture, describe_adapter, enumerate,
-    is_software, render_test_scene, run_adapter, AdapterRun, BackendChoice, SceneCheck, Step,
+    is_software, render_test_scene, run_adapter, AdapterRun, BackendChoice, SceneCheck, Step, MISSING,
 };
 pub use gpu::{
     apply_background_effects, background_color, background_lightness, blit_params, decode_pick, encode_pick,

@@ -40,6 +40,8 @@ pub struct Rounding {
     pub pairs: Vec<(FaceId, FaceId)>,
     /// Chamfer: both distances for every pair (on the first and on the second face).
     pub legs: Vec<(f64, f64)>,
+    /// Where a cut runs across the round: the stretch of every pair, as the direction of the edge and the two ends along it (empty for a round that no cut crosses).
+    pub stretches: Vec<Stretch>,
 }
 
 /// Rounds and chamfers that touch each other (through corner faces or directly).
@@ -48,14 +50,25 @@ pub struct RoundComponent {
     /// Every face of the component, corner faces included.
     pub faces: Vec<FaceId>,
     pub roundings: Vec<Rounding>,
-    /// A face of it has more edges than a round has (more than [`WALL_EDGES`]): it is a wall of the body that happens to run into its neighbours smoothly, not a round of an edge.
+    /// A face of it has more edges than a round of its size has ([`wall_edges`]): it is a wall of the body that happens to run into its neighbours smoothly, not a round of an edge.
     /// It is never taken out to be made again next to another operation (R3-6b).
     pub wall: bool,
 }
 
 /// A round of an edge has four edges, and a few more where others cut its ends; the round wall of a body that openings and other parts meet has hundreds. Taking such a wall out
 /// makes Open CASCADE extend and intersect everything that touches it, which was seen to run without an end.
-const WALL_EDGES: usize = 32;
+///
+/// How many are too many depends on how much of the surface of the body the face is (`share`, 0 to 1; R4-2). A face of a fifth of the surface or more is a wall of the body as soon as
+/// something besides the ends cuts it; a thin round along a long edge (under a hundredth) may be cut by many slots and holes and is a round still.
+fn wall_edges(share: f64) -> usize {
+    if share >= 0.2 {
+        12
+    } else if share < 0.01 {
+        96
+    } else {
+        32
+    }
+}
 
 /// The most the taking out of the rounds next to a new round or to a pulled face may take (R3-6b): it is one way to make the operation, and the operation goes on without it.
 const TAKE_OUT_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -103,6 +116,8 @@ impl BlendMap {
 
 /// An edge of a face: the edge, the face on the other side, the angle between the normals and the convexity.
 type Neighbour = (usize, u32, f64, f64);
+/// A piece of an edge: its direction and the two ends along it.
+pub type Stretch = (DVec3, f64, f64);
 /// What to make again: the rounding, its size, and for a chamfer the two distances and whether the reference is the second face.
 type ChamferSize = Option<(f64, f64, bool)>;
 type Item<'a> = (&'a Rounding, f64, ChamferSize);
@@ -146,6 +161,26 @@ impl Solid {
     /// The rounds and chamfers of this solid (built when first needed).
     pub fn blend_map(&self) -> &BlendMap {
         crate::kept(&self.blend_map, || self.build_blend_map().unwrap_or_default())
+    }
+
+    /// The edges with exactly two faces that meet at an angle: the edge, its faces, whether it is an outer one.
+    pub(crate) fn sharp_two_faced(&self) -> Result<Vec<(EdgeId, [FaceId; 2], bool)>> {
+        let raw = native::blend_scan(self.raw())?;
+        if raw.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let base = 2 + 2 * raw[0] as usize;
+        Ok((0..raw[1] as usize)
+            .map(|i| (i, &raw[base + 4 * i..base + 4 * i + 4]))
+            .filter(|(_, r)| r[0] >= 0.0 && r[1] >= 0.0 && r[0] != r[1] && r[3] != 0.0)
+            .map(|(i, r)| {
+                (
+                    EdgeId(i as u32),
+                    [FaceId(r[0] as u32), FaceId(r[1] as u32)],
+                    r[3] > 0.0,
+                )
+            })
+            .collect())
     }
 
     fn build_blend_map(&self) -> Result<BlendMap> {
@@ -263,6 +298,19 @@ impl Solid {
                 .filter_map(|x| self.edge_info(EdgeId(x.0 as u32)).ok().map(|i| (i.length, *x)))
                 .collect();
             long.sort_by(|a, b| b.0.total_cmp(&a.0));
+            // a slot or a hole across the chamfer cuts one of its sides (and the face behind it) into parts: they are one side (R4-2)
+            let mut sides: Vec<(f64, &Neighbour, Vec<u32>)> = Vec::new();
+            for (l, x) in long {
+                match sides.iter_mut().find(|s| self.same_plane(s.1 .1, x.1)) {
+                    Some(s) => {
+                        s.0 += l;
+                        s.2.push(x.1);
+                    }
+                    None => sides.push((l, x, vec![x.1])),
+                }
+            }
+            sides.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let long: Vec<(f64, &Neighbour)> = sides.iter().map(|s| (s.0, s.1)).collect();
             if long.len() < 2 || long[1].0 < 0.5 * long[0].0 {
                 continue;
             }
@@ -275,12 +323,31 @@ impl Solid {
             if e1.1 == e2.1 || e1.2 + e2.2 < 0.35 || e1.2 + e2.2 > 2.8 {
                 continue;
             }
-            let w = fi.area / (0.5 * (l1 + l2));
+            // the width: between two straight parallel sides it is their distance, whatever a cut has taken out of the strip (never less than the area says: two chamfers of different
+            // sizes along one edge of a big face are not the two sides of a strip)
+            let mean = fi.area / (0.5 * (l1 + l2));
+            let line = |e: usize| {
+                self.edge_info(EdgeId(e as u32))
+                    .ok()
+                    .filter(|i| i.kind == crate::EdgeKind::Line && i.length > 1e-9)
+                    .map(|i| (i.start, (i.end - i.start).normalize()))
+            };
+            let straight = match (line(e1.0), line(e2.0)) {
+                (Some((p, t)), Some((q, u))) if t.cross(u).length() < 1e-6 => (q - p).cross(t).length(),
+                _ => mean,
+            };
+            let w = if mean > 1.01 * straight { mean } else { straight };
             // clearly narrower than both neighbours
-            let narrow = [(l1, e1), (l2, e2)].iter().all(|(l, e)| {
-                self.face_info(FaceId(e.1))
-                    .map(|n| n.area / l.max(1e-9) > w / 0.75)
-                    .unwrap_or(false)
+            let narrow = sides[..2].iter().all(|(l, _, faces)| {
+                let mut faces = faces.clone();
+                faces.sort_unstable();
+                faces.dedup();
+                let area: f64 = faces
+                    .iter()
+                    .filter_map(|f| self.face_info(FaceId(*f)).ok())
+                    .map(|n| n.area)
+                    .sum();
+                area / l.max(1e-9) > w / 0.75
             });
             if !narrow {
                 continue;
@@ -356,6 +423,7 @@ impl Solid {
             }
         }
         let mut comps: Vec<(usize, RoundComponent)> = Vec::new();
+        let mut surface: Option<f64> = None;
         for (f, _) in role.iter().enumerate().filter(|(_, r)| **r != 0) {
             let root = find(&mut parent, f);
             let ci = match comps.iter().position(|c| c.0 == root) {
@@ -373,7 +441,18 @@ impl Solid {
                 }
             };
             comps[ci].1.faces.push(FaceId(f as u32));
-            comps[ci].1.wall |= nb[f].len() > WALL_EDGES;
+            // (the areas are asked only for a face that has more edges than any round needs)
+            let edges = nb[f].len();
+            if edges > wall_edges(1.0) {
+                let all = *surface.get_or_insert_with(|| {
+                    self.faces()
+                        .filter_map(|f| self.face_info(f).ok())
+                        .map(|i| i.area)
+                        .sum::<f64>()
+                });
+                let own = self.face_info(FaceId(f as u32)).map_or(0.0, |i| i.area);
+                comps[ci].1.wall |= edges > wall_edges(own / all.max(1e-9));
+            }
         }
         let comp_of: HashMap<u32, usize> = comps
             .iter()
@@ -395,6 +474,7 @@ impl Solid {
                 let chamfer = role[members[0]] == 3;
                 let mut pairs = Vec::new();
                 let mut legs = Vec::new();
+                let mut stretches = Vec::new();
                 for f in &members {
                     let mut distinct: Vec<u32> = if chamfer {
                         // the two faces the long edges of the strip meet
@@ -408,14 +488,26 @@ impl Solid {
                     };
                     distinct.sort_unstable();
                     distinct.dedup();
-                    if distinct.len() == 2 {
-                        let (a, b) = ordered(self, FaceId(distinct[0]), FaceId(distinct[1]));
-                        if !pairs.contains(&(a, b)) {
+                    let across = self.pairs_across(*f, &distinct, &nb[*f]);
+                    let found: Vec<(u32, u32, Option<Stretch>)> = if distinct.len() == 2 && across.len() < 2 {
+                        vec![(distinct[0], distinct[1], None)]
+                    } else {
+                        across.into_iter().map(|(a, b, s)| (a, b, Some(s))).collect()
+                    };
+                    for (a, b, stretch) in found {
+                        let (a, b) = ordered(self, FaceId(a), FaceId(b));
+                        // (a hole can leave both faces whole and cut the round between them in two: two stretches of one pair)
+                        if stretch.is_some() || !pairs.contains(&(a, b)) {
                             pairs.push((a, b));
+                            stretches.extend(stretch);
                             if chamfer {
                                 let l = &legs_of[f];
                                 // the legs are given for the first face of the ordered pair
-                                legs.push(if l.0 == a { (l.2, l.3) } else { (l.3, l.2) });
+                                legs.push(if self.same_plane(l.0 .0, a.0) {
+                                    (l.2, l.3)
+                                } else {
+                                    (l.3, l.2)
+                                });
                             }
                         }
                     }
@@ -443,6 +535,7 @@ impl Solid {
                     corners,
                     pairs,
                     legs,
+                    stretches,
                 });
             }
             comp.faces.sort();
@@ -455,6 +548,134 @@ impl Solid {
                 .collect(),
             adj,
         })
+    }
+
+    /// Whether two faces lie in one plane and look the same way (the parts of a face that a slot has cut).
+    fn same_plane(&self, a: u32, b: u32) -> bool {
+        if a == b {
+            return true;
+        }
+        let (Ok(a), Ok(b)) = (self.face_info(FaceId(a)), self.face_info(FaceId(b))) else {
+            return false;
+        };
+        a.kind == crate::FaceKind::Plane
+            && b.kind == crate::FaceKind::Plane
+            && a.normal.distance(b.normal) < 1e-6
+            && (a.origin - b.origin).dot(a.normal).abs() < 1e-6 * (1.0 + a.origin.length())
+    }
+
+    /// The pairs of faces that the face `f` of a round or a chamfer separates, when a cut across it has divided the face on one side or on both into parts: the parts that lie opposite each
+    /// other. `sides`: faces of the two sides, `neighbours`: all of `f`.
+    fn pairs_across(&self, f: usize, sides: &[u32], neighbours: &[Neighbour]) -> Vec<(u32, u32, Stretch)> {
+        let Some(first) = sides.first() else {
+            return Vec::new();
+        };
+        let Some(other) = sides.iter().find(|g| !self.same_plane(*first, **g)) else {
+            return Vec::new();
+        };
+        let (Ok(na), Ok(nb)) = (self.face_info(FaceId(*first)), self.face_info(FaceId(*other))) else {
+            return Vec::new();
+        };
+        let plane = crate::FaceKind::Plane;
+        let along = na.normal.cross(nb.normal);
+        if na.kind != plane || nb.kind != plane || along.length() < 1e-3 {
+            return Vec::new();
+        }
+        let along = along.normalize();
+        // the parts of the two sides with their extent along the edge
+        let mut parts: [Vec<(u32, f64, f64)>; 2] = [Vec::new(), Vec::new()];
+        for (e, g, _, _) in neighbours.iter().filter(|x| x.1 as usize != f) {
+            let side = if self.same_plane(*first, *g) {
+                0
+            } else if self.same_plane(*other, *g) {
+                1
+            } else {
+                continue;
+            };
+            let Ok(i) = self.edge_info(EdgeId(*e as u32)) else {
+                continue;
+            };
+            let (s, t) = (i.start.dot(along), i.end.dot(along));
+            parts[side].push((*g, s.min(t), s.max(t)));
+        }
+        let mut out = Vec::new();
+        for a in &parts[0] {
+            for b in &parts[1] {
+                let (from, to) = (a.1.max(b.1), a.2.min(b.2));
+                if to - from > 1e-6 {
+                    out.push((a.0, b.0, (along, from, to)));
+                }
+            }
+        }
+        out
+    }
+
+    /// The most the volume can change when these rounds and chamfers are taken out: the corner that each of them filled or cut off along its whole length. `None`: one of them is not along a
+    /// straight edge between flat faces, and nothing is said.
+    ///
+    /// Open CASCADE closes the gap by extending the faces around it, and where a round runs across a pocket it can close the pocket as well (R4-2).
+    fn taken_out_at_most(&self, components: &[&RoundComponent]) -> Option<f64> {
+        let mut sum = 0.0;
+        for c in components {
+            let alone = c.faces.len() == 1;
+            for r in &c.roundings {
+                // the two flat faces that a face of the round separates: any pair of the round whose edge runs along it
+                let mut corners = Vec::new();
+                for (k, (a, b)) in r.pairs.iter().enumerate() {
+                    let (a, b) = (self.face_info(*a).ok()?, self.face_info(*b).ok()?);
+                    let (na, nb) = (a.normal.normalize(), b.normal.normalize());
+                    let along = na.cross(nb);
+                    if a.kind != crate::FaceKind::Plane
+                        || b.kind != crate::FaceKind::Plane
+                        || along.length() < 1e-3
+                    {
+                        return None;
+                    }
+                    // half the angle of the corner between the two faces
+                    let half = 0.5 * (std::f64::consts::PI - na.dot(nb).clamp(-1.0, 1.0).acos());
+                    let (area, reach) = if r.chamfer {
+                        let (da, db) = *r.legs.get(k)?;
+                        (0.5 * da * db * (2.0 * half).sin(), da.max(db))
+                    } else {
+                        let reach = r.size / half.tan();
+                        let sector = r.size * r.size * (0.5 * std::f64::consts::PI - half);
+                        (r.size * reach - sector, reach)
+                    };
+                    corners.push((along.normalize(), area, reach));
+                }
+                for f in &r.faces {
+                    let n = self.face_info(*f).ok()?.normal.normalize();
+                    let runs = |along: DVec3| {
+                        if r.chamfer {
+                            n.dot(along).abs() < 1e-6
+                        } else {
+                            n.dot(along).abs() > 1.0 - 1e-6
+                        }
+                    };
+                    let mut most: Option<f64> = None;
+                    for (along, area, reach) in corners.iter().filter(|c| runs(c.0)) {
+                        let (mut from, mut to) = (f64::MAX, f64::MIN);
+                        for e in self.face_edges(*f).ok()? {
+                            let i = self.edge_info(e).ok()?;
+                            for p in [i.start, i.end] {
+                                from = from.min(p.dot(*along));
+                                to = to.max(p.dot(*along));
+                            }
+                        }
+                        let one = area * (to - from + if alone { 0.0 } else { 2.0 * reach });
+                        most = Some(most.map_or(one, |m| m.max(one)));
+                    }
+                    sum += most?;
+                }
+            }
+        }
+        Some(sum * (1.0 + 1e-6) + 1e-6)
+    }
+
+    /// Whether taking out the rounds changed the volume more than their corners can hold.
+    fn took_too_much(&self, components: &[&RoundComponent], change: f64) -> bool {
+        self.taken_out_at_most(components)
+            .is_some_and(|most| change.abs() > most)
     }
 
     /// Edges shared by the faces `a` and `b`.
@@ -479,6 +700,43 @@ impl Solid {
                         if !out.iter().any(|(x, _)| *x == e) {
                             out.push((e, k));
                         }
+                    }
+                }
+            }
+        }
+        // Open CASCADE names one face for both parts of a face that a slot divides: the edge of the other part is found in the planes of the two faces, in its stretch along the edge (R4-2)
+        if r.stretches.len() == r.pairs.len() {
+            let common = |e: EdgeId, (along, from, to): &Stretch| {
+                self.edge_info(e).map_or(0.0, |i| {
+                    let (s, t) = (i.start.dot(*along), i.end.dot(*along));
+                    (to.min(s.max(t)) - from.max(s.min(t))) / (s - t).abs().max(1e-9)
+                })
+            };
+            for (e, k) in out.iter_mut() {
+                let at = |j: usize| common(*e, &r.stretches[j]);
+                *k = (0..r.pairs.len()).fold(*k, |b, j| if at(j) > at(b) + 1e-6 { j } else { b });
+            }
+            for (k, stretch) in r.stretches.iter().enumerate() {
+                if out.iter().any(|(_, j)| *j == k) {
+                    continue;
+                }
+                // (the history can lose a part altogether: the other parts of the same face show the plane)
+                let one = |side: fn(&(FaceId, FaceId)) -> FaceId| {
+                    std::iter::once(&r.pairs[k])
+                        .chain(&r.pairs)
+                        .find_map(|p| locate(side(p)).first().copied())
+                };
+                let (Some(a), Some(b)) = (one(|p| p.0), one(|p| p.1)) else {
+                    continue;
+                };
+                for (e, [fa, fb], _) in self.sharp_two_faced().unwrap_or_default() {
+                    let of_pair = (self.same_plane(fa.0, a.0) && self.same_plane(fb.0, b.0))
+                        || (self.same_plane(fa.0, b.0) && self.same_plane(fb.0, a.0));
+                    if !of_pair || out.iter().any(|(x, _)| *x == e) {
+                        continue;
+                    }
+                    if common(e, stretch) > 0.5 {
+                        out.push((e, k));
                     }
                 }
             }
@@ -511,7 +769,7 @@ impl Solid {
             if r.pairs
                 .iter()
                 .enumerate()
-                .any(|(k, _)| !edges.iter().any(|(_, j)| *j == k))
+                .any(|(k, p)| !edges.iter().any(|(_, j)| *j == k || r.pairs[*j] == *p))
             {
                 return Err(KernelError::Invalid(
                     "The round or chamfer does not fit the new shape (its edge disappeared), so nothing was changed".into(),
@@ -624,7 +882,8 @@ impl Solid {
                 )),
                 e => e,
             })?;
-        if (open.solid.volume()? - before).abs() < 1e-9 {
+        let change = (open.solid.volume()? - before).abs();
+        if change < 1e-9 || self.took_too_much(&[comp], change) {
             return Err(KernelError::Invalid(
                 "The round or chamfer could not be removed cleanly, so it was not changed".into(),
             ));
@@ -734,6 +993,7 @@ impl Solid {
                 corners: Vec::new(),
                 pairs: vec![(a, b)],
                 legs: if chamfer { vec![(size, size)] } else { Vec::new() },
+                stretches: Vec::new(),
             });
         }
         if new_roundings.is_empty() {
@@ -760,7 +1020,9 @@ impl Solid {
             )),
             e => e,
         })?;
-        if (open.solid.volume()? - volume).abs() < 1e-9 {
+        let change = (open.solid.volume()? - volume).abs();
+        let out: Vec<&RoundComponent> = touching.iter().map(|ci| &map.components[*ci]).collect();
+        if change < 1e-9 || self.took_too_much(&out, change) {
             return Err(KernelError::Invalid(
                 "The rounds next to the new one could not be removed cleanly, so nothing was changed".into(),
             ));
@@ -831,7 +1093,9 @@ impl Solid {
             )),
             e => e,
         })?;
-        if (open.solid.volume()? - volume).abs() < 1e-9 && !roundings.is_empty() {
+        let change = (open.solid.volume()? - volume).abs();
+        let out: Vec<&RoundComponent> = touching.iter().map(|ci| &map.components[*ci]).collect();
+        if (change < 1e-9 && !roundings.is_empty()) || self.took_too_much(&out, change) {
             return Err(KernelError::Invalid(
                 "The rounds next to the face could not be removed cleanly, so nothing was changed".into(),
             ));

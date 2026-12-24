@@ -21,6 +21,25 @@ USAGE:
 Scenario commands: box, pull, round, chamfer, undo, redo, info, save, open, import-step, export-stl, export-step, render.
 See the documentation of the rolidium-cli crate for details.";
 
+/// The version and the commit of this library (the small programs greet their helper process with it).
+pub fn version() -> String {
+    format!(
+        "{} {}",
+        env!("ROLIDIUM_VERSION_LABEL"),
+        env!("ROLIDIUM_BUILD_HASH")
+    )
+}
+
+/// Whether the heavy calls of the kernel are to run in a helper process (R4-2): for the scripts and for the server, which work on a document. The measurements of speed and the
+/// verification compute in their own process, so that their numbers stay comparable, and a server of the live mode computes nothing.
+pub fn wants_helper(mode: &str, args: &[String]) -> bool {
+    match mode {
+        "mcp" => !args.iter().any(|a| a == "--live" || a == "--help" || a == "-h"),
+        "cli" => args.iter().any(|a| a == "run" || a == "exec"),
+        _ => false,
+    }
+}
+
 /// The command-line tool (`rolidium-cli`, or `rolidium cli`). `args` are the arguments after the program name; returns the exit code.
 pub fn cli(mut args: Vec<String>) -> i32 {
     // the number of threads: one per core less one, or ROLIDIUM_THREADS

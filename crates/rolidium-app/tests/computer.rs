@@ -248,3 +248,20 @@ fn with_little_free_memory_the_parts_that_fill_it_are_skipped_with_the_reason() 
         "the reason has the numbers: {t}"
     );
 }
+
+/// The rule of four free gigabytes holds for every part, not only for those that fill the memory: a part that needs more than is free above them is not started, and says why.
+#[test]
+fn every_part_leaves_four_gigabytes_free() {
+    let r = run(
+        "floor",
+        "selftest,helper,programs,sound",
+        &[("ROLIDIUM_TEST_COMPUTER_FREE_MB", "4300")],
+    );
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    let t = r.text("zprava.txt");
+    for part in ["Dnešní selftest", "Pomocný proces", "Příkazová řádka a MCP"] {
+        assert!(r.has("PŘESKOČENO", part), "{part}: {t}");
+    }
+    assert!(t.contains("volných je jen 4,2 GB"), "{t}");
+    assert!(!r.has("VAROVÁNÍ", "průběh části"), "{t}");
+}

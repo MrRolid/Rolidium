@@ -404,3 +404,51 @@ fn a_round_wall_with_many_cuts_is_not_taken_out_as_a_round() {
         .unwrap();
     assert!(many.blend_edges_keeping(&[edge], 2.0, false).unwrap().is_none());
 }
+
+/// R4-2: how many edges make a wall depends on how much of the body the face is. The big round side of a tower with a few windows is a wall (it was taken for a round up to 32 edges); a
+/// thin round along an edge with many small holes in it is a round (it was taken for a wall), and it follows the face next to it when that is pulled.
+#[test]
+fn a_wall_is_told_from_a_round_by_its_share_of_the_body() {
+    let h = 100.0;
+    let make = |side: f64, radius: f64, holes: usize, hole: f64| {
+        let s = Solid::cuboid(DVec3::ZERO, DVec3::new(side, side, h)).unwrap();
+        let corner = s
+            .edges()
+            .find(|e| {
+                let i = s.edge_info(*e).unwrap();
+                i.start.truncate().length() < 1e-9 && i.end.truncate().length() < 1e-9
+            })
+            .unwrap();
+        let mut s = s.fillet(&[corner], radius).unwrap().solid;
+        let dir = DVec3::new(1.0, 1.0, 0.0).normalize();
+        for i in 0..holes {
+            let at = DVec3::new(0.0, 0.0, 5.0 + 90.0 * i as f64 / holes as f64);
+            let tool = Solid::cylinder(hole, 12.0, at, dir).unwrap();
+            s = s.boolean(&tool, BooleanOp::Cut).unwrap().solid;
+        }
+        s
+    };
+    let tower = make(20.0, 19.0, 14, 2.0);
+    assert!(
+        tower.blend_map().touching(top(&tower)).is_empty(),
+        "the round side of a tower with windows is a wall"
+    );
+    let plain = make(20.0, 19.0, 0, 0.0);
+    assert_eq!(
+        plain.blend_map().touching(top(&plain)).len(),
+        1,
+        "without windows it is a round"
+    );
+    let thin = make(40.0, 1.0, 36, 0.2);
+    assert_eq!(
+        thin.blend_map().touching(top(&thin)).len(),
+        1,
+        "a thin round with many small holes"
+    );
+    let t = std::time::Instant::now();
+    let v = thin.volume().unwrap();
+    let up = thin.pull_face(top(&thin), 5.0).unwrap().solid;
+    let section = 1600.0 - (1.0 - std::f64::consts::FRAC_PI_4);
+    println!("pulled in {:.2?}", t.elapsed());
+    assert!(up.is_valid() && (up.volume().unwrap() - v - 5.0 * section).abs() < 0.05);
+}

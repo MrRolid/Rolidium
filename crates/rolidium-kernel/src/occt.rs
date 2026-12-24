@@ -179,6 +179,8 @@ pub mod ffi {
         fn edge_count(shape: &Shape) -> u32;
         fn face_info(shape: &Shape, index: u32) -> Result<FaceInfo>;
         fn edge_info(shape: &Shape, index: u32) -> Result<EdgeInfo>;
+        /// The distance of a point from every edge (a negative number: the edge has no curve).
+        fn edge_distances(shape: &Shape, point: [f64; 3]) -> Result<Vec<f64>>;
         fn face_shape(shape: &Shape, index: u32) -> Result<SharedPtr<Shape>>;
         /// Boundary of a face: points (xyz floats) and polyline start offsets (in points).
         fn face_outline(
