@@ -1,0 +1,98 @@
+// Copyright (c) 2026 Rolid spol. s r.o.
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The checks of shells, rounds and cuts of R4-2 let the right results through, and what they are there for stays refused (the cases the review of R4-2 found).
+
+use rolidium_cli::Runner;
+
+fn run(lines: &str) -> Result<Runner, String> {
+    let mut r = Runner::new();
+    for l in lines.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        r.run_line(l).map_err(|e| format!("{l}: {e}"))?;
+    }
+    Ok(r)
+}
+
+fn volume(r: &Runner) -> f64 {
+    r.doc.bodies().iter().map(|b| b.solid.volume().unwrap()).sum()
+}
+
+#[track_caller]
+fn makes(lines: &str, want: f64) -> Runner {
+    let r = run(lines).unwrap();
+    let v = volume(&r);
+    assert!((v - want).abs() < 1e-3, "{v} against {want}");
+    r
+}
+
+/// The wall behind a slanted face of the cavity runs into the plane of the opening: there is no wall beyond it.
+#[test]
+fn a_shell_open_beside_a_chamfer_keeps_its_wall() {
+    let two = |c: f64| {
+        format!("box 40 40 20\nchamfer {c} near 20 0 20\nchamfer {c} near 20 40 20\nshell 2 open z+")
+    };
+    makes(&two(2.5), 8820.823);
+    makes(&two(1.5), 8777.177);
+}
+
+/// A small round in an inner corner is no detail that the cavity may leave out: it adds to the outside of the body.
+#[test]
+fn a_shell_never_takes_a_round_off_the_outside() {
+    let body = "box 40 40 40\nbox 40 40 40\nmove 20 0 20 body 2\ncombine cut 1 2\nround 1.5 near 20 20 20\nround 1.5 near 40 20 20\nround 1.5 near 20 20 40\nround 1.5 near 0 20 40";
+    let before = run(body).unwrap();
+    // the material in the inner corner, where the round is
+    let corner = rolidium_kernel::DVec3::new(20.2, 20.0, 20.2);
+    assert!(before.doc.bodies()[0].solid.contains_point(corner).unwrap());
+    if let Ok(after) = run(&format!("{body}\nshell 2 open z-")) {
+        assert!(
+            after.doc.bodies()[0].solid.contains_point(corner).unwrap(),
+            "the round is gone from the outside"
+        );
+    }
+}
+
+/// Half a wall each way of a body that is hollow already: the inner half has no room.
+#[test]
+fn a_shell_both_ways_without_a_wall_is_refused() {
+    let r = run("box 26 25.5 8\nshell 2 open x-\nshell 2 both");
+    assert!(r.is_err(), "a body of {} mm3 was made", volume(&r.unwrap()));
+    makes(
+        "box 30 30 20\nshell 2 both",
+        32.0 * 32.0 * 22.0 - 28.0 * 28.0 * 18.0,
+    );
+}
+
+/// A hole beside the middle of a part of an interrupted edge is no hollow that the round opens; a cavity behind the end of the part is one.
+#[test]
+fn a_round_beside_a_hole_is_made_and_one_that_opens_a_cavity_is_not() {
+    let slot = "box 80 40 20\nbox 10 60 4\nmove 35 -1 17 body 2\ncombine cut 1 2";
+    for x in ["5", "17.5", "28.5"] {
+        let r = run(&format!(
+            "{slot}\ncylinder 2 30 at {x} 4 -5 axis z\ncombine cut 1 2\nround 5 near 5 0 20 near 75 0 20"
+        ))
+        .unwrap();
+        // the same round made before the cuts
+        let first = run(&format!("box 80 40 20\nround 5 near 5 0 20\nbox 10 60 4\nmove 35 -1 17 body 2\ncombine cut 1 2\ncylinder 2 30 at {x} 4 -5 axis z\ncombine cut 1 2")).unwrap();
+        assert!(
+            (volume(&r) - volume(&first)).abs() < 1e-3,
+            "hole at {x}: {} against {}",
+            volume(&r),
+            volume(&first)
+        );
+    }
+    let cavity = "box 80 40 20\nbox 6 6 6\nmove 3 1.2 12.8 body 2\ncombine cut 1 2\nbox 10 60 4\nmove 35 -1 17 body 2\ncombine cut 1 2";
+    assert!(
+        run(&format!("{cavity}\nround 7 near 15 0 20 near 75 0 20")).is_err(),
+        "the round opened the cavity"
+    );
+    assert!(run(&format!("{cavity}\nround 3 near 15 0 20 near 75 0 20")).is_ok());
+}
+
+/// The command line says that Combine divided the body.
+#[test]
+fn a_cut_by_combine_that_divides_a_body_is_told() {
+    let mut r = run("box 60 20 20\nbox 5 40 40\nmove 10 -5 -5 body 2").unwrap();
+    let said = r.log.len();
+    r.run_line("combine cut 1 2").unwrap();
+    let told = r.log[said..].join("\n");
+    assert!(told.contains("divided Box into 2"), "{told}");
+}

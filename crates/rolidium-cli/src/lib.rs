@@ -2054,6 +2054,7 @@ impl Runner {
                 if let Some(n) = &c.notice {
                     self.say(format!("note: {n}"));
                 }
+                self.say_split(&c.split);
                 let vol: f64 = self
                     .doc
                     .bodies()

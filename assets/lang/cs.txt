@@ -2505,6 +2505,7 @@ There is nothing to remove here: the shape only touches the body (it shares no v
 Try {} of at most {} => Pokus {} z nejvýše {}
 Looking for the largest chamfer that fits => Hledá se největší zkosení, které projde
 Looking for the largest wall that fits => Hledá se největší tloušťka stěny, která projde
+The cavity has sharp corners at the rounds and chamfers that are smaller than the wall => Dutina má ostré rohy u zaoblení a zkosení, která jsou menší než stěna
 The shell did not end in the time it may take, so it was stopped; the model is unchanged. Try another wall thickness, or make the shell before the small details => Skořepina neskončila v čase, který má, proto byla zastavena; model je beze změny. Zkuste jinou tloušťku stěny, nebo udělejte skořepinu dřív než drobné detaily
 The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them => Zaoblení nebo zkosení neskončilo do 5 minut, proto bylo zastaveno; model je beze změny. Zkuste jinou velikost, nebo hrany zaoblete dřív, než je přeruší řezy
 The result could not be checked in time (another way of calculating it did not finish within the time limit), so it was not applied; the model is unchanged. Try again when the computer is less busy => Výsledek se nepodařilo včas ověřit (druhý způsob výpočtu neskončil v časovém limitu), proto nebyl použit; model je beze změny. Zkuste to znovu, až bude počítač méně vytížený

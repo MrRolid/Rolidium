@@ -276,15 +276,21 @@ impl Solid {
                 return Ok(Made::Not);
             }
         }
+        // a hollow closed inside the body that the round opened (it may lie behind the end of a part only)
+        let closed_hollows = |s: &Solid| -> Result<usize> { Ok(s.display_mesh()?.topology().cavities) };
+        if closed_hollows(&r.solid)? < closed_hollows(self)? {
+            return Ok(Made::Not);
+        }
         Ok(Made::Body(Box::new(r)))
     }
 
     /// Whether the new face stands whole along the middle of the part: right behind a round there is the body (behind one that fills a corner there is none). A wall thinner than the round is
-    /// deep would be opened by it.
+    /// deep would be opened by it, all along the part; a hole that crosses the part takes away one or two of the places and is as it would be with the round made before it.
     fn whole_behind(&self, after: &Solid, p: &Straight, corner: Corner) -> Result<bool> {
         let ([d0, d1], (half, reach), _) = section(p, corner);
         let middle = (d0 + d1).normalize();
-        for along in [0.35, 0.5, 0.65] {
+        let mut opened = 0;
+        'places: for along in [0.1, 0.3, 0.5, 0.7, 0.9] {
             let edge = p.point(p.from + (p.to - p.from) * along);
             for k in 1..10 {
                 let s = f64::from(k) / 10.0;
@@ -297,11 +303,12 @@ impl Solid {
                     Corner::Chamfer(d) => chord + middle * (0.01 * d.min(2.0)),
                 };
                 if after.contains_point(edge + behind)? != p.convex {
-                    return Ok(false);
+                    opened += 1;
+                    continue 'places;
                 }
             }
         }
-        Ok(true)
+        Ok(opened < 3)
     }
 
     /// Whether `after` has more area than this body in the plane at `d` along `n`, turned the way of `n`.

@@ -1154,7 +1154,9 @@ impl Solid {
             open.solid.pull_face_plain(p0, distance)
         })?;
         // a face that moves out never takes material away, and one that moves in never adds any
-        if (moved.solid.volume()? - open.solid.volume()?) * distance < 0.0 {
+        // (the volume of freeform faces is known to a part in a million or so)
+        let before = open.solid.volume()?;
+        if (moved.solid.volume()? - before) * distance.signum() < -1e-6 * before.abs() {
             return Err(KernelError::InvalidResult);
         }
         let sharp = &moved.solid;

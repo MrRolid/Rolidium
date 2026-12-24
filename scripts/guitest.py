@@ -609,6 +609,16 @@ def middle_drag(x0, y0, x1, y1, steps=24):
     time.sleep(0.4)
 
 
+def big_stl(name):
+    """A mesh of about two million triangles in the folder of the test (made by the example make_big of rolidium-mesh, which is built when it is not there)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.environ["ROLIDIUM_WORK"] + name
+    what = ["sphere", "2000000"] if "sphere" in name else ["holes", "32", "32", "320"]
+    # (a relative CARGO_TARGET_DIR counts from the root; the lines of cargo go to the log)
+    subprocess.run(["cargo", "run", "-q", "--release", "-p", "rolidium-mesh", "--example", "make_big", "--", *what, path], cwd=root, check=True, timeout=900)
+    return path
+
+
 def big_mesh_perf(stl, label, edit=False, cancel=False):
     """A mesh of millions of triangles in the window: how long the reading, the import, the display and the search for walls and holes take, whether the window answers
     meanwhile, the frames a second while the model is turned, and the time of a pick under the pointer; the numbers go to GUI_SHOTS/perf-<label>.json."""

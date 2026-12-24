@@ -219,12 +219,27 @@ fn shell_once(base: &Solid, p: &ShellParams, open: &[FaceId]) -> Result<OpResult
     Ok(match p.side {
         ShellSide::Inwards => base.shell(open, p.thickness, true, p.round_corners)?,
         ShellSide::Outwards => base.shell(open, p.thickness, false, p.round_corners)?,
-        ShellSide::Centre => base.shell_centre(open, p.thickness, p.round_corners)?,
+        ShellSide::Centre => {
+            // each half is a shell of its own and is looked at like one (the two together hide what is wrong with the inner one)
+            for side in [ShellSide::Inwards, ShellSide::Outwards] {
+                let mut half = p.clone();
+                half.side = side;
+                half.thickness = p.thickness / 2.0;
+                let made = base.shell(open, half.thickness, side == ShellSide::Inwards, p.round_corners)?;
+                shell_sanity(base, &half, open, &made.solid)?;
+            }
+            base.shell_centre(open, p.thickness, p.round_corners)?
+        }
     })
 }
 
-/// The largest triangles of the faces of a body with their middles and the direction out of the body: three of every face, `most` in all, taken evenly.
-fn places(s: &Solid, deviation: f64, but: &[FaceId], most: usize) -> Result<Vec<(DVec3, DVec3)>, DocError> {
+/// The largest triangles of the faces of a body: the face, the middle and the direction out of the body; three of every face, `most` in all, taken evenly.
+fn places(
+    s: &Solid,
+    deviation: f64,
+    but: &[FaceId],
+    most: usize,
+) -> Result<Vec<(FaceId, DVec3, DVec3)>, DocError> {
     let m = s.mesh_private(deviation, 0.3)?;
     let mut faces: Vec<Vec<(f64, DVec3, DVec3)>> = vec![Vec::new(); s.face_count()];
     for t in 0..m.tri_face.len() {
@@ -245,9 +260,9 @@ fn places(s: &Solid, deviation: f64, but: &[FaceId], most: usize) -> Result<Vec<
         }
     }
     let mut all = Vec::new();
-    for mut list in faces {
+    for (f, mut list) in faces.into_iter().enumerate() {
         list.sort_by(|x, y| y.0.total_cmp(&x.0));
-        all.extend(list.into_iter().take(3).map(|x| (x.1, x.2)));
+        all.extend(list.into_iter().take(3).map(|x| (FaceId(f as u32), x.1, x.2)));
     }
     let step = (all.len() / most.max(1)).max(1);
     Ok(all.into_iter().step_by(step).collect())
@@ -266,6 +281,9 @@ fn wall_stands(
     let (lo, hi) = base.bounding_box()?;
     let fine = (0.03 * t).min(0.002 * (hi - lo).length()).max(1e-4);
     let (mut asked, mut wrong) = (0, 0);
+    // on a heavy body every place takes its time: what is known after some seconds decides
+    let started = std::time::Instant::now();
+    let enough = || started.elapsed().as_secs() >= 8 || rolidium_kernel::cancel_requested();
     let mut ask = |q: DVec3| {
         asked += 1;
         wrong += usize::from(!made.contains_point(q).unwrap_or(true));
@@ -279,6 +297,9 @@ fn wall_stands(
             let f = |a: f64| (f64::from(k) * a).fract();
             let q =
                 lo + (hi - lo) * DVec3::new(f(0.819_172_513_396), f(0.671_043_606_704), f(0.549_700_477_901));
+            if enough() {
+                break;
+            }
             if inside(q) {
                 of_body += 1;
                 of_made += i32::from(made.contains_point(q).unwrap_or(false));
@@ -298,31 +319,39 @@ fn wall_stands(
             }
         }
     }
-    if p.side == ShellSide::Outwards {
-        let planes: Vec<(DVec3, DVec3)> = open
+    // the wall ends at the plane of an opening, also behind a slanted face of the cavity
+    let openings: Vec<_> = open.iter().filter_map(|f| base.face_info(*f).ok()).collect();
+    let curved_opening = openings.iter().any(|i| i.kind != FaceKind::Plane);
+    let beyond = |q: DVec3| {
+        openings
             .iter()
-            .filter_map(|f| base.face_info(*f).ok())
-            .map(|i| (i.origin, i.normal.normalize_or_zero()))
-            .collect();
-        for (c, n) in places(base, fine, open, 60)? {
+            .any(|i| (q - i.origin).dot(i.normal.normalize_or_zero()) > -0.05 * t)
+    };
+    if p.side == ShellSide::Outwards {
+        for (_, c, n) in places(base, fine, open, 60)? {
             let q = c + n * (0.5 * t);
-            // (the wall ends at the plane of an opening)
-            if base.point_is_outside(q) && !planes.iter().any(|(o, m)| (q - *o).dot(*m) > -0.05 * t) {
+            if !enough() && base.point_is_outside(q) && !beyond(q) {
                 ask(q);
             }
         }
     } else {
-        for (c, n) in places(base, fine, open, 60)? {
+        for (_, c, n) in places(base, fine, open, 60)? {
             let q = c - n * (0.5 * t);
-            if inside(q) {
+            if !enough() && inside(q) {
                 ask(q);
             }
         }
-        for (c, n) in places(made, fine, &[], 60)? {
-            if inside(c) && inside(c + n * (0.3 * t)) {
-                ask(c - n * (0.9 * t));
+        for (_, c, n) in places(made, fine, &[], 60)? {
+            if !enough() && inside(c) && inside(c + n * (0.3 * t)) {
+                let q = c - n * (0.9 * t);
+                if !beyond(q) && !(curved_opening && !inside(q)) {
+                    ask(q);
+                }
             }
         }
+    }
+    if rolidium_kernel::cancel_requested() {
+        return Err(KernelError::Cancelled.into());
     }
     if wrong > 0 {
         rolidium_kernel::journal::note("shell", || {
@@ -337,18 +366,40 @@ fn shell_over_small_rounds(base: &Solid, p: &ShellParams) -> Option<(Solid, Vec<
     if p.side != ShellSide::Inwards || !p.heavier.is_empty() || p.inner_round > 0.0 || p.outer_round > 0.0 {
         return None;
     }
-    let faces: Vec<FaceId> = base
-        .blend_map()
+    let map = base.blend_map();
+    let mut small: Vec<Vec<FaceId>> = map
         .components
         .iter()
         .filter(|c| c.roundings.iter().all(|r| r.size <= p.thickness * (1.0 + 1e-9)))
-        .flat_map(|c| c.faces.iter().copied())
+        .map(|c| c.faces.to_vec())
         .collect();
-    if faces.is_empty() {
+    if small.is_empty() {
         return None;
     }
-    let sharp = base.remove_faces(&faces).ok()?.solid;
-    let (hollow, notes) = shell(&sharp, p).ok()?;
+    let without = |small: &[Vec<FaceId>]| Some(base.remove_faces(&small.concat()).ok()?.solid);
+    let mut sharp = without(&small)?;
+    // A round in an inner corner adds material: the shell of the body without it would have lost it from its outside. Such rounds stay (right behind their faces there is nothing without them).
+    let (lo, hi) = base.bounding_box().ok()?;
+    let fine = (0.03 * p.thickness).min(0.002 * (hi - lo).length()).max(1e-4);
+    let taken = small.concat();
+    let rest: Vec<FaceId> = base.faces().filter(|f| !taken.contains(f)).collect();
+    let mut filled: Vec<FaceId> = Vec::new();
+    for (f, c, n) in places(base, fine, &rest, 200).ok()? {
+        if !sharp.contains_point(c - n * (2.0 * fine)).ok()? {
+            filled.push(f);
+        }
+    }
+    if !filled.is_empty() {
+        small.retain(|c| !c.iter().any(|f| filled.contains(f)));
+        if small.is_empty() {
+            return None;
+        }
+        sharp = without(&small)?;
+    }
+    let (hollow, mut notes) = shell(&sharp, p).ok()?;
+    notes.push(
+        "The cavity has sharp corners at the rounds and chamfers that are smaller than the wall".to_string(),
+    );
     let made = hollow.boolean_checked(base, BooleanOp::Common).ok()?.solid;
     let open: Vec<FaceId> = p.open.iter().filter_map(|a| a.find(base)).collect();
     (open.len() == p.open.len() && made.is_valid() && shell_sanity(base, p, &open, &made).is_ok())
@@ -877,6 +928,8 @@ fn shell_with_details_once(
 ) -> Result<(Solid, Vec<String>), DocError> {
     match shell(base, p) {
         Ok(r) => Ok(r),
+        // (the other ways would wait as long again)
+        Err(e) if e.to_string() == rolidium_kernel::SHELL_NEVER_ENDS => Err(e),
         Err(first) => {
             if let Some(r) = shell_over_small_rounds(base, p) {
                 return Ok(r);

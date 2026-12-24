@@ -2521,4 +2521,12 @@ their pulls, pulls of faces, rounds and chamfers, another size and back to zero,
 | The remark "the round next to the wall could not be kept" was shown in the window only | the command line and the MCP server told the remarks of some commands | the document keeps the remarks and every line tells them |
 | The last bit of numbers in sketches changed when a file was opened | the reader of JSON rounds | it reads the number that was written |
 
+**7. What the review of these changes found** (`crates/rolidium-cli/tests/checks_of_results.rs`). The new checks refused some right results, and two ways round a failure were wrong:
+
+* a shell open beside a chamfer was refused, or made in another shape: behind a slanted wall of the cavity the wall ends at the plane of the opening, and the places beyond it counted as empty;
+* a shell with small rounds took the round of an *inner* corner off the outside of the body: such a round adds material and stays; the shell without the small rounds now says that its cavity has sharp corners there;
+* half a wall each way (`both`) was not checked at all: each half is now looked at like a shell of its own;
+* a round of an interrupted edge was refused when a hole lay beside the middle of a part, and could open a closed cavity behind its end: a wall is told from a hole by most of the length of the part, and the closed cavities are counted;
+* the command line did not say that Combine divided a body; the sign check of a pull had no tolerance for the volume of freeform faces; the places are asked for 8 seconds at most, and a shell that never ends is not tried in other ways.
+
 *What stays* (in the roadmap): a shell of a disc with a chamfer wider than the wall is refused although it could be made; some rounds and pulls beside rounds take 40 s to 5 minutes before they are refused.

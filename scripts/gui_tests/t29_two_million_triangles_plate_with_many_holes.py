@@ -7,7 +7,7 @@ holes), the frames a second while it is turned, the picks, a pull of the top wal
 # POINTS: top=160,160,4
 # ENV: ROLIDIUM_PROBE_IDLE=1 ROLIDIUM_DROP_POLL=1
 from guitest import *
-big_mesh_perf(os.environ["ROLIDIUM_WORK"] + "/big-holes.stl", "holes", edit=True)
+big_mesh_perf(big_stl("/big-holes.stl"), "holes", edit=True)
 res = json.load(open(f"{SHOTS}/perf-holes.json"))
 check(res["triangles"] > 1_900_000, f"{res['triangles']} triangles")
 check(res["walls"] == 6 and res["holes"] == 1024, f"6 walls and 1024 holes were found: {res['walls']}, {res['holes']}")

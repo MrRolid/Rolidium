@@ -7,7 +7,7 @@ window keeps drawing), the frames a second while it is turned, the time of a pic
 # POINTS: top=50,30,10
 # ENV: ROLIDIUM_PROBE_IDLE=1 ROLIDIUM_DROP_POLL=1
 from guitest import *
-big_mesh_perf(os.environ["ROLIDIUM_WORK"] + "/big-sphere.stl", "sphere")
+big_mesh_perf(big_stl("/big-sphere.stl"), "sphere")
 res = json.load(open(f"{SHOTS}/perf-sphere.json"))
 check(res["triangles"] > 1_900_000, f"{res['triangles']} triangles")
 check(res["progress_samples"] > 3 and res["progress_max"] is not None and res["progress_max"] > 0.1, f"the progress was shown: {res['progress_samples']} samples, up to {res['progress_max']}")
