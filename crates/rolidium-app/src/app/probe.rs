@@ -210,6 +210,7 @@ impl App {
             "groups": st.groups.len(),
             "selection": self.selection.iter().map(|(b, f)| json!([b, f])).collect::<Vec<_>>(),
             "edge_sel": self.edge_sel.iter().map(|(b, e)| json!([b, e])).collect::<Vec<_>>(),
+            "curve_sel": self.curve_sel,
             "entity_sel": self.entity_sel.map(|(s, e)| json!([s, e])),
             "hover": hover,
             "analysis": self.analysis_probe(),

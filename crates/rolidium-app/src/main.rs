@@ -10,6 +10,7 @@ mod app;
 mod assets_index;
 mod bench;
 mod browser;
+mod computer;
 #[cfg(unix)]
 mod crashlog;
 mod diagnose;
@@ -25,6 +26,7 @@ mod livehost;
 mod logging;
 mod memwatch;
 mod numfield;
+mod proctree;
 mod session;
 mod settings;
 mod sketchguides;
@@ -169,11 +171,27 @@ fn main() -> eframe::Result {
     let started = std::time::Instant::now();
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
+        // the test of the computer (R4-2): this process only watches the parts of the test, which are processes of their own
+        if args.iter().any(|a| a == computer::ARG) {
+            let Ok(Some(folder)) = option_value(&args, "--selftest") else {
+                winconsole::attach();
+                eprintln!("--computer belongs to --selftest: rolidium --selftest <folder> --computer");
+                std::process::exit(2);
+            };
+            std::process::exit(computer::run(&args, std::path::Path::new(&folder)));
+        }
+        if args.first().map(String::as_str) == Some(computer::PART_ARG) && args.len() >= 3 {
+            let code = computer::part_main(&args[1], std::path::Path::new(&args[2]), &args);
+            rolidium_fea::netgen_mesh::exit(code);
+        }
         if let Some(code) = command_line_mode(&args) {
             rolidium_fea::netgen_mesh::exit(code);
         }
     }
     logging::init();
+    if std::env::var_os(computer::RESULT_ENV).is_some() {
+        proctree::end_with_the_parent();
+    }
     if let Some(path) = logging::log_path() {
         winconsole::install_crash_log(path);
     }
@@ -201,7 +219,14 @@ fn main() -> eframe::Result {
         }
     };
     // options that take a value: the value is not a document name
-    let valued = ["--selftest", "--backend", "--diagnose", "--window-size"];
+    let valued = [
+        "--selftest",
+        "--backend",
+        "--diagnose",
+        "--window-size",
+        computer::WINDOW_ARG,
+    ];
+    let computer_part = option_value(&args, computer::WINDOW_ARG).ok().flatten();
     let bench_viewport = args.iter().any(|a| a == "--bench-viewport");
     let demo = args.iter().any(|a| a == "--demo");
     // `--live`: the live MCP is switched on when the window starts (the agent that started the window is let in without asking)
@@ -250,6 +275,7 @@ fn main() -> eframe::Result {
              --diagnose [file]  save the graphics diagnostics (adapters, log, test pictures) as a zip and exit\n\
              --window-size WxH  size of the window at start, e.g. 1280x720\n\
              --selftest <dir>   drive the main tools automatically, save screenshots into <dir>, exit 0 on success\n\
+             --selftest <dir> --computer   test this computer (at most 20 minutes): one zip with the report in <dir>\n\
              --measure-start    print the time to the first rendered frame and exit\n\
              --bench <file>     open the file, time the first frame with content, turn the view for 5 s and time the frames; print the\n\
                                 result with the graphics adapter and the backend, write it to rolidium.log and exit\n\
@@ -400,15 +426,19 @@ fn main() -> eframe::Result {
         "rolidium",
         options,
         Box::new(move |cc| {
-            Ok(Box::new(app::App::new(
+            let mut app = app::App::new(
                 cc,
                 started,
                 selftest.map(Into::into),
                 exit_after_first_frame,
                 bench_viewport,
                 open_path,
-                demo,
-            )))
+                demo || computer_part.is_some(),
+            );
+            if let Some(part) = computer_part {
+                app.start_computer_part(&part);
+            }
+            Ok(Box::new(app))
         }),
     );
     let drawn = startup::frames_drawn();

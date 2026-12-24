@@ -5,7 +5,7 @@
 corrections (every event) or only the finished build (the failed and the taken back steps left out); the history is saved in the file (zip entries history/...), a program of the version 0.3.2
 (the release package, when it is there) opens such a file and keeps the entries, and the window of this version reads the history back from the file."""
 # FIXTURE: box 60 40 6
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t85.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 import zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
@@ -20,7 +20,7 @@ click(*screen(p, "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))  # the Live MCP is switched on: the agent is let in without asking
 settle(0.6)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t85.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0.1)
 p = wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 agent.ok("add_cylinder", radius=8, height=30, at=[30, 20, 6], name="Post")

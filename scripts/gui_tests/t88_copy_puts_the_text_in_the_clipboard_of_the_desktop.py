@@ -5,7 +5,7 @@
 desktop after the click: the command for Claude Code, then the JSON for Claude Desktop; the button 'Save to a file' writes both to the home folder and shows the path.
 "Copied" stands for 3 s beside the button that was pressed and moves nothing: in a line of its own it moved 'Save to a file' by 18 points and a click there missed (R3-9)."""
 # FIXTURE: box 20 20 5
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t88.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 import subprocess
 

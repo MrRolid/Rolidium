@@ -266,7 +266,7 @@ pub fn request_cancel() {
     native::set_cancel(true);
 }
 
-/// How many times a cancel was asked for: tells a cancel from the time limit of the other ways of a boolean, which stops the kernel with the same flag (R4-1).
+/// How many times a cancel was asked for: tells a cancel of the person from the time limit of the other ways of a boolean (R4-1).
 static CANCELS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn cancels() -> u64 {

@@ -6,7 +6,7 @@ the reach of the tube), then the second tube moved 20 mm along its axis (by an a
 stay: the preview is worked out for the moved tube (the arc still fails and shows nothing); with Directly the preview is the longer straight join of the moved tube."""
 # FIXTURE: cylinder 30 120 at -200 0 0 axis x name A; hole points -80 0 0 face +x@-80 diameter 40 through body 1; cylinder 30 120 at 0 80 0 axis y name B; hole points 0 80 0 face -y@-80 diameter 40 through body 2
 # POINTS: a0=-80,0,25;a1=-80,-17.7,17.7;a2=-80,-25,0;a3=-80,17.7,17.7;b0=0,80,25;b1=17.7,80,17.7;b2=25,80,0;b3=-17.7,80,17.7
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t160.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -20,7 +20,7 @@ click(*screen(p, "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))
 settle(0.8)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t160.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0.0)
 p = wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 click(*steady("fit_all"))

@@ -172,7 +172,8 @@ fn limited<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     })
 }
 
-/// The time that the other ways of a boolean operation may take: a helper thread cancels the kernel when it is used up.
+/// The time that the other ways of a boolean operation may take: a helper thread sets a flag when it is used up, and the native calls of the thread that tries them end as cancelled. The
+/// flag of the cancel itself is not touched, so nothing else that the program calculates meanwhile sees it (R4-2). One at a time on a thread.
 struct Alternatives {
     done: std::sync::Arc<std::sync::atomic::AtomicBool>,
     fired: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -200,6 +201,7 @@ impl Alternatives {
         let (d, f) = (done.clone(), fired.clone());
         let before = crate::cancels();
         let already = crate::cancel_requested();
+        native::set_time_up(std::sync::Arc::as_ptr(&fired) as usize);
         std::thread::spawn(move || {
             let t0 = std::time::Instant::now();
             while t0.elapsed() < limit {
@@ -210,7 +212,6 @@ impl Alternatives {
             }
             if !d.load(Ordering::SeqCst) && !already {
                 f.store(true, Ordering::SeqCst);
-                native::set_cancel(true);
             }
         });
         Alternatives {
@@ -230,18 +231,26 @@ impl Alternatives {
         self.fired.load(std::sync::atomic::Ordering::SeqCst) || self.cancelled()
     }
 
-    /// Stops the timer; when it had stopped the kernel, that is taken back (a cancel of the person is not).
+    /// Stops the timer; the calls of the thread after this do not see its flag any more.
     fn finish(&self) -> Ended {
         use std::sync::atomic::Ordering;
         self.done.store(true, Ordering::SeqCst);
+        native::set_time_up(0);
         if self.cancelled() {
             return Ended::Cancelled;
         }
         if self.fired.load(Ordering::SeqCst) {
-            crate::reset_cancel();
             return Ended::TooLate;
         }
         Ended::InTime
+    }
+}
+
+impl Drop for Alternatives {
+    fn drop(&mut self) {
+        self.done.store(true, std::sync::atomic::Ordering::SeqCst);
+        // the flag it points at goes with this
+        native::set_time_up(0);
     }
 }
 

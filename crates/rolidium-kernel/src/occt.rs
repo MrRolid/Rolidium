@@ -265,6 +265,8 @@ pub mod ffi {
             pb: [f64; 3],
         ) -> Result<Vec<f64>>;
         fn set_cancel(on: bool);
+        /// The address of an `AtomicBool` that ends the calls of the calling thread as cancelled when it is set (0: none): the time of the other ways of a boolean (R4-2).
+        fn set_time_up(flag: usize);
         fn abandon_running() -> Result<()>;
         fn job_begin();
         fn volume_of(shape: &Shape) -> Result<f64>;

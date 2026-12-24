@@ -119,6 +119,13 @@ fn default_limit_mb() -> u64 {
 
 /// With less than this free (MB) a calculation is stopped.
 const LEAST_FREE_MB: u64 = 300;
+/// The limit in use for an analysis: `LEAST_FREE_MB`, or more for the test of the computer.
+static LEAST_FREE: AtomicU64 = AtomicU64::new(LEAST_FREE_MB);
+
+/// For the test of the computer (R4-2): the guard acts while there is still `mb` of memory free. It can only be raised, so the test never fills the memory of the computer.
+pub fn raise_least_free(mb: u64) {
+    LEAST_FREE.fetch_max(mb, Relaxed);
+}
 
 /// Whether an operation that uses `used` MB with `free` MB left has to be stopped, and why.
 pub fn over_limit(used: u64, free: u64, limit: u64) -> Option<Stop> {
@@ -178,7 +185,7 @@ impl Guard {
                 .front()
                 .filter(|f| t - f.0 > 0.02 && f.1 > u.free)
                 .map_or(0.0, |f| (f.1 - u.free) as f64 / (t - f.0));
-            if (u.free as f64) < LEAST_FREE_MB as f64 + (speed * 0.5).min(2000.0) {
+            if (u.free as f64) < LEAST_FREE.load(Relaxed) as f64 + (speed * 0.5).min(2000.0) {
                 self.ended_at = Some(t);
                 return Act::StopAnalysis(u.free);
             }

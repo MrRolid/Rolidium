@@ -5,13 +5,28 @@ no DLL of theirs). What is left is what only a real computer can show. Each poin
 
 ## First: one command
 
-Open PowerShell in the folder of the unpacked zip (where `rolidium.exe` is) and paste this line. It runs the self test (a window opens and works by itself for some minutes; do not touch it), waits for its end and saves everything it said to `selftest\selftest.txt` beside the program, with the pictures:
+The program tests the computer by itself (R4-2): the self test, the graphics on every interface, the helper process with an operation that never returns, a window maximised five times, the speed of drawing,
+the analysis against the numbers of Linux, the memory and its guard, the command line, the MCP server, the live MCP and a tone. It takes at most 20 minutes, opens and closes windows by itself (do not click
+anywhere) and ends with one file.
+
+**Windows.** Open PowerShell in the folder of the unpacked zip (where `rolidium.exe` is) and paste this line; it waits for the end of the program:
 
 ```powershell
-$d = "$PWD\selftest"; mkdir $d -Force | Out-Null; $p = Start-Process .\rolidium.exe -ArgumentList '--selftest', "`"$d`"" -RedirectStandardOutput "$d\out.txt" -RedirectStandardError "$d\err.txt" -Wait -PassThru; (Get-Content "$d\out.txt", "$d\err.txt" -Encoding UTF8) + "exit code $($p.ExitCode)" | Set-Content "$d\selftest.txt" -Encoding UTF8; Get-Content "$d\selftest.txt" -Tail 5 -Encoding UTF8
+[Console]::OutputEncoding = [Text.Encoding]::UTF8; .\rolidium.exe --selftest "$PWD\zkouska" --computer | Out-Host
 ```
 
-The last line is `exit code 0` when all is well. Send the file `selftest.txt`. (`rolidium.exe` is a program with a window: started simply by its name, PowerShell does not wait for it and its output is lost. The line was written on Linux and has not been run on a real Windows computer yet.)
+**Linux**, after the installation of the `.deb`:
+
+```sh
+rolidium --selftest ~/rolidium-zkouska --computer
+```
+
+The last line says the result and the path of `rolidium-computer-<version>-<system>.zip`. Send that file. It holds `zprava.txt` (in Czech; a table is at its top: every check is OK, a warning, an error or skipped, with the reason), the log and a few pictures of the window of the test. The name of the user and of the computer, the home folder and network addresses are taken out. The test writes only into the
+given folder, uses settings of its own and asks nothing of the network; the memory is never filled: at least 4 GB stay free, or that part is skipped.
+
+The line for PowerShell uses `| Out-Host`, because PowerShell does not wait for a program with a window that is started by its name alone. It was written on Linux (the program itself was tried under Wine).
+
+What stays for a person is below: the things that a program cannot see or hear.
 
 ## Before
 

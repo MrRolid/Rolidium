@@ -238,6 +238,13 @@ struct KernelLock {
 // the next locked call starts.
 std::atomic<bool> g_hit{false};
 
+// The time of the other ways of a boolean is up (R4-2): a flag of the thread that tries them (it belongs to the Rust side; null: none). It ended them by the flag of the cancel
+// before, which the whole process shares, so a mesh for the view that was made meanwhile was refused as cancelled too. The locked call that runs now shows the flag of its thread to
+// the threads of the kernel that work for it (`g_call_time_up`).
+thread_local const std::atomic<bool>* t_time_up = nullptr;
+std::atomic<const std::atomic<bool>*> g_call_time_up{nullptr};
+bool time_up() { return t_time_up != nullptr && t_time_up->load(); }
+
 [[noreturn]] void fail(const std::string& what) { throw std::runtime_error(what); }
 
 // What the calling thread spent in native calls since it last asked (the profile of the frame: how many calls, the time waiting for the
@@ -399,6 +406,17 @@ auto guarded_impl(const char* name, F&& f) -> decltype(f()) {
         t_stats.wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
         g_hit.store(false);
     }
+    struct CallTimeUp {
+        const std::recursive_timed_mutex* m;
+        const std::atomic<bool>* previous = nullptr;
+        explicit CallTimeUp(const std::recursive_timed_mutex* m) : m(m) {
+            if (m) previous = g_call_time_up.exchange(t_time_up);
+        }
+        // (a call whose job was given up ends when another one runs with a lock of its own: that one keeps its flag)
+        ~CallTimeUp() {
+            if (m && m == g_lock_ptr.load()) g_call_time_up.store(previous);
+        }
+    } call_time_up(Lock ? lock.mutex() : nullptr);
     RunTimer run_timer(name);
     // ROLIDIUM_TRACE_NATIVE=1: every native call tells its name and its time on the standard error (to find which call does not look at the cancel flag)
     static const bool trace = std::getenv("ROLIDIUM_TRACE_NATIVE") != nullptr;
@@ -519,9 +537,17 @@ public:
     std::atomic<bool> stopped{false};
     // an indicator of one run only: a cancel it saw once holds to its end, also when the next job cleared the flag meanwhile (the other faces of a mesh ran on for seconds, R3-7)
     bool one_run = false;
+    // the time of the other ways (R4-2) as the thread that made this indicator sees it; the shared indicator looks at the call that runs
+    const std::atomic<bool>* time_up_here = nullptr;
     bool UserBreak() override {
         if (one_run && hit.load()) return true;
         if (stopped.load()) {
+            hit.store(true);
+            return true;
+        }
+        const std::atomic<bool>* late = one_run ? time_up_here : g_call_time_up.load();
+        if (late != nullptr && late->load()) {
+            // no `g_hit`: that one stops the calls of other threads as well
             hit.store(true);
             return true;
         }
@@ -554,7 +580,7 @@ static double progress_fraction_now() {
 }
 
 static void check_cancelled() {
-    if (g_cancel.load() || g_hit.load() || thread_abandoned()) fail("cancelled");
+    if (g_cancel.load() || g_hit.load() || time_up() || thread_abandoned()) fail("cancelled");
 }
 
 // The thread of a calculation of `run_cancellable` (below): set when the caller stopped waiting for it (a cancel). The fine mesh of a measurement in it looks at it
@@ -623,7 +649,7 @@ R run_cancellable(const char* name, F f) {
             st->abandoned.store(true);
             fail("stopped after the time limit of this step");
         }
-        if (g_cancel.load() || thread_abandoned() || (t_not_needed != nullptr && t_not_needed->load())) {
+        if (g_cancel.load() || time_up() || thread_abandoned() || (t_not_needed != nullptr && t_not_needed->load())) {
             st->abandoned.store(true);
             fail("cancelled");
         }
@@ -3320,6 +3346,7 @@ MeshData mesh_shape_regions(const Shape& sh, double linear, double angular, doub
         // an indicator of its own: the shared one keeps the state of one run and meshing runs for many bodies at once
         Handle(CancelIndicator) ind = new CancelIndicator();
         ind->one_run = true;
+        ind->time_up_here = t_time_up;
         BRepTools::Clean(sh.s);
         const bool partial = fine.size() > 0;
         auto is_fine = [&](int fi) { return !partial || (fi - 1 < (int)fine.size() && fine[fi - 1] != 0); };
@@ -3464,10 +3491,13 @@ void abandon_running() {
     g_pool_ptr.store(new std::recursive_timed_mutex());
     g_cancel.store(false);
     g_hit.store(false);
+    g_call_time_up.store(nullptr);
 }
 
+void set_time_up(size_t flag) noexcept { t_time_up = reinterpret_cast<const std::atomic<bool>*>(flag); }
+
 void job_begin() noexcept { t_epoch = g_epoch.load(); }
-bool cancel_requested() noexcept { return g_cancel.load(); }
+bool cancel_requested() noexcept { return g_cancel.load() || time_up(); }
 
 rust::Vec<double> take_thread_stats() {
     rust::Vec<double> v;

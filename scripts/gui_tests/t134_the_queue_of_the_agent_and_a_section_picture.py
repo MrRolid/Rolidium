@@ -6,7 +6,7 @@ sent behind it wait in the bridge: the window shows what runs and what waits, `q
 A batch is one call of the window. A snapshot with the section on is taken from where the whole cut is seen, while the view of the window stays as it was."""
 # FIXTURE: box 80 14 9
 # POINTS: top=40,7,9
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t134.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 import re
 import socket
@@ -15,7 +15,7 @@ from mcpclient import Mcp
 
 W = os.environ["ROLIDIUM_WORK"]
 BIN = os.environ["ROLIDIUM_APP_BIN"]
-CH = "/tmp/rolidium-t134.sock"
+CH = os.environ["ROLIDIUM_WORK"] + "/live.sock"
 time.sleep(1.0)
 focus_app_window()
 p = settle()

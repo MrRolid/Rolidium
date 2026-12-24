@@ -274,7 +274,10 @@ impl App {
                 }
                 let proj: Vec<Option<Pos2>> = pts.iter().map(|p| self.project(*p, rect)).collect();
                 let mut it = proj.windows(2).map(|w| (w[0], w[1]));
-                if let Some((d, _, _)) = near(&mut it, 7.0) {
+                if let Some((d, t, i)) = near(&mut it, 7.0) {
+                    if self.curve_point_hidden(pts[i].lerp(pts[i + 1], t)) {
+                        continue;
+                    }
                     found.push((d - DRAWN_BONUS, d, Obj::Curve(*id), Vec3::ZERO));
                 }
             }
@@ -368,6 +371,20 @@ impl App {
     /// True if a body surface lies between the camera and the point. The triangles of every body are searched through a hierarchy of boxes
     /// that is made once per mesh on another thread; while it is not ready nothing is taken for hidden.
     fn edge_point_hidden(&self, point: Vec3, _pointer: Pos2, _rect: Rect) -> bool {
+        self.hidden_by(point, |_| true)
+    }
+
+    /// A curve behind a body is not taken through it by a plain click (R4-2): a click on a threaded tube took the helix inside it instead of the face. A tool that works with curves (the
+    /// path of a sweep often lies in the body it is swept around) still finds it, and so does a click through a body that is drawn as see-through or cut by the section.
+    fn curve_point_hidden(&self, point: Vec3) -> bool {
+        self.tool == Tool::Select
+            && self.sk.is_none()
+            && !self.xray
+            && !self.section.on
+            && self.hidden_by(point, |b| !self.xray_bodies.contains(&b))
+    }
+
+    fn hidden_by(&self, point: Vec3, counts: impl Fn(BodyId) -> bool) -> bool {
         let eye = self.camera.eye();
         let to = point - eye;
         let dist = to.length();
@@ -376,7 +393,7 @@ impl App {
         }
         let dir = to / dist;
         let eps = dist * 1e-3 + 0.05;
-        for m in self.meshes.iter() {
+        for m in self.meshes.iter().filter(|m| counts(m.id)) {
             let ready = self.pick_cache.borrow_mut().bvh(m.stamp, &m.mesh);
             if let Some(slot) = ready {
                 if slot.get().is_some_and(|b| b.hit_before(eye, dir, dist - eps)) {

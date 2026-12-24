@@ -5,7 +5,7 @@
 where the pointer goes to another face or to an edge, it must not go out and come back while the pointer stays on one face."""
 # FIXTURE: box 60 40 10; hole diameter 6 points 15 10 10 45 30 10 face top through; cylinder 8 30 at 100 20 0; loft-sections z section 0 closed 16 14.0 0.0 9.9 6.36 0.0 9.0 -9.9 6.36 -14.0 0.0 -9.9 -6.36 -0.0 -9.0 9.9 -6.36 section 15 closed 16 9.0 0.0 6.36 4.24 0.0 6.0 -6.36 4.24 -9.0 0.0 -6.36 -4.24 -0.0 -6.0 6.36 -4.24 section 30 closed 16 13.0 0.0 9.19 7.07 0.0 10.0 -9.19 7.07 -13.0 0.0 -9.19 -7.07 -0.0 -10.0 9.19 -7.07; move 150 0 0 body 3
 # POINTS: plate=30,20,10;cyl=100,20,15;loft=150,0,15
-# ENV: ROLIDIUM_HOVER_TRACE=/tmp/hover-trace-t106.jsonl
+# ENV: ROLIDIUM_HOVER_TRACE=@W@/hover-trace.jsonl
 from guitest import *
 from hovertrace import sweep_and_check, sweep, flickers, compress
 

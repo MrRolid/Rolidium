@@ -5,7 +5,7 @@
 number of a body (after another body was deleted), the X-ray of single bodies and the section of the picture are tools, and a section can be taken away again."""
 # FIXTURE: box 100 60 5
 # POINTS: top=50,30,5
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t92.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 import math
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
@@ -20,7 +20,7 @@ click(*screen(p, "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))
 p = settle(0.8)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t92.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0)
 wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 

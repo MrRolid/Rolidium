@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The live MCP: the agent builds a small bracket and calls `analyze`; the window shows the map of the stress on the body in the view (the result of the agent, not of the panel), the answer names the place of
 the smallest safety and the singular places; when the agent changes the model the old map is out of date (the model is shown, with the note), and the next `analyze` shows the new map."""
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t113.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -17,7 +17,7 @@ click(*screen(p, "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))
 settle(0.8)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t113.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0)
 wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 agent.ok("add_box", x=60, y=40, z=4, name="Bracket")

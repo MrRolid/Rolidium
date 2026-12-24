@@ -4,7 +4,7 @@
 """One channel of the live MCP per user: a second window says clearly which file the first one listens on and how to switch (the panel shows the message and the button Try again); when the first
 window is killed (it leaves the socket file behind) the second one looks again every two seconds and takes the old place over by itself."""
 # FIXTURE: box 20 20 5
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t90.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 import subprocess
 import guitest
@@ -15,7 +15,7 @@ time.sleep(1.0)
 focus_app_window()
 p = settle()
 check(p["live"]["listening"], "the first window listens")
-sock = "/tmp/rolidium-t90.sock"
+sock = os.environ["ROLIDIUM_WORK"] + "/live.sock"
 check(os.path.exists(sock), "the socket file is there")
 env = dict(os.environ)
 probe2 = os.environ["ROLIDIUM_WORK"] + "/probe2.json"
@@ -28,7 +28,7 @@ try:
     focus_app_window()
     q = settle(1.0)
     check(not q["live"]["listening"], "the second window does not listen")
-    check(q["live"]["host_error"] and "rolidium-t90.sock" in q["live"]["host_error"], f"it knows the name of the channel: {q['live']['host_error']}")
+    check(q["live"]["host_error"] and "live.sock" in q["live"]["host_error"], f"it knows the name of the channel: {q['live']['host_error']}")
     click(*screen(q, "video_menu"))
     q = settle(0.5)
     click(*screen(q, "live_button"))

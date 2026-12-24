@@ -6,7 +6,7 @@ can be turned off in the controls that show when the pointer is in the top left 
 virtual display at 1280 x 720 (frames per second and the work of the window per frame are told and checked); F10 gives the panels back. Run at 1280 x 720 on purpose."""
 # FIXTURE: box 100 60 5
 # SCREEN: 1280x720
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t84.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -48,7 +48,7 @@ move(640, 400)
 p = settle(0.6)
 shot("04-no-grid")
 # an agent builds while the view is recorded: the frames per second on software drawing
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t84.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0.2)
 agent.ok("camera_mode", mode="orbit")
 p = wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)

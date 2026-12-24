@@ -1077,6 +1077,8 @@ pub(crate) mod coverage {
             let name = f.file_name().unwrap().to_string_lossy().to_string();
             if [
                 "selftest.rs",
+                "computer.rs",
+                "computer_window.rs",
                 "bench.rs",
                 "i18n.rs",
                 "assets_index.rs",
@@ -1308,6 +1310,8 @@ pub(crate) mod coverage {
             let name = f.file_name().unwrap().to_string_lossy().to_string();
             if [
                 "selftest.rs",
+                "computer.rs",
+                "computer_window.rs",
                 "bench.rs",
                 "editbench.rs",
                 "i18n.rs",
@@ -1446,7 +1450,8 @@ pub(crate) mod coverage {
                         continue;
                     }
                     walk(&p, bad);
-                } else if name != "Cargo.lock" {
+                // the report of the test of the computer is in Czech whatever the language of the window (R4-2, docs/DECISIONS.md): it is no text of the interface
+                } else if !["Cargo.lock", "computer.rs", "computer_window.rs"].contains(&name.as_str()) {
                     if let Ok(t) = std::fs::read_to_string(&p) {
                         if t.chars().any(|c| CZECH.contains(c)) {
                             bad.push(p.display().to_string());
@@ -1688,7 +1693,17 @@ pub(crate) mod coverage {
         let mut found = Vec::new();
         for f in files {
             let name = f.file_name().unwrap().to_string_lossy().to_string();
-            if ["selftest.rs", "bench.rs", "prof.rs", "diagnose.rs", "logging.rs"].contains(&name.as_str()) {
+            if [
+                "selftest.rs",
+                "computer.rs",
+                "computer_window.rs",
+                "bench.rs",
+                "prof.rs",
+                "diagnose.rs",
+                "logging.rs",
+            ]
+            .contains(&name.as_str())
+            {
                 continue;
             }
             let text = std::fs::read_to_string(&f).unwrap();

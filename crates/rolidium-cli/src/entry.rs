@@ -99,8 +99,9 @@ fn work(file: Option<&std::path::Path>, save: bool, script: &str) -> Result<(), 
     }
     r.run_script(script)?;
     if let Some(f) = file.filter(|_| save) {
-        r.run_line(&format!("save {}", f.display()))
-            .map_err(crate::CliError::Other)?;
+        // by the file and not by a line of the script: a line is cut at spaces, so "my part.rolidium" was written to a file "my" (R4-2)
+        r.file = Some(f.to_path_buf());
+        r.run_line("save").map_err(crate::CliError::Other)?;
     }
     Ok(())
 }

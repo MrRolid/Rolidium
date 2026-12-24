@@ -99,7 +99,31 @@ fn a_cancel_during_the_check_is_a_cancel_and_ends_soon() {
     // the time of the other ways is up: that is no cancel, and it is not taken for a wrong result either (R4-1)
     std::env::set_var("ROLIDIUM_SLOW_BOOLEAN_MS", "600000");
     std::env::set_var("ROLIDIUM_ALTERNATIVES_SECS", "0");
-    let cut = cylinder.boolean_checked(&coil, BooleanOp::Cut);
+    // (and nothing else in the program sees that time: a mesh for the view made meanwhile was refused as cancelled, R4-2)
+    let ended = std::sync::atomic::AtomicBool::new(false);
+    let (cut, seen, stopped, meshes) = std::thread::scope(|s| {
+        let w = s.spawn(|| {
+            let (mut seen, mut stopped, mut n, mut size) = (0, 0, 0, 1.0);
+            while !ended.load(std::sync::atomic::Ordering::SeqCst) {
+                seen += usize::from(cancel_requested());
+                // a new body each time, so that no mesh is taken from a memory
+                size += 0.001;
+                let mesh = Solid::cylinder(size, 5.0, DVec3::ZERO, DVec3::Z).and_then(|b| b.mesh(0.02, 0.2));
+                stopped += usize::from(matches!(mesh, Err(KernelError::Cancelled)));
+                n += 1;
+            }
+            (seen, stopped, n)
+        });
+        let cut = cylinder.boolean_checked(&coil, BooleanOp::Cut);
+        ended.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (seen, stopped, n) = w.join().unwrap();
+        (cut, seen, stopped, n)
+    });
+    println!("beside the operation: {meshes} meshes, {stopped} stopped, the flag seen {seen} times");
+    assert!(
+        meshes > 0 && stopped == 0 && seen == 0,
+        "{meshes} {stopped} {seen}"
+    );
     let taken = vc
         - cut
             .expect("a right cut on a busy machine")

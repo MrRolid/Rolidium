@@ -5,7 +5,7 @@
 stays as it was) and when the job is done the map of the stress is on the body and the text of the result comes with `job_status`."""
 # MODELFILE: examples/models/01-bracket.rolidium
 # POINTS: plate=40,-20,5;wall=2.5,-20,45
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t120.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -20,7 +20,7 @@ click(*screen(probe(), "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))
 settle(0.8)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t120.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0)
 wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 bodies_before = len(probe()["bodies"])

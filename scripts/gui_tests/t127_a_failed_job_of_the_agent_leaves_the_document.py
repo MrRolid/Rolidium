@@ -6,7 +6,7 @@ cancelled, leave the two bodies in the window, and the next call of the agent se
 and the window shows it (a new and an opened document have the same count of changes, and the window once kept the empty one)."""
 # FIXTURE: box 100 60 5
 # POINTS: top=50,30,5
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t127.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -20,7 +20,7 @@ click(*screen(p, "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))
 p = settle(0.8)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t127.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0)
 wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 

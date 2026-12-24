@@ -271,6 +271,23 @@ for the full list of commands.
 Useful options of the application: `rolidium file.rolidium` opens a document, `rolidium --version` prints the version,
 `rolidium --backend vulkan|gl|dx12` picks the graphics backend, `rolidium --diagnose` writes the diagnostics zip, `rolidium --help` lists the rest.
 
+### Test your computer
+
+One command tests the program on your computer (graphics, the helper process, the analysis, the memory, the MCP server, a window that is maximised; at most 20 minutes, windows open and close by themselves)
+and writes one zip without personal data, to be attached to a report of a bug. Linux, after the installation of the `.deb`:
+
+```sh
+rolidium --selftest ~/rolidium-zkouska --computer
+```
+
+Windows, in PowerShell in the folder of `rolidium.exe` (the line waits for the end):
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8; .\rolidium.exe --selftest "$PWD\zkouska" --computer | Out-Host
+```
+
+More in [docs/TESTING-WINDOWS.md](docs/TESTING-WINDOWS.md).
+
 ## The network
 
 Rolidium works without the network. Two optional functions connect to `rolidium.com`: a question once a day whether a newer version exists (only after you said yes; it sends the version and the system name and main

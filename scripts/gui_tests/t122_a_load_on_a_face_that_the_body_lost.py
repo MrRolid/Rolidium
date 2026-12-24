@@ -5,7 +5,7 @@
 is out of date; Calculate says which faces are lost; "Use the marked faces" puts the load on the face that is marked now and the calculation goes on. A load whose face is still there stays as it was."""
 # MODELFILE: examples/models/01-bracket.rolidium
 # POINTS: plate=40,-20,5;wall=2.5,-20,45;cap=2.5,-20,55
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t122.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -52,7 +52,7 @@ click(*screen(probe(), "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))
 settle(0.8)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t122.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0)
 wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 agent.ok("add_box", x=5, y=40, z=10, name="Cap")

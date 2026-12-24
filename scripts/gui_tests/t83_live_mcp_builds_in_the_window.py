@@ -6,7 +6,7 @@ the local channel; its steps appear in the window (counted, captioned, the new b
 is another step; every step is a step of Undo; the person can still turn the view; a step made while the person edits the model is made again on the new state; Disconnect cuts the agent."""
 # FIXTURE: box 100 60 5
 # POINTS: top=50,30,5
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t83.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -27,7 +27,7 @@ shot("01-panel")
 check(live(p)["status"] == "Waiting" and live(p)["panel"], f"the button switches it on and shows the panel: {live(p)}")
 check("live_copy_code" in p["widgets"] and "live_copy_json" in p["widgets"], "the panel has the Copy buttons for both commands")
 
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t83.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 tools = {t["name"] for t in agent.tools()}
 for want in ("add_cylinder", "set_color", "set_caption", "camera", "snapshot_view", "set_pace"):
     check(want in tools, f"the tool {want} is offered")

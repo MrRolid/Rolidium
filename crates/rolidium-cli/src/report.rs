@@ -224,6 +224,12 @@ fn short(v: f64) -> String {
     }
 }
 
+/// A number that stands alone in a table or beside the scale of a picture, as the language of the report writes it (R4-2: the numbers inside sentences had a decimal comma in Czech
+/// and those of the tables a point). `Say` writes the numbers among the values of a text.
+fn local(say: Say, number: String) -> String {
+    say("{}", &[number])
+}
+
 fn one(x: f64) -> String {
     let x = if x.abs() < 0.05 { 0.0 } else { x };
     format!("{x:.1}")
@@ -538,8 +544,11 @@ pub fn standard_pictures(a: &Analysis, say: Say) -> Vec<Picture> {
                 overlay: Some(Overlay {
                     title: say(SCALE_TITLE, &[]),
                     ticks: [
-                        format!("{top:.1}{}", if a.peak_is_singular { "+" } else { "" }),
-                        format!("{:.1}", top / 2.0),
+                        local(
+                            say,
+                            format!("{top:.1}{}", if a.peak_is_singular { "+" } else { "" }),
+                        ),
+                        local(say, format!("{:.1}", top / 2.0)),
                         "0".to_string(),
                     ],
                     colors: crate::analyze::scale_colors(),
@@ -617,6 +626,9 @@ pub fn build(src: Source, say: Say) -> Result<Report, String> {
                 summary::movement_text(an.max_displacement),
                 format!("{:.1}", s.mesh_s + s.assemble_s + s.solve_s + s.recover_s),
             ]
+            .into_iter()
+            .map(|cell| local(say, cell))
+            .collect::<Vec<_>>()
         })
         .collect();
     let left_out = a

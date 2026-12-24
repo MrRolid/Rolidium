@@ -5,7 +5,7 @@
 agent (a sketch, a circle, a pull) leave the window in the state Select (no sketch mode, no quick tool); the recording mode and the replay draw no helper labels at the cursor."""
 # FIXTURE: box 100 60 5
 # POINTS: top=50,30,5
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t87.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -31,7 +31,7 @@ move(*[v + 40 for v in screen(p, "top")])
 p = settle(0.4)
 shot("01-the-person-draws")
 # the agent connects: the tool of the person ends (as Esc)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t87.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0.2)
 p = wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 p = settle(0.6)

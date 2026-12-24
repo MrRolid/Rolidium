@@ -38,12 +38,31 @@ fn cz(pattern: &str, values: &[&str]) -> String {
     )
 }
 
+/// A number, maybe with a unit after it, with a decimal comma.
+fn comma(value: &str) -> String {
+    let first = value.split([' ', '+']).next().unwrap_or("");
+    if first.parse::<f64>().is_ok() {
+        value.replace('.', ",")
+    } else {
+        value.to_string()
+    }
+}
+
+/// Whether the text has a number with a decimal point.
+fn has_point(text: &str) -> bool {
+    let c: Vec<char> = text.chars().collect();
+    c.windows(3)
+        .any(|w| w[0].is_ascii_digit() && w[1] == '.' && w[2].is_ascii_digit())
+}
+
 /// The program speaks Czech: the pattern is translated, then its values are filled in.
 fn czech() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         rolidium_cli::summary::set_translator(move |pattern, args| {
-            rolidium_cli::verdict::fill(catalog().get(pattern).map_or(pattern, |s| s.as_str()), args)
+            // and writes the numbers among them with a decimal comma, as the window does
+            let args: Vec<String> = args.iter().map(|a| comma(a)).collect();
+            rolidium_cli::verdict::fill(catalog().get(pattern).map_or(pattern, |s| s.as_str()), &args)
         });
     });
 }
@@ -251,6 +270,15 @@ fn the_report_of_the_bracket_is_a_pdf_with_the_summary_the_pictures_and_czech_le
             "the Markdown says '{want}':\n{text}"
         );
     }
+    // every number of the setup, the result and the tables has the decimal comma of the language (R4-2; the head has the version and the date, the pictures have file names)
+    let numbers = &text[text.find(&format!("## {}", cz("Setup", &[]))).unwrap()..];
+    let points: Vec<&str> = numbers
+        .lines()
+        .filter(|l| has_point(l) && !l.contains("Rolidium"))
+        .collect();
+    assert!(points.is_empty(), "numbers with a decimal point: {points:#?}");
+    let table = numbers.split(&cz("Meshes calculated", &[])).nth(1).unwrap();
+    assert!(table.contains("| 3,0 |") || table.contains("| 3 |"), "{table}");
     for k in 1..=2 {
         let png = std::fs::read(dir.join(format!("zprava-{k}.png"))).unwrap();
         assert!(png.starts_with(&[0x89, b'P', b'N', b'G']) && png.len() > 5000);
@@ -284,7 +312,7 @@ fn the_report_of_the_verification_case_b05_is_written_from_the_setup_of_the_file
                 &["200 N", "1", "0", "0", "1"],
             ),
             cz("Largest movement", &[]),
-            "1.28".to_string(),
+            "1,28".to_string(),
             cz("Meshes calculated", &[]),
         ];
         for want in &wants {

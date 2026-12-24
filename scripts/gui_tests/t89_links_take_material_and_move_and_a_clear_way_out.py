@@ -6,7 +6,7 @@ and the link stays; (2) a lid with holes made by a pattern is moved by the agent
 lost (the pull of a copy of a pattern, by hand)."""
 # FIXTURE: box 40 30 10; linear-pattern 2 60 1 0 0
 # POINTS: copytop=80,15,10
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t89.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
@@ -35,7 +35,7 @@ vols = sorted(b["volume"] for b in p["bodies"])
 check(abs(vols[0] - 40 * 30 * 10) < 1 and abs(vols[1] - 40 * 30 * 15) < 1, f"the copy is 5 mm higher: {vols}")
 key("Escape")
 # the agent: a hollow box with posts
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t89.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 click(*screen(settle(0.3), "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))

@@ -18,13 +18,14 @@ fail=0
 for t in "${TESTS[@]}"; do
   py="$ROOT/scripts/gui_tests/$t.py"
   [ -f "$py" ] || { echo "no test $t"; fail=1; continue; }
-  W=$(mktemp -d -p "$ROOT/target/tmp" "gui-$t-XXXX")
+  W=$(mktemp -d -p "$ROOT/target/tmp" "gui-${t%%_*}-XXXX")   # short: the path of the channel of the live MCP in it (a socket) may have about 100 characters
   FIXTURE=$(sed -n 's/^# FIXTURE: *//p' "$py" | head -1)
   POINTS=$(sed -n 's/^# POINTS: *//p' "$py" | head -1)
   SCALE=$(sed -n 's/^# SCALE: *//p' "$py" | head -1)        # the scale of the interface (pixels per point), WINIT_X11_SCALE_FACTOR
   SCREEN=$(sed -n 's/^# SCREEN: *//p' "$py" | head -1)      # the size of the virtual screen, default 1280x800
   SETTINGS=$(sed -n 's/^# SETTINGS: *//p' "$py" | head -1)  # more lines of settings.conf, name=value separated by spaces (@W@: the folder of the test)
   EXTRA=$(sed -n 's/^# ENV: *//p' "$py" | head -1)          # more environment variables for the program, NAME=value separated by spaces
+  EXTRA=${EXTRA//@W@/$W}                                    # @W@ is the folder of the test, so that two runs do not meet and nothing stays outside it (R4-2)
   APPARGS=$(sed -n 's/^# ARGS: *//p' "$py" | head -1)        # more arguments for the program, for example --window-size 1600x1080
   MODELFILE=$(sed -n 's/^# MODELFILE: *//p' "$py" | head -1)  # a file of the repository (the demos) that the fixture commands are then run on
   MODEL="$W/model.rolidium"

@@ -6,14 +6,14 @@ mesh is made, one is refused for the memory before it starts) leave the window n
 the window closed while a mesh is being made ends that mesh process too."""
 # FIXTURE: box 80 14 9
 # POINTS: top=40,7,9
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t184.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
 from mcpclient import Mcp
 
 W = os.environ["ROLIDIUM_WORK"]
 BIN = os.environ["ROLIDIUM_APP_BIN"]
-CH = "/tmp/rolidium-t184.sock"
+CH = os.environ["ROLIDIUM_WORK"] + "/live.sock"
 time.sleep(1.0)
 focus_app_window()
 p = settle()

@@ -36,6 +36,7 @@ mod busy;
 mod checks;
 mod clipboard;
 mod combinetool;
+mod computer_window;
 mod curvetools;
 mod dock;
 mod edgeedit;
@@ -438,6 +439,8 @@ pub struct App {
     render_state: egui_wgpu::RenderState,
     fitted: bool,
     selftest: Option<SelfTest>,
+    /// A part of the test of the computer that this window makes (R4-2).
+    computer: Option<Box<computer_window::ComputerPart>>,
     preview_ms: f32,
     show_debug: bool,
     last_op_ms: Option<f32>,
@@ -510,8 +513,9 @@ pub struct App {
     body_dims: bodydims::BodyDimsUi,
     /// A drawing tool was chosen in the 3D view: the face to draw on is being chosen (the sketch starts at the click).
     quick_tool: Option<SkTool>,
-    /// The first point of the shape goes where the click was, as soon as the sketch has its snaps.
-    quick_first: bool,
+    /// The place of the click in the model, for the first point of the shape: the point is put there as soon as the sketch has its snaps. (The place on the screen is no good for it:
+    /// the view has begun to turn by then, by a lot when a frame is slow, R4-2.)
+    quick_first: Option<DVec3>,
     /// When a command was last refused by `submit` (the reason is on the status line).
     refused_at: Option<Instant>,
     probe_widgets: std::cell::RefCell<Vec<(String, Rect)>>,
@@ -876,6 +880,7 @@ impl App {
             render_state: rs,
             fitted: false,
             selftest: selftest_dir.map(SelfTest::new),
+            computer: None,
             preview_ms: 0.0,
             show_debug: false,
             last_op_ms: None,
@@ -920,7 +925,7 @@ impl App {
             stretch: meshops::StretchUi::default(),
             body_dims: Default::default(),
             quick_tool: None,
-            quick_first: false,
+            quick_first: None,
             refused_at: None,
             probe_widgets: std::cell::RefCell::new(Vec::new()),
             entity_sel: None,
@@ -3222,10 +3227,12 @@ impl App {
         }
         sm.corners = corners;
         let quick = self.quick_tool.take();
+        if quick.is_none() {
+            self.quick_first = None;
+        }
         if let Some(t) = quick {
             sm.quick = true;
             sm.set_tool(t);
-            self.quick_first = true;
         }
         self.shapes_cancel();
         self.sk = Some(sm);
@@ -5565,6 +5572,18 @@ impl App {
                 return;
             }
         }
+        // the first point of a sketch started by a click in the 3D view: from the place of that click in the model, and the pointer where that place is seen now
+        let quick_first = self.quick_first.take();
+        let (hit, pointer) = match quick_first {
+            Some(p) => {
+                let far = p.as_vec3().distance(self.camera.eye()) as f64;
+                (
+                    Some((plane.to_2d(p), far)),
+                    self.project(p.as_vec3(), rect).or(pointer),
+                )
+            }
+            None => (hit, pointer),
+        };
         let snap: Option<Snap> = hit.map(|(raw, _)| {
             let mpp = self.mm_per_px(&plane, raw, rect);
             // the Ctrl key held turns the grid off for the moment; the points, centres and guides still snap (D175)
@@ -5610,7 +5629,7 @@ impl App {
         }
         let _ = pointer;
         // a sketch started from the 3D view by a click: the first point of the shape is where the click was
-        if std::mem::take(&mut self.quick_first) {
+        if quick_first.is_some() {
             if let (Some(s), Some(sm)) = (snap, self.sk.as_mut()) {
                 if sm.tool != SkTool::None && sm.drawing.is_none() {
                     sm.place = None;
@@ -6902,6 +6921,7 @@ impl eframe::App for App {
         // a result of the worker or an Undo of this frame changed the document: the curves are drawn from it, not from the frame before
         prof!("refresh_curve_cache", self.refresh_curve_cache(&ctx));
         prof!("selftest_tick", self.selftest_tick(&ctx));
+        self.computer_tick(&ctx);
         prof!("guide_tick", self.guide_tick());
         prof!("remesh_tick", self.remesh_tick(&ctx));
 
@@ -7949,7 +7969,17 @@ mod glyphs {
         walk(&root.join("crates/rolidium-app/src"), &mut files);
         for f in files {
             let name = f.file_name().unwrap().to_string_lossy().to_string();
-            if ["selftest.rs", "bench.rs", "i18n.rs", "probe.rs", "logging.rs"].contains(&name.as_str()) {
+            if [
+                "selftest.rs",
+                "computer.rs",
+                "computer_window.rs",
+                "bench.rs",
+                "i18n.rs",
+                "probe.rs",
+                "logging.rs",
+            ]
+            .contains(&name.as_str())
+            {
                 continue;
             }
             for lit in crate::i18n::coverage::literals(&std::fs::read_to_string(&f).unwrap()) {

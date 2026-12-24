@@ -67,6 +67,69 @@ pub fn play_done(volume: f64) {
     play(done_tone_wav(volume), volume);
 }
 
+/// Plays the tone of a long operation that is done and says which player took it (the test of the computer), or why none did. Waits until it was played, at most 6 s.
+pub fn try_done(volume: f64) -> Result<String, String> {
+    let wav = done_tone_wav(volume);
+    #[cfg(windows)]
+    {
+        // (for the report of the test of the computer: no text of the window)
+        let said = |what: &str| format!("PlaySound: {what}");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(crate::winsys::play_wav(&wav)));
+        match rx.recv_timeout(std::time::Duration::from_secs(6)) {
+            Ok(true) => Ok("winmm".into()),
+            Ok(false) => Err(said("error")),
+            Err(_) => Err(said("timeout")),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let mut why = Vec::new();
+        for (player, args) in PLAYERS {
+            let mut child = match Command::new(player)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(_) => {
+                    why.push(format!("{player}: not installed"));
+                    continue;
+                }
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(&wav);
+            }
+            loop {
+                match child.try_wait() {
+                    Ok(Some(s)) if s.success() => return Ok(player.to_string()),
+                    Ok(Some(s)) => {
+                        why.push(format!("{player}: {s}"));
+                        break;
+                    }
+                    Ok(None) if std::time::Instant::now() < end => {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        why.push(format!("{player}: no end in 6 s"));
+                        break;
+                    }
+                }
+            }
+        }
+        Err(why.join(", "))
+    }
+}
+
+/// The players of Linux, in the order they are tried.
+#[cfg_attr(windows, allow(dead_code))]
+const PLAYERS: [(&str, &[&str]); 3] = [("paplay", &[]), ("pw-play", &["-"]), ("aplay", &["-q"])];
+
 fn play(wav: Vec<u8>, volume: f64) {
     if volume <= 0.0 || std::env::var_os("ROLIDIUM_NO_SOUND").is_some() {
         return;
@@ -85,11 +148,7 @@ fn play(wav: Vec<u8>, volume: f64) {
     let _ = std::thread::Builder::new()
         .name("error-tone".into())
         .spawn(move || {
-            for (player, args) in [
-                ("paplay", &[][..]),
-                ("pw-play", &["-"][..]),
-                ("aplay", &["-q"][..]),
-            ] {
+            for (player, args) in PLAYERS {
                 let Ok(mut child) = Command::new(player)
                     .args(args)
                     .stdin(Stdio::piped())

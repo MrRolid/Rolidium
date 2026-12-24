@@ -5,7 +5,7 @@
 cuts the result like a body; the agent's `analyze` without arguments calculates the setup that the panel holds and answers with the places of the smallest safety and of the singular places."""
 # MODELFILE: examples/models/01-bracket.rolidium
 # POINTS: plate=40,-20,5;wall=2.5,-20,45
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t109.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 import re
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "live"))
@@ -52,7 +52,7 @@ click(*screen(probe(), "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))
 settle(0.8)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t109.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0)
 wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 agent.ok("camera", view="iso")

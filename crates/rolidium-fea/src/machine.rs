@@ -21,6 +21,11 @@ pub fn available_memory_mb() -> Option<f64> {
     {
         return Some(mb);
     }
+    system_free_memory_mb()
+}
+
+/// The free memory as the system says it, whatever the tests tell the calculations (the test of the computer watches it while it runs).
+pub fn system_free_memory_mb() -> Option<f64> {
     #[cfg(target_os = "linux")]
     {
         let t = std::fs::read_to_string("/proc/meminfo").ok()?;
@@ -73,6 +78,48 @@ pub fn total_memory_mb() -> Option<f64> {
     }
 }
 
+/// The swap of the machine (the page file on Windows, without the physical memory): all of it and what is free, in MB; None when the system does not say.
+pub fn swap_mb() -> Option<(f64, f64)> {
+    #[cfg(target_os = "linux")]
+    {
+        let t = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let kb = |name: &str| -> Option<f64> {
+            t.lines()
+                .find_map(|l| l.strip_prefix(name))?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        };
+        Some((kb("SwapTotal:")? / 1024.0, kb("SwapFree:")? / 1024.0))
+    }
+    #[cfg(windows)]
+    {
+        windows_status().map(|s| {
+            (
+                (s.total_page.saturating_sub(s.total_phys)) as f64 / (1024.0 * 1024.0),
+                (s.avail_page.saturating_sub(s.avail_phys)) as f64 / (1024.0 * 1024.0),
+            )
+        })
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        None
+    }
+}
+
+/// The limit of the memory of the group of processes this program runs in (cgroup), in MB; None without a limit (always on Windows).
+pub fn group_memory_limit_mb() -> Option<f64> {
+    #[cfg(target_os = "linux")]
+    {
+        group_limit_mb()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// The load of the machine (the processes that want a core now, the mean of the last minute); None when the system does not say.
 pub fn load() -> Option<f64> {
     #[cfg(target_os = "linux")]
@@ -86,21 +133,23 @@ pub fn load() -> Option<f64> {
     }
 }
 
-/// The physical memory of the machine and the part of it that is available (MB), from the system (Windows: the available physical memory, without the page file).
+/// MEMORYSTATUSEX.
 #[cfg(windows)]
-fn windows_memory() -> Option<(f64, f64)> {
-    #[repr(C)]
-    struct MemoryStatus {
-        length: u32,
-        load: u32,
-        total_phys: u64,
-        avail_phys: u64,
-        total_page: u64,
-        avail_page: u64,
-        total_virtual: u64,
-        avail_virtual: u64,
-        avail_extended: u64,
-    }
+#[repr(C)]
+struct MemoryStatus {
+    length: u32,
+    load: u32,
+    total_phys: u64,
+    avail_phys: u64,
+    total_page: u64,
+    avail_page: u64,
+    total_virtual: u64,
+    avail_virtual: u64,
+    avail_extended: u64,
+}
+
+#[cfg(windows)]
+fn windows_status() -> Option<MemoryStatus> {
     extern "system" {
         fn GlobalMemoryStatusEx(buffer: *mut MemoryStatus) -> i32;
     }
@@ -116,11 +165,14 @@ fn windows_memory() -> Option<(f64, f64)> {
         avail_extended: 0,
     };
     // SAFETY: the structure has the layout that the function documents and its length is set
-    if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 {
-        let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
-        return Some((mb(m.total_phys), mb(m.avail_phys)));
-    }
-    None
+    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some(m)
+}
+
+/// The physical memory of the machine and the part of it that is available (MB), from the system (Windows: the available physical memory, without the page file).
+#[cfg(windows)]
+fn windows_memory() -> Option<(f64, f64)> {
+    let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
+    windows_status().map(|m| (mb(m.total_phys), mb(m.avail_phys)))
 }
 
 /// The smallest limit of the memory of the group of processes and of the groups above it (cgroup v2), in MB; None without a limit.

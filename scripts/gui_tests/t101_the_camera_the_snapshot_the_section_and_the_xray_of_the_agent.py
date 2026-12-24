@@ -6,7 +6,7 @@ by azimuth and elevation, a manual camera ends follow and orbit, the section of 
 body with its transparency is in the picture as well. The pictures are checked by their pixels."""
 # FIXTURE: box 60 40 30
 # POINTS: top=30,20,30
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t101.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 from guitest import *
 import guitest
 import math
@@ -22,7 +22,7 @@ click(*screen(p, "video_menu"))
 p = settle(0.5)
 click(*screen(p, "live_button"))
 p = settle(0.8)
-agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": "/tmp/rolidium-t101.sock"})
+agent = Mcp(BIN, W, live=True, env={"ROLIDIUM_LIVE_CHANNEL": os.environ["ROLIDIUM_WORK"] + "/live.sock"})
 agent.ok("set_pace", seconds=0)
 wait_for(lambda q: q["live"]["status"] == "Connected", "the agent is connected", 90)
 

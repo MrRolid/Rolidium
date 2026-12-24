@@ -6,7 +6,7 @@
 # MODELFILE: examples/demos/10-cnc-router/10-cnc-router.rolidium
 # POINTS: plate=300,340,268
 # SCREEN: 1600x1000
-# ENV: ROLIDIUM_HOVER_TRACE=/tmp/hover-trace-t107.jsonl
+# ENV: ROLIDIUM_HOVER_TRACE=@W@/hover-trace.jsonl
 from guitest import *
 from hovertrace import sweep, flickers, compress
 

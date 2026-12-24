@@ -5,7 +5,7 @@
 numbers with the decimal comma and says at how many places each finer mesh is finer."""
 # FIXTURE: box 80 14 9
 # POINTS: top=40,7,9
-# ENV: ROLIDIUM_LIVE_CHANNEL=/tmp/rolidium-t185.sock
+# ENV: ROLIDIUM_LIVE_CHANNEL=@W@/live.sock
 # SETTINGS: language=cs
 from guitest import *
 import re
@@ -14,7 +14,7 @@ from mcpclient import Mcp
 
 W = os.environ["ROLIDIUM_WORK"]
 BIN = os.environ["ROLIDIUM_APP_BIN"]
-CH = "/tmp/rolidium-t185.sock"
+CH = os.environ["ROLIDIUM_WORK"] + "/live.sock"
 time.sleep(1.0)
 focus_app_window()
 p = settle()

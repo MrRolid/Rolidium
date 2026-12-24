@@ -123,6 +123,7 @@ rust::Vec<double> edge_geom(const Shape& shape, uint32_t index);
 bool has_self_intersections(const Shape& shape);
 rust::Vec<double> shape_distance(const Shape& a, std::array<uint32_t, 2> ka, std::array<double, 3> pa, const Shape& b, std::array<uint32_t, 2> kb, std::array<double, 3> pb);
 void set_cancel(bool on) noexcept;
+void set_time_up(size_t flag) noexcept;
 void abandon_running();
 void job_begin() noexcept;
 double volume_of(const Shape& shape);

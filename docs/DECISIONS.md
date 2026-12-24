@@ -2442,3 +2442,29 @@ What stays for 0.5.0: a real Windows computer, the guard of the memory on comput
   `spline_cmd::points_that_make_no_curve_are_refused_in_words`, `verdict::forces_and_multiples_read_well`, and the ignored `verify::debug_tests::the_combined_loads_of_the_rectangle_are_the_sum_of_the_single_ones`.
 * So R4-1 passed 1087 tests and ignored 57 of the 1144. `helper_process.rs` of the kernel has no harness and is not among them; it passed as a program.
 * `scripts/run-tests.py` runs every test program by itself from now on and ends with an error when the tests marked in the source, the tests that the programs know and the results do not agree, file by file.
+
+**2. The test of a real computer: `rolidium --selftest <folder> --computer`.** One command for the conditions of 0.5.0 that this machine cannot check: real Windows, computers with 16 and 32 GB, a window that is really maximised.
+
+* A program without a window starts every part as a process of its own (`computer.rs`), with a limit of time each; the limits together are under 20 minutes. A part that hangs, crashes or takes too much memory is a line of the report and
+  the next part goes on. Everything a part started ends with it: a group of processes on Linux, a job object on Windows (`proctree.rs`).
+* The memory is never filled. A part may take at most a quarter of what is free and has to leave 4 GB; when that does not fit, it is skipped with the reason. The supervisor measures the real free memory and ends a part under 4 GB. Little
+  memory is only pretended in tests (`ROLIDIUM_TEST_FREE_MB`); for the guard of the memory the least free memory of the program is raised instead, so that the guard acts after about 0.6 GB.
+* The parts use settings, autosaves and a channel of the live MCP of their own inside the folder. The files of the person are compared before and after, and that is a line of the report too. Nothing goes to the network.
+* The zip holds the report, the log and pictures of the window of the test only. The name of the user and of the computer, the home folder, the folder of the test and network addresses are taken out; a test opens every zip and looks for them.
+* The report is in Czech whatever the language of the window, because it is written for the one who asked for the test. It is no text of the interface, so it is not in `assets/lang`, and the two files are left out of the tests that look for Czech in the
+  source.
+* What it does not know, it says: whether the tone was heard, and flicker that the screen shows and the pictures of the window do not. Without a manager of windows the window cannot be maximised; that is a warning, never OK.
+* Slow drawing and the checks of time in the self test are warnings, not errors.
+* The analysis is compared with the numbers of Linux: 43.89969 MPa (3 % allowed) and 0.02693 mm (1 %) for a bracket with 1000 N.
+
+**A fault found by it:** `rolidium cli exec ... --file "my part.rolidium" --save` cut the path at the first space and wrote the document to the file `my`, over whatever was there. It saves by the path now (`tests/file_with_spaces.rs`).
+
+**3. Small known faults.**
+
+* **The time of the other ways of a boolean** (20 s) has a flag of its own. It ended them by the flag of the cancel, which the whole process shares: beside one such operation 484 of 487 meshes for the view were refused as
+  cancelled. The flag belongs to the thread that tries the other ways, and the locked call of the kernel shows it to the threads that work for it. Now 0 of 90 meshes are refused, and nothing else sees the flag.
+* **A curve behind a body is not chosen through it** by the Select tool. The tools that work with curves still find it (the path of a sweep often lies in the body), and so does a click through a body that is see-through or cut by the
+  section (window test t203).
+* **The first point of a sketch started from the 3D view** is kept as a place in the model. It was worked out from the place on the screen one frame later, when the view had begun to turn.
+* **The numbers of the report** in the tables and beside the scale of the picture have the decimal mark of its language; those inside sentences had it before.
+* **The window tests** keep the channel of the live MCP, the trace of the pointer and the big meshes in the folder of the run.

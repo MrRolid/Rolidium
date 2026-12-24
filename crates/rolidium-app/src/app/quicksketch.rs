@@ -89,6 +89,7 @@ impl App {
             } else {
                 self.selection = vec![(h.body, h.face)];
             }
+            self.quick_first = Some(h.point);
             self.enter_sketch_on(PlaneDef::base());
         }
     }

@@ -364,6 +364,11 @@ impl Settings {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
+        let _ = std::fs::write(p, self.to_text());
+    }
+
+    /// The text of the file.
+    pub fn to_text(&self) -> String {
         let text = format!(
             "theme={}\nbackend={}\nautosave_minutes={}\nthreads={}\ncheck_updates={}\nskip_version={}\nlast_check_day={}\nfile_dir={}\nexport_dir={}\npreset={}\ndeviation={}\nangle_deg={}\nascii={}\ngrid_step={}\nsnap={}\nlanguage={}\nsound={}\nvolume={}\nlong_beep={}\nlong_beep_secs={}\n",
             self.theme,
@@ -422,7 +427,7 @@ impl Settings {
                 self.dialog_w, self.dialog_h
             ));
         }
-        let _ = std::fs::write(p, text);
+        text
     }
 }
 
