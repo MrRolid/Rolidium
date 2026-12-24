@@ -2427,3 +2427,18 @@ with the paths differ). `scripts/check-packages.py` opens every package at the e
 machine and passed when made again; t202 is new). L0 184/4, L1 21/0, L2 62/4/16 and the helix matrix 723 of 1056, as before. clippy for Linux and Windows, rustfmt and cargo deny are clean.
 
 What stays for 0.5.0: a real Windows computer, the guard of the memory on computers with 16 and 32 GB, and the flicker after maximising (ROADMAP.md).
+
+## R4-2: the count of the tests, the test of a real computer, known faults, random sequences (0.5.0-rc.4)
+
+**1. The number of the tests.** The source marks 1144 tests, R4-1 told 1076 passed and 56 ignored, 1132 together. Nothing had been left out: the sum was wrong.
+
+* The library `rolidium_cli` and the program `rolidium-cli` give test programs of one name (the compiler writes a dash as an underscore). The logs were named by it, so the empty log of the program was written over the
+  log of the library with its 13 tests, and the program of the verification was counted once more for its level L2 (one test): 1144 - 13 + 1 = 1132. For rc.3 the sum was made from the output of cargo and was right.
+* The 13 tests of the library ran in R4-1 (the exit code of their program was 0) and were run again now: 12 pass, 1 is ignored (it is a print for debugging):
+  `figures::polygon_and_star_follow_the_formulas`, `live::a_started_program_that_ends_does_not_stay_defunct`, `report::edge_tests::a_force_on_a_round_closed_edge_is_told_by_its_centre_and_diameter`,
+  `report::dates_and_lists_read_well`, `report::the_last_section_stays_together_and_no_page_holds_only_a_few_lines`, `skin_cmd::a_section_moved_inwards_is_smaller_by_the_distance_all_round`,
+  `skin_cmd::the_cubic_goes_through_its_values_and_is_a_line_for_values_on_a_line`, `spline_cmd::a_circle_of_eight_points_is_a_closed_chain_that_is_smooth_everywhere`,
+  `spline_cmd::a_curve_that_returns_to_its_first_point_closes_there_with_a_corner`, `spline_cmd::an_open_curve_with_given_end_directions_leaves_and_arrives_that_way`,
+  `spline_cmd::points_that_make_no_curve_are_refused_in_words`, `verdict::forces_and_multiples_read_well`, and the ignored `verify::debug_tests::the_combined_loads_of_the_rectangle_are_the_sum_of_the_single_ones`.
+* So R4-1 passed 1087 tests and ignored 57 of the 1144. `helper_process.rs` of the kernel has no harness and is not among them; it passed as a program.
+* `scripts/run-tests.py` runs every test program by itself from now on and ends with an error when the tests marked in the source, the tests that the programs know and the results do not agree, file by file.
