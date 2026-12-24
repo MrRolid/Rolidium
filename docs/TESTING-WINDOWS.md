@@ -3,6 +3,16 @@
 The Windows build is made on Linux (mingw) and checked there: it starts and `--selftest` passes under Wine, `analyze` with Netgen and METIS gives the same numbers as on Linux, the panels fit the screen at the scales 125 % and 150 % (window tests at 1920 x 1080), and the package has everything that Netgen and METIS need (they are linked statically: there is
 no DLL of theirs). What is left is what only a real computer can show. Each point is a few minutes.
 
+## First: one command
+
+Open PowerShell in the folder of the unpacked zip (where `rolidium.exe` is) and paste this line. It runs the self test (a window opens and works by itself for some minutes; do not touch it), waits for its end and saves everything it said to `selftest\selftest.txt` beside the program, with the pictures:
+
+```powershell
+$d = "$PWD\selftest"; mkdir $d -Force | Out-Null; $p = Start-Process .\rolidium.exe -ArgumentList '--selftest', "`"$d`"" -RedirectStandardOutput "$d\out.txt" -RedirectStandardError "$d\err.txt" -Wait -PassThru; (Get-Content "$d\out.txt", "$d\err.txt" -Encoding UTF8) + "exit code $($p.ExitCode)" | Set-Content "$d\selftest.txt" -Encoding UTF8; Get-Content "$d\selftest.txt" -Tail 5 -Encoding UTF8
+```
+
+The last line is `exit code 0` when all is well. Send the file `selftest.txt`. (`rolidium.exe` is a program with a window: started simply by its name, PowerShell does not wait for it and its output is lost. The line was written on Linux and has not been run on a real Windows computer yet.)
+
 ## Before
 
 1. Unpack `rolidium-0.5.0-windows-x86_64.zip` to a folder, start `rolidium.exe` (no installer). If the graphics start fails, `rolidium.exe --diagnose` writes a zip with what is needed. Check the checksums against `SHA256SUMS`.

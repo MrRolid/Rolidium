@@ -32,6 +32,9 @@ case "$mode" in
 esac
 echo "packaging $version $hash into $OUT (mode $mode)"
 export PACKAGE_OUT=$OUT PACKAGE_FVER=$fver
+# the paths of this machine stay out of the programs (BUILDING.md)
+source scripts/build-paths.sh
+build_paths
 cargo build --release -p rolidium-app
 cargo build --release --target x86_64-pc-windows-gnu -p rolidium-app
 rm -rf dist/stage && mkdir -p dist/stage
@@ -77,6 +80,8 @@ Another graphics system: Settings > Graphics backend, or "rolidium.exe --backend
 Settings: %APPDATA%\\rolidium, autosave and log: %LOCALAPPDATA%\\rolidium. The error tone and the tone of a long operation play through the Windows sound system.
 Bug reports and ideas: https://github.com/MrRolid/Rolidium/issues
 EOF
+# (what Python left beside the scripts of the examples holds the paths of this machine)
+find "$L" "$W" -name __pycache__ -prune -exec rm -rf {} +
 # ---- archives (python: symlinks in the tar, plain files in the zip)
 # only the packages and checksums of this script are replaced; other files in the folder (a dev folder may hold the user's own files) stay
 mkdir -p "$OUT"
@@ -91,8 +96,13 @@ import sys, os, tarfile, zipfile
 v, fv, out = sys.argv[1], sys.argv[2], sys.argv[3]
 os.chdir("dist")
 lin = f"{out}/rolidium-{fv}-linux-x86_64.tar.gz"
+def nobody(m):
+    # the owner of the files is not the account that builds
+    m.uid = m.gid = 0
+    m.uname = m.gname = "root"
+    return m
 with tarfile.open(lin, "w:gz", compresslevel=9) as t:
-    t.add(f"stage/rolidium-{v}", arcname=f"rolidium-{v}")
+    t.add(f"stage/rolidium-{v}", arcname=f"rolidium-{v}", filter=nobody)
 win = f"{out}/rolidium-{fv}-windows-x86_64.zip"
 with zipfile.ZipFile(win, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     root = f"stage/rolidium-{v}-windows"
@@ -109,6 +119,9 @@ scripts/package-linux.sh "$L" "$debver" "$OUT" "$fver"
 scripts/package-demos.sh
 # ---- the text for reporting a false alarm to antivirus vendors
 scripts/make-antivirus-text.sh
+# ---- the home folder and the account of this machine must not be in any package (no checksums are written when they are)
+scripts/check-packages.py "$OUT/rolidium-$fver-linux-x86_64.tar.gz" "$OUT/rolidium_${fver}_amd64.deb" "$OUT/Rolidium-$fver-x86_64.AppImage" \
+    "$OUT/rolidium-$fver-windows-x86_64.zip" "$OUT/rolidium-demos-$fver.zip"
 # ---- checksums of everything
 (cd "$OUT" && rm -f SHA256SUMS && sha256sum rolidium-"$fver"-linux-x86_64.tar.gz rolidium_"$fver"_amd64.deb Rolidium-"$fver"-x86_64.AppImage \
     rolidium-"$fver"-windows-x86_64.zip rolidium-demos-"$fver".zip | tee SHA256SUMS)

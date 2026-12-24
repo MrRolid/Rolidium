@@ -306,18 +306,19 @@ pub fn probe(step: &Step, dir: Option<&Path>) -> Option<Found> {
 }
 
 /// Internal test hook: `ROLIDIUM_TEST_CRASH=<backend>` ends the program abruptly when that backend is tried, `<backend>:av`
-/// causes an access violation instead (on Windows, to test the exception log line). Used by the tests of the safeguard.
+/// causes an access violation instead (on Windows, to test the exception log line), `<backend>:panic` a panic (to see the place in the source that the log names).
+/// Used by the tests of the safeguard.
 fn test_crash_hook(name: &str) {
     let Ok(v) = std::env::var("ROLIDIUM_TEST_CRASH") else {
         return;
     };
-    let (b, av) = v
-        .split_once(':')
-        .map_or((v.as_str(), false), |(b, k)| (b, k == "av"));
+    let (b, kind) = v.split_once(':').map_or((v.as_str(), ""), |(b, k)| (b, k));
     if b == name {
         log_sync(&format!("test hook: crashing in backend {name}"));
-        if av {
-            crate::winconsole::test_access_violation();
+        match kind {
+            "av" => crate::winconsole::test_access_violation(),
+            "panic" => panic!("test hook: a panic in backend {name}"),
+            _ => {}
         }
         std::process::abort();
     }

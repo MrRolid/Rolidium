@@ -425,13 +425,11 @@ Nothing new is added; the release candidate becomes 0.5.0 when these are done (t
 - [ ] **A real Windows computer.** The Windows program ran only under Wine, drawn by software: the list of what to try is [TESTING-WINDOWS.md](TESTING-WINDOWS.md) (DirectX 12 on a real card, a start by a double click, an antivirus and the helper process, the consoles, the sounds, the named pipe of the live MCP, the analysis).
 - [ ] **The guard of the memory of the analysis on real computers with 16 and 32 GB**, with part of the memory in the swap and with "Calculate anyway". It was tried in a group of processes with a real limit of 8 GB and with simulated amounts.
 - [ ] **The flicker of the window after maximising:** not seen again since it was reported, and its cause is not known. A maximised window on a real graphics card is to be watched for it.
-- [ ] **The estimate that a slow boolean is compared with** (R3-9, moved from 0.5.1): it makes the display meshes of both bodies again (the larger part of its time) and asks 60 000 points one by one, which adds 15 to
-  35 s to an operation of 20 to 60 s on a body with hundreds of faces. The mesh of a long thin coil is coarse and lies inside the wire (it holds 2302 of its 2990 mm3 at 60 turns), so the estimate is too low and a
-  right cut goes to the second opinion, which refuses or confirms it by the load of the machine. **Done when:** a right cut by a long thin coil is not refused by the load of the machine, and the delay of operations on
-  large bodies is shorter. The proposal: the meshes that are already made are kept and used, the coil gets a mesh whose volume agrees with the body, and the points run on more threads; then the comparison of R3-8
-  again. **1 step**, risk medium.
-- [ ] **No paths of the building machine in the programs:** the built programs (Linux and Windows) are to hold no paths of folders and no name of the account of the machine they were made on. They hold paths of source
-  files today, in rc.2 and rc.3 too.
+- [x] **The estimate that a slow boolean is compared with** (R4-1): the error of its meshes is measured against the exact volume of the bodies, a body whose mesh is too coarse gets a finer one, and it is made beside the
+  operation. A cylinder less a thin coil of 60 turns passes 10 times of 10, at rest and under load. The check adds 4 to 15 % to three large
+  operations (it was 100 to 430 %).
+- [x] **No paths of the building machine in the programs** (R4-1): the paths are taken out when `scripts/package.sh` builds, and it ends with an error when the home folder or the name of the account is in any package. The
+  releases up to 0.5.0-rc.3 hold them and are not changed.
 
 ## 0.5.1: the import of meshes
 

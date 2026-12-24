@@ -2506,6 +2506,7 @@ Try {} of at most {} => 試行 {}(最大 {} 回)
 Looking for the largest chamfer that fits => 収まる最大の面取りを探しています
 Looking for the largest wall that fits => 収まる最大の壁の厚さを探しています
 The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them => フィレットまたは面取りが5分以内に終わらなかったため停止しました。モデルは変更されていません。別のサイズを試すか、切断で途切れる前にこれらのエッジを丸めてください
+The result could not be checked in time (another way of calculating it did not finish within the time limit), so it was not applied; the model is unchanged. Try again when the computer is less busy => 結果を時間内に確認できなかったため（別の計算方法が制限時間内に終わりませんでした）、適用しませんでした。モデルは変更されていません。コンピューターの負荷が低いときにもう一度お試しください
 stopped after the time limit of this step => この手順の制限時間が過ぎたため停止しました
 the calculation ended unexpectedly (its process is gone) => 計算が予期せず終了しました(プロセスがなくなりました)
 the answer of the helper process cannot be read => 補助プロセスの応答を読み取れません

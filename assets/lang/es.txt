@@ -2506,6 +2506,7 @@ Try {} of at most {} => Intento {} de {} como máximo
 Looking for the largest chamfer that fits => Se busca el chaflán más grande que cabe
 Looking for the largest wall that fits => Se busca el grosor de pared más grande que cabe
 The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them => El redondeo o chaflán no terminó en 5 minutos y se detuvo; el modelo no cambió. Pruebe otro tamaño o redondee estas aristas antes de los cortes que las interrumpen
+The result could not be checked in time (another way of calculating it did not finish within the time limit), so it was not applied; the model is unchanged. Try again when the computer is less busy => El resultado no se pudo comprobar a tiempo (otra forma de calcularlo no terminó dentro del límite de tiempo), por lo que no se aplicó; el modelo no cambió. Inténtelo de nuevo cuando el equipo esté menos ocupado
 stopped after the time limit of this step => detenido al agotarse el tiempo de este paso
 the calculation ended unexpectedly (its process is gone) => el cálculo terminó de forma inesperada (su proceso desapareció)
 the answer of the helper process cannot be read => no se puede leer la respuesta del proceso auxiliar

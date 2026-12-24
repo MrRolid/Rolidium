@@ -66,7 +66,7 @@ on purpose when it is missing.
 
 ## Where Netgen comes from (0.4.3)
 
-The volume mesh of the strength analysis is made by Netgen (the library nglib 6.2.2608, LGPL-2.1), linked statically. `crates/rolidium-netgen/build.rs` looks for it in this order: **`ROLIDIUM_NETGEN_ROOT`** (a directory with `include/nglib.h` and `lib/libnglib.a`, `libngcore.a`, `libz.a`), then the archive `netgen-6_2_2608-x86_64_unknown_linux_gnu.tar.gz` (or `...x86_64_pc_windows_gnu.tar.gz` for the Windows build) in `$ROLIDIUM_VENDOR_DIR` or `~/rolidium-vendor/`, whose SHA-256 is checked against `third_party/netgen/SHA256SUMS`. Nothing is downloaded by `cargo`. To make the archives: `third_party/netgen/build-netgen.sh` (git, cmake, ninja, g++, curl; for Windows `x86_64-w64-mingw32-g++-posix`): it clones the tag, applies `third_party/netgen/netgen-mingw.patch` and builds both (about 8 minutes on 12 cores); the checksums it prints go to `SHA256SUMS`.
+The volume mesh of the strength analysis is made by Netgen (the library nglib 6.2.2608, LGPL-2.1), linked statically. `crates/rolidium-netgen/build.rs` looks for it in this order: **`ROLIDIUM_NETGEN_ROOT`** (a directory with `include/nglib.h` and `lib/libnglib.a`, `libngcore.a`, `libz.a`), then the archive `netgen-6_2_2608-r2-x86_64_unknown_linux_gnu.tar.gz` (or `...x86_64_pc_windows_gnu.tar.gz` for the Windows build) in `$ROLIDIUM_VENDOR_DIR` or `~/rolidium-vendor/`, whose SHA-256 is checked against `third_party/netgen/SHA256SUMS`. Nothing is downloaded by `cargo`. To make the archives: `third_party/netgen/build-netgen.sh` (git, cmake, ninja, g++, curl; for Windows `x86_64-w64-mingw32-g++-posix`): it clones the tag, applies `third_party/netgen/netgen-mingw.patch` and builds both (about 8 minutes on 12 cores); the checksums it prints go to `SHA256SUMS`.
 
 ## Where METIS comes from (0.5.0)
 
@@ -171,6 +171,13 @@ What it needs, besides the Linux and Windows build tools above:
   the releases of [AppImage/appimagetool](https://github.com/AppImage/appimagetool) and [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime).
   The script starts the tool with `--appimage-extract-and-run`, so FUSE is not needed.
 * Python 3 and zip.
+
+**Paths of the machine that builds.** Compilers write the paths of the sources into a program (the place of a panic, the asserts of the C++ libraries), and with them the home folder and the name of the
+account. `scripts/build-paths.sh`, used by `package.sh`, tells `rustc` (`--remap-path-prefix`) and the C and C++ compilers (`-ffile-prefix-map`) to write short ones instead: `crates/...` and `third_party/...`
+for the repository, `cargo/...` for the libraries, `rust/...` for the standard library, `target/...` for what the build makes. The paths are found when it runs and the numbers of the lines stay, so the record of a
+crash can still be read. The archives of Netgen are made the same way (`-r2-` in their names). A plain `cargo build` is not changed. At its end `package.sh` runs `scripts/check-packages.py`, which opens every
+package with everything packed in it and looks for the home folder and the name of the account; when it finds one it names the file and the script ends with an error, without `SHA256SUMS`. Paths from the
+machine that compiled the prebuilt Open CASCADE are only listed. It can be run by itself: `scripts/check-packages.py dist/dev/*.zip`.
 
 The files are named with the version as the program reports it (`rolidium_0.5.0-rc.3_amd64.deb`, `Rolidium-0.5.0-rc.3-x86_64.AppImage`), and `SHA256SUMS` names
 them so. The version *inside* the `.deb` follows the rules of Debian (`0.5.0~rc.3`: a release candidate is lower than its release); the name of the file has

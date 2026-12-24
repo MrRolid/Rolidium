@@ -580,6 +580,8 @@ static void check_abandoned() {
 // away. Only for calculations that read the shape and write nothing that is shared.
 // The most a calculation of `run_cancellable` may take on the calling thread, in seconds (0: no limit): a way that is only tried (R3-6b).
 static thread_local double t_limit_s = 0.0;
+// A flag of the caller that ends the wait like a cancel (the answer is not needed any more, R4-1); null: none.
+static thread_local const std::atomic<bool>* t_not_needed = nullptr;
 
 template <typename R, typename F>
 R run_cancellable(const char* name, F f) {
@@ -621,7 +623,7 @@ R run_cancellable(const char* name, F f) {
             st->abandoned.store(true);
             fail("stopped after the time limit of this step");
         }
-        if (g_cancel.load() || thread_abandoned()) {
+        if (g_cancel.load() || thread_abandoned() || (t_not_needed != nullptr && t_not_needed->load())) {
             st->abandoned.store(true);
             fail("cancelled");
         }
@@ -3208,6 +3210,106 @@ MeshData mesh_shape_private(const Shape& sh, double linear, double angular) {
         return wrap(c.Shape());
     });
     return mesh_shape_regions(*copy, linear, angular, 0.0, rust::Slice<const uint8_t>());
+}
+
+// The triangles alone, for asking whether points lie in the body (R4-1): on private copies, without the normals and the lines of the edges. A cancel, or `not_needed` (the address of a
+// flag of the caller, 0: none) set by another thread, ends the call at once; the mesher then stops by itself in the background, at a face that takes it seconds too. With the angle
+// VIEW_ANGLE these are the triangles of `mesh_shape`.
+PointMesh mesh_points(const Shape& sh, double linear, double angular, size_t not_needed) {
+    struct Flag {
+        explicit Flag(size_t a) { t_not_needed = reinterpret_cast<const std::atomic<bool>*>(a); }
+        ~Flag() { t_not_needed = nullptr; }
+    } flag(not_needed);
+    struct Made {
+        std::vector<float> p;
+        std::vector<uint32_t> i, f;
+    };
+    std::vector<TopoDS_Face> faces;
+    for (int fi = 1; fi <= sh.faces.Extent(); ++fi) faces.push_back(TopoDS::Face(sh.faces.FindKey(fi)));
+    const int most = g_threads.load() > 0 ? g_threads.load() : (int)std::thread::hardware_concurrency();
+    auto made = run_cancellable<std::shared_ptr<Made>>("mesh_points", [faces, linear, angular, most] {
+        // Every face by itself, on threads of its own: the pool of threads of the kernel is held by the boolean operation that runs meanwhile, and on one thread the mesh of a coil took
+        // 14 s instead of 1.4 s. The points of an edge come from the edge alone, so the faces still meet; what is made does not depend on how many threads there are.
+        std::vector<Made> parts(faces.size());
+        std::atomic<size_t> next{0};
+        std::atomic<bool> failed{false};
+        const std::atomic<bool>* abandoned = t_abandoned;
+        auto work = [&] {
+            t_abandoned = abandoned;
+            for (;;) {
+                const size_t k = next.fetch_add(1);
+                if (k >= faces.size() || failed.load() || (abandoned != nullptr && abandoned->load())) return;
+                try {
+                    guarded_free("mesh_points_face", [&] {
+                        BRepBuilderAPI_Copy copy(faces[k], true, false);
+                        const TopoDS_Face f = TopoDS::Face(copy.Shape());
+                        IMeshTools_Parameters mp;
+                        mp.Deflection = linear;
+                        mp.Angle = angular;
+                        mp.AngleInterior = angular;
+                        mp.Relative = false;
+                        mp.InParallel = false;
+                        Handle(AbandonIndicator) ind = new AbandonIndicator();
+                        ind->flag = abandoned;
+                        run_mesher(f, mp, ind);
+                        TopLoc_Location loc;
+                        Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(f, loc);
+                        if (tri.IsNull()) return;
+                        const bool rev = f.Orientation() == TopAbs_REVERSED;
+                        const gp_Trsf tr = loc.Transformation();
+                        Made& m = parts[k];
+                        for (int i = 1; i <= tri->NbNodes(); ++i) {
+                            gp_Pnt p = tri->Node(i).Transformed(tr);
+                            m.p.push_back((float)p.X()); m.p.push_back((float)p.Y()); m.p.push_back((float)p.Z());
+                        }
+                        for (int t = 1; t <= tri->NbTriangles(); ++t) {
+                            int a, b, d;
+                            tri->Triangle(t).Get(a, b, d);
+                            if (rev) std::swap(b, d);
+                            m.i.push_back(a - 1); m.i.push_back(b - 1); m.i.push_back(d - 1);
+                        }
+                    });
+                } catch (...) {
+                    failed.store(true);
+                }
+            }
+        };
+        std::vector<std::thread> threads;
+        for (int i = 1; i < std::min<int>(most, (int)faces.size()); ++i) threads.emplace_back(work);
+        work();
+        for (std::thread& t : threads) t.join();
+        check_abandoned();
+        if (failed.load()) fail("a face could not be meshed");
+        auto all = std::make_shared<Made>();
+        for (size_t k = 0; k < parts.size(); ++k) {
+            const uint32_t base = (uint32_t)(all->p.size() / 3);
+            all->p.insert(all->p.end(), parts[k].p.begin(), parts[k].p.end());
+            for (uint32_t i : parts[k].i) all->i.push_back(base + i);
+            all->f.insert(all->f.end(), parts[k].i.size() / 3, (uint32_t)k);
+        }
+        return all;
+    });
+    PointMesh out;
+    if (!made) fail("no mesh");
+    out.positions.reserve(made->p.size());
+    for (float v : made->p) out.positions.push_back(v);
+    out.indices.reserve(made->i.size());
+    for (uint32_t v : made->i) out.indices.push_back(v);
+    out.tri_face.reserve(made->f.size());
+    for (uint32_t v : made->f) out.tri_face.push_back(v);
+    return out;
+}
+
+// One byte per face: 0 for a flat one.
+rust::Vec<uint8_t> curved_faces(const Shape& sh) {
+    return guarded_free("curved_faces", [&] {
+        rust::Vec<uint8_t> v;
+        for (int i = 1; i <= sh.faces.Extent(); ++i) {
+            BRepAdaptor_Surface sf(TopoDS::Face(sh.faces.FindKey(i)), false);
+            v.push_back(sf.GetType() == GeomAbs_Plane ? 0 : 1);
+        }
+        return v;
+    });
 }
 
 // Faces marked in `fine` (one byte per face) are triangulated with the deflection `linear`; the others are left out (the caller keeps the

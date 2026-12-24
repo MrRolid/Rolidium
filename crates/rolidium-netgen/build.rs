@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Build script: finds the static Netgen libraries (built by `third_party/netgen/build-netgen.sh`) and compiles the C interface.
 //!
-//! Lookup order: `ROLIDIUM_NETGEN_ROOT` (a directory with `include/nglib.h` and `lib/`), then the archive `netgen-6_2_2608-<target>.tar.gz` in `$ROLIDIUM_VENDOR_DIR` (default `~/rolidium-vendor/`),
+//! Lookup order: `ROLIDIUM_NETGEN_ROOT` (a directory with `include/nglib.h` and `lib/`), then the archive `netgen-6_2_2608-r2-<target>.tar.gz` in `$ROLIDIUM_VENDOR_DIR` (default `~/rolidium-vendor/`),
 //! whose SHA-256 is checked against the list in `third_party/netgen/SHA256SUMS` when the archive is listed there.
 
 use sha2::{Digest, Sha256};
@@ -18,9 +18,9 @@ fn main() {
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let windows = os == "windows";
     let name = if windows {
-        "netgen-6_2_2608-x86_64_pc_windows_gnu"
+        "netgen-6_2_2608-r2-x86_64_pc_windows_gnu"
     } else {
-        "netgen-6_2_2608-x86_64_unknown_linux_gnu"
+        "netgen-6_2_2608-r2-x86_64_unknown_linux_gnu"
     };
     let root = match env::var("ROLIDIUM_NETGEN_ROOT") {
         Ok(r) => PathBuf::from(r),

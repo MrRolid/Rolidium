@@ -8,6 +8,17 @@ features is visible. 0.2.0 is the first public release.
 
 ## [Unreleased] - 0.5.0-rc.4
 
+- **The check of slow operations (over 1.5 s) knows how exact it is:** the estimate of what two bodies share, with which the result of a slow cut, merge or common part is compared, assumed that its triangles were
+  right to 2 %. For a long thin coil they were 23 % off, so a right cut was refused, or not, by the load of the machine. The estimate now compares the volume of its triangles with the exact volume of the body, makes finer
+  triangles for the body that needs them, and says that it does not know instead of confirming anything with a wide error. It is the same in every run and for every number of threads (R4-1).
+- **The check takes less time:** it is prepared beside the operation once that is slow, uses meshes that are there, and ends as soon as it is decided (4 to 15 % more time for three large operations, it was 100 to 430 %) (R4-1).
+- **Esc during the check** ended in the command line and the MCP as "The operation produced an invalid solid"; it now says cancelled everywhere, and the check stops at once (R4-1).
+- **A second calculation that runs out of time** no longer says that the result is wrong. The estimate decides about it, and when that cannot say either, the message is that the result could not be checked in time (R4-1).
+- **No paths of the machine that builds in the programs:** the programs, the libraries of Netgen in them and the packages held the home folder and the name of the account (in the texts of a panic, in files that Python left
+  beside the examples, as the owner of the files in the tar.gz). The record of a crash has short paths (`crates/...`, `cargo/...`) with the numbers of the lines, and `scripts/package.sh` ends with an error when such a trace is
+  found in any package (R4-1).
+- **One command for the test on Windows:** docs/TESTING-WINDOWS.md begins with a line for PowerShell that runs the self test and saves its output (R4-1).
+
 ## [0.5.0-rc.3] - release candidate (2026-12-23)
 
 The third release candidate of 0.5.0: fixes only, no new functions. What 0.5.0 still waits for is in [docs/ROADMAP.md](docs/ROADMAP.md).

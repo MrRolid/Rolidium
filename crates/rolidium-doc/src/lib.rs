@@ -316,6 +316,8 @@ pub(crate) fn cut_body(
                 Ok(r) => Ok(r),
                 Err(KernelError::Cancelled) => Err(KernelError::Cancelled),
                 Err(KernelError::SplitResult) => Err(KernelError::SplitResult),
+                // the other ways did not end in time: that is what is said, not that the result is wrong (R4-1)
+                Err(e @ KernelError::InvalidBecause(rolidium_kernel::NOT_CHECKED_IN_TIME)) => Err(e),
                 Err(_) => Err(e),
             }
         }
@@ -2359,9 +2361,12 @@ fn calculation_failed(e: &KernelError) -> bool {
     match e {
         KernelError::Native(_) | KernelError::InvalidResult => true,
         // an empty result or an open surface; a face that cuts through itself or a body turned inside out come from the size asked and have their own advice
-        KernelError::InvalidBecause(m) => {
-            [rolidium_kernel::KERNEL_GAVE_NOTHING, rolidium_kernel::NOT_CLOSED].contains(m)
-        }
+        KernelError::InvalidBecause(m) => [
+            rolidium_kernel::KERNEL_GAVE_NOTHING,
+            rolidium_kernel::NOT_CLOSED,
+            rolidium_kernel::NOT_CHECKED_IN_TIME,
+        ]
+        .contains(m),
         KernelError::Invalid(m) => [
             "failed in the kernel",
             "the result of the operation is not reliable",
@@ -4663,6 +4668,10 @@ impl Job {
                     };
                     let r = match first {
                         Ok(r) => r,
+                        // the check of the result did not end in time: that is what is said, not that the result is wrong (R4-1)
+                        Err(e @ KernelError::InvalidBecause(rolidium_kernel::NOT_CHECKED_IN_TIME)) if !apart() => {
+                            return Err(e.into());
+                        }
                         Err(KernelError::SplitResult | KernelError::InvalidResult | KernelError::InvalidBecause(_) | KernelError::Native(_))
                             if bop != BooleanOp::Cut && apart() && !queue.is_empty() && put_off < tool_solids.len() =>
                         {
@@ -6167,7 +6176,11 @@ impl Job {
                     let r = st.bodies[pos].solid.mirrored(*origin, *normal)?;
                     if *merge {
                         let fused = st.bodies[pos].solid.boolean_checked(&r.solid, BooleanOp::Fuse).map_err(|e| {
-                            if matches!(e, KernelError::Cancelled) {
+                            if matches!(
+                                e,
+                                KernelError::Cancelled
+                                    | KernelError::InvalidBecause(rolidium_kernel::NOT_CHECKED_IN_TIME)
+                            ) {
                                 return DocError::from(e);
                             }
                             DocError::from(KernelError::Invalid("The body does not touch its mirror image, so they cannot be merged into one body. Move it to the plane or use a mirror without merging".into()))

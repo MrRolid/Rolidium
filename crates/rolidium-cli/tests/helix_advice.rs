@@ -18,6 +18,9 @@ line 11.2 4 9.5 4.8
 line 9.5 4.8 9.5 3.2
 sweep 0 curve 1 new";
 
+/// The two tests one after another: the cancel that ends the other ways of a calculation when their time is up is one for the whole process, so on a busy machine one test would cancel the other.
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn runner() -> Runner {
     let mut r = Runner::new();
     r.quiet = true;
@@ -28,6 +31,7 @@ fn runner() -> Runner {
 
 #[test]
 fn a_calculation_that_fails_on_a_thread_says_so_and_gives_the_advice() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = runner();
     let before: Vec<f64> = r.doc.bodies().iter().map(|b| b.solid.volume().unwrap()).collect();
     let e = r.run_line("combine cut 1 2").unwrap_err();
@@ -44,6 +48,7 @@ fn a_calculation_that_fails_on_a_thread_says_so_and_gives_the_advice() {
 
 #[test]
 fn a_refusal_of_what_was_asked_gets_no_advice_of_a_helix() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = runner();
     // two cylinders end to end beside the threads
     r.run_line("cylinder 5 10 at 30 0 0").unwrap();

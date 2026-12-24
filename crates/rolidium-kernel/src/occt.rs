@@ -6,6 +6,12 @@
 #[allow(clippy::too_many_arguments)]
 #[cxx::bridge(namespace = "rol")]
 pub mod ffi {
+    /// The triangles of a shape alone (`mesh_points`).
+    struct PointMesh {
+        positions: Vec<f32>,
+        indices: Vec<u32>,
+        tri_face: Vec<u32>,
+    }
     /// Triangle mesh of a shape plus polylines of its topological edges.
     struct MeshData {
         positions: Vec<f32>,
@@ -214,6 +220,8 @@ pub mod ffi {
         fn sewer_finish(sewer: Pin<&mut Sewer>) -> Result<SharedPtr<Shape>>;
 
         fn mesh_shape(shape: &Shape, linear: f64, angular: f64) -> Result<MeshData>;
+        fn mesh_points(shape: &Shape, linear: f64, angular: f64, not_needed: usize) -> Result<PointMesh>;
+        fn curved_faces(shape: &Shape) -> Result<Vec<u8>>;
         fn mesh_shape_private(shape: &Shape, linear: f64, angular: f64) -> Result<MeshData>;
         fn mesh_shape_regions(
             shape: &Shape,

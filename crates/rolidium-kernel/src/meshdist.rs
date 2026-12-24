@@ -55,7 +55,7 @@ fn boxes_of(tris: &[[DVec3; 3]], ids: &[u32]) -> (DVec3, DVec3) {
 
 impl MeshTree {
     pub fn new(mesh: &Mesh) -> MeshTree {
-        let tris: Vec<[DVec3; 3]> = mesh
+        let tris = mesh
             .indices
             .as_chunks::<3>()
             .0
@@ -68,6 +68,10 @@ impl MeshTree {
                 ]
             })
             .collect();
+        Self::of_triangles(tris)
+    }
+
+    pub(crate) fn of_triangles(tris: Vec<[DVec3; 3]>) -> MeshTree {
         let mut order: Vec<u32> = (0..tris.len() as u32).collect();
         let mut nodes = Vec::new();
         if !tris.is_empty() {
@@ -128,6 +132,10 @@ impl MeshTree {
         me
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.tris.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tris.is_empty()
     }
@@ -140,15 +148,28 @@ impl MeshTree {
     /// Whether a point lies inside this closed mesh: a ray from it in a direction that no face is square to, and the number of triangles it passes through (odd: inside). The meshes of
     /// solids are closed and outward; a point that is within a few thousandths of the surface is not reliable, the callers keep a distance.
     pub fn contains(&self, p: DVec3) -> bool {
+        self.contains_along(p, DVec3::new(0.577_350_3, 0.580_189_4, 0.573_219_1).normalize())
+    }
+
+    /// The same with the direction of the ray: one along the shortest side of the body passes the fewest triangles.
+    pub(crate) fn contains_along(&self, p: DVec3, d: DVec3) -> bool {
         if self.nodes.is_empty() {
             return false;
         }
-        let d = DVec3::new(0.577_350_3, 0.580_189_4, 0.573_219_1).normalize();
         let inv = DVec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
         let mut hits = 0u32;
-        let mut stack = vec![0usize];
-        while let Some(i) = stack.pop() {
-            let n = self.nodes[i];
+        // the nodes still to look at: a fixed place for a tree of the usual depth (millions of points are asked), more only when that is full
+        let (mut near, mut n_near, mut more) = ([0u32; 64], 1usize, Vec::new());
+        loop {
+            let i = match more.pop() {
+                Some(i) => i,
+                None if n_near > 0 => {
+                    n_near -= 1;
+                    near[n_near]
+                }
+                None => break,
+            };
+            let n = &self.nodes[i as usize];
             // the slab test of the ray with the box of the node
             let t1 = (n.lo - p) * inv;
             let t2 = (n.hi - p) * inv;
@@ -163,8 +184,14 @@ impl MeshTree {
                     }
                 }
             } else {
-                stack.push(n.start as usize);
-                stack.push(n.right as usize);
+                for child in [n.start, n.right] {
+                    if n_near < near.len() {
+                        near[n_near] = child;
+                        n_near += 1;
+                    } else {
+                        more.push(child);
+                    }
+                }
             }
         }
         hits % 2 == 1

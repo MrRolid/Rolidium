@@ -40,6 +40,7 @@ static void trycatch(Try&& func, Fail&& fail) noexcept try {
 namespace rol {
 
 struct MeshData;
+struct PointMesh;
 struct FaceInfo;
 struct EdgeInfo;
 struct Props;
@@ -180,6 +181,8 @@ void sewer_add(Sewer& sewer, const Shape& shape);
 std::shared_ptr<Shape> sewer_finish(Sewer& sewer);
 
 MeshData mesh_shape(const Shape& shape, double linear, double angular);
+PointMesh mesh_points(const Shape& shape, double linear, double angular, size_t not_needed);
+rust::Vec<uint8_t> curved_faces(const Shape& shape);
 MeshData mesh_shape_private(const Shape& shape, double linear, double angular);
 MeshData mesh_shape_regions(const Shape& shape, double linear, double angular, double min_size, rust::Slice<const uint8_t> fine);
 bool check_shape(const Shape& shape);

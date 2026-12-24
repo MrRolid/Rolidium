@@ -2376,3 +2376,48 @@ program from the zip under Wine: `--selftest` 176 passed, the window test whole.
 * **A right cut that is refused.** The cut of the coil was right (1087.50 mm3 taken, 1087.52 by calculation). The estimate said 623 +- 121, because the display mesh of a long thin coil is coarse and lies inside the wire, so
   the second opinion was asked, and with its limit of time it refuses or confirms by the load of the machine (refused in 3 of 4 runs). The quick way refused such cuts before as well. It is a refusal with a message and the model stays
   as it was; the estimate was not changed in this step, because that needs the whole comparison of R3-8 again. It is among the known limits of the release and in the roadmap (a condition of 0.5.0).
+
+## R4-1: the check of slow operations, and no paths of the building machine in the programs (0.5.0-rc.4)
+
+**1. The estimate that a slow operation is compared with** (`share.rs`, R3-8 introduced it, R3-9 measured what it costs).
+
+* **What was wrong.** The points were asked against the meshes of the display, whose error was taken as 2 %. The mesh of a coil of 60 turns holds 23 % less than the coil and is not closed (66 open edges; a plate with 900
+  holes has 160 200 of them), so the estimate was far off, a right cut went to the second opinion, and whether that ended in 20 s depended on the load of the machine.
+* **The error is measured.** The exact volume of both bodies is known, so the volume that the triangles miss is known too. It lies along the curved faces, so the part of it that counts is the part of the curved surface that
+  lies in the other body (4096 points of it are asked). A body whose triangles are too coarse is meshed more finely, that body only, at most three times. The meshes for it are made face by face from one set of points on the
+  edges, so they are closed. For the cut of `slow_cut.rs` the estimate was 43.7 +- 11.4 mm3 and is 52.9 +- 2.5.
+* **A wide error confirms nothing.** The whole error must stay under 8 % of the volume in question; otherwise the answer is "unknown" and the second opinion decides. Only making the allowed error wider was not done: with an
+  exact mesh and the old +- 11.4 the wrong cut of R3-8 (60.0 mm3) would pass.
+* **The time decides one thing only:** whether an agreeing estimate saves the second calculation. In every other case (the first calculation failed, its volume is impossible, the estimate disagrees or does not know) a slow
+  operation goes the same way as a quick one. Before, a slow one skipped a part of it, so the result could depend on the load.
+* **Faster.** The estimate starts on a thread of its own at the moment when the operation becomes slow, uses a mesh that is already made, asks blocks of points on all threads and ends at fixed numbers of points as soon as it
+  is decided. It never looks at the clock and counts whole blocks, so the answer is the same in every run and for every number of threads (a test compares them).
+* **Cancel.** The loop did not look at the cancel, and a cancel during the check ended as "The operation produced an invalid solid" (7 of 7 tries in the code before; the window turned it into "Cancelled" itself, the command
+  line and the MCP did not). Now it is "Cancelled" everywhere, at most 0.25 s after the request in the kernel (`cancel_estimate.rs`; it fails on the code before) and under 1 s in the window, which goes on drawing (t202).
+* **No time left.** When the other ways of calculating run out of their 20 s, the estimate decides about the first result; when it cannot say, the message is that the result could not be checked in time, not that it is wrong.
+
+* **What the check costs.** The code before the check (0fbffec), with it (rc.3) and now, one after another, three times; the medians, on a machine that was busy with the work of others all the time (load 30 to 40 on 20 cores):
+
+| Operation | Without the check | rc.3 | Now |
+|---|---|---|---|
+| A plate with 900 holes less a comb of 30 teeth (3606 faces) | 25.4 s | 57.1 s (+125 %) | 27.4 s (+8 %) |
+| Two stars of 500 and 480 teeth merged (2922 faces) | 17.5 s | 35.5 s (+103 %) | 18.2 s (+4 %) |
+| A cylinder less a thin coil of 60 turns | 9.3 s | 49.0 s (+427 %) | 10.7 s (+15 %) |
+
+* Two things held the estimate up and were found by measuring: the threads of the kernel's own pool are taken by the running boolean (the mesh of the coil took 14 s on one thread; the faces are meshed on threads of our own), and
+  the box of a body was asked under the lock that the boolean holds (it is taken before; the display now keeps the box it calculates).
+* **The cut of the coil** passed 10 times of 10 as the machine was and 10 times of 10 with 40 more busy threads, always 57346.128 mm3 (1087.50 taken, 1087.52 by calculation).
+* **The comparison of R3-8 again,** everything slow against nothing slow: the 3168 calls of the helix matrix, 1999 calls that both runs of the tests of the kernel, the document and the command line made, 264 cuts through threads and the 85 runs in the
+  window. **No silent difference of a volume.** In the matrix 5 results come only when slow, and in 6 cases only the quick way gave one: 2 of those are wrong (a whole cylinder as the common part; 6.8 mm3 taken by a coil of 2961 mm3), 3 had no time
+  left for the second opinion under the load of the test (the merge and the common part disagree there, 6 and 13 mm3) and say so, and one was a right merge refused for the time.
+* That last one led to one more change: when the time is up, what the other ways gave until then is compared first. The 10 cases that had run out of time were calculated again with it: that merge passes, nothing else is new. After the
+  comparison only the order of the work was changed (the box above); the numbers of the estimate are the same.
+* Of the runs in the window 4 of 170 missed a click on the busy machine (three when slow, one when quick) and were made again.
+
+**2. Paths of the machine.** `scripts/build-paths.sh` tells `rustc`, `gcc` and `g++` to write short paths, for Linux and for Windows; the archives of Netgen are made again the same way (their code is the same, only the lengths of the texts
+with the paths differ). `scripts/check-packages.py` opens every package at the end of `package.sh`, and nothing gets checksums when the home folder or the name of the account is in it.
+
+* On the packages of 0.5.0-rc.3 it ends with an error: about 1100 places in the program for Linux and 1450 in that for Windows, three compiled files that Python left beside the examples, and the owner of every file in the tar.gz. The
+  last two were not known before.
+* Paths of another machine stay in the prebuilt Open CASCADE (`/tmp/target/occt-8_0_1_rev3-.../src/...`, the folder it was compiled in). They are not ours and say nothing about anybody; the script lists them.
+* The releases up to rc.3 keep what they have; they are not changed.

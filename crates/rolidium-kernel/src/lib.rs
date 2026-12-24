@@ -23,6 +23,7 @@ pub mod meshdist;
 mod occt;
 mod ops;
 mod rounds;
+mod share;
 mod sweep;
 pub mod timing;
 
@@ -144,6 +145,9 @@ pub const NOT_CLOSED: &str = "The operation produced a body whose surface is not
 pub const CUTS_ITSELF: &str = "The operation produced a body with a face that cuts through itself (the shape folds over itself here: a smaller distance or radius may work), so it was not applied";
 pub const TURNED: &str = "The operation produced a body that is turned inside out at a face (the shape passes through itself here: a smaller distance may work), so it was not applied";
 
+/// The first calculation gave a result that the check does not confirm, and the time for the other ways was up before they could (R4-1). Not the same as a wrong result.
+pub const NOT_CHECKED_IN_TIME: &str = "The result could not be checked in time (another way of calculating it did not finish within the time limit), so it was not applied; the model is unchanged. Try again when the computer is less busy";
+
 #[derive(Debug, thiserror::Error)]
 pub enum KernelError {
     #[error("{0}")]
@@ -258,7 +262,15 @@ pub(crate) fn set_glue_mode(v: i32) {
 
 /// Asks the running operation (on any thread) to stop as soon as it can. The flag stays set until [`reset_cancel`].
 pub fn request_cancel() {
+    CANCELS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     native::set_cancel(true);
+}
+
+/// How many times a cancel was asked for: tells a cancel from the time limit of the other ways of a boolean, which stops the kernel with the same flag (R4-1).
+static CANCELS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn cancels() -> u64 {
+    CANCELS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 static PROGRESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1395,12 +1407,14 @@ impl Solid {
     /// (a thread of a thin wire on a big cone is meshed for the wire, not for the cone).
     pub fn display_mesh(&self) -> Result<Mesh> {
         // only the box is needed here; the full properties (volume, area) cost much more
-        let b = native::bounds_of(&self.shape)?;
-        let diag = (DVec3::new(b[3], b[4], b[5]) - DVec3::new(b[0], b[1], b[2])).length();
+        let (lo, hi) = self.bounding_box()?;
+        let diag = (hi - lo).length();
         let linear = (diag * FIRST_DISPLAY_FRACTION).clamp(0.005, 0.5);
         let caps = self.face_caps()?;
         if caps.iter().all(|c| *c >= linear) {
-            return self.mesh(linear, VIEW_ANGLE);
+            let m = self.mesh(linear, VIEW_ANGLE)?;
+            share::note_display(self, linear, VIEW_ANGLE, &m);
+            return Ok(m);
         }
         // The first mesh is for the whole part in the window: a thin feature (the wire of a thread) is a few pixels wide there, so
         // it is meshed with the deflection of the part and a wide angle, not to a fraction of its own radius (that would be hundreds of thousands of

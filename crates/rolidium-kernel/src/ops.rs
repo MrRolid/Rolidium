@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Modelling operations on solids. Every operation validates its result.
 
+use crate::share::Verdict;
 use crate::{
     finish, nat as native, BooleanOp, DVec3, EdgeId, EdgeKind, FaceId, FaceKind, History, KernelError,
     NearFace, OpResult, Repaired, Result, Solid,
@@ -175,6 +176,20 @@ fn limited<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 struct Alternatives {
     done: std::sync::Arc<std::sync::atomic::AtomicBool>,
     fired: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The cancels asked for before (`crate::cancels`).
+    before: u64,
+    /// A cancel was there already when they started.
+    already: bool,
+}
+
+/// How the time of the other ways ended.
+#[derive(Clone, Copy, PartialEq)]
+enum Ended {
+    InTime,
+    /// The time was up: what they did not finish says nothing about the result.
+    TooLate,
+    /// The person cancelled the operation (also when the time was up at that moment).
+    Cancelled,
 }
 
 impl Alternatives {
@@ -183,6 +198,7 @@ impl Alternatives {
         let done = std::sync::Arc::new(AtomicBool::new(false));
         let fired = std::sync::Arc::new(AtomicBool::new(false));
         let (d, f) = (done.clone(), fired.clone());
+        let before = crate::cancels();
         let already = crate::cancel_requested();
         std::thread::spawn(move || {
             let t0 = std::time::Instant::now();
@@ -194,31 +210,49 @@ impl Alternatives {
             }
             if !d.load(Ordering::SeqCst) && !already {
                 f.store(true, Ordering::SeqCst);
-                crate::request_cancel();
+                native::set_cancel(true);
             }
         });
-        Alternatives { done, fired }
+        Alternatives {
+            done,
+            fired,
+            before,
+            already,
+        }
     }
 
-    /// The time is up (the alternatives that are left are not tried).
+    fn cancelled(&self) -> bool {
+        self.already || crate::cancels() != self.before
+    }
+
+    /// The time is up or the operation was cancelled (the alternatives that are left are not tried).
     fn expired(&self) -> bool {
-        self.fired.load(std::sync::atomic::Ordering::SeqCst)
+        self.fired.load(std::sync::atomic::Ordering::SeqCst) || self.cancelled()
     }
 
-    /// Stops the timer; true when it had cancelled the kernel (the cancel is taken back).
-    fn finish(&self) -> bool {
+    /// Stops the timer; when it had stopped the kernel, that is taken back (a cancel of the person is not).
+    fn finish(&self) -> Ended {
         use std::sync::atomic::Ordering;
         self.done.store(true, Ordering::SeqCst);
-        let fired = self.fired.load(Ordering::SeqCst);
-        if fired {
-            crate::reset_cancel();
+        if self.cancelled() {
+            return Ended::Cancelled;
         }
-        fired
+        if self.fired.load(Ordering::SeqCst) {
+            crate::reset_cancel();
+            return Ended::TooLate;
+        }
+        Ended::InTime
     }
 }
 
-/// The points of the estimate that a slow boolean is compared with.
-const COMMON_POINTS: usize = 60_000;
+/// The answer of a calculation that may fail without ending the operation; a cancel ends it.
+fn unless_cancelled<T>(r: Result<T>) -> Result<Option<T>> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(KernelError::Cancelled) => Err(KernelError::Cancelled),
+        Err(_) => Ok(None),
+    }
+}
 
 impl Solid {
     /// Extrudes a planar profile lying on the plane `(origin, normal, x_dir)` by `distance` along the normal.
@@ -773,6 +807,14 @@ impl Solid {
                 eprintln!("boolean_checked: {what} at {:.1} s", t0.elapsed().as_secs_f64());
             }
         };
+        let slow_from = std::env::var("ROLIDIUM_SLOW_BOOLEAN_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1500);
+        let (va, vb) = (self.volume()?, other.volume()?);
+        lap("volumes");
+        // the estimate of a slow operation is made beside it, from the moment when it is slow
+        let mut ahead = crate::share::Ahead::start(self, other, std::time::Duration::from_millis(slow_from))?;
         let first = self.boolean(other, op);
         lap(if first.is_ok() {
             "first boolean done (ok)"
@@ -782,8 +824,6 @@ impl Solid {
         if matches!(first, Err(KernelError::Cancelled)) {
             return first;
         }
-        let (va, vb) = (self.volume()?, other.volume()?);
-        lap("volumes");
         let tol = 1e-5 * (va + vb).max(1e-3) + 1e-6;
         let max_common = va.min(vb) + tol;
         // the volume of the common part that a result implies
@@ -824,43 +864,38 @@ impl Solid {
             }
         };
         let lost = op == BooleanOp::Fuse && v1.is_some_and(|v| v <= va.max(vb) + tol) && !swallows();
-        // a slow operation is not repeated when a quick estimate of the common part (points against the meshes of the two bodies) agrees with its result; one that the
-        // estimate contradicts gets the second opinion like a quick operation, and one with an impossible volume goes to the fuzzy alternatives only
-        let slow_from = std::env::var("ROLIDIUM_SLOW_BOOLEAN_MS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1500);
-        let mut slow = !lost && t0.elapsed() >= std::time::Duration::from_millis(slow_from);
-        if slow {
+        // a slow operation is not repeated when the estimate of the common part (points against the meshes of the two bodies) agrees with its result. That is all the time decides: in every
+        // other case (a first calculation that failed, an impossible volume, an estimate that disagrees or does not know) the second opinion is the same as that of a quick operation, so
+        // the result does not depend on how busy the machine is (R4-1)
+        // what the estimate said, when it was asked
+        let mut estimate: Option<Verdict> = None;
+        if !lost && t0.elapsed() >= std::time::Duration::from_millis(slow_from) {
             if let Some(v) = v1 {
                 if plausible(implied(v)) && op_volume_ok(op, va, vb, v, tol) {
-                    let near = self.common_estimate(other, COMMON_POINTS);
-                    lap(&format!(
-                        "the estimate of the common part {near:?}, the result implies {:.6}",
-                        implied(v)
-                    ));
-                    if near.is_some_and(|(x, err)| (implied(v) - x).abs() <= err + tol) {
-                        return first;
+                    let says = crate::share::check(&mut ahead, implied(v), tol, log);
+                    lap(&format!("the estimate of the common part says {says:?}"));
+                    match unless_cancelled(says)? {
+                        Some(Verdict::Agrees) => return first,
+                        says => estimate = says.or(Some(Verdict::Unknown)),
                     }
-                    slow = false;
                 }
             }
         }
         lap("before the independent value");
         // an independent value of the common part
-        let x_other: Option<f64> = if slow {
-            None
-        } else {
-            match op {
-                BooleanOp::Common => self
-                    .boolean_pieces(other, BooleanOp::Cut)
-                    .ok()
-                    .map(|p| va - p.iter().filter_map(|s| s.volume().ok()).sum::<f64>()),
-                _ => vol(&self.boolean(other, BooleanOp::Common)),
+        let x_other: Option<f64> = match op {
+            BooleanOp::Common => unless_cancelled(self.boolean_pieces(other, BooleanOp::Cut))?
+                .map(|p| va - p.iter().filter_map(|s| s.volume().ok()).sum::<f64>()),
+            _ => {
+                unless_cancelled(self.boolean(other, BooleanOp::Common))?.and_then(|r| r.solid.volume().ok())
             }
         }
         .filter(|x| plausible(*x));
         lap("independent value done");
+        // (a cancel during a question that answers without an error, such as the volume)
+        if crate::cancel_requested() {
+            return Err(KernelError::Cancelled);
+        }
         let x1 = v1
             .map(implied)
             .filter(|x| plausible(*x) && op_volume_ok(op, va, vb, v1.unwrap_or(0.0), tol));
@@ -870,11 +905,14 @@ impl Solid {
                 return first;
             }
         }
-        if first.is_err() && x_other.is_none() && !slow && op != BooleanOp::Fuse {
+        if first.is_err() && x_other.is_none() && op != BooleanOp::Fuse {
             // nothing to compare with and the first way failed: the bodies probably do not meet; the caller explains
             return first;
         }
-        if x1.is_some() && x_other.is_none() && !slow {
+        // (a cut that took nothing goes to the caller also when the estimate says that there was something to take: the document knows it by the volume and moves the tool off the face of a
+        // thread, as it does after a quick one, or says that there is nothing to remove)
+        let took_nothing = op == BooleanOp::Cut && x1.is_some_and(|x| x <= tol);
+        if x1.is_some() && x_other.is_none() && (estimate != Some(Verdict::Differs) || took_nothing) {
             // no second opinion (the independent operation failed, e.g. the bodies do not overlap): the plausible result stands
             if !matches!(op, BooleanOp::Fuse)
                 || v1.is_some_and(|v| v > va.max(vb) + tol || self.fully_contains(other))
@@ -956,11 +994,7 @@ impl Solid {
             alts.push((Some(fuzzy.max(if glue > 0 { 1e-9 } else { 0.0 })), r));
         }
         let _ = exact_failed_all;
-        let cut_pieces = if slow {
-            Err(KernelError::InvalidResult)
-        } else {
-            self.boolean(other, BooleanOp::Cut)
-        };
+        let cut_pieces = self.boolean(other, BooleanOp::Cut);
         match op {
             BooleanOp::Fuse => {
                 if let Ok(c) = &cut_pieces {
@@ -979,10 +1013,15 @@ impl Solid {
             }
         }
         lap("the other ways are done");
-        if budget.finish() {
-            lap("the other ways ran out of time");
-            return Err(KernelError::InvalidResult);
-        }
+        let given_up = alts.iter().any(|(_, r)| matches!(r, Err(KernelError::Cancelled)));
+        // how many ways could be tried depends on how busy the machine is: what they gave until then counts, and what they did not finish says nothing
+        let too_late = match budget.finish() {
+            Ended::Cancelled => return Err(KernelError::Cancelled),
+            Ended::TooLate => true,
+            // the job was given up by the window meanwhile
+            Ended::InTime if given_up => return Err(KernelError::Cancelled),
+            Ended::InTime => false,
+        };
         let mut candidates: Vec<(f64, Option<OpResult>, f64)> = Vec::new();
         // a merge that lost the smaller body is no candidate: the same merge with a tolerance can lose it in the same way, and the two would confirm each other (R3-8)
         let mut inside: Option<bool> = lost.then_some(false);
@@ -1011,14 +1050,7 @@ impl Solid {
             }
         }
         // the exact way failed and the independent one gave nothing (the bodies only touch, their common part is empty): a fuzzy or glued merge whose volume is the sum of the two is the answer
-        // (of a slow operation the independent one was not made: the estimate says whether they only touch)
-        let only_touch = || {
-            !slow
-                || self
-                    .common_estimate(other, COMMON_POINTS)
-                    .is_some_and(|(x, err)| x <= err + tol)
-        };
-        if op == BooleanOp::Fuse && x1.is_none() && x_other.is_none() && only_touch() {
+        if op == BooleanOp::Fuse && x1.is_none() && x_other.is_none() {
             if let Some(i) = candidates
                 .iter()
                 .position(|(x, r, _)| r.is_some() && x.abs() <= 10.0 * tol)
@@ -1043,50 +1075,26 @@ impl Solid {
                 }
             }
         }
+        if too_late {
+            lap("the other ways ran out of time");
+            // the estimate decides about the first result, as it does about a slow operation (the first one is at the head of the candidates)
+            if let (Some(x), false, None) = (x1, lost, estimate) {
+                let says = crate::share::check(&mut ahead, x, tol, log);
+                if unless_cancelled(says)? == Some(Verdict::Agrees) {
+                    if let Some(r) = candidates.swap_remove(0).1 {
+                        return Ok(r);
+                    }
+                }
+            }
+            return Err(KernelError::InvalidBecause(crate::NOT_CHECKED_IN_TIME));
+        }
         Err(KernelError::InvalidResult)
     }
 
-    /// An estimate of the volume the two bodies share, and how far off it may be: `points` evenly spread points of the box they have in common are asked whether they lie in
-    /// the display meshes of both. It does not go through the booleans, so it cannot repeat their mistake (R3-8). It makes the two meshes again, which takes most of its time: seconds, on a body
-    /// with hundreds of faces tens of seconds. The mesh of a long thin coil is coarse and lies inside the wire, so the estimate is too low there and a right result gets the second opinion (R3-9).
-    /// `None` when there is no mesh to ask.
+    /// An estimate of the volume the two bodies share, and how far off it may be, from at least `points` evenly spread points and triangles of both that are made as fine as it needs
+    /// (`share.rs`). It does not go through the booleans, so it cannot repeat their mistake (R3-8). `None` when there is no mesh to ask or it was cancelled.
     pub fn common_estimate(&self, other: &Solid, points: usize) -> Option<(f64, f64)> {
-        let (ma, mb) = (self.display_mesh().ok()?, other.display_mesh().ok()?);
-        let box_of = |m: &crate::Mesh| {
-            m.positions.iter().fold((DVec3::MAX, DVec3::MIN), |(lo, hi), p| {
-                (lo.min(p.as_dvec3()), hi.max(p.as_dvec3()))
-            })
-        };
-        let ((la, ha), (lb, hb)) = (box_of(&ma), box_of(&mb));
-        if ma.positions.is_empty() || mb.positions.is_empty() || points == 0 {
-            return None;
-        }
-        let (lo, size) = (la.max(lb), ha.min(hb) - la.max(lb));
-        if size.min_element() <= 0.0 {
-            return Some((0.0, 0.0));
-        }
-        let (ta, tb) = (
-            crate::meshdist::MeshTree::new(&ma),
-            crate::meshdist::MeshTree::new(&mb),
-        );
-        // the additive sequence of the plastic number: even in space and the same in every run
-        let step = DVec3::new(
-            0.819_172_513_396_164_4,
-            0.671_043_606_703_789_3,
-            0.549_700_477_901_970_4,
-        );
-        let mut hits = 0usize;
-        for i in 0..points {
-            let p = lo + size * (DVec3::splat(0.5) + step * (i + 1) as f64).fract();
-            if ta.contains(p) && tb.contains(p) {
-                hits += 1;
-            }
-        }
-        let whole = size.x * size.y * size.z;
-        let share = hits as f64 / points as f64;
-        // the spread of random points (these are more even), and the difference between the meshes and the bodies
-        let spread = (share.max(1.0 / points as f64) * (1.0 - share) / points as f64).sqrt();
-        Some((share * whole, 4.0 * spread * whole + 0.02 * share * whole))
+        crate::share::estimate(self, other, points).ok()
     }
 
     /// True if every sampled vertex of `other` lies inside or on this solid (used to tell a merge that adds nothing from

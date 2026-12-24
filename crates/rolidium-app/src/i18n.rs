@@ -741,6 +741,9 @@ pub(crate) mod coverage {
 
     /// `format!` texts that are lines of the log, of the journal of the kernel or of a report for the developers, not messages for the person.
     const NOT_MESSAGES: &[&str] = &[
+        // the mesh of the estimate that a slow operation is compared with: without it the operation is calculated in another way (R4-1)
+        "a face could not be meshed",
+        "no mesh",
         // R3-7: only in the log (why there is no helper process of the kernel)
         "the greeting of the process cannot be read",
         "the helper process was lost during a call: {}; the operation ends and is not made again",
@@ -912,7 +915,7 @@ pub(crate) mod coverage {
         "The pull went away from the body, so it was cut the other way", "{} edges where two parts of the mesh touched were separated",
         "the mesh had {} separate pieces: a solid was made of each", "Checking the mesh", "Converting a piece of the mesh", "Looking for flat and round faces", "Looking for the largest radius that fits", "Looking for the largest chamfer that fits", "Looking for the largest wall that fits", "stopped after the time limit of this step",
             "the kernel is busy with a calculation",
-            "This size does not fit these edges. The search for the largest one was stopped, because one try did not end within 30 seconds; try a smaller size", "the calculation ended unexpectedly (its process is gone)", "The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them",
+            "This size does not fit these edges. The search for the largest one was stopped, because one try did not end within 30 seconds; try a smaller size", "the calculation ended unexpectedly (its process is gone)", "The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them", "The result could not be checked in time (another way of calculating it did not finish within the time limit), so it was not applied; the model is unchanged. Try again when the computer is less busy",
         "Looking for flat faces and cylinders only", "Making the solid from the faces found", "Making the solid from flat faces and cylinders", "Making flat faces",
         "Making flat faces at a finer accuracy", "Making a face of every triangle",
         "Click the flat rectangular face the copies go into (Pick the face)",
