@@ -2419,5 +2419,11 @@ with the paths differ). `scripts/check-packages.py` opens every package at the e
 
 * On the packages of 0.5.0-rc.3 it ends with an error: about 1100 places in the program for Linux and 1450 in that for Windows, three compiled files that Python left beside the examples, and the owner of every file in the tar.gz. The
   last two were not known before.
+* The packages made with it pass. A panic made on purpose in the packaged program (`ROLIDIUM_TEST_CRASH=vulkan:panic`) is written to the log as `panicked at crates/rolidium-app/src/startup.rs:320:24`, on Linux and under Wine.
 * Paths of another machine stay in the prebuilt Open CASCADE (`/tmp/target/occt-8_0_1_rev3-.../src/...`, the folder it was compiled in). They are not ours and say nothing about anybody; the script lists them.
 * The releases up to rc.3 keep what they have; they are not changed.
+
+**3. The closing.** Tests of all crates: 1076 passed, 0 failed, 56 ignored (those that measure times, alone at the end). Window tests of pulls, cuts, rounds, merges, cancelling and closing: 79 of 79 (three missed a click or a preview on the busy
+machine and passed when made again; t202 is new). L0 184/4, L1 21/0, L2 62/4/16 and the helix matrix 723 of 1056, as before. clippy for Linux and Windows, rustfmt and cargo deny are clean.
+
+What stays for 0.5.0: a real Windows computer, the guard of the memory on computers with 16 and 32 GB, and the flicker after maximising (ROADMAP.md).

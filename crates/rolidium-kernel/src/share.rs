@@ -787,7 +787,7 @@ mod tests {
         let of = |s: &Solid| {
             let e = first_estimate(
                 &[s.clone(), cylinder.clone()],
-                [&s, &cylinder].map(|s| first_deflection(s).unwrap()),
+                [s, &cylinder].map(|s| first_deflection(s).unwrap()),
                 &Default::default(),
             )
             .unwrap();
