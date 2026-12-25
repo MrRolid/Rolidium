@@ -3522,10 +3522,14 @@ impl Job {
                     return Ok(c);
                 }
                 let mut notice = None;
+                let asked = b.solid.face_info(*face)?.area * dist;
+                let changed = |r: rolidium_kernel::Result<rolidium_kernel::OpResult>| {
+                    b.solid.pull_that_changed(asked, r?)
+                };
                 let r = match b.solid.pull_face(*face, dist) {
                     Ok(r) => r,
                     // the rounds next to the wall cannot be made again after the pull: the wall is moved without them, and that is said
-                    Err(e) => match b.solid.pull_face_dropping_blends(*face, dist) {
+                    Err(e) => match changed(b.solid.pull_face_dropping_blends(*face, dist)) {
                         Ok(r) => {
                             notice = Some(
                                 "The round next to the wall could not be kept at the new place, so the wall was moved without it".to_string(),
@@ -3533,7 +3537,7 @@ impl Job {
                             r
                         }
                         // the rounds cannot even be taken out cleanly: the wall is pulled as it is, the rounds next to it are not followed
-                        Err(_) => match b.solid.pull_face_plain(*face, dist) {
+                        Err(_) => match changed(b.solid.pull_face_plain(*face, dist)) {
                             Ok(r) => {
                                 notice = Some(
                                     "The rounds next to the wall could not be kept, so the wall was pulled without following them".to_string(),

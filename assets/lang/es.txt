@@ -2505,6 +2505,12 @@ There is nothing to remove here: the shape only touches the body (it shares no v
 Try {} of at most {} => Intento {} de {} como máximo
 Looking for the largest chamfer that fits => Se busca el chaflán más grande que cabe
 Looking for the largest wall that fits => Se busca el grosor de pared más grande que cabe
+the exact thread needs a positive pitch => la rosca exacta necesita un paso positivo
+the turns of the thread would touch each other => las vueltas de la rosca se tocarían entre sí
+the thread needs a profile, a pitch and a length => la rosca necesita un perfil, un paso y una longitud
+the profile reaches the axis => el perfil llega hasta el eje
+two corners of the profile are one => dos esquinas del perfil coinciden
+the cone of the thread has its tip below the thread => el cono de la rosca tiene su vértice por debajo de la rosca
 The cavity has sharp corners at the rounds and chamfers that are smaller than the wall => La cavidad tiene esquinas vivas en los redondeos y chaflanes menores que la pared
 The shell did not end in the time it may take, so it was stopped; the model is unchanged. Try another wall thickness, or make the shell before the small details => El vaciado no terminó en el tiempo previsto y se detuvo; el modelo no cambió. Pruebe otro espesor de pared o haga el vaciado antes de los detalles pequeños
 The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them => El redondeo o chaflán no terminó en 5 minutos y se detuvo; el modelo no cambió. Pruebe otro tamaño o redondee estas aristas antes de los cortes que las interrumpen

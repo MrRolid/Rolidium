@@ -1976,10 +1976,24 @@ impl Solid {
             }
             let touching = self.blend_map().touching(face);
             if !touching.is_empty() {
-                return self.pull_face_with_blends(face, distance, &touching);
+                return self.pull_that_changed(
+                    info.area * distance,
+                    self.pull_face_with_blends(face, distance, &touching)?,
+                );
             }
+            return self.pull_that_changed(info.area * distance, self.pull_face_plain(face, distance)?);
         }
         self.pull_face_plain(face, distance)
+    }
+
+    /// A pull of a flat face by a real distance changes the volume; the boolean was seen to give the body back as it was (a side of a prism pulled past a hole, R4-2).
+    pub fn pull_that_changed(&self, asked: f64, r: OpResult) -> Result<OpResult> {
+        let before = self.volume()?;
+        let noise = 1e-9 * before.abs();
+        if asked.abs() > 1e3 * noise && (r.solid.volume()? - before).abs() <= noise {
+            return Err(KernelError::InvalidResult);
+        }
+        Ok(r)
     }
 
     /// R3-5: [`Self::pull_face_plain`] with the prism of the face (the tool of the pull) made larger all round by `grow` mm (smaller when negative), for a face

@@ -151,6 +151,30 @@ pub fn regions(m: &TriMesh, tolerance: f64, stop: &dyn Fn() -> bool) -> Option<M
     let n = mesh.triangles.len();
     let mut of_triangle = vec![u32::MAX; n];
     let mut found: Vec<Region> = Vec::new();
+    let near = neighbours(&mesh);
+    // A whole ball or ring first: the search gives up a face without an outline, and what it finds next are strips of cylinders on it.
+    let mut seen = vec![false; n];
+    for s in 0..n {
+        if std::mem::replace(&mut seen[s], true) {
+            continue;
+        }
+        let (mut piece, mut stack) = (Vec::new(), vec![s as u32]);
+        while let Some(t) = stack.pop() {
+            piece.push(t);
+            for &o in &near[t as usize] {
+                if !std::mem::replace(&mut seen[o as usize], true) {
+                    stack.push(o);
+                }
+            }
+        }
+        let whole = fit::one_surface(&mesh, &piece, tolerance);
+        if let Some(r) = whole.and_then(|(kind, q)| region_of(&mesh, piece.clone(), kind, &q)) {
+            for &t in &piece {
+                of_triangle[t as usize] = found.len() as u32;
+            }
+            found.push(r);
+        }
+    }
     // Two circles lie on a ball as well as on a cone, so a countersink that is one row of triangles is found as a piece of a ball now and then. The search is made with and without the
     // balls and the rings, and the largest region that is still whole is taken first: the cone goes all the way round, the piece of the ball does not.
     let mut candidates: Vec<Region> = Vec::new();
@@ -194,7 +218,6 @@ pub fn regions(m: &TriMesh, tolerance: f64, stop: &dyn Fn() -> bool) -> Option<M
         found.push(r);
     }
     // what is left, by its connected pieces
-    let near = neighbours(&mesh);
     for s in 0..n {
         if of_triangle[s] != u32::MAX {
             continue;

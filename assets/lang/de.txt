@@ -2505,6 +2505,12 @@ There is nothing to remove here: the shape only touches the body (it shares no v
 Try {} of at most {} => Versuch {} von höchstens {}
 Looking for the largest chamfer that fits => Die größte passende Fase wird gesucht
 Looking for the largest wall that fits => Die größte passende Wandstärke wird gesucht
+the exact thread needs a positive pitch => das exakte Gewinde braucht eine positive Steigung
+the turns of the thread would touch each other => die Windungen des Gewindes würden sich berühren
+the thread needs a profile, a pitch and a length => das Gewinde braucht ein Profil, eine Steigung und eine Länge
+the profile reaches the axis => das Profil reicht bis an die Achse
+two corners of the profile are one => zwei Ecken des Profils fallen zusammen
+the cone of the thread has its tip below the thread => der Kegel des Gewindes hat seine Spitze unterhalb des Gewindes
 The cavity has sharp corners at the rounds and chamfers that are smaller than the wall => Der Hohlraum hat scharfe Ecken an den Rundungen und Fasen, die kleiner als die Wand sind
 The shell did not end in the time it may take, so it was stopped; the model is unchanged. Try another wall thickness, or make the shell before the small details => Die Schale war in der vorgesehenen Zeit nicht fertig und wurde angehalten; das Modell ist unverändert. Versuchen Sie eine andere Wandstärke oder erstellen Sie die Schale vor den kleinen Details
 The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them => Die Rundung oder Fase war nach 5 Minuten nicht fertig und wurde angehalten; das Modell ist unverändert. Versuchen Sie eine andere Größe oder runden Sie diese Kanten vor den Schnitten, die sie unterbrechen

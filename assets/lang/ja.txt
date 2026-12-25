@@ -2505,6 +2505,12 @@ There is nothing to remove here: the shape only touches the body (it shares no v
 Try {} of at most {} => 試行 {}(最大 {} 回)
 Looking for the largest chamfer that fits => 収まる最大の面取りを探しています
 Looking for the largest wall that fits => 収まる最大の壁の厚さを探しています
+the exact thread needs a positive pitch => 正確なねじには正のピッチが必要です
+the turns of the thread would touch each other => ねじの隣り合う山が接触します
+the thread needs a profile, a pitch and a length => ねじには断面、ピッチ、長さが必要です
+the profile reaches the axis => 断面が軸に達しています
+two corners of the profile are one => 断面の2つの角が一致しています
+the cone of the thread has its tip below the thread => ねじの円錐の頂点がねじより下にあります
 The cavity has sharp corners at the rounds and chamfers that are smaller than the wall => 壁より小さいフィレットと面取りの箇所では、空洞の角が丸められていません
 The shell did not end in the time it may take, so it was stopped; the model is unchanged. Try another wall thickness, or make the shell before the small details => シェルが制限時間内に終わらなかったため停止しました。モデルは変更されていません。別の壁の厚さを試すか、細かい形状の前にシェルを作成してください
 The round or chamfer did not end within 5 minutes, so it was stopped; the model is unchanged. Try another size, or round these edges before the cuts that interrupt them => フィレットまたは面取りが5分以内に終わらなかったため停止しました。モデルは変更されていません。別のサイズを試すか、切断で途切れる前にこれらのエッジを丸めてください

@@ -29,6 +29,7 @@ features is visible. 0.2.0 is the first public release.
 - **A hole or a cut by Combine that divides a body:** the largest part keeps the name, the links and the material; it could be a chip (R4-2).
 - **Shells:** a result without its wall or with a cavity that is counted twice is refused instead of applied, rounds smaller than the wall no longer spoil the shell, and a shell that never ends is stopped (R4-2).
 - **An operation begun at the very moment a cancelled one ended** (the next step of an agent in the live window, for example) took over its cancel: it could not be cancelled and was thrown away after a second (R4-2).
+- **A pull that changed nothing** (a side of a small prism pulled past a hole in it) was reported as done; it says now that it could not be made (R4-2).
 - **Remarks of an operation** (a round that could not be kept) are told by the command line and the MCP server as well (R4-2).
 - **`rolidium --selftest <folder> --computer`** tests a real computer and writes one zip without personal data (R4-2).
 

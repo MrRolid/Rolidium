@@ -2539,7 +2539,11 @@ vented cavity behind a short piece of the edge, and was refused at a row of hole
 the beginning of a frame. A step sent in the frame in which the answer of the cancelled one came was never seen idle: Cancel did nothing for it, and one second after the *old* cancel it was given up as a calculation that does not stop. A person cannot do two things in one frame, the queue
 of the live MCP can. Every job now begins without a cancel (`new_job_begins`), and the test of the computer looks for it.
 
-**8. Prepared for 0.5.1, used only by tests.** The exact thread, the measurement of a mesh and a study of the conversion of meshes. They went into the repository after the packages of rc.4 were made, and nothing in the window, the command line or the MCP calls them. What was
+**The last random sequences** (seeds 20000 to 20600 without a fault, 12 632 lines; about 1000 more from 30000 with 8 that stopped the check). One was a fault of ours: a pull that was reported as done and gave the body back as it was; such a result is now none, and the other ways are tried. One is a
+fault of the kernel that rc.3 has too (the cavity of a cone past its tip) and one a slow shell; both are in the roadmap. In three shells the check asked for a wall along a small round where the program makes a sharp corner and says so, one pull said that it had dropped a round,
+and two pulls beside rounds (seeds 30624 and 30971) were not explained.
+
+**8. Prepared for 0.5.1, used only by tests.** The exact thread, the measurement of a mesh and a study of the conversion of meshes. They are in the packages of rc.4 as code that nothing calls: not the window, not the command line, not the MCP (checked by a search of the source, and once more by the review). What was
 measured and what is left: [design/thread-cuts.md](design/thread-cuts.md), [design/mesh-measurement.md](design/mesh-measurement.md), [design/mesh-import.md](design/mesh-import.md). Two decisions: the exact thread stays off cones until its 54 failures there are understood, and the converter is
 not changed for rc.4 although the study found a wrong depth of a countersink of 0.7 mm without a message; it is the first item of 0.5.1.
 

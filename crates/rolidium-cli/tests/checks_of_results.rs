@@ -138,6 +138,35 @@ fn a_round_makes_no_window_and_is_not_stopped_by_a_row_of_holes() {
     assert!((volume(&r) - 61675.477).abs() < 1e-2, "{}", volume(&r));
 }
 
+/// A pull that leaves the body as it was is no success: the kernel gave the body back for a side of a prism pulled past the hole in it.
+#[test]
+fn a_pull_that_changes_nothing_is_no_success() {
+    let mut r = run("cylinder 14 25 at 9 -1.5 12.5 axis x\n\
+         hole points 9.41 0.76 19.14 face #2 through diameter 7.736 body 1\n\
+         chamfer 6.5 edges 2 body 1\n\
+         cylinder 8 17 at 0 1 7 axis y\n\
+         pull #2 9.5 auto body 2\n\
+         pull #1 -2 auto body 2\n\
+         sketch #2 body 1\n\
+         polygon sides 3 radius 4 center 10.5 -5\n\
+         pull-region 0 19 auto\n\
+         sketch #1 body 3\n\
+         rounded-rect width 4.477 height 7 radius 1 center 1 5.5\n\
+         pull-region 0 10.204 auto\n\
+         hole points 50.52 13.09 -4.67 face #1 through diameter 1.5 body 3\n\
+         chamfer 1.5 edges 10 body 3\n\
+         pull #2 -2 auto body 1")
+    .unwrap();
+    let before = r.doc.bodies()[2].solid.volume().unwrap();
+    let made = r.run_line("pull #2 -3 auto body 3");
+    let after = r.doc.bodies()[2].solid.volume().unwrap();
+    assert_eq!(
+        made.is_ok(),
+        (after - before).abs() > 1.0,
+        "{before} -> {after}: {made:?}"
+    );
+}
+
 /// The command line says that Combine divided the body.
 #[test]
 fn a_cut_by_combine_that_divides_a_body_is_told() {
