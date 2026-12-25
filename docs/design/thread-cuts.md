@@ -288,6 +288,48 @@ radius of the roots, the circle off the axis on the roots at two angles) are mad
 R3-3: the ring 0.1 mm inside the outside wall and the circle 0.5 mm off the axis that reaches that wall ("an invalid solid"); the wall is made of pieces a hundredth
 of a millimetre apart (R3-2), which is not the thread, and the moved tool does not touch it. The other 16 cuts pass as before; the cross hole misses the material.
 
+## Variant b) made and tested, not used by the program yet (R4-2)
+
+`Solid::exact_thread(helix, profile)` makes a tooth (or a groove as a body to cut with) from a polygon of radii and heights and carries it round the axis. Nothing in the window, the command line or the MCP calls it; the tests are in
+`crates/rolidium-kernel/tests/exact_thread.rs`.
+
+**How it is made.** An edge of the profile parallel to the axis gives real cylinders, one that runs along the cone of the helix real cones, any other edge a ruled B-spline surface between two helices. The edges along the helix are B-splines of the
+degree 14 for each half turn (1e-10 mm off the true helix), with a straight line as their curve on the cylinder or cone; the two neighbouring faces share them. The faces are put together into a closed body directly, with nothing to sew. A tooth of `n` turns has
+two times `n` faces for every edge of the profile, and two ends. Every piece has a surface object of its own: with one object for all, the curve on the surface of a whole turn was written over by the next one, and the faces were inside out.
+
+**What was measured** (a tooth of the pitch 3 on a rod of the radius 8, crests at 9.5):
+
+* the volume of the tooth is that of the formula (Guldin) to one part in a million;
+* a tooth whose base lies *exactly* on the core joins it, outside and inside a tube, right and left handed, on a cone, and with the ends cut off flat. The thread of today has to reach 0.03 mm or more into the core for it;
+* rings, drills and discs on the radius of the crests and of the roots are cut without moving the tool, and the thread taken off on its roots leaves the plain core.
+
+| | 2 turns | 5 turns | 12 turns |
+|---|---|---|---|
+| faces of the rod, exact / today | 17 / 19 | 35 / 40 | 77 / 89 |
+| time to make it, exact / today | 0.14 / 0.25 s | 0.25 / 0.41 s | 0.54 / 0.93 s |
+| 27 cuts with rings and rods of nine radii, exact / today | 27 / 27 | 27 / 27 | 27 / 27 |
+
+The thread of today passes these cuts too, but at 12 turns the ones on the crests take 5 to 10 s, and a rod on the crests leaves a common part larger than the body by 0.002 mm³.
+
+**The helix matrix with both threads** (`ROLIDIUM_MATRIX_THREAD=exact` or `=today`; a thread combined with a plain cylinder, 528 cases):
+
+| | exact | today |
+|---|---|---|
+| straight threads (264) | 264 | 264 |
+| threads on a cone of 4 degrees with a plain cylinder (264) | 160 | 226 |
+
+**On a cone the exact thread is worse.** 50 merges are refused because the ends of the tooth stand free of the cylinder, as with 38 of today; in 54 cases, most of them left-handed, the common part comes out as an invalid solid where the crest or the root leaves
+the cylinder at a very small angle. The cause was not looked for. A cone thread on a core with the same cone, as a pipe thread is, joins and is cut (the tests), but until those cases are understood a thread on a cone has to stay with the way of today.
+
+**What is left before the program uses it:**
+
+* the sweep of a polygon along a helix has to choose it by itself (a closed polygon in a plane through the axis, a helix with a constant pitch and no cone) and fall back to the pipe for the rest: half a step;
+* the 54 cases on a cone above: half a step to find the cause;
+* a profile with an arc (a rounded crest) is not taken; the arc would be a B-spline face of the same kind as a flank;
+* the functions that meet the new faces, listed under b) above, were not tried: near faces, the recognition of holes (a strip of a crest is a piece of a cylinder), the map of the wall, the mesher, and the pull of a cylinder that is a crest: 1 step, the largest risk;
+* files: a body is stored with its faces, so old files keep the old thread;
+* **springs stay as they are.** A round wire has no exact surface.
+
 ## R3-5
 
 * **The help of R3-4 reaches further.** The tool moved by 0.001 mm is used also for the pull of a flat face whose outline lies on the radius of a crest or a root,

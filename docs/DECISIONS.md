@@ -2530,3 +2530,8 @@ their pulls, pulls of faces, rounds and chamfers, another size and back to zero,
 * the command line did not say that Combine divided a body; the sign check of a pull had no tolerance for the volume of freeform faces; the places are asked for 8 seconds at most, and a shell that never ends is not tried in other ways.
 
 *What stays* (in the roadmap): a shell of a disc with a chamfer wider than the wall is refused although it could be made; some rounds and pulls beside rounds take 40 s to 5 minutes before they are refused.
+
+**8. Prepared for 0.5.1, used only by tests.** The exact thread, the measurement of a mesh and a study of the conversion of meshes. They went into the repository after the packages of rc.4 were made, and nothing in the window, the command line or the MCP calls them. What was
+measured and what is left: [design/thread-cuts.md](design/thread-cuts.md), [design/mesh-measurement.md](design/mesh-measurement.md), [design/mesh-import.md](design/mesh-import.md). Two decisions: the exact thread stays off cones until its 54 failures there are understood, and the converter is
+not changed for rc.4 although the study found a wrong depth of a countersink of 0.7 mm without a message; it is the first item of 0.5.1.
+

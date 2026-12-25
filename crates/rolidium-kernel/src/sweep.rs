@@ -362,6 +362,38 @@ impl Solid {
             LoftInput::Edge { .. } => None,
         }
     }
+    /// The tooth of a thread as an exact body (R4-2, variant b) of docs/design/thread-cuts.md; a preparation of 0.5.1 that only the tests call): the polygon `profile` of (radius, height)
+    /// corners in a plane through the axis runs along the helix. Its sides that are parallel to the axis (on a cone: to its generatrix) are pieces of the real cylinder or cone, the others
+    /// ruled faces between the helices of their corners. The radius of the helix is not used: the profile says where the thread is, on a cone at its start.
+    pub fn exact_thread(helix: &HelixDef, profile: &[[f64; 2]]) -> Result<Solid> {
+        helix.check()?;
+        if helix.pitch <= 0.0 {
+            return Err(KernelError::Invalid(
+                "the exact thread needs a positive pitch".into(),
+            ));
+        }
+        // along the axis the profile may take less than a pitch, or its turns would touch
+        let low = profile.iter().map(|p| p[1]).fold(f64::MAX, f64::min);
+        let high = profile.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+        if helix.turns > 1.0 && high - low >= helix.pitch * (1.0 - 1e-6) {
+            return Err(KernelError::Invalid(
+                "the turns of the thread would touch each other".into(),
+            ));
+        }
+        let mut d = Vec::new();
+        push3(&mut d, helix.origin);
+        push3(&mut d, helix.axis.normalize());
+        push3(&mut d, helix.x_dir);
+        d.extend([
+            helix.pitch,
+            helix.turns,
+            if helix.right { 1.0 } else { -1.0 },
+            helix.start_deg.to_radians(),
+            helix.cone_deg.to_radians(),
+        ]);
+        let flat: Vec<f64> = profile.iter().flatten().copied().collect();
+        Solid::from_shape(native::exact_thread(&d, &flat)?).validated_body()
+    }
 
     pub fn sweep(profile: &LoftInput, path: &Path, opts: &SweepOptions) -> Result<SweepResult> {
         let face = crate::timing::stage("profile face", || Solid::profile_face(profile))?;

@@ -13,6 +13,7 @@ pub mod edit;
 pub mod fit;
 pub mod gen;
 pub mod holefill;
+pub mod measure;
 pub mod planesweep;
 pub mod regions;
 pub mod serial;

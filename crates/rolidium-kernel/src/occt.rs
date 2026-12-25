@@ -305,6 +305,7 @@ pub mod ffi {
         fn take_thread_stats() -> Result<Vec<f64>>;
         fn take_thread_worst() -> Result<String>;
         fn make_path(data: &[f64]) -> Result<SharedPtr<Shape>>;
+        fn exact_thread(d: &[f64], profile: &[f64]) -> Result<SharedPtr<Shape>>;
         fn edges_wire(shape: &Shape, edges: &[u32]) -> Result<SharedPtr<Shape>>;
         fn path_info(path: &Shape) -> Result<Vec<f64>>;
         fn path_points(path: &Shape, deflection: f64) -> Result<Vec<f64>>;

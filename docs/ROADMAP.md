@@ -473,6 +473,14 @@ Moved from rc.3 (R3-7), all of them faults or limits that are known and written 
     study added to it;
   * the Thread tool of the roadmap (the window, the standard sizes) is a new function on top of it.
 
+**What is prepared (R4-2, the program does not use it yet):**
+
+* `Solid::exact_thread`: the exact thread is made, joined and cut in the tests; straight threads pass all 264 cases of the helix matrix. Left: the 54 cases on a cone, the choice of it by the sweep, and the functions that meet the new faces
+  ([design/thread-cuts.md](design/thread-cuts.md)). **2 steps** of the 3 to 4 above.
+* `rolidium_mesh::measure`: the regions, distances, angles, sections and deviations of a mesh ([design/mesh-measurement.md](design/mesh-measurement.md)). Left: the panel and the tools of the MCP below. **1 to 2 steps**, risk low.
+* The import measured on 147 meshes of our own bodies ([design/mesh-import.md](design/mesh-import.md)). First: the result compared with the mesh at the end, a cone preferred to a ball for a countersink, a ball and a ring without an edge
+  (**1 step**, 22 cases); then the small rounds of a case and the crossing of two cylinders (**2 to 3 steps**, 16 cases); then the noise of scans (**2 steps**, 47 cases).
+
 0.5.1-rc.1 is a round of tests of the import of STL and 3MF and of the conversion to a body, aimed at the shapes that fail today (see [After 0.3.2](#after-032): cylinders, spheres and tori are found, but the faces do not sew); 0.5.1 brings the improved importer (D180).
 
 With it comes the measurement of a mesh by [design/mesh-measurement.md](design/mesh-measurement.md) and four tools of the MCP, so that an agent can measure a mesh, describe the part and draw it again with the tools of the program:

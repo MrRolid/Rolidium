@@ -47,6 +47,11 @@ The agent works in a loop: it **measures** the mesh, **describes** the part in w
 3. The map of deviations between a mesh and any body (`mesh_deviation`); the map of the thickness of the walls.
 4. Drawing prismatic parts again (a plate with holes, a bracket), then parts of revolution.
 
+**What is made (R4-2, `rolidium_mesh::measure`; only the tests call it):** the regions with their kind, sizes and scatter, distances and angles between them, the outline of a section as lines, arcs, circles and curves, and the distance of the mesh from a
+body. On the meshes of a plate with rounded corners, a counterbore and a countersink (0.3 and 0.05 mm off the surface) every radius is right to 0.002 mm, and to 0.01 mm with a noise of 0.002 mm; the axes of two holes are 18 mm apart to 0.02 mm and the plate is
+10 mm thick to 0.01 mm. A section through it is four lines and four arcs of 6 mm, and three circles. Balls and rings are found whole. The regions of a mesh with more noise wait for the first cause in [mesh-import.md](mesh-import.md). What is left: the panel, the
+tools of the MCP, the maps, and drawing a part again.
+
 ## Checks
 
 Meshes made from known bodies (a plate with holes, a stepped shaft, a cone, a ball) at several triangle sizes, with and without added noise: every fitted number against the number of the body, within the scatter that the fit reports. The redrawn body against the original: the volume and the largest deviation. Meshes of real prints from the folder of test meshes for the cases that should be refused as not simple.

@@ -4894,3 +4894,186 @@ OpResult unify_near_faces(const Shape& sh, double tol) {
 }
 
 }  // namespace rol
+
+// ---- the exact thread (R4-2, variant b) of docs/design/thread-cuts.md): a preparation of 0.5.1, only tests call it ------------------------------------------------------------------------
+
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_Line.hxx>
+#include <TColgp_Array2OfPnt.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TColStd_Array1OfReal.hxx>
+
+namespace rol {
+
+// The poles of the Bezier curve that has the values and the first six derivatives of (cos, sin) at both ends of the angles from `a` to `a + w`. Over half a turn it is 6e-9 of the radius off
+// the circle. Its parameter runs evenly with the angle, so a helix has the same poles with an even z, and every helix of a chunk of a thread has the same parameter.
+static void round_poles(double a, double w, double (&x)[14], double (&y)[14]) {
+    const int n = 13;
+    for (int end = 0; end < 2; ++end) {
+        const double at = end ? a + w : a, sign = end ? -1.0 : 1.0;
+        double dx[7], dy[7];
+        for (int j = 0; j < 7; ++j) {
+            double fall = std::pow(sign * w, j);  // over n (n - 1) ... (n - j + 1)
+            for (int q = 0; q < j; ++q) fall /= n - q;
+            dx[j] = std::cos(at + j * M_PI / 2) * fall;
+            dy[j] = std::sin(at + j * M_PI / 2) * fall;
+        }
+        for (int k = 0; k < 7; ++k) {
+            double c = 1.0, sx = 0.0, sy = 0.0;
+            for (int j = 0; j <= k; ++j) {
+                sx += c * dx[j];
+                sy += c * dy[j];
+                c = c * (k - j) / (j + 1);
+            }
+            x[end ? n - k : k] = sx;
+            y[end ? n - k : k] = sy;
+        }
+    }
+}
+
+// `d`: origin, axis, x direction (3 each), pitch, turns, hand (1 right, -1 left), start angle, half angle of the cone (positive opens along the axis). `profile`: (radius, height) of the corners of a closed polygon in a plane through the axis.
+// A side of the polygon that is parallel to the axis (on a cone: to its generatrix) becomes pieces of the real cylinder (cone) bounded by exact lines on it, any other side ruled pieces between
+// the helices of its two corners.
+std::shared_ptr<Shape> exact_thread(rust::Slice<const double> d, rust::Slice<const double> profile) {
+    return guarded("exact_thread", [&] {
+        const gp_Pnt o(d[0], d[1], d[2]);
+        const gp_Dir z(d[3], d[4], d[5]), xd(d[6], d[7], d[8]);
+        const gp_Ax3 ax(o, z, z.Crossed(xd.Crossed(z)));
+        const double pitch = d[9], turns = d[10], hand = d[11], start = d[12], taper = std::tan(d[13]), slant = 1.0 / std::cos(d[13]);
+        const int n = (int)profile.size() / 2, chunks = std::max(1, (int)std::ceil(turns * 2.0 - 1e-9));
+        if (n < 3 || pitch <= 1e-9 || turns <= 1e-9) fail("the thread needs a profile, a pitch and a length");
+        const double w = turns * 2.0 * M_PI / chunks, rise = turns * pitch / chunks, len = std::hypot(w, rise * slant), grow = rise * taper;
+        auto R = [&](int i) { return profile[2 * (i % n)]; };
+        auto H = [&](int i) { return profile[2 * (i % n) + 1]; };
+        double area = 0.0;
+        for (int i = 0; i < n; ++i) {
+            if (std::min(R(i), R(i) + grow * chunks) <= 1e-6) fail("the profile reaches the axis");
+            area += R(i) * H(i + 1) - R(i + 1) * H(i);
+        }
+        const gp_Vec X(ax.XDirection()), Y(ax.YDirection()), Z(ax.Direction());
+        auto place = [&](double x, double y, double h) { return o.Translated(X * x + Y * y + Z * h); };
+        const double tol = 1e-7;
+        BRep_Builder b;
+        std::vector<char> round(n, 0);
+        std::vector<double> side(n);
+        for (int i = 0; i < n; ++i) {
+            side[i] = std::hypot(R(i + 1) - R(i), H(i + 1) - H(i));
+            if (side[i] < 1e-6) fail("two corners of the profile are one");
+            round[i] = std::abs(R(i + 1) - R(i) - taper * (H(i + 1) - H(i))) < 1e-9;
+        }
+        auto angle = [&](int k) { return start + hand * w * k; };
+        std::vector<std::vector<TopoDS_Vertex>> V(chunks + 1, std::vector<TopoDS_Vertex>(n));
+        std::vector<std::vector<TopoDS_Edge>> across(chunks + 1, std::vector<TopoDS_Edge>(n)), along(chunks, std::vector<TopoDS_Edge>(n));
+        for (int k = 0; k <= chunks; ++k) {
+            const double c = std::cos(angle(k)), s = std::sin(angle(k));
+            for (int i = 0; i < n; ++i) b.MakeVertex(V[k][i], place((R(i) + grow * k) * c, (R(i) + grow * k) * s, H(i) + rise * k), tol);
+            for (int i = 0; i < n; ++i) {
+                const gp_Pnt p = BRep_Tool::Pnt(V[k][i]), q = BRep_Tool::Pnt(V[k][(i + 1) % n]);
+                b.MakeEdge(across[k][i], new Geom_Line(p, gp_Dir(gp_Vec(p, q))), tol);
+                b.Add(across[k][i], V[k][i].Oriented(TopAbs_FORWARD));
+                b.Add(across[k][i], V[k][(i + 1) % n].Oriented(TopAbs_REVERSED));
+                b.Range(across[k][i], 0.0, side[i]);
+            }
+        }
+        TColStd_Array1OfReal ku(1, 2), kv(1, 2);
+        TColStd_Array1OfInteger mu(1, 2), mv(1, 2);
+        ku(1) = 0.0; ku(2) = len; kv(1) = 0.0;
+        mu(1) = mu(2) = 15; mv(1) = mv(2) = 2;
+        TopoDS_Shell shell;
+        b.MakeShell(shell);
+        TopLoc_Location here;
+        for (int k = 0; k < chunks; ++k) {
+            double cx[14], cy[14];
+            round_poles(angle(k), hand * w, cx, cy);
+            // the circle times the radius, which grows evenly: the product of the two polynomials, one degree higher
+            auto pole = [&](int i, int j) {
+                const double b1 = j / 14.0, b0 = 1.0 - b1, r0 = R(i) + grow * k, r1 = r0 + grow;
+                const double x = (j < 14 ? b0 * r0 * cx[j] : 0.0) + (j > 0 ? b1 * r1 * cx[j - 1] : 0.0), y = (j < 14 ? b0 * r0 * cy[j] : 0.0) + (j > 0 ? b1 * r1 * cy[j - 1] : 0.0);
+                return place(x, y, H(i) + rise * (k + b1));
+            };
+            for (int i = 0; i < n; ++i) {
+                TColgp_Array1OfPnt p(1, 15);
+                for (int j = 0; j < 15; ++j) p(j + 1) = pole(i, j);
+                b.MakeEdge(along[k][i], new Geom_BSplineCurve(p, ku, mu, 14), tol);
+                b.Add(along[k][i], V[k][i].Oriented(TopAbs_FORWARD));
+                b.Add(along[k][i], V[k + 1][i].Oriented(TopAbs_REVERSED));
+                b.Range(along[k][i], 0.0, len);
+            }
+            for (int i = 0; i < n; ++i) {
+                const int i2 = (i + 1) % n;
+                TopoDS_Edge low = along[k][i], high = along[k][i2], first = across[k][i], last = across[k + 1][i];
+                Handle(Geom_Surface) surf;
+                Handle(Geom2d_Curve) cl, ch, cf, ce;
+                bool straight = true;  // the outline runs counter-clockwise in the parameters of the surface
+                if (round[i]) {
+                    // (a surface of its own for every piece: an edge keeps one line for a surface, and where a turn ends its two neighbours need it a whole turn apart)
+                    const double foot = R(i) - taper * H(i);
+                    if (foot <= 1e-6) fail("the cone of the thread has its tip below the thread");
+                    if (std::abs(taper) < 1e-12) surf = new Geom_CylindricalSurface(ax, R(i));
+                    else surf = new Geom_ConicalSurface(ax, d[13], foot);
+                    // (every piece within one turn of the surface)
+                    const double u0 = angle(k) - 2.0 * M_PI * std::floor((std::min(angle(k), angle(k + 1)) + 1e-9) / (2.0 * M_PI)), u1 = u0 + hand * w;
+                    const double h0 = (H(i) + rise * k) * slant, up = (H(i2) - H(i)) * slant, on = rise * slant;
+                    const gp_Dir2d way(hand * w, on), axial(0.0, up);
+                    cl = new Geom2d_Line(gp_Pnt2d(u0, h0), way);
+                    ch = new Geom2d_Line(gp_Pnt2d(u0, h0 + up), way);
+                    cf = new Geom2d_Line(gp_Pnt2d(u0, h0), axial);
+                    ce = new Geom2d_Line(gp_Pnt2d(u1, h0 + on), axial);
+                    straight = hand * up > 0.0;
+                } else {
+                    TColgp_Array2OfPnt p(1, 15, 1, 2);
+                    for (int j = 0; j < 15; ++j) {
+                        p(j + 1, 1) = pole(i, j);
+                        p(j + 1, 2) = pole(i2, j);
+                    }
+                    kv(2) = side[i];
+                    surf = new Geom_BSplineSurface(p, ku, kv, mu, mv, 14, 1);
+                    cl = new Geom2d_Line(gp_Pnt2d(0.0, 0.0), gp_Dir2d(1.0, 0.0));
+                    ch = new Geom2d_Line(gp_Pnt2d(0.0, side[i]), gp_Dir2d(1.0, 0.0));
+                    cf = new Geom2d_Line(gp_Pnt2d(0.0, 0.0), gp_Dir2d(0.0, 1.0));
+                    ce = new Geom2d_Line(gp_Pnt2d(len, 0.0), gp_Dir2d(0.0, 1.0));
+                }
+                b.UpdateEdge(low, cl, surf, here, tol);
+                b.UpdateEdge(high, ch, surf, here, tol);
+                b.UpdateEdge(first, cf, surf, here, tol);
+                b.UpdateEdge(last, ce, surf, here, tol);
+                TopoDS_Wire wire;
+                b.MakeWire(wire);
+                b.Add(wire, low.Oriented(TopAbs_FORWARD));
+                b.Add(wire, last.Oriented(TopAbs_FORWARD));
+                b.Add(wire, high.Oriented(TopAbs_REVERSED));
+                b.Add(wire, first.Oriented(TopAbs_REVERSED));
+                wire.Closed(Standard_True);
+                TopoDS_Face f;
+                b.MakeFace(f, surf, tol);
+                b.Add(f, straight ? wire : TopoDS::Wire(wire.Reversed()));
+                b.Add(shell, straight ? f : TopoDS::Face(f.Reversed()));
+            }
+        }
+        for (int end = 0; end < 2; ++end) {
+            const int k = end ? chunks : 0;
+            // (the profile runs from the axis outwards and along it: counter-clockwise about the direction radial x axis when its area is positive)
+            const gp_Vec radial = X * std::cos(angle(k)) + Y * std::sin(angle(k));
+            const gp_Dir normal(radial.Crossed(Z));
+            TopoDS_Wire wire;
+            b.MakeWire(wire);
+            for (int i = 0; i < n; ++i) b.Add(wire, across[k][i].Oriented(TopAbs_FORWARD));
+            wire.Closed(Standard_True);
+            TopoDS_Face f;
+            b.MakeFace(f, new Geom_Plane(o, normal), tol);
+            const bool ccw = area > 0.0;
+            b.Add(f, ccw ? wire : TopoDS::Wire(wire.Reversed()));
+            // the way round the start cap is that of the profile, round the end cap the other one
+            const bool forward = ccw == (end == 0);
+            b.Add(shell, forward ? f : TopoDS::Face(f.Reversed()));
+        }
+        shell.Closed(Standard_True);
+        TopoDS_Solid solid;
+        b.MakeSolid(solid);
+        b.Add(solid, shell);
+        BRepLib::OrientClosedSolid(solid);
+        return wrap(solid);
+    });
+}
+
+}  // namespace rol

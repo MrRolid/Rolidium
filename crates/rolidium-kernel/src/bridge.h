@@ -155,6 +155,7 @@ bool cancel_requested() noexcept;
 rust::Vec<double> take_thread_stats();
 rust::String take_thread_worst();
 std::shared_ptr<Shape> make_path(rust::Slice<const double> data);
+std::shared_ptr<Shape> exact_thread(rust::Slice<const double> d, rust::Slice<const double> profile);
 std::shared_ptr<Shape> edges_wire(const Shape& shape, rust::Slice<const uint32_t> edges);
 rust::Vec<double> path_info(const Shape& path);
 rust::Vec<double> path_points(const Shape& path, double deflection);

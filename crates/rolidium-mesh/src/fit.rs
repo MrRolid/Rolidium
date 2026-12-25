@@ -345,7 +345,7 @@ fn seam_dir(a: V3, d: V3) -> V3 {
 }
 
 /// The least-squares circle through 2D points (algebraic fit, refined): centre, radius.
-fn fit_circle_2d(p: &[(f64, f64)]) -> Option<((f64, f64), f64)> {
+pub(crate) fn fit_circle_2d(p: &[(f64, f64)]) -> Option<((f64, f64), f64)> {
     if p.len() < 3 {
         return None;
     }
@@ -747,6 +747,35 @@ const STEP_COS: f64 = 0.64;
 /// The conversion, see the module documentation. `stop` is asked now and then; `None` when it says yes.
 pub fn fit(m: &TriMesh, o: &FitOptions, stop: &dyn Fn() -> bool) -> Option<Fitted> {
     fit_with(m, o, stop, &std::collections::HashSet::new())
+}
+
+/// The one round surface that all the triangles lie on (a whole ball or a whole ring has no outline, so [`fit`] gives it up): its kind and parameters as in [`Fitted::surfaces`].
+pub(crate) fn one_surface(m: &TriMesh, tris: &[u32], tol: f64) -> Option<(u32, [f64; 12])> {
+    let points: Vec<V3> = (0..m.positions.len() as u32).map(|i| m.vertex(i)).collect();
+    let normals: Vec<(V3, f64)> = (0..m.triangles.len()).map(|t| m.normal_area(t)).collect();
+    if tris.len() < 12 || is_flat(tris, m, &points, &normals, 2.0 * tol) {
+        return None;
+    }
+    let patch = make_patch(tris, m, &points, &normals);
+    let on_all = |s: &Surf| {
+        tris.iter()
+            .flat_map(|t| m.triangles[*t as usize])
+            .all(|v| s.dist(points[v as usize]).abs() <= tol)
+    };
+    let mut found = fit_sphere(&patch, tol);
+    if found.is_none() {
+        let mut vn: HashMap<u32, V3> = HashMap::new();
+        for t in tris {
+            let (n, a) = normals[*t as usize];
+            for v in m.triangles[*t as usize] {
+                let e = vn.entry(v).or_default();
+                *e = add(*e, mul(n, a));
+            }
+        }
+        let vns: Vec<V3> = patch_vertices(tris, m).iter().map(|v| unit(vn[v])).collect();
+        found = fit_torus(&patch, &vns, tol);
+    }
+    found.filter(on_all).map(|s| s.params([0.0; 3]))
 }
 
 /// Like [`fit`]; a face that has a triangle of `demote` (numbers in the cleaned mesh, as `FFace::tris` gives them) is not a round face: it is made of the flat groups it was found from

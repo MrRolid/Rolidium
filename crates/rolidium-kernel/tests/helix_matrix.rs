@@ -21,6 +21,15 @@ pub struct Case {
     pub short: bool,
 }
 
+/// `ROLIDIUM_MATRIX_THREAD=exact` makes the threads by the exact construction, `=today` takes the same cases with the thread of today (528 cases, no springs).
+fn thread_mode() -> Option<String> {
+    std::env::var("ROLIDIUM_MATRIX_THREAD").ok()
+}
+
+fn exact() -> bool {
+    thread_mode().as_deref() == Some("exact")
+}
+
 fn build(c: &Case, radius: f64) -> Option<Solid> {
     let helix = HelixDef {
         origin: DVec3::ZERO,
@@ -33,6 +42,19 @@ fn build(c: &Case, radius: f64) -> Option<Solid> {
         start_deg: 0.0,
         cone_deg: c.cone,
     };
+    if c.trapezoid && exact() {
+        // the same tooth as below by the exact construction (R4-2); on a cone its base and its crest run along the cone
+        let (b, t, h) = (c.wire, c.wire / 8.0, c.wire * 0.6);
+        let (x0, k) = (radius - h * 0.3, c.cone.to_radians().tan());
+        let at = |x: f64, z: f64| [x + k * z, z];
+        let profile = [
+            at(x0, -b / 2.0),
+            at(x0 + h, -t / 2.0),
+            at(x0 + h, t / 2.0),
+            at(x0, b / 2.0),
+        ];
+        return Solid::exact_thread(&helix, &profile).ok();
+    }
     let path = Path::build(PathSource::Helix(helix)).ok()?;
     let r = c.wire / 2.0;
     let seg = if c.trapezoid {
@@ -138,6 +160,9 @@ fn cases(quick: bool) -> Vec<Case> {
                     for trapezoid in [false, true] {
                         for short in [false, true] {
                             if quick && (cone != 0.0 || (trapezoid && !right)) {
+                                continue;
+                            }
+                            if thread_mode().is_some() && !trapezoid {
                                 continue;
                             }
                             v.push(Case {
