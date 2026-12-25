@@ -160,7 +160,7 @@ for k in range(ACTIONS):
     now = seen(p)
     print(f"{k}: {what}: {said}: {'changed' if now != before else 'as it was'} | {p['status'][:110]}")
     # (a remark about what was done is in the colour of an error too)
-    remark = any(t in p["status"] for t in ("so it stays a separate body", "so the wall was moved without it"))
+    remark = any(t in p["status"] for t in ("so it stays a separate body", "so the wall was moved without it", "the new one was made alone", "the wall was pulled without following them"))
     if p["status_error"] and not remark:
         refused += 1
         if what in ("pull", "round"):

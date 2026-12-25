@@ -2560,5 +2560,7 @@ not changed for rc.4 although the study found a wrong depth of a countersink of 
 | The window at rest for 60 s, a body with a thread and the router demo | no mesh made again, no line in the log | the same |
 | clippy on Linux and for Windows, rustfmt, cargo deny | clean | clean |
 
+The packages: checksums right, the self test on Linux 176 of 176; under Wine 173 pass and 3 fail on times (the pictures drawn while a heavy sweep runs, the work of a frame in two scenes; the load of the machine was 30 to 60, before 175 and 1).
+
 The matrix, L0 to L2, the runs in the window, the cuts through threads and the window tests ran before the fixes of the two reviews. Those fixes touch shells, rounds of interrupted edges, the cancel and pulls; what they touch was repeated.
 
