@@ -2539,11 +2539,26 @@ vented cavity behind a short piece of the edge, and was refused at a row of hole
 the beginning of a frame. A step sent in the frame in which the answer of the cancelled one came was never seen idle: Cancel did nothing for it, and one second after the *old* cancel it was given up as a calculation that does not stop. A person cannot do two things in one frame, the queue
 of the live MCP can. Every job now begins without a cancel (`new_job_begins`), and the test of the computer looks for it.
 
-**The last random sequences** (seeds 20000 to 20600 without a fault, 12 632 lines; about 1000 more from 30000 with 8 that stopped the check). One was a fault of ours: a pull that was reported as done and gave the body back as it was; such a result is now none, and the other ways are tried. One is a
-fault of the kernel that rc.3 has too (the cavity of a cone past its tip) and one a slow shell; both are in the roadmap. In three shells the check asked for a wall along a small round where the program makes a sharp corner and says so, one pull said that it had dropped a round,
-and two pulls beside rounds (seeds 30624 and 30971) were not explained.
+**The last random sequences** (seeds 20000 to 20600 without a fault, 12 632 lines; 1500 more from 30000, 31 084 lines, with 12 that stopped the check). One was a fault of ours: a pull that was reported as done and gave the body back as it was; such a result is now none, and the other ways are tried. One is a
+fault of the kernel that rc.3 has too (the cavity of a cone past its tip) and two were a slow shell and a slow change of a size (3.5 and 7 minutes beside other work); they are in the roadmap. In four shells the check asked for a wall along a small round where the program makes a sharp corner and says so, one pull said that it had dropped a round,
+and three were not explained: two pulls beside rounds (seeds 30624 and 30971) and a shell (31459).
 
 **8. Prepared for 0.5.1, used only by tests.** The exact thread, the measurement of a mesh and a study of the conversion of meshes. They are in the packages of rc.4 as code that nothing calls: not the window, not the command line, not the MCP (checked by a search of the source, and once more by the review). What was
 measured and what is left: [design/thread-cuts.md](design/thread-cuts.md), [design/mesh-measurement.md](design/mesh-measurement.md), [design/mesh-import.md](design/mesh-import.md). Two decisions: the exact thread stays off cones until its 54 failures there are understood, and the converter is
 not changed for rc.4 although the study found a wrong depth of a countersink of 0.7 mm without a message; it is the first item of 0.5.1.
+
+**9. The closing: rc.4 is the commit 403a574** (0.5.0-rc.4-dev.458; the packages in `dist/dev` are built from it, later commits change only the documents). Nothing is released: no tag, no GitHub release.
+
+| Check | Before | Now |
+|---|---|---|
+| Tests of all crates (code of 4127578 and e5cc8b1; for 403a574 the tests of what it changed) | 1144: 1087 passed, 57 ignored (R4-1) | 1186 of 1186 on 4127578: 1124 passed, 60 ignored, 2 failed on times of frames under load; on e5cc8b1 also a ball in the new measurement of meshes and 6 missing translations, both cured in 403a574 |
+| Window tests | 205 of 206 (R3-8) | 208 run on b1c6a1f, 11 failed under load; repeated alone 10 passed (one of them after its own way of measuring was mended). t27 draws 0.1 instead of 0.2 frames a second, 2 million triangles without a graphics card |
+| Helix matrix | 723 of 1056 | 801 of 1056 |
+| L0, L1, L2 | 184/4, 21/0, 62/4/16 | the same |
+| Runs of pulls and cuts in the window | 85 of 85 | 85 of 85 (S3d on the third try: under load a typed size was lost) |
+| Cuts through threads, everything slow against nothing slow | the same volumes | 264 cuts, the same volumes; the quick helix matrix 33 of 36 both ways |
+| The window at rest for 60 s, a body with a thread and the router demo | no mesh made again, no line in the log | the same |
+| clippy on Linux and for Windows, rustfmt, cargo deny | clean | clean |
+
+The matrix, L0 to L2, the runs in the window, the cuts through threads and the window tests ran before the fixes of the two reviews. Those fixes touch shells, rounds of interrupted edges, the cancel and pulls; what they touch was repeated.
 
