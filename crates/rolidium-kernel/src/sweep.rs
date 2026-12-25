@@ -375,7 +375,7 @@ impl Solid {
         // along the axis the profile may take less than a pitch, or its turns would touch
         let low = profile.iter().map(|p| p[1]).fold(f64::MAX, f64::min);
         let high = profile.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
-        if helix.turns > 1.0 && high - low >= helix.pitch * (1.0 - 1e-6) {
+        if helix.turns > 1.0 - 1e-9 && high - low >= helix.pitch * (1.0 - 1e-6) {
             return Err(KernelError::Invalid(
                 "the turns of the thread would touch each other".into(),
             ));

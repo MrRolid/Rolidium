@@ -28,8 +28,12 @@ p = wait_for(lambda q: "limit_cancel" in q["widgets"], "the offer to cancel afte
 check((p["extra"]["busy_secs"] or 0) >= 2.0, f"the offer comes after the limit: {p['extra']['busy_secs']}")
 shot("01-offer")
 p = settle(0.5)  # the first frame of a window measures it: its place is final in the next one
+x, y = screen(p, "limit_cancel")
+move(x, y)
+time.sleep(0.25)
+frames_pass(3)  # (the way of the pointer to the button is not the time of the cancel)
 t = time.time()
-click(*screen(p, "limit_cancel"))
+click()
 p = wait_for(lambda q: not q["busy"], "the stuck calculation is given up", 5)
 took = time.time() - t
 print(f"given up {took:.2f} s after Cancel")

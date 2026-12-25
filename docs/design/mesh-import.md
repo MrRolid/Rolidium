@@ -6,7 +6,7 @@ The state of the conversion before the work on 0.5.1, measured on meshes of our 
 
 `cargo test --release -p rolidium-doc --test mesh_import_study -- --ignored --nocapture` makes ten bodies (a plate with holes, a counterbore and a countersink; a box with every edge rounded; a stepped shaft with a cone and a cross hole; two
 tubes that meet; a rod cut at a slant; an open case with walls of 2 mm; a ball; a ring; a spring; a threaded rod), makes meshes of them in three finenesses (0.3, 0.05 and 0.01 mm off the surface), spoils the middle one (noise of 0.002, 0.01 and 0.05 mm,
-a triangle missing, six neighbouring triangles missing on a flat and on a round place, one triangle of twenty turned, every triangle by itself) and converts each with the accuracy of 0.02 mm; the clean meshes and those with noise also with 0.1 and 0.3 mm.
+a triangle missing, six neighbouring triangles missing on a flat and on a round place, one triangle of twenty turned, every triangle by itself) and converts each with the accuracy of 0.02 mm; the clean meshes and those with a noise of 0.01 mm also with 0.1 mm, and a noise of 0.05 mm with 0.3 mm.
 147 conversions were finished on a machine busy with other work; the last ones of the threaded rod and the free-form lump were not (the search takes over ten minutes there).
 
 | Result | What it means | Number |
@@ -36,7 +36,7 @@ this is the 0.73 mm above. **Every drilled part with a countersink is hit** | 8 
 | 5 | **Where two cylinders meet** the edge is neither a line nor a circle nor an ellipse. It is made of arcs that lie up to 0.01 mm off, and on a coarse and on a fine mesh the outline of the face crosses itself | 7 | an edge made as the crossing of the two surfaces (the proposal of R3-6 for the freeform faces is the same work). 1 to 2 steps, risk medium |
 | 6 | **Faces along a helix** (springs, threads) have no surface among the five kinds | 7 | none planned: a spring or a thread is measured and drawn again (the exact thread has the faces that would be found) |
 
-Three cases were not looked into (the fine mesh of the rounded box, the coarse one of the slanted rod with 0.1 mm).
+A few cases were not looked into (the fine mesh of the rounded box, the coarse one of the slanted rod with 0.1 mm).
 
 A missing piece whose rim is curved is refused on purpose: a surface would have to be invented. That is 11 of the 13 refusals; the message says where and how large it is.
 

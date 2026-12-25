@@ -48,7 +48,7 @@ The agent works in a loop: it **measures** the mesh, **describes** the part in w
 4. Drawing prismatic parts again (a plate with holes, a bracket), then parts of revolution.
 
 **What is made (R4-2, `rolidium_mesh::measure`; only the tests call it):** the regions with their kind, sizes and scatter, distances and angles between them, the outline of a section as lines, arcs, circles and curves, and the distance of the mesh from a
-body. On the meshes of a plate with rounded corners, a counterbore and a countersink (0.3 and 0.05 mm off the surface) every radius is right to 0.002 mm, and to 0.01 mm with a noise of 0.002 mm; the axes of two holes are 18 mm apart to 0.02 mm and the plate is
+body. On the meshes of a plate with rounded corners, a counterbore and a countersink (0.3 and 0.05 mm off the surface) the radius of every hole is right to 0.002 mm (0.01 mm with a noise of 0.002 mm), the other radii to 0.02 mm; the axes of two holes are 18 mm apart to 0.02 mm and the plate is
 10 mm thick to 0.01 mm. A section through it is four lines and four arcs of 6 mm, and three circles. Balls and rings are found whole. The regions of a mesh with more noise wait for the first cause in [mesh-import.md](mesh-import.md). What is left: the panel, the
 tools of the MCP, the maps, and drawing a part again.
 

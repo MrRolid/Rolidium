@@ -50,6 +50,39 @@ fn a_shell_never_takes_a_round_off_the_outside() {
     }
 }
 
+/// The same with rounds much smaller than the wall: the material that they add is a sliver, and it was lost without a word (a shell that is refused is right too).
+#[test]
+fn a_shell_keeps_the_smallest_round_of_an_inner_corner() {
+    for (a, r, t, open) in [
+        (100.0, 1.0, 8.0, ""),
+        (40.0, 0.25, 2.0, ""),
+        (40.0, 0.35, 2.0, " open z-"),
+        (100.0, 1.0, 5.0, " open z-"),
+    ] {
+        let h = a / 2.0;
+        let body = format!("box {a} {a} {a}\nbox {a} {a} {a}\nmove {h} 0 {h} body 2\ncombine cut 1 2\nround {r} near {h} {h} {h}\nround {r} near {a} {h} {h}");
+        let corner = rolidium_kernel::DVec3::new(h + 0.1 * r, h, h + 0.1 * r);
+        assert!(run(&body).unwrap().doc.bodies()[0]
+            .solid
+            .contains_point(corner)
+            .unwrap());
+        if let Ok(after) = run(&format!("{body}\nshell {t}{open}")) {
+            assert!(
+                after.doc.bodies()[0].solid.contains_point(corner).unwrap(),
+                "{a} {r} {t}{open}: the round is gone from the outside"
+            );
+        }
+    }
+    // the outer edge alone: the shell is made, and its outside is that of the body
+    let r = run("box 40 40 20\nround 1 near 40 0 10\nround 1 near 0 0 10\nshell 2 open z+").unwrap();
+    let outside = 40.0 * 40.0 - 2.0 * (1.0 - std::f64::consts::FRAC_PI_4);
+    assert!(
+        (volume(&r) - (outside * 20.0 - 36.0 * 36.0 * 18.0)).abs() < 1e-2,
+        "{}",
+        volume(&r)
+    );
+}
+
 /// Half a wall each way of a body that is hollow already: the inner half has no room.
 #[test]
 fn a_shell_both_ways_without_a_wall_is_refused() {
@@ -85,6 +118,24 @@ fn a_round_beside_a_hole_is_made_and_one_that_opens_a_cavity_is_not() {
         "the round opened the cavity"
     );
     assert!(run(&format!("{cavity}\nround 3 near 15 0 20 near 75 0 20")).is_ok());
+}
+
+/// A pocket behind a piece of the edge only, or a cavity with a vent: the round would make a window in the wall. A row of holes along the edge is no such thing.
+#[test]
+fn a_round_makes_no_window_and_is_not_stopped_by_a_row_of_holes() {
+    let slot = "box 10 60 4\nmove 35 -1 17 body 2\ncombine cut 1 2";
+    let pocket = format!("box 80 40 20\nbox 8 6 18.8\nmove 2 1.2 0 body 2\ncombine cut 1 2\n{slot}\nround 7 near 15 0 20 near 75 0 20");
+    assert!(run(&pocket).is_err(), "a window to the pocket");
+    let vent = format!("box 80 40 20\nbox 6 6 6\nmove 3 1.2 12.8 body 2\ncombine cut 1 2\ncylinder 0.5 20 at 6 5 -5 axis z\ncombine cut 1 2\n{slot}\nround 7 near 15 0 20 near 75 0 20");
+    assert!(run(&vent).is_err(), "a window to the cavity with a vent");
+    let holes: String = [3.5, 17.5, 31.5]
+        .map(|x| format!("\ncylinder 2 30 at {x} 4 -5 axis z\ncombine cut 1 2"))
+        .concat();
+    let r = run(&format!(
+        "box 80 40 20\n{slot}{holes}\nround 5 near 1 0 20 near 75 0 20"
+    ))
+    .unwrap();
+    assert!((volume(&r) - 61675.477).abs() < 1e-2, "{}", volume(&r));
 }
 
 /// The command line says that Combine divided the body.

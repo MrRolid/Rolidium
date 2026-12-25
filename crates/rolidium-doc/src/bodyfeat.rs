@@ -280,12 +280,13 @@ fn wall_stands(
     let t = p.thickness;
     let (lo, hi) = base.bounding_box()?;
     let fine = (0.03 * t).min(0.002 * (hi - lo).length()).max(1e-4);
-    let (mut asked, mut wrong) = (0, 0);
+    let (asked, mut wrong) = (std::cell::Cell::new(0), 0);
     // on a heavy body every place takes its time: what is known after some seconds decides
     let started = std::time::Instant::now();
-    let enough = || started.elapsed().as_secs() >= 8 || rolidium_kernel::cancel_requested();
+    let enough =
+        || (started.elapsed().as_secs() >= 8 && asked.get() >= 8) || rolidium_kernel::cancel_requested();
     let mut ask = |q: DVec3| {
-        asked += 1;
+        asked.set(asked.get() + 1);
         wrong += usize::from(!made.contains_point(q).unwrap_or(true));
     };
     let inside = |q: DVec3| base.contains_point(q).unwrap_or(false);
@@ -353,6 +354,7 @@ fn wall_stands(
     if rolidium_kernel::cancel_requested() {
         return Err(KernelError::Cancelled.into());
     }
+    let asked = asked.get();
     if wrong > 0 {
         rolidium_kernel::journal::note("shell", || {
             format!("{wrong} of {asked} places in the wall are empty")
@@ -377,24 +379,30 @@ fn shell_over_small_rounds(base: &Solid, p: &ShellParams) -> Option<(Solid, Vec<
         return None;
     }
     let without = |small: &[Vec<FaceId>]| Some(base.remove_faces(&small.concat()).ok()?.solid);
-    let mut sharp = without(&small)?;
-    // A round in an inner corner adds material: the shell of the body without it would have lost it from its outside. Such rounds stay (right behind their faces there is nothing without them).
-    let (lo, hi) = base.bounding_box().ok()?;
-    let fine = (0.03 * p.thickness).min(0.002 * (hi - lo).length()).max(1e-4);
-    let taken = small.concat();
-    let rest: Vec<FaceId> = base.faces().filter(|f| !taken.contains(f)).collect();
-    let mut filled: Vec<FaceId> = Vec::new();
-    for (f, c, n) in places(base, fine, &rest, 200).ok()? {
-        if !sharp.contains_point(c - n * (2.0 * fine)).ok()? {
-            filled.push(f);
-        }
-    }
-    if !filled.is_empty() {
-        small.retain(|c| !c.iter().any(|f| filled.contains(f)));
+    // A round in an inner corner adds material: the shell of the body without it would have lost it from its outside. Such rounds stay: each group is taken out by itself, and the body has
+    // to grow by it.
+    let volume = base.volume().ok()?;
+    if small.len() > 1 {
+        small.retain(|c| {
+            base.remove_faces(c)
+                .ok()
+                .and_then(|r| r.solid.volume().ok())
+                .is_some_and(|v| v > volume)
+        });
         if small.is_empty() {
             return None;
         }
-        sharp = without(&small)?;
+    }
+    let sharp = without(&small)?;
+    // (whatever went out, the whole body has to lie in the one without it: also when one group rounds inner and outer edges)
+    let kept = sharp
+        .boolean_checked(base, BooleanOp::Common)
+        .ok()?
+        .solid
+        .volume()
+        .ok()?;
+    if (kept - volume).abs() > 1e-7 * volume {
+        return None;
     }
     let (hollow, mut notes) = shell(&sharp, p).ok()?;
     notes.push(

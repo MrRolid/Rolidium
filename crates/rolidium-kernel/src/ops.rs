@@ -1186,8 +1186,8 @@ impl Solid {
         edges: &[EdgeId],
         corner: crate::blend_tool::Corner,
     ) -> Result<OpResult> {
-        let failure = match r {
-            Ok(r) if self.blend_went_wrong(chain, &r.solid)? => KernelError::Invalid(
+        let not_clean = || {
+            KernelError::Invalid(
                 match corner {
                     crate::blend_tool::Corner::Round(_) => {
                         "The round could not be made cleanly, so the model was not changed. Try a smaller size or select the whole edge loop."
@@ -1197,7 +1197,10 @@ impl Solid {
                     }
                 }
                 .into(),
-            ),
+            )
+        };
+        let failure = match r {
+            Ok(r) if self.blend_went_wrong(chain, &r.solid)? => not_clean(),
             Ok(r) => {
                 // along straight edges between flat faces the volume is known; where it is another one a cut lies in the way, and the kernel was seen to round only a piece or to leave
                 // out a part of the corner (R4-2)
@@ -1205,14 +1208,25 @@ impl Solid {
                     return Ok(r);
                 }
                 return match self.blend_interrupted(edges, corner) {
-                    Ok(Some(w)) if !crate::blend_tool::same_volume(self.volume()?, r.solid.volume()?, w.solid.volume()?) => Ok(w),
+                    Ok(Some(w))
+                        if !crate::blend_tool::same_volume(
+                            self.volume()?,
+                            r.solid.volume()?,
+                            w.solid.volume()?,
+                        ) =>
+                    {
+                        Ok(w)
+                    }
                     Err(KernelError::Cancelled) => Err(KernelError::Cancelled),
+                    _ if self.opens_a_hollow(&r.solid)? => Err(not_clean()),
                     _ => Ok(r),
                 };
             }
             Err(KernelError::Cancelled) => return Err(KernelError::Cancelled),
             // the process of the kernel ended: that is the answer, nothing else is tried after it
-            Err(KernelError::Native(m)) if m == crate::remote::HELPER_LOST => return Err(KernelError::Native(m)),
+            Err(KernelError::Native(m)) if m == crate::remote::HELPER_LOST => {
+                return Err(KernelError::Native(m))
+            }
             Err(e) => e,
         };
         match self.blend_interrupted(edges, corner) {

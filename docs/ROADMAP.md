@@ -457,6 +457,7 @@ Moved from rc.3 (R3-7), all of them faults or limits that are known and written 
 - [x] (R4-2) **A curve behind a body is chosen through it** (seen in R3-7): a click on the end of a threaded tube takes the hidden helix instead of the face, so the face cannot be held in the analysis
   until the curve is hidden or deleted. **Under half a step**, risk low.
 
+- [ ] **A shell whose first result has gaps when it is meshed** is refused at the end of the command, after the other ways of the shell were passed over (R4-2, the same in rc.3): an L of 40 mm with a round of 1 mm at an outer edge, wall 2 mm, open below. The round made after the shell works. `shell_sanity` should look at the gaps. **Half a step**, risk low.
 - [ ] **What the random sequences left** (R4-2): a closed shell of a disc whose chamfer is wider than the wall is refused although it could be made (the message names a wall that works); a round beside rounds or a pull of
   their face can take 40 s to 5 minutes before it is refused, because the rounds are taken out and made again in several ways (an end of the search as soon as the first way says why would do). **1 step**, risk medium.
 

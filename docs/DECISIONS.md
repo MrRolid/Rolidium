@@ -2531,6 +2531,10 @@ their pulls, pulls of faces, rounds and chamfers, another size and back to zero,
 
 *What stays* (in the roadmap): a shell of a disc with a chamfer wider than the wall is refused although it could be made; some rounds and pulls beside rounds take 40 s to 5 minutes before they are refused.
 
+**A second review, of these fixes,** found that the cure for the inner corner was not one: with a round much smaller than the wall the places asked fell through the sliver of material that it adds, and the round was lost from the outside of the body without a word (rc.3 refused such a shell).
+Whether a round adds or takes is now told by the volume of the body without it, each group by itself, and at the end the whole body has to lie in the body without its small rounds. The other two were two sides of one rule: a round of an interrupted edge made a window to a pocket or to a
+vented cavity behind a short piece of the edge, and was refused at a row of holes. The holes through the body and the cavities are counted before and after now, and fifteen places along the part tell a wall from holes. The same count refuses such a window in the result of the kernel.
+
 **A cancel that went on to the next operation** was found by the test of a computer from the packages (under Wine "the next operation after the cancel" ran and changed nothing; on Linux the window had nothing to close over). The window forgot a cancel when it saw itself idle at
 the beginning of a frame. A step sent in the frame in which the answer of the cancelled one came was never seen idle: Cancel did nothing for it, and one second after the *old* cancel it was given up as a calculation that does not stop. A person cannot do two things in one frame, the queue
 of the live MCP can. Every job now begins without a cancel (`new_job_begins`), and the test of the computer looks for it.

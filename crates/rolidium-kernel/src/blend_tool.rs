@@ -276,21 +276,32 @@ impl Solid {
                 return Ok(Made::Not);
             }
         }
-        // a hollow closed inside the body that the round opened (it may lie behind the end of a part only)
-        let closed_hollows = |s: &Solid| -> Result<usize> { Ok(s.display_mesh()?.topology().cavities) };
-        if closed_hollows(&r.solid)? < closed_hollows(self)? {
+        if self.opens_a_hollow(&r.solid)? {
             return Ok(Made::Not);
         }
         Ok(Made::Body(Box::new(r)))
     }
 
+    /// Whether the round that made `after` opened a hollow behind the edge, also behind a short piece of it: a closed hollow is a cavity less, one with a way out (a pocket, a vent) a hole
+    /// through the body more.
+    pub(crate) fn opens_a_hollow(&self, after: &Solid) -> Result<bool> {
+        // (a mesh of its own: in the one of the display the seams of a face stay open)
+        let (lo, hi) = self.bounding_box()?;
+        let deviation = ((hi - lo).length() * 0.005).max(0.01);
+        let shape = |s: &Solid| -> Result<_> { Ok(s.mesh_private(deviation, 0.5)?.topology()) };
+        let (was, is) = (shape(self)?, shape(after)?);
+        Ok(was.closed && is.closed && (is.cavities < was.cavities || is.through_holes > was.through_holes))
+    }
+
     /// Whether the new face stands whole along the middle of the part: right behind a round there is the body (behind one that fills a corner there is none). A wall thinner than the round is
-    /// deep would be opened by it, all along the part; a hole that crosses the part takes away one or two of the places and is as it would be with the round made before it.
+    /// deep would be opened by it, all along the part; holes that cross the part (a row of them too) take away some of the places and are as they would be with the round made before them.
     fn whole_behind(&self, after: &Solid, p: &Straight, corner: Corner) -> Result<bool> {
         let ([d0, d1], (half, reach), _) = section(p, corner);
         let middle = (d0 + d1).normalize();
+        const PLACES: u32 = 15;
         let mut opened = 0;
-        'places: for along in [0.1, 0.3, 0.5, 0.7, 0.9] {
+        'places: for i in 0..PLACES {
+            let along = (f64::from(i) + 0.5) / f64::from(PLACES);
             let edge = p.point(p.from + (p.to - p.from) * along);
             for k in 1..10 {
                 let s = f64::from(k) / 10.0;
@@ -308,7 +319,7 @@ impl Solid {
                 }
             }
         }
-        Ok(opened < 3)
+        Ok(3 * opened <= 2 * PLACES)
     }
 
     /// Whether `after` has more area than this body in the plane at `d` along `n`, turned the way of `n`.

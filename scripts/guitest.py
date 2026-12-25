@@ -615,7 +615,10 @@ def big_stl(name):
     path = os.environ["ROLIDIUM_WORK"] + name
     what = ["sphere", "2000000"] if "sphere" in name else ["holes", "32", "32", "320"]
     # (a relative CARGO_TARGET_DIR counts from the root; the lines of cargo go to the log)
-    subprocess.run(["cargo", "run", "-q", "--release", "-p", "rolidium-mesh", "--example", "make_big", "--", *what, path], cwd=root, check=True, timeout=900)
+    # (HOME of the test is its own folder)
+    import pwd
+    env = dict(os.environ, HOME=pwd.getpwuid(os.getuid()).pw_dir)
+    subprocess.run(["cargo", "run", "-q", "--release", "-p", "rolidium-mesh", "--example", "make_big", "--", *what, path], cwd=root, env=env, check=True, timeout=900)
     return path
 
 
