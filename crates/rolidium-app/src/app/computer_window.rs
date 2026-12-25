@@ -326,7 +326,15 @@ impl App {
                         }
                     ),
                 );
+                // (in the frame in which the answer of the cancelled operation came: its cancel must not go on to this one)
                 self.computer_round();
+                if self.cancelling {
+                    c.results.row(
+                        Status::Error,
+                        "další operace po zrušení",
+                        "zrušení předchozí operace platí i pro ni",
+                    );
+                }
                 next(c);
             }
             4 if c.since.elapsed().as_secs() > 12 => {

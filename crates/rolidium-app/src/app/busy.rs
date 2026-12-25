@@ -114,6 +114,19 @@ impl App {
         matches!(self.busy, Busy::Command | Busy::Export | Busy::Meshes)
     }
 
+    /// Called where a job is given to a thread: a cancel belongs to the job that it was asked for. The next job may be sent in the frame in which the answer of the cancelled one came, before
+    /// [`Self::busy_tick`] has seen the window idle; the cancel then went on to the new job, which could not be cancelled any more and was given up a second later (R4-2).
+    pub(super) fn new_job_begins(&mut self) {
+        if !self.idle() {
+            return;
+        }
+        if std::mem::take(&mut self.cancelling) {
+            rolidium_kernel::reset_cancel();
+        }
+        self.cancel_since = None;
+        self.busy_since = None;
+    }
+
     pub(super) fn cancel_computation(&mut self) {
         if !self.can_cancel() || self.cancelling {
             return;

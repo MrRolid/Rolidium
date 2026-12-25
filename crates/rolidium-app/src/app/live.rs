@@ -586,6 +586,7 @@ impl App {
             let call = self.live.queue.pop_front().unwrap();
             // a cancel belongs to the call that was running when it came: every new call starts clean (R3-1: the flags of the kernel and of the analysis stayed set after a
             // cancelled analysis of the agent, and every later analysis of the live window was cancelled at its first mesh; the document is at rest here)
+            self.new_job_begins();
             rolidium_kernel::reset_cancel();
             rolidium_cli::analyze::clear_analysis_cancel();
             // a finer mesh for the zoom that is being made would hold the kernel and keep the step waiting

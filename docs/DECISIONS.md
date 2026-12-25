@@ -2531,6 +2531,10 @@ their pulls, pulls of faces, rounds and chamfers, another size and back to zero,
 
 *What stays* (in the roadmap): a shell of a disc with a chamfer wider than the wall is refused although it could be made; some rounds and pulls beside rounds take 40 s to 5 minutes before they are refused.
 
+**A cancel that went on to the next operation** was found by the test of a computer from the packages (under Wine "the next operation after the cancel" ran and changed nothing; on Linux the window had nothing to close over). The window forgot a cancel when it saw itself idle at
+the beginning of a frame. A step sent in the frame in which the answer of the cancelled one came was never seen idle: Cancel did nothing for it, and one second after the *old* cancel it was given up as a calculation that does not stop. A person cannot do two things in one frame, the queue
+of the live MCP can. Every job now begins without a cancel (`new_job_begins`), and the test of the computer looks for it.
+
 **8. Prepared for 0.5.1, used only by tests.** The exact thread, the measurement of a mesh and a study of the conversion of meshes. They went into the repository after the packages of rc.4 were made, and nothing in the window, the command line or the MCP calls them. What was
 measured and what is left: [design/thread-cuts.md](design/thread-cuts.md), [design/mesh-measurement.md](design/mesh-measurement.md), [design/mesh-import.md](design/mesh-import.md). Two decisions: the exact thread stays off cones until its 54 failures there are understood, and the converter is
 not changed for rc.4 although the study found a wrong depth of a countersink of 0.7 mm without a message; it is the first item of 0.5.1.

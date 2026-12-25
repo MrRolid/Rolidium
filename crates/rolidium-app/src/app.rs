@@ -1238,6 +1238,7 @@ impl App {
         };
         let job = self.doc.plan(command);
         self.cancel_remesh();
+        self.new_job_begins();
         if self.worker.send(Work::Command(job)) {
             self.busy = Busy::Command;
         } else {
@@ -1259,6 +1260,7 @@ impl App {
             .map(|b| (b.id, b.name.clone(), b.solid.clone(), b.color))
             .collect();
         let meshes = self.display_meshes();
+        self.new_job_begins();
         if self.worker.send(Work::Meshes { bodies, meshes }) {
             self.meshes_requests.push_back(self.meshes_epoch);
             if self.busy == Busy::No {

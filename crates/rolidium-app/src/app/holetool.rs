@@ -314,6 +314,7 @@ impl App {
             return;
         };
         let args = self.hole.args(number);
+        self.new_job_begins();
         let doc = self.doc.clone();
         let (tx, rx) = channel();
         let ctx = self.egui_ctx.clone();
