@@ -78,7 +78,7 @@ def pull():
 
 def round_edge():
     key("Escape")
-    key("b")
+    key("s")
     for _ in range(14):
         x, y = place()
         move(x, y)
@@ -159,7 +159,9 @@ for k in range(ACTIONS):
     p = idle(said)
     now = seen(p)
     print(f"{k}: {what}: {said}: {'changed' if now != before else 'as it was'} | {p['status'][:110]}")
-    if p["status_error"]:
+    # (a remark about what was done is in the colour of an error too)
+    remark = any(t in p["status"] for t in ("so it stays a separate body", "so the wall was moved without it"))
+    if p["status_error"] and not remark:
         refused += 1
         if what in ("pull", "round"):
             check(now == before, f"action {k} (seed {SEED}): what is refused changes nothing: {p['status']}: {before} -> {now}")
